@@ -15,9 +15,26 @@ export function loggerEnv(runtimeEnv: RuntimeEnv = process.env) {
   });
 }
 
+/** What pino-http gives its options of a request and of its answer. */
+interface Exchange {
+  request: { method?: string; url?: string };
+  response: { statusCode: number };
+}
+
 /** pino's options, and those of pino-http, which writes the access log of the Nest apps. */
 export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
-  autoLogging: { ignore: (request: { url?: string }) => boolean };
+  autoLogging: { ignore: (request: Exchange["request"]) => boolean };
+  customLogLevel: (
+    request: Exchange["request"],
+    response: Exchange["response"],
+    error?: Error,
+  ) => LevelWithSilent;
+  customErrorObject: (
+    request: Exchange["request"],
+    response: Exchange["response"],
+    error: Error,
+    logged: Record<string, unknown>,
+  ) => Record<string, unknown>;
 } {
   return {
     level,
@@ -44,5 +61,26 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
     },
     // Docker checks the health every 10 s: a line each time would bury the others.
     autoLogging: { ignore: (request) => request.url === "/health" },
+    // A fault of the tool as an error, a refusal as a warning: pino-http logs them all at the level
+    // of a request that went well. A read that went well is debug: the screens read again what
+    // they show, every second for some, and those lines were 95 % of the log.
+    customLogLevel: (request, response, error) => {
+      if (response.statusCode >= 500) return "error";
+      if (response.statusCode >= 400 || error) return "warn";
+      return request.method === "GET" || request.method === "HEAD" ? "debug" : "info";
+    },
+    // A refusal (a 4xx: a file that is not there, a branch that moved) is an answer, not a fault:
+    // its message and its problem say it all, its stack says where the code threw it.
+    customErrorObject: (_request, response, error, logged) =>
+      response.statusCode >= 500
+        ? logged
+        : {
+            ...logged,
+            err: {
+              type: error.name,
+              message: error.message,
+              ...("problem" in error && { problem: error.problem }),
+            },
+          },
   };
 }

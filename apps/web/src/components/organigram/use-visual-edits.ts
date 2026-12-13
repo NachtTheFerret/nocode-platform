@@ -4,6 +4,7 @@ import {
   type EditResult,
   editWorkflow,
   freeNamed,
+  type KnownElement,
   type NewPart,
   type OutlineNode,
   type PartPlace,
@@ -264,6 +265,9 @@ interface Adding {
   opener?: HTMLElement | undefined;
 }
 
+/** No elements known: the events of a step are not declared in its decorator. */
+const NO_ELEMENTS: readonly KnownElement[] = [];
+
 /**
  * The visual edits of the workflow a pane shows: the part chosen (its `serial` changes only when
  * another is chosen, so its drawer starts afresh), the part being added, and `edit`, which writes
@@ -279,6 +283,7 @@ export function useVisualEdits({
   readOnly,
   locked,
   saveDetached,
+  elements = NO_ELEMENTS,
 }: {
   projectId: string;
   branch: string;
@@ -292,6 +297,11 @@ export function useVisualEdits({
   locked: boolean;
   /** Saves a text as the draft of the file once the pane is gone. */
   saveDetached: (text: string) => void;
+  /**
+   * The elements of the branch, drafts included: they name the events a step emits or waits for,
+   * which the edit declares in the workflow's decorator (`emits`, `waits`).
+   */
+  elements?: readonly KnownElement[] | undefined;
 }) {
   // `awaiting`: a part just added, chosen in the text its edit left, found once that is read.
   const [chosenRef, setChosenRef] = useState<PartRef & { serial: number; awaiting?: string }>();
@@ -396,9 +406,9 @@ export function useVisualEdits({
       mounted.current = false;
     };
   }, []);
-  const latest = useRef({ saveDetached });
+  const latest = useRef({ saveDetached, elements });
   useEffect(() => {
-    latest.current = { saveDetached };
+    latest.current = { saveDetached, elements };
   });
   // The lock as it is when an edit is asked: a late write (a pause, a queued commit) holds the
   // `edit` of an older render. Set in the commit that locks, before the merge reads what waits.
@@ -423,7 +433,7 @@ export function useVisualEdits({
         edit.kind === "insert"
           ? { ...edit, part: freeNamed(path, text, edit.place, edit.part) }
           : edit;
-      result = editWorkflow(path, text, named);
+      result = editWorkflow(path, text, named, latest.current.elements);
     } catch (error) {
       console.error(error);
       return WRITE_FAILED;

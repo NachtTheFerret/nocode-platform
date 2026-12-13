@@ -1397,6 +1397,24 @@ describe("adding, removing and renaming parts", () => {
     );
   });
 
+  // The console read no emitter for an event a step « Émettre » sent: the decorator, which the
+  // admin API describes the workflow from, did not say it (test of 2026-12-13).
+  it("declares in the decorator the event a new emission sends", async () => {
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    await menu.getByRole("option", { name: "Émettre", exact: true }).hover();
+    await menu.getByRole("combobox", { name: "Événement" }).selectOptions("order.shipped");
+    await menu.getByRole("option", { name: "Émettre", exact: true }).click();
+
+    await expect.poll(code, SOON).toContain("await emit(orderShippedEvent, {});\n  }");
+    expect(code()).toContain(
+      '@Workflow({ slug: "ship-order", trigger: { type: "manual" }, emits: ["order.shipped"] })',
+    );
+  });
+
   /** A workflow of the index an event starts, which emits `emits`. */
   const startedOn = (
     slug: string,

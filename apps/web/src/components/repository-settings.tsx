@@ -64,6 +64,8 @@ export function repositoryRefusal(error: unknown) {
       return "Lecture seule : branche protégée.";
     case "file_exists":
       return "Ce fichier existe déjà sur la branche, ou en brouillon.";
+    case "draft_changed":
+      return "Le brouillon a été enregistré ailleurs entre-temps (un autre onglet, ou une autre personne) : recommencez.";
     case "dev_unavailable":
       return "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.";
     default:

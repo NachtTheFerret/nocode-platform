@@ -3,12 +3,13 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
+import { getListDraftsQueryKey } from "#src/api/generated/api";
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository, RepositoryTree } from "#src/api/generated/api.schemas";
 import { sizeOf } from "#src/lib/format";
 import { setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { giveUpDraft, mockApi, renderApp } from "#src/testing";
 
 const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
 
@@ -70,7 +71,11 @@ interface FakeDraft {
   /** `added`: a file the branch does not have. */
   kind?: "added";
   stale?: boolean;
+  /** When it was saved, by default the same for all: another tab saving it gives another one. */
+  updatedAt?: string;
 }
+
+const SAVED_AT = "2026-11-15T10:00:00.000Z";
 const serverDrafts = new Map<string, FakeDraft>();
 const saves: unknown[] = [];
 const discards: string[] = [];
@@ -103,7 +108,7 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   encoding: draft.encoding ?? "utf-8",
   base: HEAD,
   baseSha: draft.kind === "added" ? null : SHA,
-  updatedAt: "2026-11-15T10:00:00.000Z",
+  updatedAt: draft.updatedAt ?? SAVED_AT,
 });
 
 /** The list of the drafts, as the fake API keeps them. */
@@ -119,7 +124,7 @@ const draftsList = () =>
         encoding: draft.encoding ?? "utf-8",
         base: HEAD,
         baseSha: draft.kind === "added" ? null : SHA,
-        updatedAt: "2026-11-15T10:00:00.000Z",
+        updatedAt: draft.updatedAt ?? SAVED_AT,
         stale: draft.stale ?? false,
         conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
       })),
@@ -138,8 +143,20 @@ const draftHandlers = [
         );
   }),
   http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
-    const body = (await request.json()) as FakeDraft & { path: string };
+    const body = (await request.json()) as FakeDraft & { path: string; previous?: string | null };
     if (holdSaves) await new Promise<void>((resolve) => heldSaves.push(resolve));
+    // As the API: a text typed over a draft saved since is refused.
+    const there = serverDrafts.get(body.path);
+    if (
+      body.previous !== undefined &&
+      there !== undefined &&
+      body.previous !== (there.updatedAt ?? SAVED_AT)
+    ) {
+      return HttpResponse.json(
+        { statusCode: 409, problem: "draft_changed", message: "Saved since" },
+        { status: 409 },
+      );
+    }
     saves.push(body);
     writes.push(`PUT ${body.path}`);
     const draft = { content: body.content, ...(body.encoding && { encoding: body.encoding }) };
@@ -666,6 +683,8 @@ describe("the editor of a project", () => {
             encoding: "base64",
             base: HEAD,
             baseSha: SHA,
+            // Over no draft: refused if another tab saved one since.
+            previous: null,
           },
         ]);
       await expect.element(screen.getByText(`5 × 4 · ${sizeOf(chosen.size)}`)).toBeVisible();
@@ -921,7 +940,7 @@ describe("the drafts of the editor", () => {
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Changements · 1" })).toBeEnabled();
 
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(() => discards).toEqual(["apps/api/app.module.ts"]);
     await expect.poll(editorText).not.toContain("// essai");
     await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
@@ -932,6 +951,81 @@ describe("the drafts of the editor", () => {
     await new Promise((resolve) => setTimeout(resolve, 900));
     expect(editorText()).not.toContain("// essai");
     expect(saves.length).toBe(before);
+  });
+
+  // Two tabs on one file: the second wrote over the first, which never knew (test of 2026-12-13).
+  it("says a draft saved elsewhere since, refuses to write over it, and keeps either text when asked", async () => {
+    resetDrafts();
+    const path = "apps/api/app.module.ts";
+    const screen = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}{End}{/Control}// ici");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    // Typed over no draft: it said so.
+    expect(saves.at(-1)).toMatchObject({ path, previous: null });
+
+    // Another tab saves the draft: the next text typed here is refused, and nothing is lost.
+    const theirs = `${MODULE}// ailleurs\n`;
+    serverDrafts.set(path, { content: theirs, updatedAt: "2026-11-15T10:05:00.000Z" });
+    await userEvent.keyboard(" encore");
+    const told = screen.getByText(
+      /^Brouillon non enregistré : ce brouillon a été enregistré ailleurs/,
+    );
+    await expect.element(told).toBeVisible();
+    expect(serverDrafts.get(path)?.content).toBe(theirs);
+    expect(editorText()).toContain("// ici encore");
+
+    // « Garder ce texte » writes it over theirs.
+    await screen.getByRole("button", { name: "Garder ce texte" }).click();
+    await expect.poll(() => serverDrafts.get(path)?.content).toContain("// ici encore");
+    expect(saves.at(-1)).not.toHaveProperty("previous");
+    await expect.element(told).not.toBeInTheDocument();
+
+    // Saved elsewhere again, said as the list tells it, before anything is typed here.
+    serverDrafts.set(path, { content: theirs, updatedAt: "2026-11-15T10:10:00.000Z" });
+    await screen.queryClient.invalidateQueries({
+      queryKey: getListDraftsQueryKey(project.id, { branch: "main" }),
+    });
+    await expect.element(screen.getByText(/^ce brouillon a été enregistré ailleurs/)).toBeVisible();
+    // « Reprendre le brouillon enregistré » shows theirs, and drops what was typed here.
+    const before = saves.length;
+    await screen.getByRole("button", { name: "Reprendre le brouillon enregistré" }).click();
+    await expect.poll(editorText).toContain("// ailleurs");
+    expect(editorText()).not.toContain("// ici");
+    await expect
+      .element(screen.getByText(/ce brouillon a été enregistré ailleurs/))
+      .not.toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(saves.length).toBe(before);
+    // What is typed next goes over theirs, said so.
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}{End}{/Control}// repris");
+    await expect.poll(() => serverDrafts.get(path)?.content).toContain("// repris");
+    expect(saves.at(-1)).toMatchObject({ previous: "2026-11-15T10:10:00.000Z" });
+  });
+
+  it("asks once before it gives the draft up, and keeps it when told", async () => {
+    resetDrafts();
+    const path = "apps/api/app.module.ts";
+    serverDrafts.set(path, { content: `${MODULE}// mien\n` });
+    const screen = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("// mien");
+    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Abandonner le brouillon de app.module.ts ?",
+    });
+    await expect.element(dialog).toBeVisible();
+    // The safe answer takes the focus: Entrée keeps the draft.
+    await expect.element(dialog.getByRole("button", { name: "Garder le brouillon" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(discards).toEqual([]);
+    expect(editorText()).toContain("// mien");
+
+    await giveUpDraft(screen);
+    await expect.poll(() => discards).toEqual([path]);
+    await expect.poll(editorText).not.toContain("// mien");
   });
 
   it("brings back nothing of a file read again with Ctrl Z: its history starts at the new text", async () => {
@@ -963,7 +1057,7 @@ describe("the drafts of the editor", () => {
     // On the line of the class: the draft differs on the first.
     await userEvent.keyboard("{Control>}{End}{/Control}{ArrowUp}");
     await expect.element(screen.getByText("Ln 4, Col 1")).toBeVisible();
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(editorText).toContain("@nestjs/common");
     await new Promise((resolve) => setTimeout(resolve, 300));
     await expect.element(screen.getByText("Ln 4, Col 1")).toBeVisible();

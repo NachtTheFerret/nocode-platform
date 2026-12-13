@@ -18,7 +18,7 @@ import {
 } from "#src/components/organigram/use-visual-edits";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { confirmGiveUp, giveUpDraft, mockApi, renderApp } from "#src/testing";
 
 // The writer as it is, each of its functions a spy: a test makes it throw once.
 vi.mock("@repo/element-index", { spy: true });
@@ -5028,7 +5028,7 @@ ${shape}
     await expect.element(lost, SOON).toBeVisible();
     await expect.poll(() => saves.at(-1), SOON).toContain("event: orderShippedEvent.name");
 
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(code, SOON).toContain("event: orderPaidEvent.name");
     await expect.element(event).toHaveValue("order.paid");
     await expect.poll(() => lost.query(), SOON).toBeNull();
@@ -5070,7 +5070,7 @@ ${shape}
     await expect.poll(() => formatRequests, SOON).toBe(2);
     await undoes.click();
     const discard = holdDiscards();
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await pause(200);
     release();
     await pause(1500);
@@ -6724,7 +6724,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await userEvent.keyboard("b");
     await expect.poll(() => saves.at(-1), SOON).toContain('description: "b",');
 
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(code, SOON).not.toContain("// formatted");
     await expect.element(source).toHaveValue("");
     await expect.element(screen.getByText("Pas encore de documentation.")).toBeVisible();
@@ -6744,7 +6744,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await userEvent.keyboard("b");
     // The write the blur sends lands before the discard is done.
     const release = holdDiscards();
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(code, SOON).toContain('description: "ab",');
     release();
 
@@ -6764,7 +6764,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     // The formatter answers after a discard sent at once would.
     const release = holdFormat();
     await userEvent.keyboard("b");
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await pause(400);
     release();
     await expect.poll(code, SOON).not.toContain("description");
@@ -6789,7 +6789,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await expect.poll(() => formatRequests, SOON).toBe(2);
     await userEvent.keyboard("c");
     const discard = holding ? holdDiscards() : undefined;
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await pause(200);
     release();
     if (discard) {
@@ -6828,6 +6828,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await userEvent.keyboard("x{Shift>}{Tab}{Tab}{Tab}{/Shift}");
     expect(document.activeElement?.textContent).toContain("Abandonner le brouillon");
     await userEvent.keyboard("{Enter}");
+    await confirmGiveUp(screen);
     await expect.poll(code, SOON).toContain('name: "Payer une commande",');
     await pause(1500);
     expect(drafts.has(PAY_ORDER)).toBe(false);
@@ -6918,7 +6919,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     const { drafts } = keepDrafts();
     const { screen, source, aside } = await dropQueued();
     await expect.poll(() => drafts.get(PAY_ORDER), SOON).toContain('description: "a",');
-    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await giveUpDraft(screen);
     await expect.poll(code, SOON).not.toContain("description");
     await expect.element(source).toHaveValue("");
     // Left again: the text given up is not written back.

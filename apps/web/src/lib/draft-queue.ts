@@ -66,6 +66,23 @@ class DraftQueue {
   private readonly listeners = new Set<() => void>();
   private readonly drained: (() => void)[] = [];
 
+  /**
+   * The draft the text of this page was typed over, by the `updatedAt` the tool gave it; null: no
+   * draft, the file as the branch has it; undefined: not known, and a save then wins whatever is
+   * there. A save says it, and is refused when another tab, or someone else, saved the draft
+   * since (test of 2026-12-13). Kept with the queue, not the pane: a save still on its way when
+   * the file is opened again moves it on.
+   */
+  private based: string | null | undefined = undefined;
+
+  /** The draft the text of this page was typed over: see `based`. */
+  readonly basedOn = () => this.based;
+
+  /** The text of this page is now typed over this draft: one it saved, or one it shows. */
+  moveOn(draft: string | null) {
+    this.based = draft;
+  }
+
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {

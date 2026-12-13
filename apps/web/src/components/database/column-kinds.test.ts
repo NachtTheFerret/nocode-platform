@@ -5,6 +5,7 @@ import {
   kindOf,
   numberKindOf,
   numberOf,
+  shortType,
   typedOf,
 } from "#src/components/database/column-kinds";
 
@@ -24,6 +25,21 @@ describe("the kind of a column, by its type in Postgres", () => {
     for (const type of ["text", "uuid", "integer", "jsonb", "time with time zone", "interval"]) {
       expect(kindOf(type)).toBe("text");
     }
+  });
+});
+
+describe("a type written short", () => {
+  it("writes the long names of Postgres as its users do, and leaves the others", () => {
+    expect(shortType("timestamp with time zone")).toBe("timestamptz");
+    expect(shortType("timestamp(3) with time zone")).toBe("timestamptz(3)");
+    expect(shortType("timestamp without time zone")).toBe("timestamp");
+    expect(shortType("time with time zone")).toBe("timetz");
+    expect(shortType("character varying(255)")).toBe("varchar(255)");
+    expect(shortType("character(2)")).toBe("char(2)");
+    expect(shortType("double precision")).toBe("float8");
+    expect(shortType("timestamp with time zone[]")).toBe("timestamptz[]");
+    expect(shortType("uuid")).toBe("uuid");
+    expect(shortType("text")).toBe("text");
   });
 });
 

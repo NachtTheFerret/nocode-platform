@@ -22,6 +22,24 @@ export function kindOf(type: string): ColumnKind {
 }
 
 /** A column that holds a number: an `integer` takes no decimals, a `decimal` a point or a comma. */
+/** The long names of Postgres, and the short ones its users write (`\d` writes the long ones). */
+const SHORT_TYPES: [RegExp, string][] = [
+  [/^timestamp(\(\d+\))? with time zone/, "timestamptz$1"],
+  [/^timestamp(\(\d+\))? without time zone/, "timestamp$1"],
+  [/^time(\(\d+\))? with time zone/, "timetz$1"],
+  [/^time(\(\d+\))? without time zone/, "time$1"],
+  [/^character varying/, "varchar"],
+  [/^character/, "char"],
+  [/^double precision/, "float8"],
+  [/^bit varying/, "varbit"],
+];
+
+/** A type as it is written short: `timestamptz` for `timestamp with time zone`. */
+export function shortType(type: string) {
+  const found = SHORT_TYPES.find(([long]) => long.test(type));
+  return found ? type.replace(found[0], found[1]) : type;
+}
+
 export type NumberKind = "integer" | "decimal";
 
 export function numberKindOf(type: string): NumberKind | undefined {

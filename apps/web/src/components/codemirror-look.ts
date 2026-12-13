@@ -141,6 +141,12 @@ export const theme = EditorView.theme({
   ".cm-diagnostic-warning": { borderLeft: "3px solid var(--status-waiting)" },
   ".cm-diagnostic-info, .cm-diagnostic-hint": { borderLeft: "3px solid var(--muted-foreground)" },
   ".cm-diagnosticSource": { color: "var(--muted-foreground)" },
+  ".cm-diagnosticOriginal": {
+    marginTop: "4px",
+    color: "var(--muted-foreground)",
+    fontSize: "0.85em",
+    whiteSpace: "pre-wrap",
+  },
   ".cm-lintRange-active": {
     backgroundColor: "color-mix(in oklch, var(--status-waiting) 25%, transparent)",
   },

@@ -22,6 +22,7 @@ import {
 } from "#src/lib/completion-items";
 import { highlightLines, languageOfFence } from "#src/lib/highlight-code";
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
+import { frenchMessage } from "#src/lib/typescript-messages";
 
 // The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
 // errors of TypeScript as the project's own `tsc` finds them, and what a name is on hover.
@@ -46,6 +47,18 @@ type DiagnosticReport = {
 };
 
 const SEVERITIES = ["error", "error", "warning", "info", "hint"] as const;
+
+/** An error said in French, with what TypeScript said under it: what one searches for. */
+function frenchDom(french: string, original: string) {
+  const box = document.createElement("div");
+  const said = document.createElement("p");
+  said.textContent = french;
+  const raw = document.createElement("p");
+  raw.className = "cm-diagnosticOriginal";
+  raw.textContent = original;
+  box.append(said, raw);
+  return box;
+}
 
 /**
  * The tags of a diagnostic (the client declares it reads them): unused code (1), greyed, and
@@ -302,12 +315,14 @@ export function languageServer(
     return (report?.items ?? []).map((item) => {
       const from = offsetOf(doc, item.range.start);
       const markClass = (item.tags ?? []).flatMap((tag) => TAG_CLASSES[tag] ?? []).join(" ");
+      const french = frenchMessage(item.message);
       return {
         from,
         to: Math.max(from, offsetOf(doc, item.range.end)),
         severity: SEVERITIES[item.severity ?? 1] ?? "error",
-        message: item.message,
+        message: french ?? item.message,
         source: "TypeScript",
+        ...(french ? { renderMessage: () => frenchDom(french, item.message) } : {}),
         ...(markClass ? { markClass } : {}),
       };
     });

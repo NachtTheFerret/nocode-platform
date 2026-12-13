@@ -3784,7 +3784,7 @@ export const orderPlacedEvent = defineEvent(
     ]);
   });
 
-  it("relays the values a column lists, its mode and its list (P15)", async () => {
+  it("relays the values a column lists, its mode, its list and what an insert must give it (P15)", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
     const before = await api()
@@ -3803,7 +3803,7 @@ export const orderPlacedEvent = defineEvent(
 
 export const parcelsTable = snakeCase.table("parcels", {
   state: text({ enum: ["new", "sent"] }).notNull(),
-  sent_at: timestamp({ withTimezone: true, mode: "string" }),
+  sent_at: timestamp({ withTimezone: true, mode: "string" }).defaultNow(),
   tags: text().array(),
 });
 `,
@@ -3819,9 +3819,22 @@ export const parcelsTable = snakeCase.table("parcels", {
       (element: { kind: string; name?: string }) =>
         element.kind === "table" && element.name === "parcels",
     );
+    // And what an insert must give each: a value, or nothing the database fills.
     expect(table.columns).toEqual([
-      { name: "state", type: "text", values: ["new", "sent"], at: expect.any(Object) },
-      { name: "sent_at", type: "timestamp", mode: "string", at: expect.any(Object) },
+      {
+        name: "state",
+        type: "text",
+        values: ["new", "sent"],
+        required: true,
+        at: expect.any(Object),
+      },
+      {
+        name: "sent_at",
+        type: "timestamp",
+        mode: "string",
+        filled: true,
+        at: expect.any(Object),
+      },
       { name: "tags", type: "text", array: true, at: expect.any(Object) },
     ]);
   });

@@ -3843,9 +3843,14 @@ export class ChargeOrderWorkflow {
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain("    const rows = await this.db.update(ordersTable)");
+    // With a message in French, which the client of the route reads: the engine's own is in
+    // English (test of 2026-12-13, J20).
     expect(formats.at(-1)).toContain(
-      ".where(eq(ordersTable.id, orderId)).returning();\n    if (rows.length === 0) {\n      throw new WorkflowError(409);\n    }",
+      '.where(eq(ordersTable.id, orderId)).returning();\n    if (rows.length === 0) {\n      throw new WorkflowError(409, "Aucune ligne de orders n\'a été changée.");\n    }',
     );
+    await expect
+      .element(drawer.getByRole("textbox", { name: "Message" }), SOON)
+      .toHaveValue("Aucune ligne de orders n'a été changée.");
     await drawer.getByRole("textbox", { name: "Message" }).fill("Already shipped");
     await userEvent.keyboard("{Enter}");
     await expect

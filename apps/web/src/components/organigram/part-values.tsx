@@ -2172,6 +2172,12 @@ function NoRowSettings({
 }) {
   const read = database.operation === "read";
   const { noRow } = database;
+  // What the client of a route reads: the engine's own message is in English and says nothing of
+  // the row (test of 2026-12-13, J20). Changed in « Message » below.
+  const table = tableOfStep(database);
+  const message = read
+    ? `Aucune ligne de ${table} ne correspond.`
+    : `Aucune ligne de ${table} n'a été changée.`;
   return (
     <div className="flex flex-col gap-4">
       <SettingChoice
@@ -2186,7 +2192,7 @@ function NoRowSettings({
           onEdit({
             kind: "no-row",
             ...part,
-            fail: next === "fail" ? { status: read ? 404 : 409 } : undefined,
+            fail: next === "fail" ? { status: read ? 404 : 409, message } : undefined,
           })
         }
       />

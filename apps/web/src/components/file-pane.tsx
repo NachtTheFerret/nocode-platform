@@ -415,6 +415,7 @@ export function FilePane({
     readOnly,
     locked: mergeLocked,
     saveDetached: (text) => queue.save(latest.current.persist(text), text),
+    elements: index.data?.elements,
   });
   const { chosen } = visual;
   // Go to a definition, find the references, rename, format (F-code-outils, F-raccourcis).

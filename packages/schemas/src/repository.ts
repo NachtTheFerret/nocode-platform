@@ -386,10 +386,19 @@ export const deleteFileSchema = z
      * read at. One that comes back to the text the branch has at its head has no draft any more.
      */
     rewrites: rewritesSchema,
+    /**
+     * Other files the deletion leaves with nothing of their own, deleted with it: a controller
+     * whose last route ran the workflow of the file (first pass of the staging test of
+     * 2026-12-13).
+     */
+    deletes: z
+      .array(repositoryPathSchema)
+      .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
+      .default([]),
   })
   .refine(
-    ({ path, rewrites }) => {
-      const paths = rewrites.map((rewrite) => rewrite.path);
+    ({ path, rewrites, deletes }) => {
+      const paths = [...rewrites.map((rewrite) => rewrite.path), ...deletes];
       return new Set([path, ...paths]).size === paths.length + 1;
     },
     { message: "Chaque fichier une fois, sans celui supprimé", path: ["rewrites"] },
@@ -449,6 +458,8 @@ export const movedDraftsSchema = z.object({
 export const deletedFileSchema = z.object({
   file: draftSchema.nullable(),
   rewritten: z.array(z.object({ path: z.string(), draft: draftSchema.nullable() })),
+  /** The other files deleted with it (`deletes`), each as `file` is. */
+  deleted: z.array(z.object({ path: z.string(), draft: draftSchema.nullable() })),
 });
 
 /** What a merge did to a draft: its conflicts, or that the branch had deleted the file. */

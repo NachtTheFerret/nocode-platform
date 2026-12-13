@@ -5339,6 +5339,7 @@ describe("the drafts of a project", () => {
             }),
           },
         ],
+        deleted: [],
       });
       // By path: functions/ comes before orders.module.ts.
       expect(await listed(id)).toEqual([
@@ -5368,7 +5369,11 @@ describe("the drafts of a project", () => {
         // The module back to the branch's text: its draft goes.
         rewrites: [{ path: MODULE, content: texts.module, base: head, baseSha: module.sha }],
       }).expect(200);
-      expect(body).toEqual({ file: null, rewritten: [{ path: MODULE, draft: null }] });
+      expect(body).toEqual({
+        file: null,
+        rewritten: [{ path: MODULE, draft: null }],
+        deleted: [],
+      });
       expect(await listed(id)).toEqual([]);
 
       // A file of the branch its draft changed: the deletion takes the draft's place.
@@ -5379,6 +5384,65 @@ describe("the drafts of a project", () => {
       const changed = await remove(id, { path: SHIP }).expect(200);
       expect(changed.body).toMatchObject({ file: { content: null, baseSha: ship.sha } });
       expect(await listed(id)).toEqual([[SHIP, "deleted"]]);
+    });
+
+    // A workflow created with its controller: deleted, the controller it emptied goes with it, and
+    // the module lists neither (first pass of the staging test of 2026-12-13).
+    it("deletes with it the files it empties, from the branch or from their drafts", async () => {
+      const { id, head } = await withModule();
+      const ship = await read(id, SHIP);
+      const module = await read(id, MODULE);
+      const CONTROLLER = "apps/api/src/orders/orders.controller.ts";
+      // Added by a draft, as a creation adds it.
+      await save(id, {
+        path: CONTROLLER,
+        content: "export class OrdersController {}\n",
+        base: head,
+        baseSha: null,
+      }).expect(200);
+      const { body } = await remove(id, {
+        path: SHIP,
+        rewrites: [{ path: MODULE, content: texts.without, base: head, baseSha: module.sha }],
+        deletes: [CONTROLLER],
+      }).expect(200);
+      expect(body).toMatchObject({
+        file: { path: SHIP, content: null, baseSha: ship.sha },
+        deleted: [{ path: CONTROLLER, draft: null }],
+      });
+      expect(await listed(id)).toEqual([
+        [SHIP, "deleted"],
+        [MODULE, "modified"],
+      ]);
+
+      // Of the branch: a draft deletes it.
+      const second = await withModule();
+      const shipped = await read(second.id, MODULE);
+      const both = await remove(second.id, {
+        path: SHIP,
+        deletes: [MODULE],
+      }).expect(200);
+      expect(both.body.deleted).toEqual([
+        {
+          path: MODULE,
+          draft: expect.objectContaining({ content: null, baseSha: shipped.sha }),
+        },
+      ]);
+      expect(await listed(second.id)).toEqual([
+        [SHIP, "deleted"],
+        [MODULE, "deleted"],
+      ]);
+    });
+
+    it("deletes nothing when a file it empties is not there", async () => {
+      const { id, head } = await withModule();
+      const module = await read(id, MODULE);
+      const missing = await remove(id, {
+        path: SHIP,
+        rewrites: [{ path: MODULE, content: texts.without, base: head, baseSha: module.sha }],
+        deletes: ["apps/api/src/orders/orders.controller.ts"],
+      }).expect(404);
+      expect(missing.body).toMatchObject({ problem: "not_found" });
+      expect(await listed(id)).toEqual([]);
     });
 
     it("deletes no file that is not there, or that a draft deletes, nor saves what listed it", async () => {
@@ -5401,6 +5465,8 @@ describe("the drafts of a project", () => {
       const rewrite = (path: string) => ({ path, content: "x\n", base: head, baseSha: null });
       await remove(id, { path: SHIP, rewrites: [rewrite(SHIP)] }).expect(400);
       await remove(id, { path: SHIP, rewrites: [rewrite(MODULE), rewrite(MODULE)] }).expect(400);
+      await remove(id, { path: SHIP, deletes: [SHIP] }).expect(400);
+      await remove(id, { path: SHIP, rewrites: [rewrite(MODULE)], deletes: [MODULE] }).expect(400);
       const many = Array.from({ length: MAX_REWRITES + 1 }, (_, index) =>
         rewrite(`src/file-${index}.ts`),
       );

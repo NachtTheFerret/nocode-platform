@@ -21,6 +21,35 @@ export function kindOf(type: string): ColumnKind {
   return "text";
 }
 
+/** A column that holds a number: an `integer` takes no decimals, a `decimal` a point or a comma. */
+export type NumberKind = "integer" | "decimal";
+
+export function numberKindOf(type: string): NumberKind | undefined {
+  if (/^(?:smallint|integer|bigint|int[248]?|smallserial|serial|bigserial)$/.test(type)) {
+    return "integer";
+  }
+  if (/^(?:real|double precision|float[48]?|numeric|decimal)(?:\(\d+(?:,\s*\d+)?\))?$/.test(type)) {
+    return "decimal";
+  }
+  return undefined;
+}
+
+/** What a field of a number says of a text that is not one. */
+export const NOT_A_NUMBER: Record<NumberKind, string> = {
+  integer: "Un nombre entier : 25.",
+  decimal: "Un nombre : 25 ou 25,5.",
+};
+
+/**
+ * A number typed as French writes it, `25,5` or `1 250`, as Postgres reads it: `25.5`, `1250`.
+ * Undefined for a text that is no number of its kind: Postgres refused `25,5` in English.
+ */
+export function numberOf(text: string, kind: NumberKind): string | undefined {
+  const plain = text.replaceAll(/[\s\u00a0\u202f]/g, "").replace(",", ".");
+  const pattern = kind === "integer" ? /^[+-]?\d+$/ : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+  return pattern.test(plain) ? plain : undefined;
+}
+
 /** A value of a boolean column as its switch shows it, or undefined for one it is not. */
 export function booleanOf(value: unknown): boolean | undefined {
   if (value === true || value === "true") return true;

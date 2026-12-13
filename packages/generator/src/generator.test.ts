@@ -1519,14 +1519,22 @@ describe("generateMonorepo", () => {
     ].join("\n");
     writeFileSync(join(folder, "notify-carrier.workflow.ts"), code);
     writeFileSync(join(folder, "notify-carrier.service.ts"), code);
+    // Its report in JSON: the default one draws a warning « warning » in a terminal and « ! »
+    // under turbo.
     const lint = (file: string) =>
-      spawnSync(process.execPath, [oxlint, "-c", config, join(folder, file)], {
+      spawnSync(process.execPath, [oxlint, "-c", config, "--format", "json", join(folder, file)], {
         encoding: "utf8",
       });
 
     const workflow = lint("notify-carrier.workflow.ts");
     expect(workflow.status).toBe(0);
-    expect(workflow.stdout).toMatch(/warning eslint\(no-unused-vars\): Variable 'order'/);
+    expect(JSON.parse(workflow.stdout).diagnostics).toEqual([
+      expect.objectContaining({
+        code: "eslint(no-unused-vars)",
+        severity: "warning",
+        message: expect.stringContaining("Variable 'order'"),
+      }),
+    ]);
     // Anywhere else, an unused variable still fails.
     expect(lint("notify-carrier.service.ts").status).toBe(1);
   }, 60_000);

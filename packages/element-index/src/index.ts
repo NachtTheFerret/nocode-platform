@@ -45,6 +45,7 @@ export {
   workflowPathOf,
   type WrittenFile,
 } from "./create-workflow";
+export { isEngineModule } from "./edit-module";
 export {
   applyChanges,
   type DatabaseEdit,

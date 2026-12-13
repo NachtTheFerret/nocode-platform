@@ -28,7 +28,7 @@ export class Writer {
   readonly changes: TextChange[] = [];
 
   constructor(
-    path: string,
+    readonly path: string,
     readonly text: string,
   ) {
     this.source = sourceOf(text);

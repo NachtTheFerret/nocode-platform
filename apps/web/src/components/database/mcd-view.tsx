@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { CodeXml } from "lucide-react";
 
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
+import { shortType } from "#src/components/database/column-kinds";
 import { buttonVariants } from "#src/components/ui/button";
 import { projectEditorLink } from "#src/lib/links";
 import {
@@ -101,12 +102,14 @@ function TableBox({ placed }: { placed: PlacedTable }) {
             table.primaryKey.includes(column.name) && "PK",
             foreign.has(column.name) && "FK",
           ].filter((key): key is string => key !== false);
+          const short = shortType(column.type);
           return (
             <li
               key={column.name}
               className="flex items-center gap-2 px-3 text-xs"
               style={{ height: ROW_HEIGHT }}
-              title={`${column.name} ${column.type}`}
+              // Both in full, and the short type as the row writes it, which a narrow box cuts.
+              title={`${column.name} ${column.type}${short === column.type ? "" : ` (${short})`}`}
             >
               <span className="flex w-9 shrink-0 gap-0.5">
                 {keys.map((key) => (
@@ -122,9 +125,12 @@ function TableBox({ placed }: { placed: PlacedTable }) {
                   </abbr>
                 ))}
               </span>
+              {/* The name has the room first: the type, written short, gives up its own before
+                  the name gives any (`created_at` was cut to « c » by its type). The row's title
+                  says both in full. */}
               <span className="min-w-0 truncate font-mono">{column.name}</span>
-              <span className="ml-auto shrink-0 truncate font-mono text-muted-foreground">
-                {column.type}
+              <span className="ml-auto min-w-[4ch] shrink-[100] truncate font-mono text-muted-foreground">
+                {short}
               </span>
             </li>
           );

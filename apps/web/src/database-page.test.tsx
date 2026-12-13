@@ -268,6 +268,24 @@ describe("the database of an environment", () => {
     expect(asked).toEqual([]);
   });
 
+  // `created_at` was cut to « c »: « timestamp with time zone » took the width of its box (test
+  // of 2026-12-13).
+  it("writes a type short in the MCD, and gives the name of a column the room first", async () => {
+    const screen = await renderApp(`${page}?tab=mcd`);
+    const orders = screen.getByRole("region", { name: "orders" });
+    const name = orders.getByText("created_at", { exact: true });
+    await expect.element(name).toBeVisible();
+    await expect.element(orders.getByText("timestamptz", { exact: true })).toBeVisible();
+    const shown = name.element() as HTMLElement;
+    expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+    // In full on the row, with the short type a narrow box cuts.
+    await expect
+      .element(
+        orders.getByTitle("created_at timestamp with time zone (timestamptz)", { exact: true }),
+      )
+      .toBeVisible();
+  });
+
   it("leads from the MCD to the editor, on the branch the environment follows", async () => {
     worker.use(
       getListProjectsMockHandler({

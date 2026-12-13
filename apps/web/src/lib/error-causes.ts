@@ -117,8 +117,11 @@ function postgresWords(cause: Cause): string | undefined {
     return `Valeur déjà prise pour ${columns} : une autre ligne de ${table} l'a déjà.`;
   }
   if (cause.code === "23503" && other) {
+    // A row deleted that others point to: pg gives as its table the one that points, and names
+    // the deleted row's in its message only.
+    const pointed = /^update or delete on table "([^"]+)"/.exec(cause.message)?.[1];
     return cause.detail?.includes("is still referenced")
-      ? `Des lignes de ${other} renvoient encore à cette ligne de ${table}.`
+      ? `Des lignes de ${other} renvoient encore à cette ligne de ${pointed ?? "la table"}.`
       : columns && `${columns} ne renvoie à aucune ligne de ${other}.`;
   }
   return cause.code?.startsWith("2") ? frenchPostgres(cause.message) : undefined;

@@ -1976,6 +1976,34 @@ describe("the checks of the branch", () => {
     expect(order).toEqual(["État de la branche main", "Tester"]);
   });
 
+  // The owner, 2026-12-13: a separator between the badges and « Tester ».
+  it("sets the badges apart from « Tester » with a separator", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(branchState(screen), SOON).toBeVisible();
+    const header = document.querySelector("header")!;
+    const separators = [...header.querySelectorAll('[role="separator"]')];
+    expect(separators).toHaveLength(1);
+    expect(separators[0]!.getAttribute("aria-orientation")).toBe("vertical");
+    // A link, or a button that says why it cannot test: named « Tester » either way.
+    const tester = [...header.querySelectorAll("a, button")].find(
+      (element) => (element.getAttribute("aria-label") ?? element.textContent)?.trim() === "Tester",
+    )!;
+    expect(tester).toBeDefined();
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(branchState(screen).element(), separators[0]!)).toBe(true);
+    expect(follows(separators[0]!, tester)).toBe(true);
+    // Seen: as tall as the badges, in the colour of the borders.
+    const box = separators[0]!.getBoundingClientRect();
+    expect(box.width).toBe(1);
+    expect(box.height).toBeGreaterThanOrEqual(16);
+    expect(box.height).toBeLessThan(header.getBoundingClientRect().height);
+  });
+
   it("says which step failed, and what it wrote", async () => {
     resetDrafts();
     worker.use(

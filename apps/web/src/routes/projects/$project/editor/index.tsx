@@ -15,6 +15,7 @@ import { useLocalState } from "#src/components/project-status";
 import { useTestedEnvironment } from "#src/components/test-mode/test-mode";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
+import { Separator } from "#src/components/ui/separator";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { fileName } from "#src/lib/files";
 import { projectEditorLink, projectSettingsLink } from "#src/lib/links";
@@ -82,6 +83,11 @@ function EditorPage() {
           wide && (
             <>
               <div ref={setStatusSlot} className="contents" />
+              {/* The badges of the project and the branch on one side, what acts on the other. */}
+              <Separator
+                orientation="vertical"
+                className="data-vertical:h-5 data-vertical:self-center"
+              />
               <HeaderAction
                 icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
                 label={search.test ? "Quitter le mode test" : "Tester"}

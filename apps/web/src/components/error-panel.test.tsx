@@ -212,4 +212,26 @@ describe("an error panel", () => {
       "Error : the socket closed",
     ]);
   });
+
+  it("gives the detail of a cause under it, as Postgres says which row (J37)", async () => {
+    const screen = await render(
+      <ErrorPanel
+        error={{
+          name: "Error",
+          message: 'Failed query: insert into "invoices"',
+          cause: {
+            name: "error",
+            code: "23505",
+            message: 'duplicate key value violates unique constraint "invoices_number_unique"',
+            detail: "Key (number)=(F-1) already exists.",
+          },
+        }}
+      />,
+    );
+    const causes = screen.getByRole("list", { name: "Causée par" });
+    await expect.element(causes).toBeVisible();
+    expect([...causes.element().querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      'error (23505) : duplicate key value violates unique constraint "invoices_number_unique"Key (number)=(F-1) already exists.',
+    ]);
+  });
 });

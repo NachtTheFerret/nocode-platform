@@ -66,6 +66,49 @@ describe("diagnosis", () => {
     );
   });
 
+  it("says what Postgres refused in words, in place of the statement Drizzle names (J37)", () => {
+    const query = 'Failed query: insert into "invoices" ("id", "number") values (default, $1)';
+    const refused = (cause: Record<string, string>) => ({
+      ...run,
+      steps: run.steps.map((step) =>
+        step.key === "label" ? { ...step, error: { name: "Error", message: query } } : step,
+      ),
+      error: { name: "Error", message: query, cause: { name: "error", ...cause } },
+    });
+    const says = (cause: Record<string, string>) => diagnosis(refused(cause), now)?.text;
+
+    expect(
+      says({
+        code: "23505",
+        message: 'duplicate key value violates unique constraint "invoices_number_unique"',
+        detail: "Key (number)=(F-CH-01A2716F) already exists.",
+        table: "invoices",
+      }),
+    ).toBe(
+      "Échoué à l'étape label après 3 essais : Valeur déjà prise pour number : une autre ligne de invoices l'a déjà.",
+    );
+    expect(
+      says({
+        code: "23503",
+        message:
+          'insert or update on table "visits" violates foreign key constraint "visits_site_id_fk"',
+        detail: 'Key (site_id)=(0190) is not present in table "sites".',
+        table: "visits",
+      }),
+    ).toBe("Échoué à l'étape label après 3 essais : site_id ne renvoie à aucune ligne de sites.");
+    // Without its detail, from its message, as the tab Données says it.
+    expect(
+      says({
+        code: "23502",
+        message: 'null value in column "name" of relation "sites" violates not-null constraint',
+      }),
+    ).toBe("Échoué à l'étape label après 3 essais : name est obligatoire : donnez-lui une valeur.");
+    // A code it has no words for: as Postgres says it.
+    expect(says({ code: "42P01", message: 'relation "nowhere" does not exist' })).toBe(
+      'Échoué à l\'étape label après 3 essais : 42P01 : relation "nowhere" does not exist',
+    );
+  });
+
   it("says a run due and not taken, which no worker of its app runs", () => {
     const due = { ...run, status: "pending" as const, wakeAt: before(2 * 60_000), steps: [] };
     expect(diagnosis(due, now)).toEqual({

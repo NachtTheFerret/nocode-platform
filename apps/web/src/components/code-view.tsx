@@ -116,7 +116,7 @@ export function CodeView({
       className={cn(
         // `--code-max-h`: the editor and what stands for it while it loads stop at the same
         // height, never taller than most of a screen.
-        "@container min-w-0 overflow-hidden rounded-lg border bg-card [--code-max-h:min(32rem,60svh)] has-[.cm-focused]:border-ring has-[.cm-focused]:ring-3 has-[.cm-focused]:ring-ring/50",
+        "@container min-w-0 overflow-hidden rounded-lg border bg-card [--code-max-h:min(32rem,60svh)] [--code-surface:var(--card)] has-[.cm-focused]:border-ring has-[.cm-focused]:ring-3 has-[.cm-focused]:ring-ring/50",
         className,
       )}
     >

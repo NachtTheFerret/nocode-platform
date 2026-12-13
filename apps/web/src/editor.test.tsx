@@ -291,6 +291,30 @@ describe("the editor of a project", () => {
     expect(iconOf("logo.png")).toContain("lucide-image");
   });
 
+  // Scrolled sideways, the code passed under the line numbers and showed through them: they had
+  // no background (test of 2026-12-13).
+  it("hides under the line numbers the code scrolled sideways", async () => {
+    files["wide.ts"] = `export const words = "${"mot ".repeat(200)}";\n`;
+    onTestFinished(() => {
+      delete files["wide.ts"];
+    });
+    await renderApp(`${editor}?path=wide.ts`);
+    await expect.poll(editorText).toContain("mot mot");
+    const scroller = document.querySelector<HTMLElement>(".cm-scroller")!;
+    scroller.scrollLeft = 400;
+    expect(scroller.scrollLeft).toBeGreaterThan(0);
+
+    const transparent = "rgba(0, 0, 0, 0)";
+    const gutters = getComputedStyle(document.querySelector(".cm-gutters")!).backgroundColor;
+    expect(gutters).not.toBe(transparent);
+    // The background around the code: the first one under the editor that is not transparent.
+    let surface: HTMLElement = scroller;
+    while (surface.parentElement && getComputedStyle(surface).backgroundColor === transparent) {
+      surface = surface.parentElement;
+    }
+    expect(gutters).toBe(getComputedStyle(surface).backgroundColor);
+  });
+
   it("draws a folder by what it holds: an application by its type, the folders of the monorepo, a database package", async () => {
     const tree: Record<string, RepositoryTree["entries"]> = {
       "": [

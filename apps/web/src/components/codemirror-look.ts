@@ -40,8 +40,10 @@ export const theme = EditorView.theme({
     borderLeftColor: "var(--foreground)",
     borderLeftWidth: "2px",
   },
+  // The surface of the block under the line numbers, not transparent: the code scrolled sideways
+  // passes under them, and showed through. A block on a card sets `--code-surface`.
   ".cm-gutters, .cm-gutters.cm-gutters-before": {
-    backgroundColor: "transparent",
+    backgroundColor: "var(--code-surface, var(--background))",
     color: "var(--muted-foreground)",
     border: "none",
   },

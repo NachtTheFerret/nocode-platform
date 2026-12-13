@@ -76,6 +76,14 @@ describe("Postgres", () => {
     expect(postgres.user).toEqual(users.postgres);
     expect(postgres.stopSignal).toBe("SIGINT");
   });
+
+  // A row refused in the database of a project wrote its values in the log of the tool (test of
+  // 2026-12-13).
+  it("logs an error without its statement nor its detail, which hold the data of the projects", () => {
+    const { args } = service("postgres");
+    expect(args).toContain("log_error_verbosity=terse");
+    expect(args).toContain("log_min_error_statement=panic");
+  });
 });
 
 describe("Valkey", () => {

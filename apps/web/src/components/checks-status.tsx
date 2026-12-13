@@ -17,6 +17,7 @@ import {
   getListJobsQueryKey,
   startChecks,
   startMigrations,
+  useListDrafts,
   useListJobs,
 } from "#src/api/generated/api";
 import type { Job } from "#src/api/generated/api.schemas";
@@ -50,6 +51,12 @@ const STEP_STATES: Record<Job["steps"][number]["status"], string> = {
   skipped: "sautée",
 };
 
+/** A number of drafts, as a sentence counts them. */
+const draftCount = (count: number) => (count === 1 ? "1 brouillon" : `${count} brouillons`);
+
+/** What a job checked besides its commit: its drafts, said after its state. */
+const withDrafts = (job: Job) => (job.drafts ? ` avec ${draftCount(job.drafts.count)}` : "");
+
 /** A job that has not ended yet: its page reads it again. */
 export const running = (job: Job | null | undefined) =>
   job?.status === "queued" || job?.status === "running";
@@ -80,8 +87,8 @@ export function JobDialog({
       <Dialog.Description className="text-sm text-muted-foreground">
         {job.commit ? (
           <>
-            Commit <code className="font-mono">{job.commit.slice(0, 7)}</code>, lancé{" "}
-            <Time value={job.createdAt} />.
+            Commit <code className="font-mono">{job.commit.slice(0, 7)}</code>
+            {withDrafts(job)}, lancé <Time value={job.createdAt} />.
           </>
         ) : (
           "En attente du serveur d'exécution."
@@ -196,12 +203,40 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
   const [failure, setFailure] = useState<string>();
   const [starting, setStarting] = useState(false);
   const latest = jobs.data?.jobs[0];
+  // The drafts of the branch, as the editor reads them (the same query): « Vérifier » checks them
+  // with the commit (the owner, 2026-12-13), and a result says when they changed since.
+  const drafts = useListDrafts(projectId, { branch }, { query: { staleTime: 10_000 } });
+  const now = drafts.data?.drafts;
+  const takes =
+    now === undefined
+      ? undefined
+      : now.length === 0
+        ? "le commit seul"
+        : `le commit et ${draftCount(now.length)}`;
+  const savedAt = Math.max(0, ...(now ?? []).map((draft) => Date.parse(draft.updatedAt)));
+  const changed =
+    latest?.drafts === undefined
+      ? now !== undefined && now.length > 0
+      : now !== undefined &&
+        (now.length !== latest.drafts.count || savedAt > Date.parse(latest.drafts.savedAt));
+  const hint =
+    takes === undefined || running(latest)
+      ? undefined
+      : latest === undefined
+        ? now?.length
+          ? `« Vérifier » prend ${takes}.`
+          : undefined
+        : !changed
+          ? undefined
+          : latest.drafts === undefined
+            ? `Ce résultat est celui du commit seul : « Relancer » prend ${takes}.`
+            : `Les brouillons ont changé depuis : « Relancer » prend ${takes}.`;
 
   const run = async () => {
     setFailure(undefined);
     setStarting(true);
     try {
-      await startChecks(projectId, { branch });
+      await startChecks(projectId, { branch, drafts: true });
       await queryClient.invalidateQueries({
         queryKey: getListJobsQueryKey(projectId, { branch }),
       });
@@ -241,19 +276,19 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
               tone: "neutral",
               icon: <LoaderCircle aria-hidden className="animate-spin" />,
               word: "Vérifications en cours",
-              message: `Vérifications en cours : ${stepAt(latest)}`,
+              message: `Vérifications en cours${withDrafts(latest)} : ${stepAt(latest)}`,
             }
           : latest.status === "passed"
             ? {
                 tone: "ok",
                 icon: <ListChecks aria-hidden />,
-                message: "Vérifications réussies",
+                message: `Vérifications réussies${withDrafts(latest)}`,
               }
             : {
                 tone: "danger",
                 icon: <CircleX aria-hidden />,
                 word: "Vérifications en échec",
-                message: `Vérifications en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+                message: `Vérifications en échec${withDrafts(latest)}${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
               };
   return (
     <>
@@ -298,25 +333,28 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
                     aria-hidden
                     className="size-3.5 animate-spin text-muted-foreground"
                   />
-                  <span>Vérifications en cours : {stepAt(latest)}</span>
+                  <span>
+                    Vérifications en cours{withDrafts(latest)} : {stepAt(latest)}
+                  </span>
                 </>
               ) : latest.status === "passed" ? (
                 <>
                   <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
                   <span>
-                    Vérifications réussies <Time value={latest.endedAt} />
+                    Vérifications réussies{withDrafts(latest)} <Time value={latest.endedAt} />
                   </span>
                 </>
               ) : (
                 <>
                   <CircleX aria-hidden className="size-3.5 text-destructive" />
                   <span>
-                    Vérifications en échec
+                    Vérifications en échec{withDrafts(latest)}
                     {failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}
                   </span>
                 </>
               )}
             </div>
+            {hint !== undefined && <p className="text-muted-foreground">{hint}</p>}
             <div className="flex gap-1">
               {latest !== undefined && (
                 <Button
@@ -348,7 +386,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
       {/* Said as it runs, the popover closed too, as the line in the explorer said it. */}
       {latest !== undefined && running(latest) && (
         <span role="status" className="sr-only">
-          Vérifications en cours : {stepAt(latest)}
+          Vérifications en cours{withDrafts(latest)} : {stepAt(latest)}
         </span>
       )}
       {latest !== undefined && (

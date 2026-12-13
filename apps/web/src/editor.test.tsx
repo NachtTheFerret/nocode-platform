@@ -1871,7 +1871,8 @@ describe("the checks of the branch", () => {
     await expect
       .element(popup.getByText("Vérifications en cours : installation (pnpm install)"))
       .toBeVisible();
-    expect(started).toEqual([{ branch: "main" }]);
+    // With the drafts of the branch, over its head (the owner, 2026-12-13).
+    expect(started).toEqual([{ branch: "main", drafts: true }]);
     await expect.element(popup.getByRole("button", { name: "Relancer" })).toBeDisabled();
     // Its badge says it, and a screen reader hears it, the popover closed too.
     await expect
@@ -1884,6 +1885,75 @@ describe("the checks of the branch", () => {
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Vérifications en cours" }))
       .toHaveTextContent("Vérifications en cours : installation (pnpm install)");
+  });
+
+  // The owner, 2026-12-13: « Vérifier » checks the drafts, not only the commit (first pass of the
+  // staging test of that day).
+  it("checks the drafts with the commit, says how many it checked, and when they changed since", async () => {
+    resetDrafts();
+    serverDrafts.set("README.md", { content: "# Boutique modifiée\n" });
+    serverDrafts.set("notes.md", { content: "nouveau\n", kind: "added" });
+    const started: unknown[] = [];
+    const drafted = (savedAt: string) => ({
+      ...job("passed", [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("checks", "passed"),
+      ]),
+      drafts: { count: 2, savedAt },
+    });
+    let jobs: object[] = [
+      job("passed", [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("checks", "passed"),
+      ]),
+    ];
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs })),
+      http.post("*/projects/:projectId/repository/checks", async ({ request }) => {
+        started.push(await request.json());
+        jobs = [drafted(SAVED_AT)];
+        return HttpResponse.json(jobs[0], { status: 202 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    let popup = await openBadge(screen, "Vérifications réussies", CHECKS);
+    await expect
+      .element(
+        popup.getByText(
+          "Ce résultat est celui du commit seul : « Relancer » prend le commit et 2 brouillons.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    await popup.getByRole("button", { name: "Relancer" }).click();
+
+    await expect
+      .element(popup.getByText(/^Vérifications réussies avec 2 brouillons/))
+      .toBeVisible();
+    expect(started).toEqual([{ branch: "main", drafts: true }]);
+    expect(popup.getByText(/« Relancer » prend/).query()).toBeNull();
+    await popup.getByRole("button", { name: "Voir le détail" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Vérifications de main" });
+    await expect
+      .element(dialog.getByText(new RegExp(`^Commit ${HEAD.slice(0, 7)} avec 2 brouillons, lancé`)))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+
+    // Drafts saved after the ones it checked.
+    jobs = [drafted("2026-11-15T09:00:00.000Z")];
+    await screen.unmount();
+    const again = await renderApp(editor);
+    popup = await openBadge(again, "Vérifications réussies avec 2 brouillons", CHECKS);
+    await expect
+      .element(
+        popup.getByText(
+          "Les brouillons ont changé depuis : « Relancer » prend le commit et 2 brouillons.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
   });
 
   it("keeps nothing under « Changements » in the explorer: the state of the branch is in the header", async () => {

@@ -18,7 +18,12 @@ import { fileName, folderOf } from "#src/lib/files";
 // What the dialogs of a new element share (V3-nouvel-element): the module nearest the folder
 // chosen, read as the editor shows it, and the files written saved as drafts, all or none.
 
-/** A file as the editor shows it: its draft, or else the file of the branch; null when neither. */
+/**
+ * A file as the editor shows it: its draft, or else the file of the branch; null when neither.
+ * `previous` is the draft it was read from (its `updatedAt`), null for the file of the branch: a
+ * text written over it is refused if the draft was saved since, and a draft that adds its file
+ * (a module only a draft makes) is written again, not created.
+ */
 export async function readShown(projectId: string, branch: string, path: string) {
   // Its draft is asked, not looked for in the list, which may not know it yet: written over the
   // file of the branch, the draft would be lost.
@@ -27,14 +32,24 @@ export async function readShown(projectId: string, branch: string, path: string)
     // A draft that deletes the file: it is not there.
     return draft.content === null
       ? null
-      : { text: draft.content, base: draft.base, baseSha: draft.baseSha };
+      : {
+          text: draft.content,
+          base: draft.base,
+          baseSha: draft.baseSha,
+          previous: draft.updatedAt as string | null,
+        };
   } catch (error) {
     if ((error as { status?: number }).status !== 404) throw error;
   }
   try {
     const file = await readRepositoryFile(projectId, { branch, path });
     return file.encoding === "utf-8" && typeof file.content === "string"
-      ? { text: file.content, base: file.commit, baseSha: file.sha as string | null }
+      ? {
+          text: file.content,
+          base: file.commit,
+          baseSha: file.sha as string | null,
+          previous: null as string | null,
+        }
       : null;
   } catch (error) {
     if ((error as { status?: number }).status === 404) return null;
@@ -203,10 +218,17 @@ export async function saveCreation({
     drafts: formatted.map((written) => {
       const base = read.get(written.path);
       // A file it adds starts from the head the drafts were listed at: the server refuses it
-      // if the branch has it since.
+      // if the branch has it since. A file it changes says what it was read from: a module only
+      // a draft adds is that draft written again, and one saved since is not written over.
       return written.added || !base
         ? { path: written.path, content: written.text, base: drafts.head, baseSha: null }
-        : { path: written.path, content: written.text, base: base.base, baseSha: base.baseSha };
+        : {
+            path: written.path,
+            content: written.text,
+            base: base.base,
+            baseSha: base.baseSha,
+            previous: base.previous,
+          };
     }),
   });
   for (const draft of saved.drafts) {

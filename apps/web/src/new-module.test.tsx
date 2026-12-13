@@ -80,7 +80,13 @@ interface Saved {
 /** The drafts of the branch, as the API keeps them. */
 const drafts = new Map<string, Saved>();
 /** The bodies of the drafts saved together. */
-const batches: { path: string; content: string; base: string; baseSha: string | null }[][] = [];
+const batches: {
+  path: string;
+  content: string;
+  base: string;
+  baseSha: string | null;
+  previous?: string | null;
+}[][] = [];
 
 const draftBody = (path: string, draft: Saved) => ({
   branch: "main",
@@ -118,7 +124,24 @@ mockApi(
   http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
     const body = (await request.json()) as { drafts: (typeof batches)[number] };
     batches.push(body.drafts);
-    for (const draft of body.drafts) drafts.set(draft.path, draft);
+    // As the API: a file created that has a draft is refused, unless the draft it was written
+    // over is said, and is still that one.
+    for (const draft of body.drafts) {
+      if (!drafts.has(draft.path)) continue;
+      if (draft.previous === undefined && draft.baseSha === null) {
+        return HttpResponse.json(
+          { statusCode: 409, problem: "file_exists", message: "Has a draft" },
+          { status: 409 },
+        );
+      }
+      if (draft.previous !== undefined && draft.previous !== "2026-12-08T10:00:00.000Z") {
+        return HttpResponse.json(
+          { statusCode: 409, problem: "draft_changed", message: "Saved since" },
+          { status: 409 },
+        );
+      }
+    }
+    for (const { previous: _, ...draft } of body.drafts) drafts.set(draft.path, draft);
     return HttpResponse.json({
       drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
     });
@@ -271,6 +294,16 @@ describe("« En faire un module »", () => {
       .toHaveTextContent(
         "Crée events/invoice-sent.event.ts et le déclare au moteur dans invoices.module.ts. En brouillon, jusqu'au commit.",
       );
+    // Created before any commit: the draft of the module is written again, not made a second
+    // time, which was refused as there already (test of 2026-12-13).
+    await event.getByRole("button", { name: "Créer" }).click();
+    await expect.element(event, SOON).not.toBeInTheDocument();
+    const module = "apps/api/src/billing/invoices/invoices.module.ts";
+    expect(batches[1]!.find((draft) => draft.path === module)).toMatchObject({
+      baseSha: null,
+      previous: "2026-12-08T10:00:00.000Z",
+    });
+    expect(drafts.get(module)?.content).toContain("invoice");
   });
 
   it("says a folder that has its module is one already, and is not offered where it shows", async () => {

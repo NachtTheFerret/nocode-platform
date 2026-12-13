@@ -198,9 +198,9 @@ describe("the conditions the writer writes", () => {
     expect(
       apply(
         "order",
-        where(0, { column: "id", operator: "eq", value: { reference: "input.order_id" } }),
+        where(0, { column: "id", operator: "eq", value: { reference: "nowhere.order_id" } }),
       ),
-    ).toEqual({ refused: "La valeur de id : input n'est pas un nom connu à cet endroit." });
+    ).toEqual({ refused: "La valeur de id : nowhere n'est pas un nom connu à cet endroit." });
     expect(
       apply(
         "order",
@@ -472,8 +472,8 @@ describe("the columns the writer writes", () => {
     expect(apply("order", column("status", { fixed: "paid" }))).toEqual({
       refused: "Une lecture n'écrit pas de colonne.",
     });
-    expect(apply("save", column("total_cents", { reference: "input.total" }))).toEqual({
-      refused: "La colonne total_cents : input n'est pas un nom connu à cet endroit.",
+    expect(apply("save", column("total_cents", { reference: "nowhere.total" }))).toEqual({
+      refused: "La colonne total_cents : nowhere n'est pas un nom connu à cet endroit.",
     });
     const spread = STOCK.replace(
       ".values({ customer_email: email, total_cents: total })",
@@ -869,6 +869,165 @@ export class PlainWorkflow {
     const other = STOCK.replace("private readonly db: Db", "private readonly db: Other");
     expect(add(step("insert", "insertRow"), "order", other)).toEqual({
       refused: "La classe a déjà un champ db : ajoutez l'étape dans la vue Code.",
+    });
+  });
+});
+
+describe("the names a database step is given from run (test of 2026-12-13, J13)", () => {
+  const HOURS_PATH = "apps/api/src/chantiers/saisir-des-heures.workflow.ts";
+  // What « Nouveau workflow » and « Lire une ligne » write: run takes no input yet.
+  const HOURS = `import { Inject } from "@nestjs/common";
+import { type Db, heuresTable, jardiniersTable } from "@repo/db";
+import { Step } from "@repo/workflow";
+import { z } from "zod";
+
+import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+export const saisirDesHeuresInput = z.object({ jardinier_id: z.uuid(), heures: z.number() });
+type Input = z.output<typeof saisirDesHeuresInput>;
+
+@Workflow({
+  slug: "saisir-des-heures",
+  trigger: { type: "http", method: "POST", path: "/heures" },
+  input: saisirDesHeuresInput,
+})
+export class SaisirDesHeuresWorkflow implements WorkflowRun<Input> {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run() {
+    const jardinier = await this.jardinier();
+    await this.heures();
+  }
+
+  @Step()
+  async jardinier() {
+    const [row] = await this.db.select().from(jardiniersTable).limit(1);
+    return row ?? null;
+  }
+
+  @Step({ transactional: true })
+  async heures() {
+    await this.db.insert(heuresTable).values({});
+  }
+}
+`;
+  const at = (text: string, key: string) => {
+    let found = -1;
+    walkOutline((readFile(HOURS_PATH, text).elements[0] as IndexedWorkflow).outline, (node) => {
+      if (node.kind === "step" && node.key === key) found = node.at.from;
+    });
+    return found;
+  };
+  const edit = (key: string, made: (at: number) => Edit, text = HOURS) => {
+    const result = editWorkflow(HOURS_PATH, text, made(at(text, key)));
+    return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+  };
+  const edited = (key: string, made: (at: number) => Edit, text = HOURS) => {
+    const result = edit(key, made, text);
+    if (typeof result !== "string") throw new Error(result.refused);
+    return result;
+  };
+  const RESULT = 'Awaited<ReturnType<SaisirDesHeuresWorkflow["jardinier"]>>';
+
+  it("passes the input to the method of the step, and gives run its input when it has none", () => {
+    const read = edited(
+      "jardinier",
+      where(0, { column: "id", operator: "eq", value: { reference: "input.jardinier_id" } }),
+    );
+    expect(read).toContain(
+      "  async run(input: Input) {\n    const jardinier = await this.jardinier(input);\n",
+    );
+    expect(read).toContain("  async jardinier(input: Input) {\n");
+    expect(read).toContain(
+      ".from(jardiniersTable).where(eq(jardiniersTable.id, input.jardinier_id))",
+    );
+    const step = (readFile(HOURS_PATH, read).elements[0] as IndexedWorkflow).outline[0];
+    expect(step).toMatchObject({
+      kind: "step",
+      database: {
+        where: { conditions: [{ column: "id", value: { code: "input.jardinier_id" } }] },
+      },
+    });
+    // Once given, the input is the method's: a second condition passes nothing more.
+    const again = edited(
+      "jardinier",
+      where(1, { column: "actif", operator: "eq", value: { reference: "input.heures" } }),
+      read,
+    );
+    expect(again).toContain(
+      "  async run(input: Input) {\n    const jardinier = await this.jardinier(input);\n",
+    );
+    expect(again).toContain("  async jardinier(input: Input) {\n");
+  });
+
+  it("passes what an earlier step gives, typed by its method, and several names in one value", () => {
+    const one = edited("heures", column("jardinier_id", { reference: "jardinier.id" }));
+    expect(one).toContain("    await this.heures(jardinier);\n");
+    expect(one).toContain(`  async heures(jardinier: ${RESULT}) {\n`);
+    expect(one).toContain(".values({ jardinier_id: jardinier.id })");
+    // Run takes no input still: nothing read it.
+    expect(one).toContain("  async run() {\n");
+    const two = edited(
+      "heures",
+      (at) => ({
+        kind: "field",
+        in: "values",
+        at,
+        name: "cout",
+        value: { expression: "input.heures * jardinier.taux_horaire" },
+      }),
+      one,
+    );
+    expect(two).toContain("  async run(input: Input) {\n");
+    expect(two).toContain("    await this.heures(jardinier, input);\n");
+    expect(two).toContain(`  async heures(jardinier: ${RESULT}, input: Input) {\n`);
+    expect(two).toContain("cout: input.heures * jardinier.taux_horaire");
+    // A name of the code that is no name of run (a global) is passed nothing.
+    const global = edited("heures", (at) => ({
+      kind: "field",
+      in: "values",
+      at,
+      name: "jour",
+      value: { expression: "new Date()" },
+    }));
+    expect(global).toContain("  async heures() {\n");
+  });
+
+  it("refuses a name it cannot pass: untyped, one the method declares, a step called twice", () => {
+    const untyped = HOURS.replace(
+      "    await this.heures();",
+      "    const total = 2 + 2;\n    await this.heures();",
+    );
+    expect(edit("heures", column("heures", { reference: "total" }), untyped)).toEqual({
+      refused:
+        "La colonne heures : total n'a pas de type écrit, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+    });
+    // The read's own row has the name of the step before: the method cannot take both.
+    const named = HOURS.replace(
+      "const jardinier = await this.jardinier();",
+      "const row = await this.jardinier();\n    const other = await this.other();",
+    ).replace(
+      "  @Step({ transactional: true })",
+      "  @Step()\n  async other() {\n    const [row] = await this.db.select().from(jardiniersTable).limit(1);\n    return row ?? null;\n  }\n\n  @Step({ transactional: true })",
+    );
+    expect(
+      edit(
+        "other",
+        where(0, { column: "id", operator: "eq", value: { reference: "row.id" } }),
+        named,
+      ),
+    ).toEqual({
+      refused:
+        "La valeur de id : la méthode other a déjà un nom row, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+    });
+    const twice = HOURS.replace(
+      "    await this.heures();",
+      "    await this.heures();\n    await this.heures();",
+    );
+    expect(edit("heures", column("jardinier_id", { reference: "jardinier.id" }), twice)).toEqual({
+      refused:
+        "La colonne jardinier_id : la méthode heures est appelée à plusieurs endroits : passez-lui jardinier dans la vue Code.",
     });
   });
 });

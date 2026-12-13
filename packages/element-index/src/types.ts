@@ -55,6 +55,12 @@ export interface ScopeName {
    * its fields are `input.<field>`.
    */
   whole?: true;
+  /**
+   * Not in scope there yet: what `run` has at the call of the step, or its input when it takes
+   * none. A value that reads it has it passed (J13 of the test of 2026-12-13): a parameter of the
+   * step's method and an argument of its call, the input added to `run`.
+   */
+  passed?: true;
 }
 
 /** A property of an object the code writes as it is: `order_id: input.order_id`. */

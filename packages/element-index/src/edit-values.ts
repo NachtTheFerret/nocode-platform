@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { ValueEdit, ValueInput } from "./edit";
 import { setOption, setProperty } from "./edit-options";
+import { type Values, valuesAt } from "./edit-pass";
 import {
   checkExpression,
   checkHeaderName,
@@ -12,7 +13,6 @@ import {
   type Writer,
 } from "./edit-writer";
 import { importsOf, type WorkflowIn } from "./read-file";
-import { scopeAt } from "./scope";
 import { argumentsOf, children, findAll, parseErrors, Source } from "./syntax";
 import type { ScopeName } from "./types";
 import { fieldsOf, referenceOf } from "./values";
@@ -41,7 +41,7 @@ export function editValue(writer: Writer, edit: ValueEdit) {
       if (callsAPart(writer, workflow, test)) {
         refuse("Cette condition appelle une étape : modifiez-la dans la vue Code.");
       }
-      const code = codeOf(edit.value, scopeAt(writer.source, edit.at), "La condition");
+      const code = valuesAt(writer, edit.at).code(edit.value, "La condition");
       writer.change(test.from + 1, test.to - 1, code);
       break;
     }
@@ -52,7 +52,7 @@ export function editValue(writer: Writer, edit: ValueEdit) {
       setWhole(writer, edit);
       break;
     case "request": {
-      const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
+      const { options, values, workflow } = requestOf(writer, edit.at, edit.undo);
       if (edit.method === undefined && edit.url === undefined && edit.body === undefined) {
         refuse("Donnez à cette requête une méthode, une adresse ou un corps.");
       }
@@ -63,13 +63,13 @@ export function editValue(writer: Writer, edit: ValueEdit) {
       }
       if (edit.url !== undefined) {
         freeOf(writer, workflow, options, "url");
-        const code = codeOf(edit.url, names, "L'adresse");
+        const code = values.code(edit.url, "L'adresse");
         setProperty(writer, options, "url", code, keep, { fields: true });
       }
       if (edit.body !== undefined) {
         // A body that calls a step would take the step away with it.
         freeOf(writer, workflow, options, "body");
-        const code = edit.body === null ? undefined : codeOf(edit.body, names, "Le corps");
+        const code = edit.body === null ? undefined : values.code(edit.body, "Le corps");
         setProperty(writer, options, "body", code, keep, { fields: true });
       }
       break;
@@ -106,7 +106,7 @@ function setArgument(writer: Writer, edit: Extract<ValueEdit, { kind: "argument"
   if (edit.index > args.length) refuse("Donnez d'abord les entrées d'avant.");
   const named = input.name !== undefined && IDENTIFIER.test(input.name);
   const what = `L'entrée ${named ? input.name : edit.index + 1}`;
-  const code = codeOf(edit.value, scopeAt(writer.source, edit.at), what);
+  const code = valuesAt(writer, edit.at).code(edit.value, what);
   const arg = args[edit.index];
   if (arg) {
     if (callsAPart(writer, workflow, arg)) refuse(CALLS_A_STEP);
@@ -129,8 +129,8 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
   const { name } = edit;
   if (name.trim() === "" || /[\n\r]/.test(name)) refuse("Un champ a un nom, sur une ligne.");
   const written = IDENTIFIER.test(name) ? name : quoted(name);
-  const value = (names: ScopeName[]) =>
-    edit.value === undefined ? undefined : codeOf(edit.value, names, `Le champ ${name}`);
+  const value = (values: Values) =>
+    edit.value === undefined ? undefined : values.code(edit.value, `Le champ ${name}`);
   switch (edit.in) {
     case "payload": {
       const { workflow } = writer.partOfKind(
@@ -141,7 +141,7 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
       );
       const call = writer.syntaxAt(edit.at, "CallExpression");
       const [event, payload] = argumentsOf(call);
-      const code = value(scopeAt(writer.source, edit.at));
+      const code = value(valuesAt(writer, edit.at));
       if (!payload) {
         if (code === undefined) return;
         if (!event) refuse("Cet Émettre n'a pas d'événement.");
@@ -164,17 +164,17 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
         "Une correspondance est celle d'un Attendre.",
       );
       const call = writer.syntaxAt(edit.at, "CallExpression");
-      const code = value(scopeAt(writer.source, edit.at));
+      const code = value(valuesAt(writer, edit.at));
       nested(writer, workflow, call, 1, "match", { name, code, written });
       return;
     }
     case "headers":
     case "body": {
-      const { call, names, workflow } = requestOf(writer, edit.at, edit.undo);
+      const { call, values, workflow } = requestOf(writer, edit.at, edit.undo);
       // A header already written can be set and taken off whatever its name: only one added is
       // checked, so that a header the runtime could not send can still be fixed here.
       const adds = edit.in === "headers" ? () => checkHeaderName(name) : undefined;
-      nested(writer, workflow, call, 0, edit.in, { name, code: value(names), written, adds });
+      nested(writer, workflow, call, 0, edit.in, { name, code: value(values), written, adds });
       return;
     }
   }
@@ -186,8 +186,8 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
  * it.
  */
 function setWhole(writer: Writer, edit: Extract<ValueEdit, { kind: "whole" }>) {
-  const code = (names: readonly ScopeName[], what: string) =>
-    edit.value === null ? undefined : codeOf(edit.value, names, what);
+  const code = (values: Values, what: string) =>
+    edit.value === null ? undefined : values.code(edit.value, what);
   switch (edit.in) {
     case "payload": {
       const { workflow } = writer.partOfKind(
@@ -200,7 +200,7 @@ function setWhole(writer: Writer, edit: Extract<ValueEdit, { kind: "whole" }>) {
       const [event, payload] = argumentsOf(call);
       if (payload && callsAPart(writer, workflow, payload)) refuse(CALLS_A_STEP);
       // Taken off, an emission still sends something: `{}`, as when its last field goes.
-      const data = code(scopeAt(writer.source, edit.at), "Les données") ?? (payload ? "{}" : "");
+      const data = code(valuesAt(writer, edit.at), "Les données") ?? (payload ? "{}" : "");
       if (payload) {
         writer.change(payload.from, payload.to, data);
         return;
@@ -218,7 +218,7 @@ function setWhole(writer: Writer, edit: Extract<ValueEdit, { kind: "whole" }>) {
         "Une correspondance est celle d'un Attendre.",
       );
       const call = writer.syntaxAt(edit.at, "CallExpression");
-      const match = code(scopeAt(writer.source, edit.at), "La correspondance");
+      const match = code(valuesAt(writer, edit.at), "La correspondance");
       const options = argumentsOf(call)[1];
       if (options?.name !== "ObjectExpression") {
         // None yet, or not an object: setOption adds them, or refuses them.
@@ -240,9 +240,9 @@ function setWhole(writer: Writer, edit: Extract<ValueEdit, { kind: "whole" }>) {
       return;
     }
     case "headers": {
-      const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
+      const { options, values, workflow } = requestOf(writer, edit.at, edit.undo);
       freeOf(writer, workflow, options, "headers");
-      setProperty(writer, options, "headers", code(names, "Les en-têtes"), keep, { fields: true });
+      setProperty(writer, options, "headers", code(values, "Les en-têtes"), keep, { fields: true });
       return;
     }
   }
@@ -342,7 +342,9 @@ function requestOf(writer: Writer, at: number, undo: boolean | undefined) {
   if (options?.name !== "ObjectExpression") {
     refuse("Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.");
   }
-  return { call, options, workflow, names: scopeAt(writer.source, node.request.at.from) };
+  // A step written as a method is given what run has at its call: not one that undoes another.
+  const values = valuesAt(writer, node.request.at.from, undo ? undefined : at);
+  return { call, options, workflow, values };
 }
 
 /** The code of a value, checked: a name known there, a value the code can hold, an expression. */

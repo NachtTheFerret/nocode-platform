@@ -358,8 +358,8 @@ describe("the values of a workflow", () => {
 describe("the names a value can refer to", () => {
   const at = (text: string, marker: string) => text.indexOf(marker);
   /** The names of the function and its blocks: those of the file aside. */
-  const own = (text: string, offset: number) =>
-    namesAt(text, offset).filter((name) => name.origin !== "module");
+  const own = (text: string, offset: number, call?: number) =>
+    namesAt(text, offset, call).filter((name) => name.origin !== "module");
 
   it("gives the input, then what the blocks around declare before the place, in order", () => {
     const text = workflow(`    const first = await this.charge(input.id);
@@ -497,6 +497,68 @@ export class XWorkflow {
       { name: "id", origin: "parameter", type: "string" },
       { name: "amount", origin: "parameter" },
     ]);
+  });
+
+  it("gives a step what run has at its call, typed, to pass it (test of 2026-12-13, J13)", () => {
+    const text = workflow(
+      `    const first = await this.charge(input.id);
+    const loose = 2;
+    const row = await this.save();`,
+      `  @Step()
+  async charge(id: string) {
+    return { id };
+  }
+
+  @Step()
+  async save() {
+    // Where a read's condition is: inside what declares its row.
+    const [row] = await ["HERE"];
+    return row;
+  }`,
+    );
+    const call = text.indexOf("this.save()");
+    // Its own names first, then what run has there that a parameter can take: not `loose`, which
+    // has no type, nor `row`, which the method has already.
+    expect(own(text, at(text, '"HERE"'))).toEqual([]);
+    expect(own(text, text.indexOf('"HERE"'), call)).toEqual([
+      {
+        name: "input",
+        origin: "input",
+        type: "{ id: string; total: number }",
+        whole: true,
+        passed: true,
+      },
+      { name: "first", origin: "step", passed: true },
+    ]);
+    // Not from where the step is not called, nor for a step that undoes (no call).
+    expect(own(text, text.indexOf('"HERE"'), text.indexOf("this.charge("))).toEqual([]);
+
+    // Run with no input, as « Nouveau workflow » writes it: its input still, typed `Input`.
+    const fresh = `import { Step } from "@repo/workflow";
+import { z } from "zod";
+
+export const xInput = z.object({ id: z.string() });
+type Input = z.output<typeof xInput>;
+
+@Workflow({ slug: "x", trigger: { type: "manual" }, input: xInput })
+export class XWorkflow {
+  async run() {
+    await emit(paidEvent, { id: "RUN" });
+    await this.charge();
+  }
+
+  @Step()
+  async charge() {
+    return "STEP";
+  }
+}
+`;
+    const input = { name: "input", origin: "input", type: "Input", whole: true, passed: true };
+    expect(own(fresh, at(fresh, '"RUN"'))).toEqual([input]);
+    expect(own(fresh, at(fresh, '"STEP"'), fresh.indexOf("this.charge()"))).toEqual([input]);
+    // A file that does not declare `Input`: nothing to type it with.
+    const untyped = fresh.replace("type Input = z.output<typeof xInput>;", "");
+    expect(own(untyped, at(untyped, '"RUN"'))).toEqual([]);
   });
 
   it("gives run of defineWorkflow its input after the engine's context, in both its forms", () => {

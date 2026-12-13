@@ -4,6 +4,7 @@ import { syncDeclared } from "./edit-declared";
 import { editField, type FieldEdit } from "./edit-fields";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
+import { writePasses } from "./edit-pass";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
 import { editRule, type RuleEdit } from "./edit-rules";
@@ -363,6 +364,7 @@ export function editWorkflow(
   try {
     const writer = new Writer(path, text);
     make(writer, edit);
+    writePasses(writer);
     const made = guarded(text, writer.changes, writer.source);
     if ("refused" in made || !CHANGES_STEPS.has(edit.kind)) return made;
     const own = writer.changes.length;

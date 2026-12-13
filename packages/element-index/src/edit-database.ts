@@ -18,7 +18,7 @@ import {
   syncImports,
 } from "./edit-imports";
 import { setProperty, writeFailure } from "./edit-options";
-import { codeOf } from "./edit-values";
+import { type Values, valuesAt } from "./edit-pass";
 import {
   checkStatus,
   IDENTIFIER,
@@ -146,7 +146,8 @@ function databaseStep(writer: Writer, at: number, undo: boolean | undefined, ref
     database: node.database,
     syntax,
     body: method.body as SyntaxNode,
-    names: scopeAt(writer.source, node.database.at.from),
+    // The query is in the step's method: what run has where it calls the step can be passed.
+    values: valuesAt(writer, node.database.at.from, undo ? undefined : at),
   };
 }
 
@@ -156,11 +157,7 @@ function databaseStep(writer: Writer, at: number, undo: boolean | undefined, ref
  * a name or an expression between them in a template, as it is. « Est vide » and « n'est pas
  * vide » have no value.
  */
-function conditionCode(
-  condition: DbConditionInput,
-  table: string,
-  names: Parameters<typeof codeOf>[1],
-) {
+function conditionCode(condition: DbConditionInput, table: string, values: Values) {
   const { column, operator, value } = condition;
   if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
   if (!DB_OPERATORS.has(operator)) refuse(`${operator} n'est pas une comparaison de l'éditeur.`);
@@ -178,14 +175,14 @@ function conditionCode(
       }
       return `ilike(${compared}, ${quoted(`%${likeEscaped(value.fixed)}%`)})`;
     }
-    return `ilike(${compared}, \`%\${${codeOf(value, names, what)}}%\`)`;
+    return `ilike(${compared}, \`%\${${values.code(value, what)}}%\`)`;
   }
   if (operator === "inArray" && "fixed" in value) {
     refuse(
       '« Est dans » cherche parmi une liste : ["paid", "shipped"], ou un nom qui en tient une.',
     );
   }
-  return `${operator}(${compared}, ${codeOf(value, names, what)})`;
+  return `${operator}(${compared}, ${values.code(value, what)})`;
 }
 
 const LAST_OF_AN_UPDATE =
@@ -235,7 +232,7 @@ function whereOf(writer: Writer, edit: { at: number; undo?: boolean | undefined 
  * nothing else reads them.
  */
 function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where" }>) {
-  const { syntax, names, where, call, given, top, items } = whereOf(writer, edit);
+  const { syntax, values, where, call, given, top, items } = whereOf(writer, edit);
   const { source } = writer;
   const table = source.of(syntax.table);
   const count = where.conditions.length;
@@ -284,7 +281,7 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
   if (group === undefined) {
     if (!valid(index, count, condition !== undefined)) refuse(NOT_THERE);
     if (!condition) return remove(index);
-    const code = conditionCode(condition, table, names);
+    const code = conditionCode(condition, table, values);
     const node = items[index];
     if (!node) return add(code, [condition.operator]);
     if ("connective" in (where.conditions[index] as object)) {
@@ -300,7 +297,7 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
     if (!condition || index !== 0) refuse(NOT_THERE);
     if (count === 0) refuse("Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.");
     const connective = where.connective === "and" ? "or" : "and";
-    const code = `${connective}(${conditionCode(condition, table, names)})`;
+    const code = `${connective}(${conditionCode(condition, table, values)})`;
     return add(code, [condition.operator, connective]);
   }
 
@@ -316,7 +313,7 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
     syncImports(writer, [nodes[index] as SyntaxNode], [], DRIZZLE_MODULE);
     return;
   }
-  const code = conditionCode(condition, table, names);
+  const code = conditionCode(condition, table, values);
   const old = nodes[index];
   if (old) writer.change(old.from, old.to, code);
   else writer.change((nodes.at(-1) as SyntaxNode).to, (nodes.at(-1) as SyntaxNode).to, `, ${code}`);
@@ -347,7 +344,7 @@ function setConnective(writer: Writer, edit: Extract<DatabaseEdit, { kind: "conn
 
 /** A column an insert or an update writes: `.values({ … })`, `.set({ … })`. */
 export function setColumn(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
-  const { syntax, names } = databaseStep(
+  const { syntax, values } = databaseStep(
     writer,
     edit.at,
     edit.undo,
@@ -361,8 +358,7 @@ export function setColumn(writer: Writer, edit: Extract<ValueEdit, { kind: "fiel
   }
   const { name } = edit;
   if (!IDENTIFIER.test(name)) refuse(`« ${name} » n'est pas le nom d'une colonne.`);
-  const code =
-    edit.value === undefined ? undefined : codeOf(edit.value, names, `La colonne ${name}`);
+  const code = edit.value === undefined ? undefined : values.code(edit.value, `La colonne ${name}`);
   setProperty(
     writer,
     object,

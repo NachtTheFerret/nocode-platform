@@ -475,7 +475,7 @@ export function EnvironmentForm({
                 id={`${id}-guards-later`}
                 className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
               >
-                Lot 4
+                À venir
               </span>
             </div>
             <div className="flex items-start gap-3 text-sm">

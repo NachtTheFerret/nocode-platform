@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { FlaskConical, Unplug } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import {
   advanceTestRun,
   startTestRun,
+  useListDrafts,
   useListEnvironmentRuns,
   useListTestEmissions,
   useReadEnvironmentPlan,
@@ -50,6 +51,13 @@ const RECENT_RUNS = 20;
  * makes the tool read the description of the app afresh.
  */
 const CLOSED_POLL_MS = 15_000;
+
+/**
+ * How long after a launch the runs and the emissions are read at the pace of a run: the run an
+ * emission starts may come a moment after it. Past it, with no run moving, they are read at the
+ * pace of the environment: an open tab asked for them every 2 s for nothing (test of 2026-12-13).
+ */
+const EAGER_MS = 10_000;
 
 /**
  * The environment the test mode drives: the one of the console, which the sidebar shows (the last
@@ -154,11 +162,35 @@ function EnvironmentTestMode({
 function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[] }) {
   const { projectId, environmentId } = tested;
   const plan = useReadEnvironmentPlan(projectId, environmentId, { query: { staleTime: 30_000 } });
+  // A launch: read at the pace of a run for a while, the timer started again by each launch.
+  const [launches, setLaunches] = useState(0);
+  const [eager, setEager] = useState(false);
+  useEffect(() => {
+    if (launches === 0) return;
+    const timer = setTimeout(() => setEager(false), EAGER_MS);
+    return () => clearTimeout(timer);
+  }, [launches]);
   const runs = useListEnvironmentRuns(
     projectId,
     environmentId,
     { limit: RECENT_RUNS },
-    { query: { refetchInterval: POLL_MS.run, retry: false } },
+    {
+      query: {
+        refetchInterval: (query) =>
+          eager || query.state.data?.runs.some((run) => !isFinal(run.status))
+            ? POLL_MS.run
+            : POLL_MS.environment,
+        retry: false,
+      },
+    },
+  );
+  const moving = eager || (runs.data?.runs.some((run) => !isFinal(run.status)) ?? false);
+  // Dev has only what is committed on its branch: what waits in drafts is said where a workflow
+  // is looked for. Local runs the files of its own machine.
+  const drafts = useListDrafts(
+    projectId,
+    { branch: tested.branch ?? "" },
+    { query: { enabled: !tested.local && tested.branch !== null, staleTime: 10_000 } },
   );
   // The emissions of the first API: the engine of the project is one, whatever API it asks.
   const emissions = useListTestEmissions(
@@ -169,7 +201,11 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
     {
       query: {
         refetchInterval: (query) =>
-          testModeClosed(query.state.error) ? CLOSED_POLL_MS : POLL_MS.run,
+          testModeClosed(query.state.error)
+            ? CLOSED_POLL_MS
+            : moving
+              ? POLL_MS.run
+              : POLL_MS.environment,
         retry: false,
       },
     },
@@ -229,9 +265,12 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
   const showNewest = () => {
     setChosenRun(undefined);
     setChosenStep(undefined);
+    setEager(true);
+    setLaunches((count) => count + 1);
     void runs.refetch();
     void emissions.refetch();
   };
+  const inRequest = workflows.some((workflow) => workflow.inRequest);
   const runId = chosenRun ?? listed[0]?.id;
   const lastPayloadOf = (event: string) =>
     emissions.data?.emissions.findLast((emission) => emission.event === event)?.payload;
@@ -297,7 +336,11 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
               onLaunched={showNewest}
             />
           ) : (
-            <p className={PLACEHOLDER}>Le run lancé s'affiche ici, étape par étape.</p>
+            <p className={PLACEHOLDER}>
+              Le run lancé s'affiche ici, étape par étape.
+              {inRequest &&
+                " Un workflow qui répond dans la requête n'en laisse pas : sa réponse s'affiche sous la requête, à droite."}
+            </p>
           )}
         </div>
       </section>
@@ -322,6 +365,7 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
                   onChoose={setChosenWorkflow}
                   lastPayloadOf={lastPayloadOf}
                   onLaunched={showNewest}
+                  pending={drafts.data?.drafts.length ?? 0}
                 />
               ),
             },

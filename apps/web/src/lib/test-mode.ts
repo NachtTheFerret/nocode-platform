@@ -19,6 +19,8 @@ export interface TestedEnvironment extends EnvironmentPlace {
   name: string;
   /** Local: this browser calls it, with its key. */
   local: boolean;
+  /** The branch it runs; null until set. */
+  branch: string | null;
   /** The other environments of the project, which its emissions never reach. */
   others: string[];
 }
@@ -52,6 +54,7 @@ export function testedOf(
     ...placeOf(project, environment),
     name: environment.name,
     local: environment.readByBrowser,
+    branch: environment.branch,
     others: project.environments
       .filter((other) => other.id !== environment.id)
       .map((other) => other.name),

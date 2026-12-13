@@ -110,7 +110,7 @@ export class LogTail {
         seq: ++this.#seq,
         time: timeOf(record.time),
         level: levelOf(record.level),
-        message: text(record.msg)?.slice(0, this.limits.line) ?? null,
+        message: messageOf(record)?.slice(0, this.limits.line) ?? null,
         traceId: text(record.trace_id),
         runId: text(record.runId),
         text: kept,
@@ -162,4 +162,17 @@ export function logDestination(tail: LogTail = LOG_TAIL): DestinationStream {
     { level: "trace", stream: pino.destination(1) },
     { level: "trace", stream: tail },
   ]);
+}
+
+/**
+ * What a line says: its message, or that of its error when it goes on with what caused the error,
+ * as pino writes it (« fetch failed: getaddrinfo ENOTFOUND … »). The cause is otherwise only in
+ * the line opened (test of 2026-12-13, J21).
+ */
+function messageOf(record: Record<string, unknown>): string | null {
+  const message = text(record.msg);
+  const ofError = text((record.err as { message?: unknown } | null | undefined)?.message);
+  if (ofError === null) return message;
+  if (!message) return ofError;
+  return ofError.startsWith(message) ? ofError : message;
 }

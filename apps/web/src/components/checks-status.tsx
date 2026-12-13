@@ -28,6 +28,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
+import { withoutAnsi } from "#src/lib/ansi";
 import { cn } from "#src/lib/utils";
 
 export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
@@ -103,7 +104,7 @@ export function JobDialog({
             </span>
             {step.output !== "" && (
               <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap">
-                {step.output}
+                {withoutAnsi(step.output)}
               </pre>
             )}
           </li>

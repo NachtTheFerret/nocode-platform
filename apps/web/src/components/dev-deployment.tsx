@@ -11,6 +11,7 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { withoutAnsi } from "#src/lib/ansi";
 import { cn } from "#src/lib/utils";
 
 const STATUS: Record<DevApplication["status"], string> = {
@@ -68,7 +69,7 @@ function Logs({ application }: { application: DevApplication }) {
             ref={scrollToEnd}
             className="min-h-0 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap"
           >
-            {application.output}
+            {withoutAnsi(application.output)}
           </pre>
         )}
         <div className="flex justify-end">

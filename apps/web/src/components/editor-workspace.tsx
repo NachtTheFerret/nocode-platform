@@ -265,7 +265,8 @@ export function EditorWorkspace({
   // the file closes first, and waits for its pane to be gone: what it typed and still waits is
   // queued then, and goes with the file, rather than writing it again after the deletion. A file
   // open among those that listed it closes too, and opens again with its new text: closed, it
-  // saves what was typed in it last, so the files that listed it are read again.
+  // saves what was typed in it last, so the files that listed it are read again. A file open that
+  // the deletion empties, deleted with it, closes and stays closed.
   const deleteFile = async (file: string, shown: DeletionPlan) => {
     const closePane = async () => {
       const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
@@ -275,7 +276,11 @@ export function EditorWorkspace({
     const rewritten = shown.rewrites.map((rewrite) => rewrite.path);
     const listerShown =
       paneShown && path !== undefined && rewritten.includes(path) ? path : undefined;
-    if ((file === path && paneShown) || listerShown !== undefined) await closePane();
+    const emptiedShown =
+      paneShown && path !== undefined && shown.deletes.some((deleted) => deleted.path === path);
+    if ((file === path && paneShown) || listerShown !== undefined || emptiedShown) {
+      await closePane();
+    }
     try {
       const plan = listerShown === undefined ? shown : await deletionPlan(project.id, branch, file);
       await draftQueue(project.id, branch, file).giveUp(async () => {
@@ -288,10 +293,12 @@ export function EditorWorkspace({
             base,
             baseSha,
           })),
+          ...(plan.deletes.length > 0 && { deletes: plan.deletes.map((other) => other.path) }),
         });
         for (const [at, draft] of [
           [file, deleted.file],
           ...deleted.rewritten.map((rewrite) => [rewrite.path, rewrite.draft] as const),
+          ...deleted.deleted.map((other) => [other.path, other.draft] as const),
         ] as const) {
           const key = getReadDraftQueryKey(project.id, { branch, path: at });
           if (draft) queryClient.setQueryData(key, draft);

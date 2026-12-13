@@ -233,6 +233,24 @@ describe("the language server in the editor", () => {
       .toBe("count");
   });
 
+  // The errors came raw, in English (test of 2026-12-13): the common ones are said in French,
+  // what TypeScript said under it.
+  it("says a common error of TypeScript in French, what TypeScript said under it", async () => {
+    await renderApp(page);
+    await expect
+      .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
+      .toBe("count");
+    await userEvent.hover(document.querySelector<HTMLElement>(".cm-lintRange-error")!);
+    await expect
+      .poll(() => document.querySelector(".cm-tooltip-lint .cm-diagnostic-error")?.textContent)
+      .toBe(
+        "Un texte ne va pas où un nombre est attendu.Type 'string' is not assignable to type 'number'.TypeScript",
+      );
+    expect(document.querySelector(".cm-tooltip-lint .cm-diagnosticOriginal")?.textContent).toBe(
+      "Type 'string' is not assignable to type 'number'.",
+    );
+  });
+
   it("greys what is never read and strikes what is deprecated, as TypeScript tags them", async () => {
     const screen = await renderApp(page);
     await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();

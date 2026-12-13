@@ -43,6 +43,44 @@ describe("createLoggerOptions", () => {
     expect(urlOf("/orders/1")).toBe("/orders/1");
   });
 
+  // 95 % of the lines were the reads of screens that read again what they show, and every error
+  // was at level 30, as a request that went well (test of 2026-12-13).
+  it("logs a read that went well at debug, a refusal as a warning, a fault as an error", () => {
+    const { customLogLevel } = createLoggerOptions("info");
+    const at = (method: string, statusCode: number, error?: Error) =>
+      customLogLevel({ method, url: "/projects" }, { statusCode }, error);
+
+    expect(at("GET", 200)).toBe("debug");
+    expect(at("HEAD", 304)).toBe("debug");
+    expect(at("POST", 201)).toBe("info");
+    expect(at("DELETE", 204)).toBe("info");
+    expect(at("GET", 404, new Error("No draft of README.md"))).toBe("warn");
+    expect(at("PATCH", 409)).toBe("warn");
+    expect(at("GET", 200, new Error("aborted"))).toBe("warn");
+    expect(at("GET", 502, new Error("The environment does not answer"))).toBe("error");
+    expect(at("POST", 500)).toBe("error");
+  });
+
+  // Each file opened wrote expected 404s with their whole stack (test of 2026-12-13).
+  it("logs a refusal without its stack, and a fault with it", () => {
+    const { customErrorObject } = createLoggerOptions("info");
+    const refusal = Object.assign(new Error("No draft of README.md"), {
+      name: "ExecutorError",
+      problem: "not_found",
+    });
+    const fault = new Error("connect ECONNREFUSED");
+
+    expect(
+      customErrorObject({}, { statusCode: 404 }, refusal, { err: refusal, responseTime: 3 }),
+    ).toEqual({
+      err: { type: "ExecutorError", message: "No draft of README.md", problem: "not_found" },
+      responseTime: 3,
+    });
+    expect(customErrorObject({}, { statusCode: 502 }, fault, { err: fault })).toEqual({
+      err: fault,
+    });
+  });
+
   it("redacts the token in the URL of a Discord error, and the client of a pg error", () => {
     const line = logged((logger) =>
       logger.error(

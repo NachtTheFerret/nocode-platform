@@ -445,29 +445,50 @@ export class DraftsService {
   async deleteFile(projectId: string, body: z.output<typeof deleteFileSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
-    const { branch, path, rewrites } = body;
+    const { branch, path, rewrites, deletes } = body;
     const status = await this.executor.status(projectId, {
       branch,
-      paths: [path, ...rewrites.map((rewrite) => rewrite.path)],
+      paths: [path, ...deletes, ...rewrites.map((rewrite) => rewrite.path)],
     });
     const shaOf = (file: string) => status.files.find((one) => one.path === file)?.sha ?? null;
-    const sha = shaOf(path);
     return this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(draftsTable)
-        .where(this.where(projectId, branch, path))
-        .for("update");
-      if (row?.content === null) {
-        throw new ExecutorError(404, "not_found", `${path} is deleted by a draft on ${branch}`);
+      // Each there, from the branch or a draft, before any is deleted: all or none.
+      for (const file of [path, ...deletes]) {
+        await this.refuseGone(tx, projectId, branch, file, shaOf(file));
       }
-      if (!row && sha === null) {
-        throw new ExecutorError(404, "not_found", `No file ${path} on ${branch}`);
+      const file = await this.deleteIn(tx, projectId, branch, path, status.head, shaOf(path));
+      const deleted: { path: string; draft: Draft | null }[] = [];
+      for (const other of deletes) {
+        const draft = await this.deleteIn(tx, projectId, branch, other, status.head, shaOf(other));
+        deleted.push({ path: other, draft });
       }
-      const file = await this.deleteIn(tx, projectId, branch, path, status.head, sha);
       const rewritten = await this.rewriteIn(tx, projectId, branch, rewrites, shaOf);
-      return { file, rewritten };
+      return { file, rewritten, deleted };
     });
+  }
+
+  /**
+   * A 404 for a file a deletion cannot take: one a draft deletes already, or one neither the
+   * branch (`sha` null) nor a draft has. Its draft is locked until the transaction ends.
+   */
+  private async refuseGone(
+    tx: Tx,
+    projectId: string,
+    branch: string,
+    path: string,
+    sha: string | null,
+  ) {
+    const [row] = await tx
+      .select()
+      .from(draftsTable)
+      .where(this.where(projectId, branch, path))
+      .for("update");
+    if (row?.content === null) {
+      throw new ExecutorError(404, "not_found", `${path} is deleted by a draft on ${branch}`);
+    }
+    if (!row && sha === null) {
+      throw new ExecutorError(404, "not_found", `No file ${path} on ${branch}`);
+    }
   }
 
   /**

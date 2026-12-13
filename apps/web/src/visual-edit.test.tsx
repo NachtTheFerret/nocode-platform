@@ -4506,7 +4506,8 @@ const chargeInput = z
       ["lines[].sku", "texte", "non", "non", ["motif"]],
       ["lines[].quantity", "nombre", "non", "non", ["≥ 1", "entier"]],
       ["priority", "liste · 3 valeurs", "non", "non", []],
-      ["day", "texte", "non", "non", ["date", "code : isWorkday"]],
+      // A day is a date to the table, as its menu writes one (J14).
+      ["day", "date", "non", "non", ["code : isWorkday"]],
       // What the reader does not read: its zod says what it is.
       ["meta", "z.record(z.string(), z.string())", "non", "non", []],
     ]);
@@ -4932,6 +4933,18 @@ ${shape}
     await expect
       .poll(() => saves.at(-1), SOON)
       .toContain("amount_cents: z.int().min(1).optional(),");
+  });
+
+  it("gives a field the type « date », a day as JSON sends it, read again as a date (J14)", async () => {
+    const { fields } = await chargeWith("  jour: z.string(),");
+    const type = fields.getByRole("combobox", { name: "Type de jour" });
+    await type.selectOptions("date");
+    // Not z.date(): a request is JSON, which has no Date, and every one was refused.
+    await expect.poll(() => formats.at(-1), SOON).toContain("jour: z.iso.date(),");
+    await expect.element(type, SOON).toHaveValue("date");
+    // The type says it: no chip « date » besides.
+    const row = fields.element().querySelector("tbody tr");
+    expect([...(row?.querySelectorAll("li") ?? [])].map((chip) => chip.textContent)).toEqual([]);
   });
 
   it("adds a field named to be typed over, and makes a list of values of its first value (G3)", async () => {

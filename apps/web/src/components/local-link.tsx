@@ -1,13 +1,18 @@
 import { adminKeySchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState, useSyncExternalStore } from "react";
 
+import { useGetRepository } from "#src/api/generated/api";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
+import { sentenceLink } from "#src/components/ui/text-link";
+import { projectSettingsLink } from "#src/lib/links";
 import { forgetLocalKey, keepLocalKey, localKey, onLocalKeys } from "#src/lib/local/key";
+import { cn } from "#src/lib/utils";
 
 /** An application of Local, at the address its environment names. */
 export interface LocalApplication {
@@ -34,6 +39,7 @@ export function useLocalKey(projectId: string, environmentId: string) {
  */
 export function LocalLink({
   projectId,
+  projectSlug,
   environmentId,
   applications,
   unreachable,
@@ -41,6 +47,8 @@ export function LocalLink({
   onRetry,
 }: {
   projectId: string;
+  /** Where its repository is set: a project with no remote is linked there first. */
+  projectSlug: string;
   environmentId: string;
   applications: LocalApplication[];
   /** Nothing answers on this machine: the project is not started. */
@@ -50,6 +58,11 @@ export function LocalLink({
 }) {
   const queryClient = useQueryClient();
   const key = useLocalKey(projectId, environmentId);
+  const repository = useGetRepository(projectId);
+  // No remote: its code lives on the execution server only, and this machine cannot have it until
+  // the project is linked to a remote and cloned (first pass of the staging test of 2026-12-13).
+  // Unknown yet, the step is the usual one.
+  const withoutRemote = repository.data !== undefined && repository.data.remote === null;
   const id = useId();
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string>();
@@ -98,10 +111,34 @@ export function LocalLink({
         </div>
         <ol className="flex flex-col gap-3">
           <li className="flex flex-col gap-1">
-            <span className="font-medium">1. Lancez votre projet sur votre machine</span>
-            <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
-              pnpm dev
-            </code>
+            {withoutRemote ? (
+              <>
+                <span className="font-medium">
+                  1. Mettez le projet sur votre machine, puis lancez-le
+                </span>
+                <span className="text-muted-foreground">
+                  Son code n'est que sur le serveur d'exécution de l'outil : votre machine ne peut
+                  pas l'avoir tel quel. Reliez-le d'abord à un dépôt distant (GitHub, GitLab…),
+                  clonez ce dépôt sur votre machine, puis, dans son dossier :
+                </span>
+                <Link
+                  {...projectSettingsLink(projectSlug, "repository")}
+                  className={cn("hit-area w-fit", sentenceLink)}
+                >
+                  Relier un dépôt distant
+                </Link>
+                <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
+                  pnpm install && pnpm dev
+                </code>
+              </>
+            ) : (
+              <>
+                <span className="font-medium">1. Lancez votre projet sur votre machine</span>
+                <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
+                  pnpm dev
+                </code>
+              </>
+            )}
             <span className="text-muted-foreground">
               {applications
                 .map((application) => `${application.name} sur le port ${portOf(application.url)}`)

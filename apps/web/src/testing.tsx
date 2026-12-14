@@ -160,6 +160,10 @@ const fallbacks = [
   http.get("*/projects/:projectId/repository/version-history", () =>
     HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
   ),
+  // No draft kept on a branch the repository no longer has (ADR 0019).
+  http.get("*/projects/:projectId/repository/drafts/gone", () =>
+    HttpResponse.json({ branches: [] }),
+  ),
   // No job of the executor yet.
   http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
   // No view of the runs saved.

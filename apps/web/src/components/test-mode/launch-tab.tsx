@@ -1,5 +1,5 @@
-import { pathParametersOf } from "@repo/element-index";
-import { type ReactNode, useId, useState } from "react";
+import { pathParametersOf, type SchemaField } from "@repo/element-index";
+import { type ReactNode, type SetStateAction, useId, useState } from "react";
 
 import {
   emitTestEvent,
@@ -16,7 +16,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { countOf } from "#src/lib/format";
-import { exampleOf, type JsonSchema, typeOf } from "#src/lib/json-schema";
+import { exampleOf, exampleOfFields, type JsonSchema, typeOf } from "#src/lib/json-schema";
 import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
 
@@ -155,6 +155,21 @@ const LAUNCH_FAILED = "Le lancement a échoué.";
  * Sends the JSON typed: the payload of an event, or the input of a run. Until something is typed,
  * the field shows `start`, as it comes, and says where it comes from.
  */
+/**
+ * A state kept in `kept` under `key`: what was typed to launch a workflow comes back when it is
+ * chosen again. It was lost, the path with its id, at each change of workflow (J40).
+ */
+function useKept<T>(kept: Map<string, unknown>, key: string, initial: () => T) {
+  const [value, setValue] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial()));
+  const set = (next: SetStateAction<T>) =>
+    setValue((current) => {
+      const changed = typeof next === "function" ? (next as (current: T) => T)(current) : next;
+      kept.set(key, changed);
+      return changed;
+    });
+  return [value, set] as const;
+}
+
 function JsonLaunch({
   tested,
   api,
@@ -165,10 +180,15 @@ function JsonLaunch({
   action,
   send,
   onLaunched,
+  kept,
+  keep,
 }: {
   tested: TestedEnvironment;
   /** The API it asks. */
   api: TestedApi;
+  /** What was typed for each workflow, and the key of this one's. */
+  kept: Map<string, unknown>;
+  keep: string;
   /** What the launch does, above its field. */
   intro: ReactNode;
   label: string;
@@ -181,7 +201,7 @@ function JsonLaunch({
   send: (value: unknown) => Promise<unknown>;
   onLaunched: () => void;
 }) {
-  const [typed, setTyped] = useState<string>();
+  const [typed, setTyped] = useKept<string | undefined>(kept, keep, () => undefined);
   const shown = typed === undefined ? start : undefined;
   const text = typed ?? pretty(shown ? shown.value : {});
   const launch = useTestAction(tested, LAUNCH_FAILED);
@@ -268,12 +288,16 @@ function RequestLaunch({
   tested,
   workflow,
   onLaunched,
+  kept,
 }: {
   tested: TestedEnvironment;
   workflow: TestWorkflow;
   onLaunched: () => void;
+  /** What was typed for each workflow: its method, path, parameters and body come back. */
+  kept: Map<string, unknown>;
 }) {
   const id = useId();
+  const keep = `${tested.environmentId}\u0000${workflow.slug}\u0000request`;
   const routes = useReadApplicationRoutes(
     tested.projectId,
     tested.environmentId,
@@ -283,16 +307,16 @@ function RequestLaunch({
     },
   );
   const triggerMethod = (workflow.trigger.method ?? "POST").toUpperCase();
-  const [method, setMethod] = useState<Method>(
+  const [method, setMethod] = useKept<Method>(kept, `${keep}:method`, () =>
     (METHODS as readonly string[]).includes(triggerMethod) ? (triggerMethod as Method) : "POST",
   );
-  const [path, setPath] = useState(workflow.trigger.path ?? "/");
+  const [path, setPath] = useKept(kept, `${keep}:path`, () => workflow.trigger.path ?? "/");
   const route = routeOf(routes.data?.routes, triggerMethod, workflow.trigger.path ?? "");
   // A parameter of the path, a field of its own: typed in the path by hand, sent as it was, it
   // was refused with no word of the path (test of 2026-12-13, J34). Its values are kept by name,
   // so a path changed keeps those it still has.
   const parameters = pathParametersOf(path);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useKept<Record<string, string>>(kept, `${keep}:values`, () => ({}));
   const [askedValues, setAskedValues] = useState(false);
   const empty = parameters.filter((name) => (values[name] ?? "") === "");
   const sentPath = path
@@ -304,7 +328,7 @@ function RequestLaunch({
     .join("/");
   const example = route?.body?.schema ? exampleOf(route.body.schema as JsonSchema) : undefined;
   // Typed, the body stays; until then, the example of the route as it comes.
-  const [typed, setTyped] = useState<string>();
+  const [typed, setTyped] = useKept<string | undefined>(kept, `${keep}:body`, () => undefined);
   const text = typed ?? (example === undefined ? "" : pretty(example));
   const request = useTestAction(tested, LAUNCH_FAILED);
   const [answer, setAnswer] = useState<TestAnswer>();
@@ -423,9 +447,15 @@ export function LaunchTab({
   lastPayloadOf,
   onLaunched,
   pending = 0,
+  kept,
+  eventFields,
 }: {
   tested: TestedEnvironment;
   workflows: TestWorkflow[];
+  /** What was typed to launch each workflow: kept by the test mode while another is chosen. */
+  kept: Map<string, unknown>;
+  /** The fields of each event, by name, as the index of the branch reads them. */
+  eventFields?: ReadonlyMap<string, readonly SchemaField[]> | undefined;
   /** The drafts of the branch the environment runs: it has none of them until they are committed. */
   pending?: number;
   /** The workflow chosen: kept by the test mode, while the tab of a step is shown. */
@@ -460,6 +490,8 @@ export function LaunchTab({
   }
   const event = workflow.trigger.type === "event" ? workflow.trigger.event : undefined;
   const lastPayload = event === undefined ? undefined : lastPayloadOf(event);
+  const fields = event === undefined ? undefined : eventFields?.get(event);
+  const keep = `${tested.environmentId}\u0000${workflow.slug}`;
   return (
     <div className="flex flex-col gap-4">
       {uncommitted}
@@ -493,10 +525,17 @@ export function LaunchTab({
           label={`Contenu de ${event}`}
           description="Le schéma de l'événement le vérifie à l'envoi."
           start={
-            lastPayload === undefined
-              ? undefined
-              : { value: lastPayload, description: `Repris de la dernière émission de ${event}.` }
+            lastPayload !== undefined
+              ? { value: lastPayload, description: `Repris de la dernière émission de ${event}.` }
+              : fields !== undefined && fields.length > 0
+                ? {
+                    value: exampleOfFields(fields),
+                    description: `Un exemple tiré du schéma de ${event} : donnez-lui vos valeurs.`,
+                  }
+                : undefined
           }
+          kept={kept}
+          keep={`${keep}\u0000event:${event}`}
           action={`Émettre ${event}`}
           send={async (payload) => {
             const { id } = await emitTestEvent(
@@ -515,6 +554,7 @@ export function LaunchTab({
           tested={tested}
           workflow={workflow}
           onLaunched={onLaunched}
+          kept={kept}
         />
       ) : (
         <JsonLaunch
@@ -528,6 +568,8 @@ export function LaunchTab({
           }
           label="Entrée (JSON)"
           description="Le schéma d'entrée du workflow la vérifie au lancement."
+          kept={kept}
+          keep={`${keep}\u0000run`}
           action="Lancer un run"
           send={(input) =>
             startTestRun(tested.projectId, tested.environmentId, workflow.api.applicationId, {

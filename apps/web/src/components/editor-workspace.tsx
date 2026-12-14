@@ -185,6 +185,23 @@ export function EditorWorkspace({
   // Until the index is read, it shows them all.
   const elementsOnly = usePreference((preferences) => preferences.elementsOnly);
   const elementIndex = useIndexWithDrafts(project.id, branch, { enabled: elementsOnly });
+  // The test mode starts on the workflow of the file open, an event from its schema (J40).
+  const testIndex = useIndexWithDrafts(project.id, branch, { enabled: test });
+  const testElements = testIndex.data?.elements ?? [];
+  const openedWorkflow = testElements.find(
+    (element) => element.kind === "workflow" && element.path === path,
+  );
+  const testSource = {
+    file: path,
+    opened: openedWorkflow?.kind === "workflow" ? openedWorkflow.slug : undefined,
+    eventFields: new Map(
+      testElements.flatMap((element) =>
+        element.kind === "event" && element.name !== undefined && element.schema !== undefined
+          ? [[element.name, element.schema.fields] as const]
+          : [],
+      ),
+    ),
+  };
   const elementPaths = useMemo(
     () =>
       elementsOnly && elementIndex.data
@@ -573,7 +590,7 @@ export function EditorWorkspace({
         className="flex min-h-0 min-w-0 flex-col"
       >
         {test ? (
-          <TestMode project={project} />
+          <TestMode project={project} source={testSource} />
         ) : path && drafts.data ? (
           <PaneLife key={JSON.stringify([branch, path])} waiting={paneGone}>
             <FilePane

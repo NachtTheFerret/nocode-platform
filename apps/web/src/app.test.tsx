@@ -229,6 +229,19 @@ describe("an address that names no page", () => {
     await expect.element(screen.getByRole("heading", { name: "Page introuvable" })).toBeVisible();
     await expect.element(screen.getByRole("link", { name: "Revenir à l'accueil" })).toBeVisible();
   });
+
+  // The crumb « Projets » names the list, which lives at /: an address typed, or an old link, to
+  // /projects fell on « Page introuvable » (test of 2026-12-13, J8).
+  it("leads /projects to the list of projects (J8)", async () => {
+    for (const path of ["/projects", "/projects/"]) {
+      const screen = await renderApp(path);
+      await expect.poll(() => screen.router.state.location.pathname).toBe("/");
+      await expect
+        .element(screen.getByRole("heading", { name: "Projets", level: 1 }))
+        .toBeVisible();
+      await screen.unmount();
+    }
+  });
 });
 
 describe("the shell", () => {

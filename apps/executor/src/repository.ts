@@ -309,6 +309,89 @@ export class Repository {
   }
 
   /**
+   * Each workflow file of `paths` at the commits that changed it, the newest first, from `head`
+   * along its first parents: its text, or null where the commit deleted it. One `git log` over
+   * the last `limits.commits` commits that touched a workflow file, then one `git cat-file
+   * --batch`; a text over `limits.bytes` or not UTF-8 ends the file's history there.
+   */
+  async workflowHistory(
+    head: string,
+    paths: readonly string[],
+    limits: { commits: number; perFile: number; bytes: number },
+  ) {
+    const histories = new Map<string, { commit: string; text: string | null }[]>();
+    // One `<commit>:<path>` a line for cat-file: a path with a line feed has no history read.
+    const wanted = new Set(paths.filter((path) => !path.includes("\n")));
+    const asked: { path: string; commit: string }[] = [];
+    const counts = new Map<string, number>();
+    if (wanted.size === 0) return histories;
+    // Paths are literal here (GIT_LITERAL_PATHSPECS): given by name, a few thousand characters
+    // of them a command, which a Windows command line takes.
+    for (const group of groupsOf([...wanted], 6000)) {
+      const { stdout } = await this.git(
+        [
+          "log",
+          "--first-parent",
+          "--no-renames",
+          "--format=%x01%H",
+          "--name-only",
+          "-z",
+          `--max-count=${limits.commits}`,
+          objectId(head),
+          "--",
+          ...group,
+        ],
+        { maxOutput: 16 * 1024 * 1024 },
+      );
+      for (const record of stdout.toString().split("\x01").filter(Boolean)) {
+        const [commit, ...names] = record.split(/[\n\0]/).filter(Boolean);
+        for (const path of names) {
+          const kept = counts.get(path) ?? 0;
+          if (!wanted.has(path) || kept >= limits.perFile) continue;
+          counts.set(path, kept + 1);
+          asked.push({ path, commit: objectId(commit!) });
+        }
+      }
+    }
+    if (asked.length === 0) return histories;
+    // `<commit>:<path>` names the file in that commit, or nothing where the commit deleted it.
+    const batch = await this.git(["cat-file", "--batch"], {
+      input: `${asked.map((entry) => `${entry.commit}:${entry.path}`).join("\n")}\n`,
+      maxOutput: asked.length * (limits.bytes + 256),
+    });
+    const output = batch.stdout;
+    let offset = 0;
+    const ended = new Set<string>();
+    for (const entry of asked) {
+      const end = output.indexOf(10, offset);
+      if (end === -1) break;
+      const header = output.subarray(offset, end).toString();
+      offset = end + 1;
+      const history = histories.get(entry.path) ?? [];
+      histories.set(entry.path, history);
+      if (header.endsWith(" missing")) {
+        if (!ended.has(entry.path)) history.push({ commit: entry.commit, text: null });
+        continue;
+      }
+      const size = Number(header.split(" ")[2]);
+      const content = output.subarray(offset, offset + size);
+      offset += size + 1;
+      if (ended.has(entry.path)) continue;
+      let text: string | undefined;
+      if (size <= limits.bytes) {
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
+        } catch {
+          // Not text: its history ends here.
+        }
+      }
+      if (text === undefined) ended.add(entry.path);
+      else history.push({ commit: entry.commit, text });
+    }
+    return histories;
+  }
+
+  /**
    * A file on a branch, as text when it is UTF-8 without a NUL byte in its first 8,000 bytes.
    *
    * One git process, which a file open and each format of the editor wait for: on Windows a
@@ -808,4 +891,19 @@ async function objectInfo(git: Conversation, name: string) {
 /** The options every git command of a repository gets: no hook, ever. */
 export function gitPrefix(dir: string) {
   return [`--git-dir=${dir}`, "-c", `core.hooksPath=${GIT_DEV_NULL}`];
+}
+
+/** `items` in groups of at most `length` characters in all, one item at least each. */
+function groupsOf(items: readonly string[], length: number) {
+  const groups: string[][] = [];
+  let size = Infinity;
+  for (const item of items) {
+    if (size + item.length + 1 > length) {
+      groups.push([]);
+      size = 0;
+    }
+    groups.at(-1)!.push(item);
+    size += item.length + 1;
+  }
+  return groups;
 }

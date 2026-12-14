@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { keepVersion, type KeptVersion } from "./keep-version";
+import { breakingWithoutVersion, keepVersion, type KeptVersion } from "./keep-version";
 import { readFile } from "./read-file";
 
 const PATH = "apps/api/src/orders/workflows/ship-order.workflow.ts";
@@ -122,5 +122,48 @@ ${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n
     ).toEqual({
       refused: `${PATH} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
     });
+  });
+});
+
+describe("breakingWithoutVersion", () => {
+  const history = (...texts: (string | null)[]) =>
+    texts.map((text, at) => ({ commit: `${at + 1}`.repeat(40), text }));
+
+  it("is an error when the code of a version breaks against the commit where it started", () => {
+    const now = source(["reserve"]);
+
+    expect(breakingWithoutVersion(PATH, now, history(now, BEFORE))).toEqual({
+      severity: "error",
+      code: "breaking-without-version",
+      message:
+        "Changement cassant sans nouvelle version : étape label supprimée depuis le commit 2222222, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.",
+      path: PATH,
+      at: readFile(PATH, now).elements[0]!.at,
+    });
+  });
+
+  it("compares with the first commit of the version, past the compatible ones and the older versions", () => {
+    const v2 = (steps: string[]) => source(steps, `  slug: "ship-order",\n  version: 2,`);
+    const now = v2(["reserve"]);
+    const started = v2(["reserve", "label"]);
+    const grown = v2(["reserve", "label", "notify"]);
+
+    expect(
+      breakingWithoutVersion(PATH, now, history(now, grown, started, BEFORE))?.message,
+    ).toContain("étape label supprimée depuis le commit 3333333, où la version 2 a commencé");
+    // Each change compatible with where the version started: nothing to say.
+    expect(breakingWithoutVersion(PATH, grown, history(grown, started, BEFORE))).toBeUndefined();
+  });
+
+  it("says nothing of a new version, a workflow just written, a kept version or a file gone", () => {
+    const raised = source(["reserve"], `  slug: "ship-order",\n  version: 2,`);
+    expect(breakingWithoutVersion(PATH, raised, history(raised, BEFORE))).toBeUndefined();
+    expect(breakingWithoutVersion(PATH, BEFORE, history(BEFORE))).toBeUndefined();
+    expect(breakingWithoutVersion(PATH, BEFORE, [])).toBeUndefined();
+    const kept = "apps/api/src/orders/workflows/ship-order.v1.workflow.ts";
+    expect(breakingWithoutVersion(kept, source(["reserve"]), history(BEFORE))).toBeUndefined();
+    // Deleted then written again: the version starts at the new file.
+    const now = source(["reserve"]);
+    expect(breakingWithoutVersion(PATH, now, history(now, null, BEFORE))).toBeUndefined();
   });
 });

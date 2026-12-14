@@ -81,7 +81,13 @@ export type { RuleAt, RuleEdit } from "./edit-rules";
 export type { TableEdit } from "./edit-table";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
 export { compareVersions, type VersionChange } from "./compare-versions";
-export { KEPT_VERSION, keepVersion, type KeptVersion, versionRaise } from "./keep-version";
+export {
+  breakingWithoutVersion,
+  KEPT_VERSION,
+  keepVersion,
+  type KeptVersion,
+  versionRaise,
+} from "./keep-version";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
 export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";

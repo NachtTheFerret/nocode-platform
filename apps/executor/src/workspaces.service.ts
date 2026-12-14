@@ -11,7 +11,12 @@ import {
   type OnApplicationShutdown,
   type OnModuleInit,
 } from "@nestjs/common";
-import { indexProject, type ProjectIndex } from "@repo/element-index";
+import {
+  breakingWithoutVersion,
+  indexProject,
+  KEPT_VERSION,
+  type ProjectIndex,
+} from "@repo/element-index";
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
 import { DevBackends, DevUnavailable } from "#src/dev-backends";
@@ -60,6 +65,11 @@ export const MAX_RAW_BYTES = 20 * 1024 * 1024;
 const MAX_MIGRATION_FILES = 1000;
 /** What the element index reads of a branch: its element files and modules, each this small. */
 const INDEX_LIMITS = { files: 2000, bytes: 512 * 1024 };
+/**
+ * How far back the index looks for where the version of each workflow started (ADR 0022): the
+ * last commits that touched a workflow file, and of those, the last ones of each file.
+ */
+const HISTORY_LIMITS = { commits: 500, perFile: 50, bytes: INDEX_LIMITS.bytes };
 /** The indexes kept, by project and commit: a commit's index never changes. */
 const KEPT_INDEXES = 32;
 /**
@@ -1298,7 +1308,9 @@ ${head}`;
         files,
         truncated,
       } = await repository.elementSources(branchName(branch), INDEX_LIMITS);
-      const summary = summaryOf(read, indexProject(files), truncated);
+      const index = indexProject(files);
+      index.problems.push(...(await this.versionProblems(repository, read, files)));
+      const summary = summaryOf(read, index, truncated);
       this.indexes.delete(key);
       this.indexes.set(
         `${projectId}
@@ -1311,6 +1323,39 @@ ${read}`,
       }
       return { branch, ...summary };
     });
+  }
+
+  /**
+   * The workflows whose code breaks the runs of their version against the commit where it
+   * started (ADR 0022): code committed outside the tool, which raises the version itself. A
+   * history that cannot be read leaves the check out, never the index.
+   */
+  private async versionProblems(
+    repository: Repository,
+    head: string,
+    files: { path: string; text: string }[],
+  ) {
+    const workflows = files.filter(
+      (file) => file.path.endsWith(".workflow.ts") && !KEPT_VERSION.test(file.path),
+    );
+    try {
+      const histories = await repository.workflowHistory(
+        head,
+        workflows.map((file) => file.path),
+        HISTORY_LIMITS,
+      );
+      return workflows.flatMap((file) => {
+        const problem = breakingWithoutVersion(
+          file.path,
+          file.text,
+          histories.get(file.path) ?? [],
+        );
+        return problem ? [problem] : [];
+      });
+    } catch (error) {
+      this.logger.warn(`The versions of ${head} cannot be checked: ${(error as Error).message}`);
+      return [];
+    }
   }
 
   file(projectId: string, branch: string, path: string) {

@@ -24,6 +24,10 @@ export const APP_OPTIONS = {
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
   app.useLogger(app.get(Logger));
+  // Nest keeps the logs of an HTTP app back until it listens; server.ts migrates before, and a
+  // failed migration stopped the API without a word: Dev showed only its exit code (test of
+  // 2026-12-14, J33). Nest's own lines of the start, kept back for this logger, are written now.
+  app.flushLogs();
   const development = app.get<ApiEnv>(ENV).NODE_ENV !== "production";
   // Before every other rule: the console of the platform reads Local from a browser.
   if (development) app.use(localCors);

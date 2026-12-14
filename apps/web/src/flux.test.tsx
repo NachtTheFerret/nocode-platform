@@ -152,6 +152,66 @@ describe("the Flux of an environment", () => {
       .toBeVisible();
   });
 
+  // `facture.validee` ended its chain in a dashed frame, « un événement que personne n'écoute »,
+  // though facturer-un-chantier waits for it: the two chains were drawn apart, with nothing between
+  // them (test of 2026-12-13, J39).
+  it("says the wait an event emitted unblocks, and who emits the event a wait is for (J39)", async () => {
+    worker.use(
+      getReadEnvironmentPlanMockHandler({
+        applications: [
+          {
+            ...plan.applications[0]!,
+            plan: {
+              ...plan.applications[0]!.plan!,
+              workflows: [
+                workflow(
+                  "finish-site",
+                  "Terminer un chantier",
+                  { type: "http", method: "POST", path: "/sites/{id}/finish" },
+                  ["site.finished"],
+                ),
+                workflow(
+                  "bill-site",
+                  "Facturer un chantier",
+                  { type: "event", event: "site.finished" },
+                  [],
+                  ["invoice.validated"],
+                ),
+                workflow(
+                  "validate-invoice",
+                  "Valider une facture",
+                  { type: "http", method: "POST", path: "/invoices/{id}/validate" },
+                  ["invoice.validated"],
+                ),
+              ],
+              events: [],
+            },
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(flux);
+    const main = screen.getByRole("region", { name: /^API principale/ });
+    const validate = main.getByRole("listitem").filter({ hasText: "/invoices/{id}/validate" });
+    const unblocks = validate.getByText("débloque bill-site");
+    await expect.element(unblocks).toBeVisible();
+    // Someone waits for it: not an event nobody listens to.
+    await expect.element(validate.getByText(", que personne n'écoute")).not.toBeInTheDocument();
+    const finish = main.getByRole("listitem").filter({ hasText: "/sites/{id}/finish" });
+    await expect.element(finish.getByText("émis par validate-invoice")).toBeVisible();
+    await expect
+      .element(screen.getByText("une attente, ou un événement que personne n'écoute ni n'attend"))
+      .toBeVisible();
+
+    await validate.getByRole("button", { name: /^validate-invoice/ }).click();
+    const drawer = screen.getByRole("region", { name: "validate-invoice · Valider une facture" });
+    await expect.element(drawer.getByText("débloque")).toBeVisible();
+    await expect
+      .element(drawer.getByRole("button", { name: "bill-site", exact: true }))
+      .toBeVisible();
+    await expect.element(drawer.getByText("personne n'écoute")).not.toBeInTheDocument();
+  });
+
   it("says where the workflows of an API that begins no chain are", async () => {
     const screen = await renderApp(flux);
     const shipping = screen.getByRole("region", { name: /^Expéditions/ });

@@ -180,12 +180,16 @@ export function ChainDrawer({
             <Fact term="Émet">
               {row.emits.map((name) => {
                 const listeners = eventOf(name)?.listeners ?? [];
+                // The workflows that wait for it: it unblocks them, in a chain of their own (J39).
+                const waiters = eventOf(name)?.waiters ?? [];
                 return (
                   <span key={name} className="flex flex-wrap items-center gap-x-1.5">
                     <Zap aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
                     <span className="font-mono">{name}</span>
                     {listeners.length === 0 ? (
-                      <span className="text-xs text-muted-foreground">personne n'écoute</span>
+                      waiters.length === 0 && (
+                        <span className="text-xs text-muted-foreground">personne n'écoute</span>
+                      )
                     ) : (
                       <>
                         <span className="text-muted-foreground">→</span>
@@ -193,6 +197,17 @@ export function ChainDrawer({
                           <span key={listener.key}>
                             {index > 0 && ", "}
                             {pick(listener)}
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    {waiters.length > 0 && (
+                      <>
+                        <span className="text-xs text-muted-foreground">débloque</span>
+                        {waiters.map((waiter, index) => (
+                          <span key={waiter.key}>
+                            {index > 0 && ", "}
+                            {pick(waiter)}
                           </span>
                         ))}
                       </>

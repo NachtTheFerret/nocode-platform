@@ -269,7 +269,7 @@ function Legend() {
       </span>
       <span className="inline-flex items-center gap-1.5">
         <span aria-hidden className="w-5 border-t border-dashed border-muted-foreground" /> une
-        attente, ou un événement que personne n'écoute
+        attente, ou un événement que personne n'écoute ni n'attend
       </span>
       <span>Un workflow lancé par deux chaînes est dans les deux (×2).</span>
     </p>
@@ -517,7 +517,11 @@ function LinkView({ link, chain }: { link: ChainLink; chain: Chain }) {
 function EventPill({ link }: { link: ChainLink }) {
   const { found } = useView();
   const waits = link.kind === "waits";
-  const unheard = !waits && link.next.length === 0;
+  // An event and the wait it unblocks are in two chains, each drawn apart: the pill of each says
+  // the other's workflows. An event a workflow waits for is not one nobody listens to (test of
+  // 2026-12-13, J39).
+  const across = waits ? link.event.emitters : link.event.waiters;
+  const unheard = !waits && link.next.length === 0 && across.length === 0;
   return (
     <span
       className={cn(
@@ -540,6 +544,17 @@ function EventPill({ link }: { link: ChainLink }) {
       <span className="font-mono">{link.event.name}</span>
       {unheard && <span className="sr-only">, que personne n'écoute</span>}
       {link.next.length > 0 && <span className="sr-only">, qui lance</span>}
+      {across.length > 0 && (
+        <span className="ml-0.5 border-l border-dashed border-muted-foreground/60 pl-1.5 text-muted-foreground">
+          {waits ? "émis par" : "débloque"}{" "}
+          {across.map((row, index) => (
+            <span key={row.key}>
+              {index > 0 && ", "}
+              <span className="font-mono">{row.slug}</span>
+            </span>
+          ))}
+        </span>
+      )}
     </span>
   );
 }

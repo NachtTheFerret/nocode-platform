@@ -186,7 +186,7 @@ function IndexBody({
 }
 
 /**
- * « Créer la version N » (ADR 0022): the code the version started with kept beside the workflow,
+ * « Créer la version N » (ADR 0022): the code its runs need, at the commit the problem names, kept beside the workflow,
  * its class renamed and listed in the module, and the workflow one version up, as drafts the
  * user commits from Changements.
  */

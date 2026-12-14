@@ -168,3 +168,20 @@ describe("breakingWithoutVersion", () => {
     expect(breakingWithoutVersion(PATH, now, history(now, null, BEFORE))).toBeUndefined();
   });
 });
+
+describe("the code « Créer la version N » keeps", () => {
+  it("is the newest of the version still compatible with where it started", () => {
+    const grown = source(["reserve", "label", "notify"]);
+    const broken = source(["reserve", "notify"]);
+    const history = [
+      { commit: "3".repeat(40), text: broken },
+      { commit: "2".repeat(40), text: grown },
+      { commit: "1".repeat(40), text: BEFORE },
+    ];
+
+    expect(breakingWithoutVersion(PATH, broken, history)).toMatchObject({
+      message: expect.stringContaining("depuis le commit 1111111, où la version 1 a commencé"),
+      since: "2".repeat(40),
+    });
+  });
+});

@@ -166,7 +166,7 @@ export const indexProblemSchema = z.object({
   message: z.string(),
   path: z.string(),
   at: locationSchema.optional(),
-  /** `breaking-without-version`: the commit where the version started (ADR 0022). */
+  /** `breaking-without-version`: the commit whose code its version's runs need (ADR 0022). */
   since: z.string().optional(),
 });
 

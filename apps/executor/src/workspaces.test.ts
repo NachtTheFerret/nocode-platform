@@ -348,16 +348,18 @@ export class OrdersModule {}
         message: `Changement cassant sans nouvelle version : étape label supprimée depuis le commit ${first.body.commit.slice(0, 7)}, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.`,
         path,
         at: expect.objectContaining({ line: 2 }),
-        since: first.body.commit,
+        // The newest code of the version still compatible: runs started after « notify » was
+        // added run it too.
+        since: grown.body.commit,
       },
     ]);
-    // The code the version started with, which « Créer la version N » keeps.
-    const started = await api("get", `/v1/projects/${id}/file`)
-      .query({ branch: "main", path, commit: first.body.commit })
+    // That code, which « Créer la version N » keeps.
+    const kept = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path, commit: grown.body.commit })
       .expect(200);
-    expect(started.body).toMatchObject({
-      content: workflow(1, ["reserve", "label"]).content,
-      commit: first.body.commit,
+    expect(kept.body).toMatchObject({
+      content: workflow(1, ["reserve", "label", "notify"]).content,
+      commit: grown.body.commit,
     });
     await api("get", `/v1/projects/${id}/file`)
       .query({ branch: "main", path, commit: "f".repeat(40) })

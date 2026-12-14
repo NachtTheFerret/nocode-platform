@@ -575,8 +575,8 @@ export interface Problem {
   path: string;
   at?: Location;
   /**
-   * `breaking-without-version`: the commit where the version started, whose code « Créer la
-   * version N » keeps.
+   * `breaking-without-version`: the commit whose code « Créer la version N » keeps, the newest
+   * still compatible with where the version started.
    */
   since?: string;
 }

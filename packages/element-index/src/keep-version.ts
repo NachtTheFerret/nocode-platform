@@ -163,20 +163,26 @@ export function breakingWithoutVersion(
   if (KEPT_VERSION.test(path) || !path.endsWith(".workflow.ts")) return undefined;
   const now = workflowIn(path, text);
   if (!now) return undefined;
-  let started: { commit: string; text: string } | undefined;
+  const version: { commit: string; text: string }[] = [];
   for (const entry of history) {
     if (entry.text === null || workflowIn(path, entry.text)?.version !== now.version) break;
-    started = { commit: entry.commit, text: entry.text };
+    version.push({ commit: entry.commit, text: entry.text });
   }
+  const started = version.at(-1);
   if (!started) return undefined;
   const raise = versionRaise({ path, before: started.text, after: text });
   if (!raise) return undefined;
+  // The code to keep: the newest the version's runs can be on, still compatible with where it
+  // started. A run started after a step added at the end runs that step too.
+  const kept =
+    version.find((entry) => !versionRaise({ path, before: started.text, after: entry.text })) ??
+    started;
   return {
     severity: "error",
     code: "breaking-without-version",
     message: `Changement cassant sans nouvelle version : ${raise.reasons.join(", ")} depuis le commit ${started.commit.slice(0, 7)}, où la version ${raise.kept} a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ${raise.keptPath.slice(raise.keptPath.lastIndexOf("/") + 1)} et passez à la version ${raise.version}.`,
     path,
     at: now.at,
-    since: started.commit,
+    since: kept.commit,
   };
 }

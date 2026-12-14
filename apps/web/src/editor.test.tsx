@@ -2510,10 +2510,11 @@ describe("the migration of the tables", () => {
       .element(popup.getByText("Ce qu'elle peut faire aux lignes déjà là :"))
       .toBeVisible();
     const said = popup.getByRole("listitem");
+    // With the button that gives its rows a value, after its text.
     await expect
       .element(said.nth(0))
       .toHaveTextContent(
-        "chantiers.reference : ajoutée obligatoire, sans valeur par défaut : la migration échoue si « chantiers » a des lignes",
+        "chantiers.reference : ajoutée obligatoire, sans valeur par défaut : la migration échoue si « chantiers » a des lignesDonner une valeur aux lignes existantes",
       );
     await expect
       .element(said.nth(1))
@@ -2533,5 +2534,105 @@ describe("the migration of the tables", () => {
     await popup.getByRole("button", { name: "Ouvrir la migration" }).click();
     await expect.poll(() => screen.router.state.location.search).toEqual({ path });
     await expect.element(screen.getByRole("dialog", { name: MIGRATION })).not.toBeInTheDocument();
+  });
+
+  describe("a value for the rows already there (test of 2026-12-14, J33)", () => {
+    const path = "packages/db/migrations/20261214120000_reference/migration.sql";
+    const statement = 'ALTER TABLE "chantiers" ADD COLUMN "reference" text NOT NULL;';
+    const withValue = (value: string) =>
+      `ALTER TABLE "chantiers" ADD COLUMN "reference" text DEFAULT '${value}' NOT NULL;\n` +
+      "--> statement-breakpoint\n" +
+      'ALTER TABLE "chantiers" ALTER COLUMN "reference" DROP DEFAULT;\n';
+    const committed = () => [
+      {
+        ...migration("passed", [
+          step("checkout", "passed"),
+          step("install", "passed"),
+          step("generate", "passed"),
+          step("commit", "passed", `${path}\nCommit 4f5e6d7c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e\n`),
+        ]),
+        warnings: [
+          { kind: "not_null_without_default", path, table: "chantiers", column: "reference" },
+          { kind: "drop_table", path, table: "brouillons" },
+        ],
+      },
+    ];
+    /** Writes the value asked for the column in the popover of the badge. */
+    async function giveValue(screen: Screen, value: string) {
+      const popup = await openBadge(
+        screen,
+        "Migration de la base commitée : 4f5e6d7, à vérifier",
+        MIGRATION,
+      );
+      // Only a column added NOT NULL takes one.
+      expect(popup.getByRole("button", { name: /^Donner une valeur/ }).all()).toHaveLength(1);
+      await popup
+        .getByRole("button", {
+          name: "Donner une valeur aux lignes existantes de chantiers.reference",
+        })
+        .click();
+      const field = popup.getByLabelText("Valeur des lignes existantes de chantiers.reference");
+      await expect
+        .element(popup.getByRole("button", { name: "Écrire dans la migration" }))
+        .toBeDisabled();
+      await field.fill(value);
+      await popup.getByRole("button", { name: "Écrire dans la migration" }).click();
+      return popup;
+    }
+
+    it("writes it in the migration as a draft, then opens it", async () => {
+      resetDrafts();
+      files[path] = `${statement}\n`;
+      onTestFinished(() => {
+        delete files[path];
+      });
+      worker.use(...jobsOf(committed));
+      const screen = await renderApp(editor);
+      await giveValue(screen, "l'atelier");
+
+      await expect.poll(() => screen.router.state.location.search).toEqual({ path });
+      expect(saves).toEqual([
+        {
+          branch: "main",
+          path,
+          content: withValue("l''atelier"),
+          base: HEAD,
+          baseSha: SHA,
+          previous: null,
+        },
+      ]);
+      await expect.poll(editorText).toContain("DROP DEFAULT");
+    });
+
+    it("writes it over the draft of the migration, and says a statement changed by hand", async () => {
+      resetDrafts();
+      files[path] = "-- written again by hand\n";
+      onTestFinished(() => {
+        delete files[path];
+      });
+      serverDrafts.set(path, { content: `-- my note\n${statement}\n` });
+      worker.use(...jobsOf(committed));
+      const screen = await renderApp(editor);
+      await giveValue(screen, "C-0001");
+      await expect.poll(() => saves).toHaveLength(1);
+      expect(saves[0]).toMatchObject({
+        path,
+        content: `-- my note\n${withValue("C-0001")}`,
+        previous: SAVED_AT,
+      });
+      await expect.poll(() => screen.router.state.location.search).toEqual({ path });
+
+      // The draft gone, the file of the branch has no such statement any more.
+      serverDrafts.delete(path);
+      const popup = await giveValue(screen, "C-0002");
+      await expect
+        .element(
+          popup.getByText(
+            "La migration n'a plus cette instruction telle que drizzle-kit l'écrit : corrigez-la dans l'éditeur.",
+          ),
+        )
+        .toBeVisible();
+      expect(saves).toHaveLength(1);
+    });
   });
 });

@@ -2,8 +2,10 @@ import { type Creation, isSlug, type WrittenFile } from "./create-workflow";
 import { syncImports } from "./edit-imports";
 import { addToModule, aliasOf, APP_SOURCE, append, edited, moduleIn, pascal } from "./edit-module";
 import { indentOf, quoted, Refusal, refuse, type Writer } from "./edit-writer";
+import { relativeTo, SCRIPT } from "./move-imports";
 import { importsOf } from "./read-file";
 import { argumentsOf, children } from "./syntax";
+import type { IndexedTable } from "./types";
 import { calleeOf } from "./workflow";
 
 // A new event, function or table, written where the project's conventions want them (board
@@ -44,11 +46,55 @@ export interface NewFunction {
   slug: string;
 }
 
+/**
+ * The kinds of a column of a new table: those of a field, and a decimal for amounts, a day, a list
+ * of choices, a relation to another table (gardening test of 2026-12-14, J1 and J4).
+ */
+export const NEW_COLUMN_TYPES = [
+  "string",
+  "int",
+  "decimal",
+  "number",
+  "boolean",
+  "uuid",
+  "date",
+  "datetime",
+  "enum",
+  "relation",
+] as const;
+export type NewColumnType = (typeof NEW_COLUMN_TYPES)[number];
+
+/**
+ * The table a relation points at, by its key `id`, and the type that key has, which the column
+ * that points at it takes.
+ */
+export interface TableReference {
+  /** Its name in the database. */
+  name: string;
+  /** The variable the code reads it by, which the new file imports. */
+  declaredAs: string;
+  path: string;
+  key: "uuid" | "integer" | "text";
+}
+
+export interface NewColumn {
+  name: string;
+  type: NewColumnType;
+  /** A row may leave it empty: no `.notNull()`. Required unless said (J2). */
+  optional?: boolean;
+  /** What a row takes when it gives none: Oui or Non for a boolean, one of the values of a list. */
+  default?: boolean | string;
+  /** The values of a list of choices, in their order. */
+  values?: string[];
+  /** The table a relation points at. */
+  references?: TableReference;
+}
+
 export interface NewTable {
   /** Its name in the database: `shipments`. */
   name: string;
   /** Its columns, besides `id`, its key, and `created_at`, which it starts with. */
-  columns: { name: string; type: NewFieldType }[];
+  columns: NewColumn[];
 }
 
 /** Where the tables of a project are, and the file that exports them to drizzle-kit. */
@@ -58,15 +104,67 @@ export const SCHEMA_PATH = "packages/db/src/schema.ts";
 /** The columns every new table has, as the generator writes them: its key, and when it was made. */
 export const TABLE_OWN_COLUMNS = ["id", "created_at"] as const;
 
-/** The column of each type, as the generator writes it (`fields.ts` of the generator). */
-const COLUMN_TYPES: Record<NewFieldType, { pg: string; call: string }> = {
+/**
+ * The column of each plain type, as the generator writes it (`fields.ts` of the generator). A
+ * decimal holds an amount exactly, two digits after the point, as money is counted: a
+ * doublePrecision would add 0.1 and 0.2 into 0.30000000000000004 (J4).
+ */
+const COLUMN_TYPES: Record<
+  Exclude<NewColumnType, "enum" | "relation">,
+  { pg: string; call: string }
+> = {
   string: { pg: "text", call: "text()" },
   int: { pg: "integer", call: "integer()" },
+  decimal: { pg: "numeric", call: "numeric({ precision: 12, scale: 2 })" },
   number: { pg: "doublePrecision", call: "doublePrecision()" },
   boolean: { pg: "boolean", call: "boolean()" },
   uuid: { pg: "uuid", call: "uuid()" },
+  date: { pg: "date", call: "date()" },
   datetime: { pg: "timestamp", call: "timestamp({ withTimezone: true })" },
 };
+
+/** The column that points at a key of each type. */
+const KEY_COLUMNS: Record<TableReference["key"], { pg: string; call: string }> = {
+  uuid: COLUMN_TYPES.uuid,
+  integer: COLUMN_TYPES.int,
+  text: COLUMN_TYPES.string,
+};
+
+/**
+ * The key a relation points at: the column `id` of a table, which the generator gives every table,
+ * when a column of uuid, integer or text holds its values as they are. A key of `bigint` or of
+ * another type is left to the code.
+ */
+const KEY_TYPES: Record<string, TableReference["key"]> = {
+  uuid: "uuid",
+  integer: "integer",
+  serial: "integer",
+  smallint: "integer",
+  smallserial: "integer",
+  text: "text",
+  varchar: "text",
+};
+
+/** The table a relation can point at, by its key `id`; none when it has no such key. */
+export function tableReferenceOf(
+  table: Pick<IndexedTable, "name" | "declaredAs" | "path"> & {
+    columns: readonly { name: string; type: string; array?: boolean }[];
+  },
+): TableReference | undefined {
+  const key = table.columns.find((column) => column.name === "id");
+  const type = key && !key.array ? KEY_TYPES[key.type] : undefined;
+  if (type === undefined || table.name === undefined || table.declaredAs === undefined) {
+    return undefined;
+  }
+  return { name: table.name, declaredAs: table.declaredAs, path: table.path, key: type };
+}
+
+/** The variable of the list of a column: `chantiers` and `statut` give `chantiersStatutEnum`. */
+const enumVariableOf = (table: string, column: string) =>
+  `${tableVariableOf(`${table}_${column}`).slice(0, -"Table".length)}Enum`;
+
+/** Postgres refuses a value of an enum longer than this (`NAMEDATALEN` - 1). */
+const ENUM_VALUE_BYTES = 63;
 
 /** As the definition format wrote event names: words separated by dots. */
 const EVENT_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
@@ -177,11 +275,48 @@ export function checkNewTable(table: NewTable): string | undefined {
     if (own.includes(column.name)) return `La table a déjà sa colonne ${column.name}.`;
     if (seen.has(column.name)) return `Deux colonnes s'appellent ${column.name}.`;
     seen.add(column.name);
-    if (!Object.hasOwn(COLUMN_TYPES, column.type)) {
-      return `Le type ${column.type} n'est pas un de ${Object.keys(COLUMN_TYPES).join(", ")}.`;
-    }
+    const refused = checkNewColumn(column);
+    if (refused !== undefined) return refused;
   }
   return undefined;
+}
+
+/** Why a column of a new table cannot be written as given, besides its name, or nothing. */
+function checkNewColumn(column: NewColumn): string | undefined {
+  const { name, type } = column;
+  if (!NEW_COLUMN_TYPES.includes(type)) {
+    return `Le type ${type} n'est pas un de ${NEW_COLUMN_TYPES.join(", ")}.`;
+  }
+  if (type === "enum") {
+    const values = column.values ?? [];
+    if (values.length === 0) return `La liste de choix ${name} n'a aucune valeur.`;
+    const seen = new Set<string>();
+    for (const value of values) {
+      if (value.trim() === "") return `La liste de choix ${name} a une valeur vide.`;
+      if (seen.has(value)) return `La liste de choix ${name} a deux fois la valeur ${value}.`;
+      if (new TextEncoder().encode(value).length > ENUM_VALUE_BYTES) {
+        return `La valeur ${value} de ${name} dépasse les ${ENUM_VALUE_BYTES} octets que Postgres accepte.`;
+      }
+      seen.add(value);
+    }
+  }
+  if (type === "relation" && column.references === undefined) {
+    return `La relation ${name} ne dit pas vers quelle table.`;
+  }
+  const value = column.default;
+  if (value === undefined) return undefined;
+  // A default here only where a value is picked, not typed: the others, in the code.
+  if (type === "boolean") {
+    return typeof value === "boolean"
+      ? undefined
+      : `La valeur par défaut de ${name} est Oui ou Non.`;
+  }
+  if (type === "enum") {
+    return typeof value === "string" && column.values?.includes(value)
+      ? undefined
+      : `La valeur par défaut de ${name}, ${String(value)}, n'est pas une de ses valeurs.`;
+  }
+  return `La colonne ${name} ne prend pas de valeur par défaut ici : écrivez-la dans le code.`;
 }
 
 /** The text of a new event: its name and the schema of its payload. */
@@ -214,21 +349,52 @@ function functionSource(fn: NewFunction) {
 }
 
 /**
- * The text of a new table, as the generator writes one: its key made by the database, its columns
- * required, and when each row was made.
+ * The text of a new table, as the generator writes one: its key made by the database, its columns,
+ * and when each row was made. A column is required unless it is said optional, a list of choices
+ * is a `pgEnum` of the file, which Postgres checks and the index reads, and a relation imports the
+ * table it points at, as the generator does, by a path from the file.
  */
 function tableSource(table: NewTable) {
   const pg = new Set(["snakeCase", "timestamp", "uuid"]);
-  for (const column of table.columns) pg.add(COLUMN_TYPES[column.type].pg);
+  const imports = new Map<string, string>();
+  const enums: string[] = [];
+  const columns = table.columns.map((column) => {
+    let call: string;
+    if (column.type === "enum") {
+      const variable = enumVariableOf(table.name, column.name);
+      pg.add("pgEnum");
+      const values = (column.values ?? []).map(quoted).join(", ");
+      enums.push(
+        `export const ${variable} = pgEnum(${quoted(`${table.name}_${column.name}`)}, [${values}]);`,
+      );
+      call = `${variable}()`;
+    } else if (column.type === "relation") {
+      const target = column.references!;
+      pg.add(KEY_COLUMNS[target.key].pg);
+      imports.set(target.declaredAs, relativeTo(TABLES_FOLDER, target.path.replace(SCRIPT, "")));
+      call = KEY_COLUMNS[target.key].call;
+    } else {
+      pg.add(COLUMN_TYPES[column.type].pg);
+      call = COLUMN_TYPES[column.type].call;
+    }
+    if (!column.optional) call += ".notNull()";
+    if (column.default !== undefined) call += `.default(${JSON.stringify(column.default)})`;
+    if (column.type === "relation")
+      call += `.references(() => ${column.references!.declaredAs}.id)`;
+    return `  ${column.name}: ${call},`;
+  });
+  const own = [...imports]
+    .toSorted(([, a], [, b]) => a.localeCompare(b))
+    .map(([variable, from]) => `import { ${variable} } from ${quoted(from)};`);
   return [
     'import { sql } from "drizzle-orm";',
     `import { ${[...pg].toSorted().join(", ")} } from "drizzle-orm/pg-core";`,
+    ...(own.length > 0 ? ["", ...own] : []),
+    ...(enums.length > 0 ? ["", ...enums] : []),
     "",
     `export const ${tableVariableOf(table.name)} = snakeCase.table(${quoted(table.name)}, {`,
     "  id: uuid().primaryKey().default(sql`uuidv7()`),",
-    ...table.columns.map(
-      (column) => `  ${column.name}: ${COLUMN_TYPES[column.type].call}.notNull(),`,
-    ),
+    ...columns,
     "  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),",
     "});",
     "",

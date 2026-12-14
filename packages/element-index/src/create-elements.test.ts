@@ -18,6 +18,7 @@ import {
   type NewTable,
   SCHEMA_PATH,
   tablePathOf,
+  tableReferenceOf,
 } from "./create-elements";
 import type { WrittenFile } from "./create-workflow";
 import { readFile } from "./read-file";
@@ -371,6 +372,130 @@ export * from "@repo/workflow/tables";
 `);
   });
 
+  // Gardening test of 2026-12-14: every column came out required with no default (J2), a number
+  // as a doublePrecision even for an amount (J4), and a relation, a list of choices or a day had
+  // to be written in code (J1).
+  it("writes a column optional or with a default, a decimal, a day, a list as a pgEnum of its file, a relation with its import", () => {
+    const clients = tableReferenceOf(
+      readFile(
+        "packages/db/src/tables/clients.table.ts",
+        `export const clientsTable = snakeCase.table("clients", { id: uuid().primaryKey().default(sql\`uuidv7()\`), nom: text().notNull() });\n`,
+      ).elements[0] as IndexedTable,
+    );
+    expect(clients).toEqual({
+      name: "clients",
+      declaredAs: "clientsTable",
+      path: "packages/db/src/tables/clients.table.ts",
+      key: "uuid",
+    });
+    const table: NewTable = {
+      name: "chantiers",
+      columns: [
+        { name: "client_id", type: "relation", references: clients },
+        {
+          name: "statut",
+          type: "enum",
+          values: ["prévu", "en cours", "terminé", "facturé"],
+          default: "prévu",
+        },
+        { name: "debut", type: "date" },
+        { name: "montant", type: "decimal" },
+        { name: "surface", type: "number", optional: true },
+        { name: "urgent", type: "boolean", default: false },
+        { name: "note", type: "string", optional: true },
+        { name: "equipe_id", type: "relation", optional: true, references: clients },
+      ],
+    };
+    const path = "packages/db/src/tables/chantiers.table.ts";
+    const files = written(createTable(table, { path: SCHEMA_PATH, text: schema }));
+
+    expect(files.get(path)?.text).toBe(`import { sql } from "drizzle-orm";
+import { boolean, date, doublePrecision, numeric, pgEnum, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+
+import { clientsTable } from "./clients.table";
+
+export const chantiersStatutEnum = pgEnum("chantiers_statut", ["prévu", "en cours", "terminé", "facturé"]);
+
+export const chantiersTable = snakeCase.table("chantiers", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  client_id: uuid().notNull().references(() => clientsTable.id),
+  statut: chantiersStatutEnum().notNull().default("prévu"),
+  debut: date().notNull(),
+  montant: numeric({ precision: 12, scale: 2 }).notNull(),
+  surface: doublePrecision(),
+  urgent: boolean().notNull().default(false),
+  note: text(),
+  equipe_id: uuid().references(() => clientsTable.id),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+`);
+    // The index reads it back as written: what a row must give, what it may leave.
+    const read = readFile(path, files.get(path)!.text);
+    expect(read.problems).toEqual([]);
+    const [declared] = read.elements as IndexedTable[];
+    expect(
+      declared?.columns.map(({ name, type, values, required, filled }) => ({
+        name,
+        type,
+        ...(values ? { values } : {}),
+        ...(required ? { required } : {}),
+        ...(filled ? { filled } : {}),
+      })),
+    ).toEqual([
+      { name: "id", type: "uuid", filled: true },
+      { name: "client_id", type: "uuid", required: true },
+      {
+        name: "statut",
+        type: "chantiersStatutEnum",
+        values: ["prévu", "en cours", "terminé", "facturé"],
+        filled: true,
+      },
+      { name: "debut", type: "date", required: true },
+      { name: "montant", type: "numeric", required: true },
+      { name: "surface", type: "doublePrecision" },
+      { name: "urgent", type: "boolean", filled: true },
+      { name: "note", type: "text" },
+      { name: "equipe_id", type: "uuid" },
+      { name: "created_at", type: "timestamp", filled: true },
+    ]);
+  });
+
+  it("points a relation at the key id of a table, of its type, from wherever its file is", () => {
+    const tableOf = (path: string, id: string) =>
+      readFile(path, `export const teamsTable = snakeCase.table("teams", { ${id} });\n`)
+        .elements[0] as IndexedTable;
+    const teams = (id: string) => tableOf("packages/db/src/tables/teams.table.ts", id);
+    expect(tableReferenceOf(teams("id: serial().primaryKey()"))?.key).toBe("integer");
+    expect(
+      tableReferenceOf(teams("id: integer().primaryKey().generatedAlwaysAsIdentity()"))?.key,
+    ).toBe("integer");
+    expect(tableReferenceOf(teams("id: text().primaryKey()"))?.key).toBe("text");
+    // No key id, or one whose values a column of this kind could not hold as they are.
+    expect(tableReferenceOf(teams("code: text().primaryKey()"))).toBeUndefined();
+    expect(tableReferenceOf(teams("id: bigserial({ mode: 'bigint' }).primaryKey()"))).toBe(
+      undefined,
+    );
+
+    const elsewhere = tableReferenceOf(
+      tableOf("packages/db/src/legacy/teams.table.ts", "id: serial().primaryKey()"),
+    )!;
+    const files = written(
+      createTable(
+        {
+          name: "members",
+          columns: [{ name: "team_id", type: "relation", references: elsewhere }],
+        },
+        { path: SCHEMA_PATH, text: schema },
+      ),
+    );
+    const text = files.get("packages/db/src/tables/members.table.ts")!.text;
+    expect(text).toContain('import { teamsTable } from "../legacy/teams.table";');
+    expect(text).toContain("team_id: integer().notNull().references(() => teamsTable.id),");
+    expect(text).toContain(
+      'import { integer, snakeCase, timestamp, uuid } from "drizzle-orm/pg-core";',
+    );
+  });
+
   it("starts with its key and its date alone, and is the first a schema with no table exports", () => {
     const files = written(
       createTable({ name: "order_items", columns: [] }, { path: SCHEMA_PATH, text: emptySchema }),
@@ -427,6 +552,38 @@ export * from "./tables/shipments.table";
           { name: "carrier", type: "int" },
         ]),
         "Deux colonnes s'appellent carrier.",
+      ],
+      [
+        shipments([{ name: "status", type: "enum", values: [] }]),
+        "La liste de choix status n'a aucune valeur.",
+      ],
+      [
+        shipments([{ name: "status", type: "enum", values: ["sent", " "] }]),
+        "La liste de choix status a une valeur vide.",
+      ],
+      [
+        shipments([{ name: "status", type: "enum", values: ["sent", "sent"] }]),
+        "La liste de choix status a deux fois la valeur sent.",
+      ],
+      [
+        shipments([{ name: "status", type: "enum", values: ["é".repeat(32)] }]),
+        `La valeur ${"é".repeat(32)} de status dépasse les 63 octets que Postgres accepte.`,
+      ],
+      [
+        shipments([{ name: "status", type: "enum", values: ["sent"], default: "lost" }]),
+        "La valeur par défaut de status, lost, n'est pas une de ses valeurs.",
+      ],
+      [
+        shipments([{ name: "insured", type: "boolean", default: "yes" }]),
+        "La valeur par défaut de insured est Oui ou Non.",
+      ],
+      [
+        shipments([{ name: "carrier", type: "string", default: "post" }]),
+        "La colonne carrier ne prend pas de valeur par défaut ici : écrivez-la dans le code.",
+      ],
+      [
+        shipments([{ name: "order_id", type: "relation" }]),
+        "La relation order_id ne dit pas vers quelle table.",
       ],
     ];
     for (const [table, refused] of refusals) {

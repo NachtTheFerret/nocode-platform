@@ -16,7 +16,7 @@ export interface FileMove {
 }
 
 /** The extensions an import leaves out: TypeScript finds the file without them. */
-const SCRIPT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+export const SCRIPT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 /** Where the module of an import is written: `import … from`, `export … from`, `import(…)`. */
 const NAMES_A_MODULE = new Set(["ImportDeclaration", "ExportDeclaration", "DynamicImport"]);
@@ -28,7 +28,7 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const rootOf = (path: string) => /^((?:apps|packages)\/[^/]+)\//.exec(path)?.[1];
 
 /** A path seen from a folder, as a relative import writes it: `./a`, `../b/c`. */
-function relativeTo(folder: string, target: string) {
+export function relativeTo(folder: string, target: string) {
   const from = folder === "" ? [] : folder.split("/");
   const to = target.split("/");
   let common = 0;

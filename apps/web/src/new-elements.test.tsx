@@ -757,6 +757,43 @@ describe("a new table", () => {
     expect(batches).toEqual([]);
   });
 
+  // Gardening test of 2026-12-14 (J5): Échap on the list of types closed the whole dialog, and
+  // what was typed went with it.
+  it("stays open on Échap from a list, and keeps what is typed until « Annuler »", async () => {
+    const screen = await renderApp(editor);
+    const create = screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouvelle table" });
+    await create.click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+    await name.fill("clients");
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    await userEvent.keyboard("nom");
+    await columns.getByRole("combobox", { name: "Type de la colonne nom" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).toBeVisible();
+
+    // Closed by Échap from a field, it opens again as it was left.
+    await name.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await create.click();
+    await expect.element(name).toHaveValue("clients");
+    await expect
+      .element(columns.getByRole("textbox", { name: "Nom de la colonne 1" }))
+      .toHaveValue("nom");
+
+    // « Annuler » leaves nothing of it.
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await create.click();
+    await expect.element(name).toHaveValue("");
+    expect(columns.getByRole("textbox", { name: "Nom de la colonne 1" }).query()).toBeNull();
+    expect(batches).toEqual([]);
+  });
+
   // Gardening test of 2026-12-14 (J6): its examples were in English, and its note named the file
   // « tables/.table.ts » before any name was typed.
   it("gives its examples in French, and names its file once its name is typed", async () => {

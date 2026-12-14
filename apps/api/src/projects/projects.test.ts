@@ -1489,8 +1489,15 @@ describe("the projects of the platform and their environments", () => {
     expect(body.readAt).toEqual(expect.any(String));
     expect(
       body.routes.map((route: { method: string; path: string }) => `${route.method} ${route.path}`),
-    ).toEqual(["GET /orders", "POST /orders", "GET /orders/{id}"]);
-    expect(body.routes[1]).toMatchObject({
+    ).toEqual(["GET /admin/v1/meta", "GET /orders", "POST /orders", "GET /orders/{id}"]);
+    // Those of the admin API, listed and marked (ADR 0022).
+    expect(body.routes.map((route: { system: boolean }) => route.system)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(body.routes[2]).toMatchObject({
       summary: "Créer une commande",
       body: { required: true, schema: { title: "CreateOrderBody" } },
     });

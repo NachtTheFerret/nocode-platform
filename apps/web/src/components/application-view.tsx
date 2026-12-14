@@ -393,7 +393,8 @@ export function ApplicationView({
           {
             value: "routes",
             label: "Routes",
-            count: routes.data?.routes.length,
+            // Those of the project: the system's are the same in every API.
+            count: routes.data?.routes.filter((route) => !route.system).length,
             content: (
               <RoutesSection
                 routes={routes}

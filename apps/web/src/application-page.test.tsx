@@ -302,6 +302,55 @@ describe("the page of an application", () => {
       );
   });
 
+  it("lists the routes of the admin API apart, last, marked « système », and counts only the project's (ADR 0022)", async () => {
+    worker.use(
+      getReadApplicationRoutesMockHandler({
+        ...apiRoutes,
+        routes: [
+          {
+            method: "GET",
+            path: "/admin/v1/meta",
+            operationId: "readMeta",
+            module: null,
+            system: true,
+            summary: null,
+            description: null,
+            parameters: [],
+            body: null,
+            responses: [{ status: "200", description: null, schema: null }],
+          },
+          ...apiRoutes.routes,
+        ],
+      }),
+    );
+    const screen = await renderApp(`${api}?tab=routes`);
+    const section = screen.getByRole("region", { name: "Routes" });
+    await expect.element(section.getByText("/admin/v1/meta")).toBeVisible();
+    expect(
+      section
+        .getByRole("heading", { level: 3 })
+        .elements()
+        .map((heading) => heading.textContent),
+    ).toEqual(["racine", "orders", "système"]);
+    const system = section.getByRole("list", { name: "Routes système" });
+    await expect.element(system.getByText("/admin/v1/meta")).toBeVisible();
+    expect(system.getByText("/health").elements()).toEqual([]);
+    await expect.element(screen.getByRole("tab", { name: "Routes 2" })).toBeVisible();
+  });
+
+  it("says an API that serves only the routes of the system", async () => {
+    worker.use(
+      getReadApplicationRoutesMockHandler({
+        ...apiRoutes,
+        routes: [{ ...apiRoutes.routes[0]!, path: "/admin/v1/meta", system: true }],
+      }),
+    );
+    const screen = await renderApp(`${api}?tab=routes`);
+    const section = screen.getByRole("region", { name: "Routes" });
+    await expect.element(section.getByText("Elle ne sert aucune route du projet.")).toBeVisible();
+    await expect.element(section.getByText("/admin/v1/meta")).toBeVisible();
+  });
+
   it("says an API that does not document its routes", async () => {
     worker.use(
       http.get(

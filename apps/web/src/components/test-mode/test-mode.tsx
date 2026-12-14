@@ -393,6 +393,7 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
 
       <TestDock
         tested={tested}
+        apis={apis}
         emissions={emissions.data?.emissions}
         emissionsFailure={
           emissions.isError

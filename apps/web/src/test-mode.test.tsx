@@ -586,6 +586,49 @@ describe("the test mode of the editor", () => {
       .toEqual({ workflow: "ship-order", input: sleeping.input });
   });
 
+  // The tab « Journaux » said « Plus tard » : after a 500, the log was in Monitoring, out of the
+  // test mode (test of 2026-12-13, J22).
+  it("shows the log of the API tested in its tab « Journaux », as Monitoring shows it (J22)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 9,
+          features: [...localMeta.features, "metrics", "logs"],
+        }),
+      ),
+      http.get(`${ADMIN}/logs`, () =>
+        HttpResponse.json({
+          instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+          lines: [
+            {
+              seq: 1,
+              time: "2026-11-10T12:20:00.000Z",
+              level: "error",
+              message: "insert into heures failed",
+              traceId: null,
+              runId: null,
+              text: '{"level":"error","msg":"insert into heures failed"}',
+              truncated: false,
+            },
+          ],
+          first: 1,
+          last: 1,
+          limits: { lines: 2000, bytes: 1_048_576, line: 8192 },
+        }),
+      ),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("tab", { name: "Journaux" }).click();
+    const logs = screen.getByRole("region", { name: "Journaux" });
+    await expect
+      .element(logs.getByText("insert into heures failed", { exact: true }))
+      .toBeVisible();
+    expect(screen.getByText(/Plus tard/).elements()).toEqual([]);
+  });
+
   it("has no tool to reset the database of Local for now", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);

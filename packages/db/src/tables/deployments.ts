@@ -28,14 +28,6 @@ export const deploymentsTable = snakeCase.table(
     applicationId: uuid().notNull(),
     /** For an API, its address without /admin/v1; for a web app, the address of the site. */
     url: text().notNull(),
-    /**
-     * The ADMIN_API_KEY of an API, sealed with ENVIRONMENT_KEYS_SECRET (AES-256-GCM): a copy of
-     * the database gives no key. Opened only to call the API, never sent to a browser. None for a
-     * web app.
-     */
-    adminKey: text(),
-    /** When its key was given or replaced. */
-    keySetAt: timestamp({ withTimezone: true }),
     /** The last description its admin API gave (`GET /admin/v1/app`): never a run. */
     plan: jsonb(),
     planReadAt: timestamp({ withTimezone: true }),

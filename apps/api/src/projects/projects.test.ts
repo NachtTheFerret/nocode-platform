@@ -48,7 +48,7 @@ import { apiEnv } from "#src/env";
 import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
-import { environmentBinding, environmentKey } from "#src/projects/environment-key";
+import { environmentBinding } from "#src/projects/environment-key";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { FakeExecutor } from "#src/projects/executor.fixture";
 import { Formatter } from "#src/projects/formatter";
@@ -744,15 +744,6 @@ describe("the projects of the platform and their environments", () => {
   const healthOf = (projectId: string, environmentId: string) =>
     api().get(`/projects/${projectId}/environments/${environmentId}/health`);
 
-  /** Where an environment deploys its API: its address. */
-  async function rowOf(environmentId: string) {
-    const [row] = await db
-      .select()
-      .from(deploymentsTable)
-      .where(eq(deploymentsTable.environmentId, environmentId));
-    return row!;
-  }
-
   /** An environment as stored: the key its APIs share, sealed, and the addresses it goes to. */
   async function keyRowOf(environmentId: string) {
     const [row] = await db
@@ -888,7 +879,6 @@ describe("the projects of the platform and their environments", () => {
     expect(row.adminKey).not.toContain(KEY);
     expect(row.adminKey?.startsWith("v2.")).toBe(true);
     expect(row.keyUrls).toEqual([adminUrl]);
-    expect((await rowOf(environmentId)).adminKey).toBeNull();
   });
 
   it("keeps an address as its origin and its path, normalized", async () => {
@@ -1986,8 +1976,6 @@ describe("the projects of the platform and their environments", () => {
           { slug: "production", deployments: [] },
         ],
       });
-      const site = await deploymentOf(stagingOf(created), idOf(created, "site"));
-      expect(site?.adminKey).toBeNull();
       expect(JSON.stringify(created)).not.toContain(KEY);
     });
 
@@ -2199,70 +2187,6 @@ describe("the projects of the platform and their environments", () => {
       );
       await back(KEY).expect(200);
       expect((await keyRowOf(environment)).keyUrls).toEqual(both);
-    });
-
-    it("moves the keys of its APIs to the environment at its first use, the newest kept (ADR 0022)", async () => {
-      const OTHER = "another-key-of-the-admin-api-entirely";
-      const created = await projectWith(
-        { name: "Boutique", applications: [apiApp("api"), apiApp("billing")] },
-        {
-          name: "Staging",
-          key: KEY,
-          deployments: [
-            { application: "api", deployed: true, url: adminUrl },
-            { application: "billing", deployed: true, url: elsewhereUrl },
-          ],
-        },
-      );
-      const environment = stagingOf(created);
-      const vault = app.get(KeyVault);
-      const [main, billing] = [
-        await deploymentOf(environment, idOf(created, "api")),
-        await deploymentOf(environment, idOf(created, "billing")),
-      ];
-      /** As the platform kept keys before the single key: one per API, sealed for its row. */
-      const before = async (
-        keys: { row: typeof main; key: string; at: string; url?: string }[],
-      ) => {
-        await db
-          .update(environmentsTable)
-          .set({ adminKey: null, keySetAt: null, keyUrls: [] })
-          .where(eq(environmentsTable.id, environment));
-        for (const { row, key, at, url } of keys) {
-          await db
-            .update(deploymentsTable)
-            .set({
-              adminKey: vault.seal(key, { deploymentId: row!.id, url: url ?? row!.url }),
-              keySetAt: new Date(at),
-            })
-            .where(eq(deploymentsTable.id, row!.id));
-        }
-      };
-
-      await before([
-        { row: main, key: OTHER, at: "2026-11-01T10:00:00.000Z" },
-        { row: billing, key: KEY, at: "2026-12-01T10:00:00.000Z" },
-      ]);
-      await healthOf(created.id, environment).expect(200);
-      const moved = await keyRowOf(environment);
-      // The newest key, for the two addresses, which their own keys vouched for.
-      expect(moved.keyUrls).toEqual([adminUrl, elsewhereUrl].toSorted());
-      expect(moved.keySetAt).toEqual(new Date("2026-12-01T10:00:00.000Z"));
-      expect(vault.open(moved.adminKey!, environmentBinding(environment, moved.keyUrls))).toBe(KEY);
-
-      // A key sealed for another address (the row changed outside the platform) vouches for
-      // nothing: the older one is kept, for its own address only.
-      await before([
-        { row: main, key: OTHER, at: "2026-11-01T10:00:00.000Z" },
-        { row: billing, key: KEY, at: "2026-12-01T10:00:00.000Z", url: "https://attacker.example" },
-      ]);
-      // Read by itself: the health just read is cached, and opens no key.
-      await environmentKey(db, vault, environment);
-      const vouched = await keyRowOf(environment);
-      expect(vouched.keyUrls).toEqual([adminUrl]);
-      expect(vault.open(vouched.adminKey!, environmentBinding(environment, [adminUrl]))).toBe(
-        OTHER,
-      );
     });
 
     it("saves an environment: a key left out stays at its address, and never goes to another", async () => {
@@ -7433,11 +7357,11 @@ describe("Local, read by the browser", () => {
       { applicationId: applications[0]!.id, url: "http://localhost:3000", keySetAt: null },
       { applicationId: applications[1]!.id, url: "http://localhost:5173", keySetAt: null },
     ]);
-    const rows = await db
-      .select({ adminKey: deploymentsTable.adminKey })
-      .from(deploymentsTable)
-      .where(eq(deploymentsTable.environmentId, environment.id));
-    expect(rows.map((row) => row.adminKey)).toEqual([null, null]);
+    const [row] = await db
+      .select({ adminKey: environmentsTable.adminKey })
+      .from(environmentsTable)
+      .where(eq(environmentsTable.id, environment.id));
+    expect(row?.adminKey).toBeNull();
   });
 
   it("never calls it: each route that reads an environment answers 409", async () => {

@@ -55,6 +55,12 @@ const REVIEWED = new Map([
     "drops flux_layouts, where the boxes of the canvas of the Flux were moved: the Flux in " +
       "chains has no boxes to place (lot 5 of the big test), so its rows are lost on purpose",
   ],
+  [
+    "20261214174251_outgoing_arachne",
+    "drops deployments.admin_key and key_set_at: an environment holds one key since " +
+      "20261214112943_unique_energizer (ADR 0022); a key not yet moved to its environment is " +
+      "lost on purpose (the owner's choice, 14 December 2026), and is given again",
+  ],
 ]);
 
 const migrations = join(import.meta.dirname, "..", "migrations");

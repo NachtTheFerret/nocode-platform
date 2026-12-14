@@ -14,6 +14,7 @@ import type {
   RepositorySearch,
   RepositorySearchResult,
   RepositoryTree,
+  VersionSource,
 } from "@repo/schemas";
 
 import { type ApiEnv, ENV } from "#src/env";
@@ -257,6 +258,13 @@ export class ExecutorClient {
   /** The element index of a branch (ADR 0020): its workflows, functions, events, tables, problems. */
   index(projectId: string, branch: string) {
     return this.call<ElementIndex>("GET", projectId, "index", { query: { branch } });
+  }
+
+  /** Where the code of a version of a workflow is: the branch, or a commit of its history. */
+  versionSource(projectId: string, branch: string, slug: string, version: number) {
+    return this.call<VersionSource>("GET", projectId, "version-source", {
+      query: { branch, slug, version: String(version) },
+    });
   }
 
   commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {

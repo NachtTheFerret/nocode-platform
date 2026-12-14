@@ -82,9 +82,11 @@ function keptCopy(
   }
   const keptAlias = aliasOf(keptPath);
   if (keptAlias === undefined) throw new Refusal(`${path} n'est pas dans une application.`);
-  const keptClass = `${className}V${version}`;
+  // A kept version brought back is already the copy: its class named so, its text as it was.
+  const copy = KEPT_VERSION.exec(path)?.[1] === String(version);
+  const keptClass = copy ? className : `${className}V${version}`;
   // The class renamed wherever its file names it: its declaration, and its own references.
-  const keptText = text.replace(new RegExp(`\\b${className}\\b`, "g"), keptClass);
+  const keptText = copy ? text : text.replace(new RegExp(`\\b${className}\\b`, "g"), keptClass);
   let [moduleText] = edited(module.path, module.text, (writer) => {
     moduleIn(writer);
     syncImports(writer, [], [keptClass], keptAlias);
@@ -197,4 +199,35 @@ export function breakingWithoutVersion(
     at: now.at,
     since: kept.commit,
   };
+}
+
+/**
+ * The code of version `version` of a workflow as a commit had it, in `path`, written back for
+ * the runs it blocks (ADR 0022): kept in `<slug>.v<N>.workflow.ts` beside the workflow, its
+ * class renamed unless it was the kept copy already, and listed in `module` again.
+ */
+export function restoreVersion({
+  path,
+  text,
+  version,
+  module,
+}: {
+  path: string;
+  text: string;
+  version: number;
+  /** The module that lists the workflow now, as it will be committed. */
+  module: { path: string; text: string };
+}): { keptPath: string; files: WrittenFile[] } | { refused: string } {
+  if (workflowIn(path, text)?.version !== version) {
+    return { refused: `${path} ne déclare pas la version ${version} de ce workflow.` };
+  }
+  const keptPath = KEPT_VERSION.test(path)
+    ? path
+    : path.replace(/\.workflow\.ts$/, `.v${version}.workflow.ts`);
+  try {
+    return { keptPath, files: keptCopy(path, text, version, keptPath, module) };
+  } catch (error) {
+    if (error instanceof Refusal) return { refused: error.message };
+    throw error;
+  }
 }

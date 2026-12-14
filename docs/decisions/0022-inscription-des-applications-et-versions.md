@@ -171,3 +171,7 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - L'accueil de l'éditeur lit, pour chaque version gardée de la branche, les runs pas finis de cette version dans chaque environnement du projet (révision 14, `versions.unfinished`).
   - Quand aucun n'en a, le panneau Problèmes dit « … peut être retiré », avec « Retirer » : la suppression du fichier, avec ce qui le déclare dans le module, part en brouillon après confirmation, comme « Supprimer » dans l'explorateur.
   - Un environnement sans API n'est pas lu et ne compte pas. Un environnement qui ne répond pas, ou d'une révision plus ancienne, suspend la proposition, et le panneau dit lequel.
+- **14 décembre 2026 : restaurer le code d'une version depuis un commit.**
+  - La page d'un run bloqué propose « Restaurer le code de la vN ». L'exécuteur cherche la version dans la branche que suit l'environnement, sinon dans le commit le plus récent de son historique qui la déclare (les 2 000 derniers commits ; un fichier supprimé est lu dans le parent du commit qui l'a supprimé).
+  - Trouvée dans un commit, elle est écrite en brouillons comme « Créer la version N » : le fichier gardé `<slug>.v<N>.workflow.ts`, sa classe renommée (sauf si c'était déjà le fichier gardé, retiré depuis), et le module qui la déclare de nouveau. Le run repart une fois ce code commité et déployé.
+  - Déjà dans la branche : la page le dit, et qu'il reste à la déployer. Aucun commit ne l'a : la page propose d'annuler le run. Sur une branche protégée, rien n'est écrit : la page le dit.

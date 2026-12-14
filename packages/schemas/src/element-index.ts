@@ -172,6 +172,26 @@ export const indexProblemSchema = z.object({
 
 export const elementIndexQuerySchema = z.object({ branch: branchNameSchema });
 
+/** The code of a version of a workflow, looked for to restore it for the runs it blocks. */
+export const versionSourceQuerySchema = elementIndexQuerySchema.extend({
+  slug: z.string().min(1).max(200),
+  version: z.coerce.number().int().min(1),
+});
+
+/**
+ * Where the code of a version is (ADR 0022): in the branch (`inHead`, its content not sent), or
+ * in the newest commit of its history that has it, with its text.
+ */
+export const versionSourceSchema = z.object({
+  branch: z.string(),
+  inHead: z.boolean(),
+  path: z.string(),
+  commit: z.string(),
+  content: z.string().nullable(),
+});
+
+export type VersionSource = z.infer<typeof versionSourceSchema>;
+
 export const elementIndexSchema = z.object({
   branch: z.string(),
   /** The commit it was read at. */

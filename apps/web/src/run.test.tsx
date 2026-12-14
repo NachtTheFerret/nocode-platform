@@ -18,7 +18,17 @@ import { JsonPreview } from "#src/components/json-preview";
 import { axisOf, RunTimeline } from "#src/components/run-timeline";
 import { POLL_MS } from "#src/lib/polling";
 import { applyPreferences, getPreferences } from "#src/lib/preferences";
-import { LOCAL, OTHER_RUN, project, PROJECT, RUN, run, step, workflows } from "#src/test-fixtures";
+import {
+  LOCAL,
+  localRepository,
+  OTHER_RUN,
+  project,
+  PROJECT,
+  RUN,
+  run,
+  step,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -1307,5 +1317,153 @@ describe("the preview of a value", () => {
     const screen = await render(<JsonPreview value={"é".repeat(4999)} />);
 
     await expect.element(screen.getByText("… 2 ko de plus, sur la page du run.")).toBeVisible();
+  });
+});
+
+describe("a run blocked for its absent version", () => {
+  const blocked: AdminRun = { ...run, status: "blocked", finishedAt: null, error: null };
+  const keptPath = "apps/api/src/orders/fulfill-order.v1.workflow.ts";
+  const modulePath = "apps/api/src/orders/orders.module.ts";
+  const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+  const OLD = "9".repeat(40);
+  const code = `@Workflow({ slug: "fulfill-order", version: 1, trigger: { type: "event", event: "order.paid" } })
+export class FulfillOrderWorkflowV1 {
+  async run() {}
+}
+`;
+  const moduleText = `import { Module } from "@nestjs/common";
+
+import { FulfillOrderWorkflow } from "#src/orders/fulfill-order.workflow";
+
+@Module({ providers: [FulfillOrderWorkflow] })
+export class OrdersModule {}
+`;
+  /** The repository of the project, the code of version 1 `found` in a commit or in the branch. */
+  const repositoryOf = (
+    found: "commit" | "head" | "nowhere",
+    saved: { path: string; content: string }[],
+  ) => [
+    http.get(runPath, () => HttpResponse.json(blocked)),
+    http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+    http.get("*/projects/:projectId/repository/version-source", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      expect(Object.fromEntries(query)).toEqual({
+        branch: "main",
+        slug: "fulfill-order",
+        version: "1",
+      });
+      return found === "nowhere"
+        ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+        : HttpResponse.json(
+            found === "head"
+              ? { branch: "main", inHead: true, path: keptPath, commit: HEAD, content: null }
+              : { branch: "main", inHead: false, path: keptPath, commit: OLD, content: code },
+          );
+    }),
+    http.get("*/projects/:projectId/repository/index", () =>
+      HttpResponse.json({
+        branch: "main",
+        head: HEAD,
+        truncated: false,
+        problems: [],
+        elements: [
+          {
+            kind: "workflow",
+            path: "apps/api/src/orders/fulfill-order.workflow.ts",
+            at: { from: 0, to: 1, line: 1, endLine: 1 },
+            declaredAs: "FulfillOrderWorkflow",
+            slug: "fulfill-order",
+            version: 2,
+            trigger: { type: "event", event: "order.paid" },
+            emits: [],
+            waits: [],
+            modules: [modulePath],
+          },
+        ],
+      }),
+    ),
+    http.get("*/projects/:projectId/repository/drafts", () =>
+      HttpResponse.json({ branch: "main", head: HEAD, drafts: [] }),
+    ),
+    http.get("*/projects/:projectId/repository/drafts/file", () =>
+      HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+    ),
+    http.get("*/projects/:projectId/repository/file", () =>
+      HttpResponse.json({
+        branch: "main",
+        path: modulePath,
+        sha: "a".repeat(40),
+        commit: HEAD,
+        size: moduleText.length,
+        encoding: "utf-8",
+        content: moduleText,
+      }),
+    ),
+    http.post("*/projects/:projectId/repository/format", async ({ request }) =>
+      HttpResponse.json({ content: ((await request.json()) as { content: string }).content }),
+    ),
+    http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+      const body = (await request.json()) as { drafts: { path: string; content: string }[] };
+      saved.push(...body.drafts);
+      return HttpResponse.json({
+        drafts: body.drafts.map((draft) => ({
+          branch: "main",
+          path: draft.path,
+          content: draft.content,
+          encoding: "utf-8",
+          base: HEAD,
+          baseSha: null,
+          updatedAt: "2026-12-14T10:00:00.000Z",
+        })),
+      });
+    }),
+  ];
+
+  it("restores the code of its version from the commit that had it, as drafts (ADR 0022)", async () => {
+    const saved: { path: string; content: string }[] = [];
+    worker.use(...repositoryOf("commit", saved));
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Restaurer le code de la v1" }).click();
+
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "restauré" }))
+      .toHaveTextContent(
+        "Code de la version 1 restauré en brouillon dans fulfill-order.v1.workflow.ts, sur main. Commitez-le, puis déployez main sur Local : le run repartira. Ouvrir dans l'éditeur",
+      );
+    const written = new Map(saved.map((draft) => [draft.path, draft.content]));
+    expect(written.get(keptPath)).toBe(code);
+    expect(written.get(modulePath)).toContain(
+      "providers: [FulfillOrderWorkflow, FulfillOrderWorkflowV1]",
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir dans l'éditeur" }))
+      .toHaveAttribute(
+        "href",
+        `/projects/boutique/editor?branch=main&path=${encodeURIComponent(keptPath)}`,
+      );
+  });
+
+  it("says when the branch has the code already, or no commit does", async () => {
+    const saved: { path: string; content: string }[] = [];
+    worker.use(...repositoryOf("head", saved));
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Restaurer le code de la v1" }).click();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "déjà dans main" }))
+      .toHaveTextContent(
+        "La version 1 est déjà dans main (fulfill-order.v1.workflow.ts) : déployez main sur Local, et le run repartira. Ouvrir dans l'éditeur",
+      );
+    await screen.unmount();
+
+    worker.use(...repositoryOf("nowhere", saved));
+    const again = await renderApp(page);
+    await again.getByRole("button", { name: "Restaurer le code de la v1" }).click();
+    await expect
+      .element(again.getByRole("alert").filter({ hasText: "Aucun commit" }))
+      .toHaveTextContent(
+        "Aucun commit de main ne garde la version 1 de fulfill-order : annulez le run.",
+      );
+    expect(saved).toEqual([]);
   });
 });

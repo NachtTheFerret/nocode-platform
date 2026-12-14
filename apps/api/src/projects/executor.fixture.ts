@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { indexProject, kindOfPath } from "@repo/element-index";
+import { indexProject, kindOfPath, readFile } from "@repo/element-index";
 import {
   CONFLICT_MARKER,
   type Job,
@@ -252,6 +252,33 @@ export class FakeExecutor implements Public<ExecutorClient> {
   }
 
   /** The index as the executor gives it: read from the files of the branch, without outlines. */
+  /**
+   * Where the code of a version is: the branch, else the newest commit the fake made that has it
+   * (its commits in the order they were made).
+   */
+  async versionSource(projectId: string, branch: string, slug: string, version: number) {
+    this.record("versionSource", projectId);
+    const declares = (path: string, text: FakeFile) =>
+      typeof text === "string" &&
+      path.endsWith(".workflow.ts") &&
+      readFile(path, text).elements.some(
+        (element) =>
+          element.kind === "workflow" && element.slug === slug && element.version === version,
+      );
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    const here = [...this.files(projectId, branch)].find(([path, text]) => declares(path, text));
+    if (here) return { branch, inHead: true, path: here[0], commit: head, content: null };
+    for (const [commit, files] of [...workspace.trees].toReversed()) {
+      const found = [...files].find(([path, text]) => declares(path, text));
+      if (found) {
+        return { branch, inHead: false, path: found[0], commit, content: found[1] as string };
+      }
+    }
+    throw new ExecutorError(404, "not_found", `No commit has version ${version} of ${slug}`);
+  }
+
   async index(projectId: string, branch: string) {
     this.record("index", projectId);
     const files = this.files(projectId, branch);

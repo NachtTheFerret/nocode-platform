@@ -422,6 +422,11 @@ export class RepositoryService {
     return this.executor.index(projectId, branch);
   }
 
+  async versionSource(projectId: string, branch: string, slug: string, version: number) {
+    await this.existing(projectId);
+    return this.executor.versionSource(projectId, branch, slug, version);
+  }
+
   /**
    * A file of the editor as the project's formatter leaves it (ADR 0019): oxfmt, the version the
    * generated projects have, with the `.oxfmtrc.json` of the branch; its defaults without one.

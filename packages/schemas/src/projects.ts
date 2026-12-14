@@ -235,8 +235,9 @@ const about = {
 export const renameProjectSchema = newProjectSchema.extend({ ...appearance, ...about });
 
 /**
- * What an environment deploys of an application: its address, and for an API its key; or nothing.
- * The key may be left out to keep the one the platform has, at the same address only.
+ * What an environment deploys of an application: its address, and for an API the key of the
+ * environment, as the forms give it beside the address; or nothing. All the keys given are the
+ * same one (ADR 0022). Left out, the kept key goes on, to an address it already went to only.
  */
 const deploymentInput = <Ref extends z.ZodType>(ref: Ref) =>
   z.discriminatedUnion("deployed", [
@@ -326,6 +327,11 @@ export const saveEnvironmentSchema = z.object({
   branch: branchNameSchema.nullable().optional(),
   /** Its branch read only in the tool. Left out, it stays as it is. */
   protected: z.boolean().optional(),
+  /**
+   * The ADMIN_API_KEY its APIs share (ADR 0022). Left out, the kept one goes on to the addresses
+   * it went to, never to a new one. Local takes none: it stays in the browser.
+   */
+  key: adminKeySchema.optional(),
   deployments: deploymentsInput,
 });
 

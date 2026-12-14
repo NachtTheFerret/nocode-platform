@@ -15,6 +15,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
 import { bestEffort, inBackground } from "#src/projects/background";
+import { type EnvironmentKey, environmentKey, sealedKey } from "#src/projects/environment-key";
 import {
   ExecutorClient,
   ExecutorError,
@@ -89,37 +90,29 @@ export class DevService {
           .where(eq(deploymentsTable.environmentId, environment.id))
       ).map((row) => [row.applicationId, row]),
     );
-    // The key of each API: the one it has, or a new one. A key that no longer opens (another
-    // ENVIRONMENT_KEYS_SECRET) is replaced: Dev takes the new one at this deploy.
-    const keys = new Map<string, { key: string; kept: boolean }>();
-    for (const app of apis) {
-      const row = existing.get(app.id);
-      let key: string | undefined;
-      if (row?.adminKey) {
-        try {
-          key = this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
-        } catch {
-          key = undefined;
-        }
-      }
-      keys.set(app.id, { key: key ?? randomBytes(32).toString("hex"), kept: key !== undefined });
+    // The key its APIs share (ADR 0022): the one kept, or a new one. A key that no longer opens
+    // (another ENVIRONMENT_KEYS_SECRET) is replaced: Dev takes the new one at this deploy.
+    let kept: EnvironmentKey | null;
+    try {
+      kept = await environmentKey(tx, this.vault, environment.id);
+    } catch {
+      kept = null;
     }
+    const key = kept?.key ?? randomBytes(32).toString("hex");
     const { apps, job } = await this.executor.deployDev(projectId, {
       branch,
-      apps: apis.map((app) => ({ id: app.slug, adminKey: keys.get(app.id)!.key })),
+      apps: apis.map((app) => ({ id: app.slug, adminKey: key })),
       token: await this.repositories.remoteToken(projectId),
     });
     const ports = new Map(apps.map((app) => [app.id, app.port]));
+    const urls: string[] = [];
     for (const app of apis) {
       const row = existing.get(app.id);
       const id = row?.id ?? randomUUIDv7();
       const url = `http://${this.host}:${ports.get(app.slug)}`;
-      const { key, kept } = keys.get(app.id)!;
-      const values = {
-        url,
-        adminKey: this.vault.seal(key, { deploymentId: id, url }),
-        keySetAt: kept && row?.keySetAt ? row.keySetAt : new Date(),
-      };
+      urls.push(url);
+      // Its addresses are the tool's own: the key goes to the new ones without being asked.
+      const values = { url };
       if (row) {
         await tx.update(deploymentsTable).set(values).where(eq(deploymentsTable.id, row.id));
       } else {
@@ -138,6 +131,10 @@ export class DevService {
         await tx.delete(deploymentsTable).where(eq(deploymentsTable.id, row.id));
       }
     }
+    await tx
+      .update(environmentsTable)
+      .set(sealedKey(this.vault, environment.id, key, urls, kept?.setAt ?? new Date()))
+      .where(eq(environmentsTable.id, environment.id));
     return job;
   }
 

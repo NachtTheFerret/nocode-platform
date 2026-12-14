@@ -48,6 +48,7 @@ import { apiEnv } from "#src/env";
 import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
+import { environmentBinding, environmentKey } from "#src/projects/environment-key";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { FakeExecutor } from "#src/projects/executor.fixture";
 import { Formatter } from "#src/projects/formatter";
@@ -743,12 +744,21 @@ describe("the projects of the platform and their environments", () => {
   const healthOf = (projectId: string, environmentId: string) =>
     api().get(`/projects/${projectId}/environments/${environmentId}/health`);
 
-  /** Where an environment deploys its API: its address and its sealed key. */
+  /** Where an environment deploys its API: its address. */
   async function rowOf(environmentId: string) {
     const [row] = await db
       .select()
       .from(deploymentsTable)
       .where(eq(deploymentsTable.environmentId, environmentId));
+    return row!;
+  }
+
+  /** An environment as stored: the key its APIs share, sealed, and the addresses it goes to. */
+  async function keyRowOf(environmentId: string) {
+    const [row] = await db
+      .select()
+      .from(environmentsTable)
+      .where(eq(environmentsTable.id, environmentId));
     return row!;
   }
 
@@ -872,10 +882,13 @@ describe("the projects of the platform and their environments", () => {
       },
     ]);
     expect(JSON.stringify(body)).not.toContain(KEY);
-    const row = await rowOf(environmentId);
-    // Sealed, and bound to its deployment: a copy of the database gives no key.
+    const row = await keyRowOf(environmentId);
+    // Sealed, and bound to its environment and its addresses: a copy of the database gives no
+    // key (ADR 0022).
     expect(row.adminKey).not.toContain(KEY);
     expect(row.adminKey?.startsWith("v2.")).toBe(true);
+    expect(row.keyUrls).toEqual([adminUrl]);
+    expect((await rowOf(environmentId)).adminKey).toBeNull();
   });
 
   it("keeps an address as its origin and its path, normalized", async () => {
@@ -1407,14 +1420,11 @@ describe("the projects of the platform and their environments", () => {
     const environmentId = await environment(projectId);
     // Stored before keys were checked: a line break makes it no header value.
     const broken = `${KEY}\n${KEY}`;
-    const deployment = await rowOf(environmentId);
-    const sealed = app
-      .get(KeyVault)
-      .seal(broken, { deploymentId: deployment.id, url: deployment.url });
+    const sealed = app.get(KeyVault).seal(broken, environmentBinding(environmentId, [adminUrl]));
     await db
-      .update(deploymentsTable)
+      .update(environmentsTable)
       .set({ adminKey: sealed })
-      .where(eq(deploymentsTable.id, deployment.id));
+      .where(eq(environmentsTable.id, environmentId));
     const base = `/projects/${projectId}/environments/${environmentId}`;
 
     const health = await api().get(`${base}/health`).expect(200);
@@ -1425,7 +1435,7 @@ describe("the projects of the platform and their environments", () => {
     expect(JSON.stringify(listed.body)).not.toContain(KEY);
   });
 
-  it("opens a key for the deployment and the address it was sealed for, and no other", async () => {
+  it("opens a key for the environment and the addresses it was sealed for, and no other", async () => {
     const projectId = await project();
     const moved = await environment(projectId);
     const production = await environment(projectId);
@@ -1438,9 +1448,9 @@ describe("the projects of the platform and their environments", () => {
       .set({ url: elsewhereUrl })
       .where(eq(deploymentsTable.environmentId, moved));
     await db
-      .update(deploymentsTable)
-      .set({ adminKey: (await rowOf(production)).adminKey })
-      .where(eq(deploymentsTable.environmentId, other));
+      .update(environmentsTable)
+      .set({ adminKey: (await keyRowOf(production)).adminKey })
+      .where(eq(environmentsTable.id, other));
 
     await healthOf(projectId, moved).expect(500);
     await healthOf(atelier, other).expect(500);
@@ -1453,9 +1463,9 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
     await db
-      .update(deploymentsTable)
+      .update(environmentsTable)
       .set({ adminKey: sealedInVersion1(KEY) })
-      .where(eq(deploymentsTable.environmentId, environmentId));
+      .where(eq(environmentsTable.id, environmentId));
 
     const { body } = await healthOf(projectId, environmentId).expect(500);
 
@@ -1652,7 +1662,8 @@ describe("the projects of the platform and their environments", () => {
       .where(eq(applicationsTable.projectId, projectId));
     const deployments = await db.select().from(deploymentsTable);
 
-    // Two environments at once: one application, deployed in both, each key sealed for its row.
+    // Two environments at once: one application, deployed in both, each key sealed for its
+    // environment and its address (ADR 0022).
     expect(applications).toEqual([
       expect.objectContaining({ slug: "api", name: "API principale", type: "api" }),
     ]);
@@ -1661,8 +1672,10 @@ describe("the projects of the platform and their environments", () => {
       new Set([`${staging} ${mainApi}`, `${production} ${mainApi}`]),
     );
     expect(deployments).toHaveLength(2);
-    for (const row of deployments) {
-      expect(app.get(KeyVault).open(row.adminKey!, { deploymentId: row.id, url: row.url })).toBe(
+    for (const environmentId of [staging, production]) {
+      const row = await keyRowOf(environmentId);
+      expect(row.keyUrls).toEqual([adminUrl]);
+      expect(app.get(KeyVault).open(row.adminKey!, environmentBinding(row.id, [adminUrl]))).toBe(
         KEY,
       );
       expect(row.keySetAt).toBeInstanceOf(Date);
@@ -1757,6 +1770,8 @@ describe("the projects of the platform and their environments", () => {
       name: string;
       icon?: string;
       color?: string;
+      /** The key the APIs of the environment share (ADR 0022). */
+      key?: string;
       deployments: ({ application: string } & Record<string, unknown>)[];
     }
 
@@ -2126,6 +2141,151 @@ describe("the projects of the platform and their environments", () => {
       expect(await db.select().from(deploymentsTable)).toHaveLength(1);
     });
 
+    it("shares one key between the APIs of an environment, sealed for their addresses (ADR 0022)", async () => {
+      const OTHER = "another-key-of-the-admin-api-entirely";
+      const created = await projectWith(
+        { name: "Boutique", applications: [apiApp("api"), apiApp("billing")] },
+        {
+          name: "Staging",
+          key: KEY,
+          deployments: [
+            { application: "api", deployed: true, url: adminUrl },
+            { application: "billing", deployed: true, url: elsewhereUrl },
+          ],
+        },
+      );
+      const environment = stagingOf(created);
+      const [main, billing] = [idOf(created, "api"), idOf(created, "billing")];
+      const path = `/projects/${created.id}/environments/${environment}`;
+      const both = [adminUrl, elsewhereUrl].toSorted();
+      const saved = await keyRowOf(environment);
+      expect(saved.keyUrls).toEqual(both);
+      expect(app.get(KeyVault).open(saved.adminKey!, environmentBinding(environment, both))).toBe(
+        KEY,
+      );
+      // Each API says when the key that goes to it was given: the environment's.
+      const listed = (await api().get("/projects").expect(200)).body.projects
+        .find((item: { id: string }) => item.id === created.id)
+        .environments.find((item: { id: string }) => item.id === environment);
+      expect(listed.deployments.map((item: { keySetAt: string }) => item.keySetAt)).toEqual([
+        saved.keySetAt!.toISOString(),
+        saved.keySetAt!.toISOString(),
+      ]);
+
+      // Two different keys: refused, the APIs of an environment share one.
+      const refused = await api()
+        .put(path)
+        .send({
+          name: "Staging",
+          deployments: [
+            { application: main, deployed: true, url: adminUrl, key: KEY },
+            { application: billing, deployed: true, url: elsewhereUrl, key: OTHER },
+          ],
+        })
+        .expect(400);
+      expect(JSON.stringify(refused.body)).toContain("share one key");
+
+      // An API that leaves: the key, kept, goes to the address left only, with no key asked.
+      await api()
+        .put(path)
+        .send({
+          name: "Staging",
+          deployments: [
+            { application: main, deployed: true, url: adminUrl },
+            { application: billing, deployed: false },
+          ],
+        })
+        .expect(200);
+      const fewer = await keyRowOf(environment);
+      expect(fewer.keyUrls).toEqual([adminUrl]);
+      expect(fewer.keySetAt).toEqual(saved.keySetAt);
+      expect(
+        app.get(KeyVault).open(fewer.adminKey!, environmentBinding(environment, [adminUrl])),
+      ).toBe(KEY);
+
+      // Back at its address: a new address for the key, which needs it again.
+      const back = (key?: string) =>
+        api()
+          .put(path)
+          .send({
+            name: "Staging",
+            ...(key === undefined ? {} : { key }),
+            deployments: [
+              { application: main, deployed: true, url: adminUrl },
+              { application: billing, deployed: true, url: elsewhereUrl },
+            ],
+          });
+      expect(JSON.stringify((await back().expect(400)).body)).toContain(
+        "A new address needs the key again",
+      );
+      await back(KEY).expect(200);
+      expect((await keyRowOf(environment)).keyUrls).toEqual(both);
+    });
+
+    it("moves the keys of its APIs to the environment at its first use, the newest kept (ADR 0022)", async () => {
+      const OTHER = "another-key-of-the-admin-api-entirely";
+      const created = await projectWith(
+        { name: "Boutique", applications: [apiApp("api"), apiApp("billing")] },
+        {
+          name: "Staging",
+          key: KEY,
+          deployments: [
+            { application: "api", deployed: true, url: adminUrl },
+            { application: "billing", deployed: true, url: elsewhereUrl },
+          ],
+        },
+      );
+      const environment = stagingOf(created);
+      const vault = app.get(KeyVault);
+      const [main, billing] = [
+        await deploymentOf(environment, idOf(created, "api")),
+        await deploymentOf(environment, idOf(created, "billing")),
+      ];
+      /** As the platform kept keys before the single key: one per API, sealed for its row. */
+      const before = async (
+        keys: { row: typeof main; key: string; at: string; url?: string }[],
+      ) => {
+        await db
+          .update(environmentsTable)
+          .set({ adminKey: null, keySetAt: null, keyUrls: [] })
+          .where(eq(environmentsTable.id, environment));
+        for (const { row, key, at, url } of keys) {
+          await db
+            .update(deploymentsTable)
+            .set({
+              adminKey: vault.seal(key, { deploymentId: row!.id, url: url ?? row!.url }),
+              keySetAt: new Date(at),
+            })
+            .where(eq(deploymentsTable.id, row!.id));
+        }
+      };
+
+      await before([
+        { row: main, key: OTHER, at: "2026-11-01T10:00:00.000Z" },
+        { row: billing, key: KEY, at: "2026-12-01T10:00:00.000Z" },
+      ]);
+      await healthOf(created.id, environment).expect(200);
+      const moved = await keyRowOf(environment);
+      // The newest key, for the two addresses, which their own keys vouched for.
+      expect(moved.keyUrls).toEqual([adminUrl, elsewhereUrl].toSorted());
+      expect(moved.keySetAt).toEqual(new Date("2026-12-01T10:00:00.000Z"));
+      expect(vault.open(moved.adminKey!, environmentBinding(environment, moved.keyUrls))).toBe(KEY);
+
+      // A key sealed for another address (the row changed outside the platform) vouches for
+      // nothing: the older one is kept, for its own address only.
+      await before([
+        { row: main, key: OTHER, at: "2026-11-01T10:00:00.000Z" },
+        { row: billing, key: KEY, at: "2026-12-01T10:00:00.000Z", url: "https://attacker.example" },
+      ]);
+      // Read by itself: the health just read is cached, and opens no key.
+      await environmentKey(db, vault, environment);
+      const vouched = await keyRowOf(environment);
+      expect(vouched.keyUrls).toEqual([adminUrl]);
+      expect(vault.open(vouched.adminKey!, environmentBinding(environment, [adminUrl]))).toBe(
+        OTHER,
+      );
+    });
+
     it("saves an environment: a key left out stays at its address, and never goes to another", async () => {
       const created = await projectWith(
         { name: "Boutique", applications: [apiApp("api"), webApp("site")] },
@@ -2181,14 +2341,16 @@ describe("the projects of the platform and their environments", () => {
       });
       expect(await deploymentOf(environment, site)).toBeUndefined();
       expect(unchanged).toEqual(before);
-      // Sealed again, for the new address: the same row, so its id stays.
+      // The same row, so its id stays; the key of the environment sealed again, for the new
+      // address only (ADR 0022).
       expect(moved?.id).toBe(before?.id);
-      expect(
-        app.get(KeyVault).open(moved!.adminKey!, { deploymentId: moved!.id, url: elsewhereUrl }),
-      ).toBe(KEY);
+      const sealed = (await keyRowOf(environment)).adminKey!;
+      expect(app.get(KeyVault).open(sealed, environmentBinding(environment, [elsewhereUrl]))).toBe(
+        KEY,
+      );
       expect(() =>
-        app.get(KeyVault).open(moved!.adminKey!, { deploymentId: moved!.id, url: adminUrl }),
-      ).toThrow(`The key of deployment ${moved!.id} does not open for ${adminUrl}:`);
+        app.get(KeyVault).open(sealed, environmentBinding(environment, [adminUrl])),
+      ).toThrow(`The key of deployment environment/${environment} does not open for ${adminUrl}:`);
       await api()
         .put(`/projects/${created.id}/environments/${randomUUID()}`)
         .send({
@@ -6712,11 +6874,14 @@ describe("the Dev of a project", () => {
     expect(deployed.apps).toEqual([
       { id: "api", adminKey: expect.stringMatching(/^[0-9a-f]{64}$/), port: 4100 },
     ]);
-    // Sealed in the database, never in clear, and never sent back.
+    // Sealed in the database, for the environment and its address (ADR 0022), never in clear,
+    // and never sent back.
     const [row] = await db
       .select()
-      .from(deploymentsTable)
-      .where(eq(deploymentsTable.environmentId, environment.id));
+      .from(environmentsTable)
+      .where(eq(environmentsTable.id, environment.id));
+    expect(row!.keyUrls).toEqual(["http://127.0.0.1:4100"]);
+    expect(row!.adminKey).toMatch(/^v2\./);
     expect(row!.adminKey).not.toContain(deployed.apps[0]!.adminKey);
     expect(JSON.stringify(environment)).not.toContain(deployed.apps[0]!.adminKey);
     // Renamed, it runs what it ran: nothing to deploy.
@@ -7446,9 +7611,16 @@ describe("the test mode of an environment, relayed by the platform", () => {
       environmentId: environments.dev!,
       applicationId,
       url,
-      adminKey: app.get(KeyVault).seal(DEV_KEY, { deploymentId: id, url }),
-      keySetAt: new Date(),
     });
+    // As Dev deploys: the key of the environment, sealed for its address (ADR 0022).
+    await db
+      .update(environmentsTable)
+      .set({
+        adminKey: app.get(KeyVault).seal(DEV_KEY, environmentBinding(environments.dev!, [url])),
+        keySetAt: new Date(),
+        keyUrls: [url],
+      })
+      .where(eq(environmentsTable.id, environments.dev!));
   }
 
   beforeAll(async () => {

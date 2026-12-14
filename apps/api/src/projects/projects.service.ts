@@ -38,6 +38,12 @@ import { DB } from "#src/database";
 import { isUniqueViolation } from "#src/postgres-errors";
 import { applicationOf } from "#src/projects/applications.service";
 import { DEV_BRANCH, DevService } from "#src/projects/dev.service";
+import {
+  type EnvironmentKey,
+  environmentKey,
+  sealedKey,
+  urlsOf,
+} from "#src/projects/environment-key";
 import { KeyVault } from "#src/projects/key-vault";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -116,13 +122,17 @@ function conflictOf(error: unknown, what: string) {
 function noManualDeployment(
   environment: { deployedByTool: boolean; readByBrowser: boolean },
   deployments: DeploymentInput[],
+  key: string | undefined,
 ) {
   if (environment.deployedByTool && deployments.some((input) => input.deployed)) {
     throw new BadRequestException(
       "An environment the tool deploys takes no address: the executor gives them",
     );
   }
-  if (environment.readByBrowser && deployments.some((input) => input.deployed && input.key)) {
+  if (
+    environment.readByBrowser &&
+    (key !== undefined || deployments.some((input) => input.deployed && input.key))
+  ) {
     throw new BadRequestException(
       "An environment the browser reads takes no key: it stays in the browser",
     );
@@ -163,6 +173,7 @@ export class ProjectsService {
           applicationId: deploymentsTable.applicationId,
           url: deploymentsTable.url,
           keySetAt: deploymentsTable.keySetAt,
+          type: applicationsTable.type,
         })
         .from(deploymentsTable)
         .innerJoin(applicationsTable, eq(applicationsTable.id, deploymentsTable.applicationId))
@@ -189,7 +200,16 @@ export class ProjectsService {
           const deployed = (deploymentsOf.get(row.id) ?? []).map((deployment) => ({
             applicationId: deployment.applicationId,
             url: deployment.url,
-            keySetAt: deployment.keySetAt?.toISOString() ?? null,
+            // When the key of the environment was given, for an address it goes to (ADR 0022).
+            // Before its first use, the environment has none yet: each API's own says.
+            keySetAt:
+              deployment.type === "web"
+                ? null
+                : row.adminKey
+                  ? row.keyUrls.includes(deployment.url)
+                    ? (row.keySetAt?.toISOString() ?? null)
+                    : null
+                  : (deployment.keySetAt?.toISOString() ?? null),
           }));
           return {
             id: row.id,
@@ -364,7 +384,7 @@ export class ProjectsService {
         if (!before) {
           throw new NotFoundException("No such environment in this project");
         }
-        noManualDeployment(before, body.deployments);
+        noManualDeployment(before, body.deployments, body.key);
         const [environment] = await tx
           .update(environmentsTable)
           .set({
@@ -390,6 +410,11 @@ export class ProjectsService {
         }
         const applications = await this.applicationsOf(tx, projectId);
         const inputs = covering(applications, body.deployments);
+        // Read before the addresses change: a key from before the single key vouches only for
+        // the address it was sealed for.
+        const kept = environment!.readByBrowser
+          ? null
+          : await environmentKey(tx, this.vault, environment!.id);
         const existing = new Map(
           (
             await tx
@@ -407,6 +432,7 @@ export class ProjectsService {
             existing.get(application.id),
           );
         }
+        await this.saveKey(tx, environment!, applications, inputs, body.key, kept);
       });
     } catch (error) {
       throw conflictOf(error, body.name) ?? error;
@@ -448,28 +474,12 @@ export class ProjectsService {
       return;
     }
     const id = existing?.id ?? randomUUIDv7();
-    let adminKey: string | null = null;
-    let keySetAt: Date | null = null;
-    if (application.type === "web") {
-      if (input.key !== undefined) {
-        throw new BadRequestException("A web app has no key: the platform reads its page only");
-      }
-    } else if (environment.readByBrowser) {
-      // Local: its key stays in the browser; one kept from before it was Local is forgotten.
-    } else if (input.key !== undefined) {
-      adminKey = this.vault.seal(input.key, { deploymentId: id, url: input.url });
-      keySetAt = new Date();
-    } else if (existing?.adminKey && existing.url === input.url) {
-      adminKey = existing.adminKey;
-      keySetAt = existing.keySetAt;
-    } else {
-      throw new BadRequestException(
-        existing
-          ? "A new address needs the key again: a kept key never goes to another address"
-          : "An API needs its ADMIN_API_KEY",
-      );
+    if (application.type === "web" && input.key !== undefined) {
+      throw new BadRequestException("A web app has no key: the platform reads its page only");
     }
-    const values = { url: input.url, adminKey, keySetAt };
+    // The key is the environment's (saveKey). That of each deployment, from before the single
+    // key, is left as it was: the environment's first use read it.
+    const values = { url: input.url };
     if (existing) {
       await tx.update(deploymentsTable).set(values).where(eq(deploymentsTable.id, existing.id));
     } else {
@@ -484,9 +494,67 @@ export class ProjectsService {
   }
 
   /**
-   * What an environment deploys, in the order the applications were declared: each address, and
-   * for an API a way to its admin API, its key opened only when it is called.
+   * The key the APIs of an environment share (ADR 0022), as its form saves it. A key typed, in
+   * the field of the environment or in that of one of its APIs, becomes it, sealed for the
+   * addresses of its APIs; two different ones are refused. Without one, the kept key goes on to
+   * the addresses it already went to, never to a new one: that needs the key again. Local keeps
+   * none, its key stays in the browser.
    */
+  private async saveKey(
+    tx: Tx,
+    environment: { id: string; readByBrowser: boolean },
+    applications: { id: string; type: ApplicationType }[],
+    inputs: Map<string, DeploymentInput>,
+    given: string | undefined,
+    kept: EnvironmentKey | null,
+  ) {
+    const where = eq(environmentsTable.id, environment.id);
+    if (environment.readByBrowser) {
+      // One kept from before it was Local is forgotten.
+      await tx
+        .update(environmentsTable)
+        .set({ adminKey: null, keySetAt: null, keyUrls: [] })
+        .where(where);
+      return;
+    }
+    const typed = new Set(given === undefined ? [] : [given]);
+    const urls: string[] = [];
+    for (const application of applications) {
+      const input = inputs.get(application.id)!;
+      if (!input.deployed || application.type !== "api") continue;
+      urls.push(input.url);
+      if (input.key !== undefined) typed.add(input.key);
+    }
+    if (typed.size > 1) {
+      throw new BadRequestException(
+        "The APIs of an environment share one key: give each the same ADMIN_API_KEY",
+      );
+    }
+    const [key] = typed;
+    if (key !== undefined) {
+      await tx
+        .update(environmentsTable)
+        .set(sealedKey(this.vault, environment.id, key, urls, new Date()))
+        .where(where);
+      return;
+    }
+    const away = urls.filter((url) => !kept?.urls.includes(url));
+    if (away.length > 0) {
+      throw new BadRequestException(
+        kept
+          ? "A new address needs the key again: a kept key never goes to another address"
+          : "An API needs its ADMIN_API_KEY",
+      );
+    }
+    // Fewer addresses (an API no longer deployed, or one that left): sealed again for those left.
+    if (kept && urlsOf(urls).join(" ") !== urlsOf(kept.urls).join(" ")) {
+      await tx
+        .update(environmentsTable)
+        .set(sealedKey(this.vault, environment.id, kept.key, urls, kept.setAt))
+        .where(where);
+    }
+  }
+
   /**
    * Refuses to write the data of a protected environment (403): in the tool, its rows are read
    * only, and change in Local and in the environments that are not protected. None is a 404.
@@ -547,7 +615,6 @@ export class ProjectsService {
         id: deploymentsTable.id,
         applicationId: deploymentsTable.applicationId,
         url: deploymentsTable.url,
-        adminKey: deploymentsTable.adminKey,
         slug: applicationsTable.slug,
         name: applicationsTable.name,
         type: applicationsTable.type,
@@ -564,7 +631,7 @@ export class ProjectsService {
       type: row.type,
       url: row.url,
       ...(environment.deployedByTool ? { dev: true } : {}),
-      target: () => this.open(row, environment.deployedByTool),
+      target: () => this.open(environment.id, row.url, environment.deployedByTool),
       kept: () => this.keptPlan(row.id),
     }));
   }
@@ -582,16 +649,22 @@ export class ProjectsService {
   }
 
   /**
-   * The admin API of a deployment, its key opened. A key that does not open for this deployment
-   * and its address (its row was changed outside the platform) is never sent: it fails, as an
-   * error of the platform.
+   * The admin API at `url`, with the key of its environment opened. The key goes only to an
+   * address it was sealed for; one that does not open (its row was changed outside the platform)
+   * is never sent: it fails, as an error of the platform.
    */
-  private async open(row: { id: string; url: string; adminKey: string | null }, dev = false) {
-    if (!row.adminKey) {
+  private async open(environmentId: string, url: string, dev = false) {
+    const kept = await environmentKey(this.db, this.vault, environmentId);
+    if (!kept) {
       throw new NotFoundException("No key is kept for this API");
     }
-    const key = this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
-    return { url: row.url, key, ...(dev ? { dev: true } : {}) };
+    // An address the platform did not seal the key for: the row changed outside it.
+    if (!kept.urls.includes(url)) {
+      throw new Error(
+        `The key of environment ${environmentId} does not go to ${url}: give it again`,
+      );
+    }
+    return { url, key: kept.key, ...(dev ? { dev: true } : {}) };
   }
 
   /**
@@ -628,11 +701,7 @@ export class ProjectsService {
     url: string,
   ) {
     const [row] = await this.db
-      .select({
-        id: deploymentsTable.id,
-        url: deploymentsTable.url,
-        adminKey: deploymentsTable.adminKey,
-      })
+      .select({ id: deploymentsTable.id })
       .from(deploymentsTable)
       .where(
         and(
@@ -641,15 +710,16 @@ export class ProjectsService {
           eq(deploymentsTable.applicationId, applicationId),
         ),
       );
-    if (!row?.adminKey) {
+    const kept = row ? await environmentKey(this.db, this.vault, environmentId) : null;
+    if (!kept) {
       throw new BadRequestException("The platform keeps no key for this application here: give it");
     }
-    if (row.url !== url) {
+    if (!kept.urls.includes(url)) {
       throw new BadRequestException(
-        "The kept key goes to its own address only: give the key for this one",
+        "The kept key goes to its own addresses only: give the key for this one",
       );
     }
-    return this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
+    return kept.key;
   }
 }
 

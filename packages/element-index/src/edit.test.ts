@@ -764,6 +764,37 @@ describe("adding a part", () => {
     );
   });
 
+  it("adds a part first in a loop that repeats while a condition holds, and removes the loop (J36)", () => {
+    const text = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    let left = 2;\n    while (left > 0) {\n      await this.notify(left);\n      left -= 1;\n    }\n    do {\n      await this.notify(0);\n    } while (left > 0);\n',
+    );
+    const [repeat, again] = workflowOf(text).outline.filter((node) => node.kind === "for");
+    expect(repeat).toMatchObject({ while: "left > 0" });
+    expect(again).toMatchObject({ while: "left > 0" });
+    const event = { local: "itemSeenEvent", from: "#src/orders/events/item-seen.event" };
+    let result = edited(text, {
+      kind: "insert",
+      place: { first: repeat!.at.from },
+      part: { kind: "emit", event },
+    });
+    expect(result).toContain(
+      "    while (left > 0) {\n      await emit(itemSeenEvent, {});\n      await this.notify(left);\n",
+    );
+    result = edited(text, {
+      kind: "insert",
+      place: { first: again!.at.from },
+      part: { kind: "sleep", key: "settle", duration: "5s" },
+    });
+    expect(result).toContain(
+      '    do {\n      await sleep("5s", { key: "settle" });\n      await this.notify(0);\n    } while (left > 0);\n',
+    );
+    // A loop is a part of its own: it goes whole.
+    result = edited(text, { kind: "remove", at: again!.at.from });
+    expect(result).not.toContain("do {");
+    expect(result).toContain("    while (left > 0) {\n");
+  });
+
   it("adds no pause and no wait to an HTTP workflow, which runs in the request", () => {
     const http = SHIP_ORDER.replace(
       'trigger: { type: "manual" }',

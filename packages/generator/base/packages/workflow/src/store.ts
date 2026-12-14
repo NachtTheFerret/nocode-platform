@@ -635,7 +635,8 @@ export class Store {
   /**
    * Makes a failed run due again, from its step that failed: that step's row goes, and it starts
    * again with all its attempts; the steps that succeeded are read, not done again. Refused for a
-   * run that handled its failure (`retriedSteps`).
+   * run that handled its failure (`retriedSteps`). The rows it deletes are kept on the run as they
+   * were (`retries`): their attempts and their error are what an operator reads after.
    */
   async retryRun(runId: string): Promise<WakeUp | "not-failed" | "handled"> {
     return this.transaction(async (tx) => {
@@ -648,7 +649,16 @@ export class Store {
         return "not-failed";
       }
       const steps = await tx
-        .select({ key: wfSteps.stepKey, kind: wfSteps.kind, status: wfSteps.status })
+        .select({
+          key: wfSteps.stepKey,
+          kind: wfSteps.kind,
+          status: wfSteps.status,
+          attempts: wfSteps.attempts,
+          startedAt: wfSteps.startedAt,
+          finishedAt: wfSteps.finishedAt,
+          errorName: sql<string | null>`${wfSteps.error}->>'name'`,
+          errorMessage: sql<string | null>`left(${wfSteps.error}->>'message', 300)`,
+        })
         .from(wfSteps)
         .where(eq(wfSteps.runId, runId));
       const retried = retriedSteps(
@@ -665,6 +675,18 @@ export class Store {
           .delete(wfSteps)
           .where(and(eq(wfSteps.runId, runId), inArray(wfSteps.stepKey, retried)));
       }
+      const before = steps
+        .filter((step) => retried.includes(step.key))
+        .map(({ key, attempts, startedAt, finishedAt, errorName, errorMessage }) => ({
+          key,
+          attempts,
+          startedAt: startedAt?.toISOString() ?? null,
+          finishedAt: finishedAt?.toISOString() ?? null,
+          error:
+            errorName === null && errorMessage === null
+              ? null
+              : { name: errorName, message: errorMessage },
+        }));
       const row = single(
         await tx
           .update(wfRuns)
@@ -676,6 +698,7 @@ export class Store {
             wakeAt: CLOCK,
             leaseOwner: null,
             leaseUntil: null,
+            retries: sql`coalesce(${wfRuns.retries}, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('at', ${CLOCK}, 'steps', ${JSON.stringify(before)}::jsonb))`,
           })
           .where(eq(wfRuns.id, runId))
           .returning({ dueAt: dueAtOf(wfRuns.wakeAt) }),

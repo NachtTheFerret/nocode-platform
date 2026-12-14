@@ -33,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 15;
+export const ADMIN_REVISION = 16;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -80,6 +80,9 @@ export const ADMIN_FEATURES = [
   "rows.in",
   "rows.batch",
   "tables.onDelete",
+  // Revision 16: the retries of a run, with the steps each started again as they were
+  // (`runs/:id`, `retries`).
+  "runs.retries",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -1001,6 +1004,15 @@ export function createAdmin(
               : { name: errorName, message: errorMessage },
         })),
         truncated: steps.length > MAX_STEPS,
+        /** Revision 16: its retries, the oldest first, with the steps each started again. */
+        retries: (run.retries ?? []).map(({ at, steps: before }) => ({
+          at: new Date(at),
+          steps: before.map((step) => ({
+            ...step,
+            startedAt: toDate(step.startedAt),
+            finishedAt: toDate(step.finishedAt),
+          })),
+        })),
       };
     },
 

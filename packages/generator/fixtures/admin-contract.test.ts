@@ -20,6 +20,7 @@ import {
   adminErrorStatsSchema,
   adminLogsSchema,
   adminMetaSchema,
+  adminInsertedRowsSchema,
   adminInstancesSchema,
   adminMetricsSchema,
   adminRowSchema,
@@ -328,7 +329,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(14);
+    expect(meta.revision).toBe(15);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -363,8 +364,9 @@ describe("the admin API, as the platform reads it", () => {
     );
     const gadgets = described.tables.find((table) => table.name === "gadgets");
     expect(gadgets?.primaryKey).toEqual(["id"]);
+    // Revision 15: what deleting the row it points at does, `no action` as the code says nothing.
     expect(gadgets?.foreignKeys).toEqual([
-      { columns: ["parent_id"], table: "gadgets", foreignColumns: ["id"] },
+      { columns: ["parent_id"], table: "gadgets", foreignColumns: ["id"], onDelete: "no action" },
     ]);
     // Revision 7: an enum of the definition gives its values, a column without any gives none.
     const orders = described.tables.find((table) => table.name === "orders");
@@ -402,6 +404,27 @@ describe("the admin API, as the platform reads it", () => {
       ).body,
     );
     expect(deleted).toEqual({ deleted: 1 });
+  });
+
+  it("adds rows by the hundred and reads them by a list of values, in the shape the console reads (revision 15)", async () => {
+    const titles = [`contract-probe-${randomUUID()}`, `contract-probe-${randomUUID()}`];
+    const added = adminInsertedRowsSchema.parse(
+      (
+        await asAdmin(app, "post", "/admin/v1/tables/gadgets/rows/batch")
+          .send({ rows: titles.map((title) => ({ title })) })
+          .expect(201)
+      ).body,
+    );
+    expect(added.rows.map((row) => row.title)).toEqual(titles);
+    const ids = added.rows.map((row) => row.id);
+    const filter = JSON.stringify([{ column: "id", op: "in", value: ids }]);
+    const found = adminRowsSchema.parse(
+      (await get(`/admin/v1/tables/gadgets/rows?filter=${encodeURIComponent(filter)}`)).body,
+    );
+    expect(found.total).toBe(2);
+    await asAdmin(app, "delete", "/admin/v1/tables/gadgets/rows")
+      .send({ keys: ids.map((id) => ({ id })) })
+      .expect(200);
   });
 
   it("says which app it is, and the workflows it runs as the definition has them", async () => {

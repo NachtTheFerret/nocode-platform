@@ -545,6 +545,92 @@ describe("Local, read by this browser", () => {
     expect(toTool).toEqual([]);
   });
 
+  it("adds rows of Local by the hundred and reads by a list of values (revision 15), the body checked before Local is asked", async () => {
+    const { sent } = writableLocal();
+    const batch: unknown[] = [];
+    const asked: string[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 15,
+          features: [...localMeta.features, "tables", "rows.in", "rows.batch", "tables.onDelete"],
+        }),
+      ),
+      http.post(`${ADMIN}/tables/orders/rows/batch`, async ({ request }) => {
+        batch.push(await request.json());
+        return HttpResponse.json(
+          {
+            rows: [
+              { id: ORDER, status: "paid" },
+              { id: ORDER, status: "pending" },
+            ],
+          },
+          { status: 201 },
+        );
+      }),
+      http.get(`${ADMIN}/tables/orders/rows`, ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get("filter") ?? "");
+        return HttpResponse.json(orderRows);
+      }),
+    );
+    const rows = `/projects/${PROJECT}/environments/${LOCAL}/tables/orders/rows`;
+    const filter = JSON.stringify([{ column: "id", op: "in", value: [ORDER] }]);
+
+    const added = (await localAnswer(`${rows}/batch`, {
+      method: "POST",
+      body: JSON.stringify({ rows: [{ status: "paid" }, { status: "pending" }] }),
+    }))!;
+    const none = (await localAnswer(`${rows}/batch`, {
+      method: "POST",
+      body: JSON.stringify({ rows: [] }),
+    }))!;
+    // Rows by the hundred are only added: the tool answers anything else.
+    const changed = await localAnswer(`${rows}/batch`, { method: "PATCH", body: "{}" });
+    const page = (await localAnswer(`${rows}?filter=${encodeURIComponent(filter)}`, {}))!;
+
+    expect([added.status, none.status, page.status]).toEqual([201, 400, 200]);
+    expect(await added.json()).toEqual({
+      rows: [
+        { id: ORDER, status: "paid" },
+        { id: ORDER, status: "pending" },
+      ],
+    });
+    expect(changed).toBeUndefined();
+    expect(batch).toEqual([{ rows: [{ status: "paid" }, { status: "pending" }] }]);
+    expect(asked).toEqual([filter]);
+    expect(sent).toEqual([]);
+    expect(toTool).toEqual([]);
+  });
+
+  it("says to regenerate a Local before revision 15 asked rows by the hundred or a filter by a list, and asks it neither", async () => {
+    const { sent, write } = writableLocal();
+    const rows = `/projects/${PROJECT}/environments/${LOCAL}/tables/orders/rows`;
+    const filter = JSON.stringify([{ column: "id", op: "in", value: [ORDER] }]);
+    const asked: string[] = [];
+    worker.use(
+      http.get(`${ADMIN}/tables/orders/rows`, ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json(orderRows);
+      }),
+    );
+
+    const added = (await localAnswer(`${rows}/batch`, {
+      method: "POST",
+      body: JSON.stringify({ rows: [{ status: "paid" }] }),
+    }))!;
+    const page = (await localAnswer(`${rows}?filter=${encodeURIComponent(filter)}`, {}))!;
+
+    expect([added.status, page.status]).toEqual([502, 502]);
+    expect(await added.json()).toMatchObject({ problem: "outdated" });
+    expect(await page.json()).toMatchObject({ problem: "outdated" });
+    expect(sent).toEqual([]);
+    expect(asked).toEqual([]);
+    // Its rows are still written one at a time.
+    expect((await write("POST", { values: { status: "paid" } })).status).toBe(201);
+    expect(toTool).toEqual([]);
+  });
+
   it("refuses to write the rows of a protected Local, without asking it", async () => {
     const { sent, write } = writableLocal({ protect: true });
 

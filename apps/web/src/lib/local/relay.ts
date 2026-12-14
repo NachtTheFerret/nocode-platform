@@ -29,6 +29,7 @@ import {
   adminLogsSchema,
   adminMetricsQuerySchema,
   adminMetricsSchema,
+  adminInsertedRowsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunActedSchema,
@@ -46,7 +47,9 @@ import {
   adminWorkflowEnabledSchema,
   deleteRowsSchema,
   type EnvironmentHealth,
+  filtersUseIn,
   insertRowSchema,
+  insertRowsSchema,
   rankedStatsQuerySchema,
   rowsQuerySchema,
   RUN_SORTS,
@@ -395,7 +398,7 @@ function answerOf(error: unknown) {
 }
 
 const ROUTE =
-  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|stats\/(?:runs|durations|steps|errors)|tables|tables\/([^/]+)\/rows)$/;
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|stats\/(?:runs|durations|steps|errors)|tables|tables\/([^/]+)\/rows(\/batch)?)$/;
 
 /** The statistics of revision 8: the query each takes, and what it answers. */
 const STATS = {
@@ -598,25 +601,32 @@ function jsonOf(body: RequestInit["body"]): unknown {
 /**
  * A write of the rows of `table` in Local, as the API of the tool makes it for the others: its
  * body checked first, refused in a protected environment, then sent once (EnvironmentReader.write).
+ * `batch`: rows added by the hundred, all or none (revision 15).
  */
 async function written(
   params: { projectId: string; environmentId: string },
   table: string,
   method: WriteMethod,
   body: RequestInit["body"],
+  batch: boolean,
 ) {
   const name = tableNameSchema.parse(decodeURIComponent(table));
-  const given = WRITES[method].parse(jsonOf(body));
+  const given = (batch ? insertRowsSchema : WRITES[method]).parse(jsonOf(body));
   if (registry.get(params.environmentId)?.protected) {
     throw new RelayRefusal(
       403,
       "This environment is protected: its data is read only here, and changes in Local and in the environments that are not protected",
     );
   }
-  const schema = method === "DELETE" ? adminDeletedSchema : adminRowSchema;
+  const schema = batch
+    ? adminInsertedRowsSchema
+    : method === "DELETE"
+      ? adminDeletedSchema
+      : adminRowSchema;
   const answer = await reader.write(params, async (target) => {
     await admin.require(target, "tables");
-    return admin.send(target, method, `tables/${name}/rows`, given, schema);
+    if (batch) await admin.require(target, "rows.batch");
+    return admin.send(target, method, `tables/${name}/rows${batch ? "/batch" : ""}`, given, schema);
   });
   return json(method === "POST" ? 201 : 200, answer);
 }
@@ -708,16 +718,27 @@ export async function localAnswer(
   if (!registry.has(match[2]!)) {
     return undefined;
   }
-  const [, projectId, environmentId, route, runId, stepRunId, stepKey, applicationId, table] =
-    match as unknown as (string | undefined)[];
+  const [
+    ,
+    projectId,
+    environmentId,
+    route,
+    runId,
+    stepRunId,
+    stepKey,
+    applicationId,
+    table,
+    batch,
+  ] = match as unknown as (string | undefined)[];
   const params = { projectId: projectId!, environmentId: environmentId! };
   const query = Object.fromEntries(address.searchParams);
   if (isWrite(method)) {
-    if (table === undefined) {
+    // Rows by the hundred are only added.
+    if (table === undefined || (batch !== undefined && method !== "POST")) {
       return undefined;
     }
     try {
-      return await written(params, table, method, options.body);
+      return await written(params, table, method, options.body, batch !== undefined);
     } catch (error) {
       return answerOf(error);
     }
@@ -799,7 +820,7 @@ export async function localAnswer(
       default:
         break;
     }
-    if (table !== undefined) {
+    if (table !== undefined && batch === undefined) {
       // As the API of the tool: a name of the code, the query checked before the project is asked.
       const name = tableNameSchema.parse(decodeURIComponent(table));
       const parsed = rowsQuerySchema.parse(query);
@@ -807,6 +828,7 @@ export async function localAnswer(
         200,
         await reader.read(params, async (target) => {
           await admin.require(target, "tables");
+          if (filtersUseIn(parsed.filter)) await admin.require(target, "rows.in");
           return admin.get(target, `tables/${name}/rows`, adminRowsSchema, {
             query: asQuery(parsed),
             on404: "resource",

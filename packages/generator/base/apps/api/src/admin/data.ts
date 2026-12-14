@@ -19,6 +19,10 @@ export const DEFAULT_ROWS = 50;
 /** At most this many rows deleted at once: a page. */
 export const MAX_DELETED = MAX_ROWS;
 
+/** Revision 15: at most this many rows added at once, and values in a filter `in`: a page. */
+export const MAX_INSERTED = MAX_ROWS;
+export const MAX_IN_VALUES = MAX_ROWS;
+
 /** How a filter compares a column with its value. */
 export const FILTER_OPS = [
   "eq",
@@ -30,15 +34,27 @@ export const FILTER_OPS = [
   "contains",
   "null",
   "notNull",
+  // Revision 15: one of a list of values, the rows a page of another table points at.
+  "in",
 ] as const;
 export type FilterOp = (typeof FILTER_OPS)[number];
 
 export interface Filter {
   column: string;
   op: FilterOp;
-  /** None for `null` and `notNull`. */
+  /** None for `null` and `notNull`; a list of values for `in`. */
   value?: unknown;
 }
+
+/** What Postgres does to the rows that point at a row deleted: the `ON DELETE` of their key. */
+export const DELETE_ACTIONS = [
+  "no action",
+  "restrict",
+  "cascade",
+  "set null",
+  "set default",
+] as const;
+export type DeleteAction = (typeof DELETE_ACTIONS)[number];
 
 export interface RowsQuery {
   limit?: number | undefined;
@@ -69,8 +85,16 @@ export interface TableDescription {
   columns: TableColumn[];
   /** The columns of its primary key, in order: none, and its rows are read only. */
   primaryKey: string[];
-  /** Each key of its own that points at another table. */
-  foreignKeys: { columns: string[]; table: string; foreignColumns: string[] }[];
+  /**
+   * Each key of its own that points at another table, and (revision 15) what deleting the row it
+   * points at does to its rows, as its code declares it: `no action` when the code says nothing.
+   */
+  foreignKeys: {
+    columns: string[];
+    table: string;
+    foreignColumns: string[];
+    onDelete: DeleteAction;
+  }[];
 }
 
 /** A refusal about the data: its HTTP status, and why, in the words of the API or of Postgres. */
@@ -116,6 +140,7 @@ export function describeTable(table: PgTable): TableDescription {
         columns: reference.columns.map((column) => column.name),
         table: getTableConfig(reference.foreignTable).name,
         foreignColumns: reference.foreignColumns.map((column) => column.name),
+        onDelete: key.onDelete ?? "no action",
       };
     }),
   };
@@ -213,6 +238,18 @@ function condition(column: TableColumn, { op, value }: Filter): SQL {
     // On the text of any column: a part of a uuid, of a date, of a JSON value.
     return sql`${name}::text ilike ${`%${escapeLike(textOf(value))}%`}`;
   }
+  if (op === "in") {
+    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_IN_VALUES) {
+      throw new DataRefusal(
+        400,
+        `The filter in on ${column.name} needs a list of 1 to ${MAX_IN_VALUES} values`,
+      );
+    }
+    return sql`${name} in (${sql.join(
+      value.map((item) => param(column, item)),
+      sql`, `,
+    )})`;
+  }
   const operator = { eq: "=", ne: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" }[op];
   return sql`${name} ${sql.raw(operator)} ${param(column, value)}`;
 }
@@ -275,6 +312,20 @@ export function createData(tables: PgTable[], { read, write }: { read: Db; write
     );
   const valuesOf = (table: TableDescription, values: Record<string, unknown>) =>
     Object.entries(values).map(([name, value]) => ({ column: columnOf(table, name), value }));
+  /** The statement that adds a row: the columns not given take their default. */
+  const insertion = (table: TableDescription, values: Record<string, unknown>) => {
+    const given = valuesOf(table, values);
+    const into = sql.identifier(table.name);
+    return given.length === 0
+      ? sql`insert into ${into} default values returning ${listed(table)}`
+      : sql`insert into ${into} (${sql.join(
+          given.map(({ column }) => sql.identifier(column.name)),
+          sql`, `,
+        )}) values (${sql.join(
+          given.map(({ column, value }) => param(column, value)),
+          sql`, `,
+        )}) returning ${listed(table)}`;
+  };
 
   return {
     /** Whether the data may be written here. */
@@ -318,20 +369,48 @@ export function createData(tables: PgTable[], { read, write }: { read: Db; write
     async insert(name: string, values: Record<string, unknown>) {
       const table = tableOf(name);
       const db = writer();
-      const given = valuesOf(table, values);
-      const into = sql.identifier(table.name);
-      const statement =
-        given.length === 0
-          ? sql`insert into ${into} default values returning ${listed(table)}`
-          : sql`insert into ${into} (${sql.join(
-              given.map(({ column }) => sql.identifier(column.name)),
-              sql`, `,
-            )}) values (${sql.join(
-              given.map(({ column, value }) => param(column, value)),
-              sql`, `,
-            )}) returning ${listed(table)}`;
+      const statement = insertion(table, values);
       const { rows } = await guarded(() => db.execute<Record<string, unknown>>(statement));
       return plainRow(rows[0]!);
+    },
+
+    /**
+     * Revision 15: adds rows, all or none, in one transaction, one statement each, so that a
+     * refusal says which row: « Row 3: null value in column … », numbered from 1.
+     */
+    async insertMany(name: string, rows: readonly Record<string, unknown>[]) {
+      const table = tableOf(name);
+      const db = writer();
+      if (rows.length === 0 || rows.length > MAX_INSERTED) {
+        throw new DataRefusal(400, `Give 1 to ${MAX_INSERTED} rows`);
+      }
+      /** A refusal about a row, said with its number. */
+      const ofRow = (error: unknown, index: number) =>
+        error instanceof DataRefusal
+          ? new DataRefusal(error.status, `Row ${index + 1}: ${error.message}`)
+          : error;
+      // Every column checked before Postgres is asked anything.
+      const statements = rows.map((values, index) => {
+        try {
+          return insertion(table, values);
+        } catch (error) {
+          throw ofRow(error, index);
+        }
+      });
+      return db.transaction(async (tx) => {
+        const written: Record<string, unknown>[] = [];
+        for (const [index, statement] of statements.entries()) {
+          try {
+            const { rows: added } = await guarded(() =>
+              tx.execute<Record<string, unknown>>(statement),
+            );
+            written.push(plainRow(added[0]!));
+          } catch (error) {
+            throw ofRow(error, index);
+          }
+        }
+        return written;
+      });
     },
 
     /** Changes the columns given of the row `key` names: none when there is no such row. */

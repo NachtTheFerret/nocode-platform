@@ -68,6 +68,11 @@ export const ADMIN_FEATURES = [
   // Revision 14: the state of each version as the processes alive keep it, and its runs not
   // finished (ADR 0022).
   "versions.unfinished",
+  // Revision 15: the data, for the tab Données (ADR 0024): a filter `in`, rows added by the
+  // hundred, all or none, and what deleting a row does to those that point at it.
+  "rows.in",
+  "rows.batch",
+  "tables.onDelete",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -388,6 +393,8 @@ export const ROW_FILTER_OPS = [
   "contains",
   "null",
   "notNull",
+  // Revision 15: one of a list of values (`rows.in`).
+  "in",
 ] as const;
 export type RowFilterOp = (typeof ROW_FILTER_OPS)[number];
 
@@ -408,6 +415,16 @@ export const adminTableColumnSchema = z.object({
   values: z.array(z.string()).optional(),
 });
 
+/** What Postgres does to the rows that point at a row deleted: the `ON DELETE` of their key. */
+export const DELETE_ACTIONS = [
+  "no action",
+  "restrict",
+  "cascade",
+  "set null",
+  "set default",
+] as const;
+export type DeleteAction = (typeof DELETE_ACTIONS)[number];
+
 export const adminTableSchema = z.object({
   name: z.string(),
   columns: z.array(adminTableColumnSchema),
@@ -418,6 +435,11 @@ export const adminTableSchema = z.object({
       columns: z.array(z.string()),
       table: z.string(),
       foreignColumns: z.array(z.string()),
+      /**
+       * Revision 15: what deleting the row it points at does to its rows, as the code declares it
+       * (`no action` when it says nothing).
+       */
+      onDelete: z.enum(DELETE_ACTIONS).optional(),
     }),
   ),
 });
@@ -469,6 +491,22 @@ function isFilterList(text: string) {
   }
 }
 
+/**
+ * Whether a list of filters in JSON uses `in`, which only revision 15 reads: the platform asks
+ * for it first, so that an older project is said to need regenerating rather than refusing.
+ */
+export function filtersUseIn(text: string | undefined) {
+  if (text === undefined) return false;
+  try {
+    return z
+      .array(rowFilterSchema)
+      .parse(JSON.parse(text))
+      .some((filter) => filter.op === "in");
+  } catch {
+    return false;
+  }
+}
+
 /** Revision 6: what the platform asks of a page of rows, which it relays as it is. */
 export const rowsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_ROWS).optional(),
@@ -495,6 +533,17 @@ const rowKeySchema = adminRowValuesSchema.refine(
 /** A row to add, by column: a column left out takes its default. */
 export const insertRowSchema = z.object({ values: adminRowValuesSchema });
 
+/** Revision 15: at most this many rows added at once, and values in a filter `in`: a page. */
+export const MAX_INSERTED_ROWS = MAX_ROWS;
+
+/** Revision 15: rows to add, all or none, each as `insertRowSchema` gives its values. */
+export const insertRowsSchema = z.object({
+  rows: z.array(adminRowValuesSchema).min(1).max(MAX_INSERTED_ROWS),
+});
+
+/** Revision 15: the rows added, as the project wrote them, in the order given. */
+export const adminInsertedRowsSchema = z.object({ rows: z.array(adminRowValuesSchema) });
+
 /** A row to change, named by its primary key, and the new values of some of its columns. */
 export const updateRowSchema = z.object({ key: rowKeySchema, values: adminRowValuesSchema });
 
@@ -504,6 +553,7 @@ export const deleteRowsSchema = z.object({
 });
 
 export type InsertRow = z.infer<typeof insertRowSchema>;
+export type InsertRows = z.infer<typeof insertRowsSchema>;
 export type UpdateRow = z.infer<typeof updateRowSchema>;
 export type DeleteRows = z.infer<typeof deleteRowsSchema>;
 

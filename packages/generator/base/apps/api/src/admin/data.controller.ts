@@ -32,8 +32,10 @@ import {
   type Data,
   DataRefusal,
   DEFAULT_ROWS,
+  DELETE_ACTIONS,
   FILTER_OPS,
   MAX_DELETED,
+  MAX_INSERTED,
   MAX_ROWS,
 } from "#src/admin/data";
 
@@ -46,6 +48,7 @@ export const DATA = Symbol("DATA");
  */
 export const DATA_WRITES = [
   { path: "admin/v1/tables/:table/rows", method: RequestMethod.POST },
+  { path: "admin/v1/tables/:table/rows/batch", method: RequestMethod.POST },
   { path: "admin/v1/tables/:table/rows", method: RequestMethod.PATCH },
   { path: "admin/v1/tables/:table/rows", method: RequestMethod.DELETE },
 ];
@@ -80,6 +83,7 @@ const tablesResponse = z
             columns: z.array(z.string()),
             table: z.string(),
             foreignColumns: z.array(z.string()),
+            onDelete: z.enum(DELETE_ACTIONS),
           }),
         ),
       }),
@@ -118,6 +122,10 @@ const rowResponse = z.object({ row }).meta({ id: "AdminRow" });
 const deletedResponse = z.object({ deleted: z.int() }).meta({ id: "AdminDeleted" });
 
 const insertBody = z.object({ values: row }).meta({ id: "AdminInsertRow" });
+const insertManyBody = z
+  .object({ rows: z.array(row).min(1).max(MAX_INSERTED) })
+  .meta({ id: "AdminInsertRows" });
+const insertedResponse = z.object({ rows: z.array(row) }).meta({ id: "AdminInsertedRows" });
 const updateBody = z.object({ key, values: row }).meta({ id: "AdminUpdateRow" });
 const deleteBody = z
   .object({ keys: z.array(key).min(1).max(MAX_DELETED) })
@@ -137,7 +145,8 @@ async function answered<T>(work: () => Promise<T>): Promise<T> {
 
 /**
  * The data of the project (revision 6): its tables as its code declares them, a page of rows,
- * and, where writing is open, a row added, changed or deleted.
+ * and, where writing is open, a row added, changed or deleted; revision 15 adds rows by the
+ * hundred, a filter `in` and what deleting a row does to those that point at it.
  */
 @ApiTags("admin")
 @ApiBearerAuth()
@@ -176,6 +185,21 @@ export class AdminDataController {
     @Body({ schema: insertBody }) { values }: z.output<typeof insertBody>,
   ) {
     return answered(async () => ({ row: await this.data.insert(table, values) }));
+  }
+
+  /**
+   * Revision 15: rows added, all or none: a refusal says which, « Row 3: … », and adds nothing.
+   */
+  @Post(":table/rows/batch")
+  @HttpCode(201)
+  @SerializeOptions({ schema: insertedResponse })
+  @ApiCreatedResponse({ standardSchema: insertedResponse })
+  @ApiForbiddenResponse({ description: "Writing the data is closed here" })
+  adminInsertRows(
+    @Param({ schema: tableName }) { table }: z.output<typeof tableName>,
+    @Body({ schema: insertManyBody }) body: z.output<typeof insertManyBody>,
+  ) {
+    return answered(async () => ({ rows: await this.data.insertMany(table, body.rows) }));
   }
 
   @Patch(":table/rows")

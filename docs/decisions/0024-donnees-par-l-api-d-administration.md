@@ -1,7 +1,7 @@
 # 0024. Les données d'un projet, lues et écrites par son API d'administration
 
 Date : 8 décembre 2026. Statut : accepté (lot 9 du grand test, planche F-base-de-donnees). Ajoute les
-révisions 6 et 7 de l'API d'administration (`docs/nocode/conception.md`, section 7, étape 10).
+révisions 6, 7 et 15 de l'API d'administration (`docs/nocode/conception.md`, section 7, étape 10).
 
 ## Contexte
 
@@ -43,6 +43,25 @@ un `text({ enum })`, comme le générateur écrit une liste d'une définition, q
 Pour la seconde, l'API d'administration ne vérifie pas une valeur écrite : Postgres l'accepte, comme
 tout texte. Un projet de révision 6 ne donne pas `values` : la console saisit alors ces colonnes en
 texte, sans rien lui demander de plus.
+
+### La révision 15 : `rows.in`, `rows.batch`, `tables.onDelete`
+
+Ajoutée le 14 décembre 2026 pour l'onglet Données (test de jardinage du 13 décembre, J9 à J11) :
+
+- **`rows.in`** : un filtre `in`, dont la valeur est une liste de 1 à 100 valeurs, chacune lue dans
+  le type de la colonne. La console lit ainsi en une requête les lignes qu'une page d'une autre
+  table vise (le nom d'un client à côté de son identifiant), et compte celles qui visent des lignes
+  qu'on va supprimer.
+- **`tables.onDelete`** : chaque clé étrangère dit ce que la suppression de la ligne visée fait à
+  ses lignes, comme le code le déclare (`cascade`, `set null`…, `no action` quand il ne dit rien).
+  La console le dit avant de supprimer.
+- **`rows.batch`** : `POST /admin/v1/tables/:table/rows/batch` ajoute de 1 à 100 lignes, toutes ou
+  aucune, dans une transaction. Une instruction par ligne, pour que le refus dise laquelle
+  (« Row 3: … ») : une seule instruction de plusieurs lignes ne le dirait pas.
+
+Un projet d'avant la révision 15 : l'outil refuse ces demandes (502 `outdated`) sans les lui
+envoyer, et la console fait sans elles : les identifiants sans le nom de leur ligne, une
+suppression sans compte, et l'ajout en lot dit de régénérer le projet.
 
 ### Qui peut écrire
 

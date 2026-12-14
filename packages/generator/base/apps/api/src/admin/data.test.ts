@@ -47,6 +47,13 @@ const pairs = snakeCase.table(
   { x: integer().notNull(), y: integer().notNull() },
   (table) => [primaryKey({ columns: [table.x, table.y] })],
 );
+// Revision 15: a key whose rows go with the row they point at.
+const tags = snakeCase.table("admin_probe_tags", {
+  id: integer().primaryKey(),
+  itemId: uuid()
+    .notNull()
+    .references(() => items.id, { onDelete: "cascade" }),
+});
 const mood = pgEnum("admin_probe_mood", ["calm", "busy"]);
 const lines = snakeCase.table("admin_probe_lines", {
   line: text(),
@@ -59,7 +66,7 @@ const PARENT = "01900000-0000-7000-8000-000000000001";
 const OTHER_PARENT = "01900000-0000-7000-8000-000000000002";
 
 /** The tables of the tests, and one of the engine, which the admin API leaves out. */
-const SCHEMA = { parents, items, pairs, lines, wfRuns, notATable: { name: "items" } };
+const SCHEMA = { parents, items, pairs, lines, tags, wfRuns, notATable: { name: "items" } };
 
 /** The app, with the tables of the tests in place of those of the project. */
 function startWithTables(env: Record<string, string> = {}) {
@@ -86,8 +93,8 @@ describe("the data of the admin API", () => {
     app = await startWithTables();
     const db = app.get<Db>(DB);
     await db.execute(sql`
-      drop table if exists admin_probe_items, admin_probe_parents, admin_probe_pairs,
-        admin_probe_lines
+      drop table if exists admin_probe_tags, admin_probe_items, admin_probe_parents,
+        admin_probe_pairs, admin_probe_lines
     `);
     await db.execute(sql`drop type if exists admin_probe_mood`);
     await db.execute(sql`create type admin_probe_mood as enum ('calm', 'busy')`);
@@ -102,6 +109,12 @@ describe("the data of the admin API", () => {
         tags jsonb,
         parent_id uuid references admin_probe_parents (id),
         seen_at timestamptz
+      )
+    `);
+    await db.execute(sql`
+      create table admin_probe_tags (
+        id integer primary key,
+        item_id uuid not null references admin_probe_items (id) on delete cascade
       )
     `);
     await db.execute(
@@ -133,7 +146,7 @@ describe("the data of the admin API", () => {
     await app
       .get<Db>(DB)
       .execute(
-        sql`drop table if exists admin_probe_items, admin_probe_parents, admin_probe_pairs, admin_probe_lines`,
+        sql`drop table if exists admin_probe_tags, admin_probe_items, admin_probe_parents, admin_probe_pairs, admin_probe_lines`,
       );
     await app.get<Db>(DB).execute(sql`drop type if exists admin_probe_mood`);
     await app.close();
@@ -156,6 +169,7 @@ describe("the data of the admin API", () => {
       "admin_probe_lines",
       "admin_probe_pairs",
       "admin_probe_parents",
+      "admin_probe_tags",
     ]);
     expect(body.tables[0]).toEqual({
       name: "admin_probe_items",
@@ -175,9 +189,23 @@ describe("the data of the admin API", () => {
       ],
       primaryKey: ["id"],
       foreignKeys: [
-        { columns: ["parent_id"], table: "admin_probe_parents", foreignColumns: ["id"] },
+        // Revision 15: what deleting the row it points at does; nothing said, `no action`.
+        {
+          columns: ["parent_id"],
+          table: "admin_probe_parents",
+          foreignColumns: ["id"],
+          onDelete: "no action",
+        },
       ],
     });
+    expect(body.tables[4].foreignKeys).toEqual([
+      {
+        columns: ["item_id"],
+        table: "admin_probe_items",
+        foreignColumns: ["id"],
+        onDelete: "cascade",
+      },
+    ]);
     // A key of two columns, and none.
     expect(body.tables[2].primaryKey).toEqual(["x", "y"]);
     expect(body.tables[1].primaryKey).toEqual([]);
@@ -282,6 +310,31 @@ describe("the data of the admin API", () => {
     ).toEqual(["c-plain"]);
   });
 
+  it("keeps the rows whose column is one of a list of values (revision 15)", async () => {
+    const { body } = await rowsOf("admin_probe_items", {
+      sort: "label",
+      filter: JSON.stringify([
+        { column: "parent_id", op: "in", value: [PARENT, OTHER_PARENT, randomUUID()] },
+      ]),
+    }).expect(200);
+    expect(body.rows.map((row: { label: string }) => row.label)).toEqual(["a-plain", "b-50%_off"]);
+    expect(body.total).toBe(2);
+
+    // A list of 1 to 100 values, each read in the type of the column.
+    for (const value of [[], "not a list", Array.from({ length: 101 }, () => PARENT)]) {
+      const refused = await rowsOf("admin_probe_items", {
+        filter: JSON.stringify([{ column: "parent_id", op: "in", value }]),
+      }).expect(400);
+      expect(refused.body.message).toBe(
+        "The filter in on parent_id needs a list of 1 to 100 values",
+      );
+    }
+    const wrong = await rowsOf("admin_probe_items", {
+      filter: JSON.stringify([{ column: "parent_id", op: "in", value: [PARENT, "nope"] }]),
+    }).expect(400);
+    expect(wrong.body.message).toMatch(/invalid input syntax for type uuid/);
+  });
+
   it("refuses a table or a column the code does not declare, and a value Postgres refuses", async () => {
     await rowsOf("wf.runs").expect(404);
     await rowsOf("runs").expect(404);
@@ -336,6 +389,38 @@ describe("the data of the admin API", () => {
     await asAdmin(app, "post", "/admin/v1/tables/admin_probe_items/rows")
       .send({ values: { label: "x", unknown: 1 } })
       .expect(400);
+  });
+
+  it("adds rows by the hundred, all of them, and gives them back in order (revision 15)", async () => {
+    const { body } = await asAdmin(app, "post", "/admin/v1/tables/admin_probe_parents/rows/batch")
+      .send({
+        rows: [{ name: "Bancs" }, { name: "Lampes", id: "01900000-0000-7000-8000-000000000003" }],
+      })
+      .expect(201);
+
+    expect(body.rows).toEqual([
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: "Bancs" },
+      { id: "01900000-0000-7000-8000-000000000003", name: "Lampes" },
+    ]);
+  });
+
+  it("adds no row when one is refused, and says which, numbered from 1 (revision 15)", async () => {
+    const count = async () =>
+      (await rowsOf("admin_probe_parents").expect(200)).body.total as number;
+    const before = await count();
+    const batch = (rows: unknown[]) =>
+      asAdmin(app, "post", "/admin/v1/tables/admin_probe_parents/rows/batch").send({ rows });
+
+    // Refused by Postgres, after the first was written: it is undone.
+    const missing = await batch([{ name: "Vases" }, { id: randomUUID() }]).expect(400);
+    expect(missing.body.message).toMatch(/^Row 2: null value in column "name"/);
+    // A column the code does not declare, before Postgres is asked.
+    const unknown = await batch([{ name: "a" }, { name: "b" }, { nope: 1 }]).expect(400);
+    expect(unknown.body.message).toBe("Row 3: No column nope in the table admin_probe_parents");
+    await batch([]).expect(400);
+    await batch(Array.from({ length: 101 }, (_, index) => ({ name: `p${index}` }))).expect(400);
+
+    expect(await count()).toBe(before);
   });
 
   it("changes the columns given of the row a key names, and says when there is none", async () => {
@@ -396,7 +481,7 @@ describe("the data of the admin API", () => {
           .map((method) => ({ method, path: path.replaceAll(/\{[^}]+\}/g, "admin_probe_lines") })),
       );
 
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(4);
     for (const { method, path } of writes) {
       await request(app.getHttpServer())
         [method](path)
@@ -427,6 +512,9 @@ describe("who writes the data", () => {
       expect(refused.body.message).toMatch(/ADMIN_DATA_WRITES/);
       await asAdmin(app, "delete", "/admin/v1/tables/admin_probe_pairs/rows")
         .send({ keys: [{ x: 1, y: 2 }] })
+        .expect(403);
+      await asAdmin(app, "post", "/admin/v1/tables/admin_probe_lines/rows/batch")
+        .send({ rows: [{ line: "three" }] })
         .expect(403);
     } finally {
       await app.close();

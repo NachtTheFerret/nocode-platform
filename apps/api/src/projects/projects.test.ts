@@ -316,7 +316,8 @@ let mode:
   | "no-docs"
   | "not-openapi"
   | "writes-closed"
-  | "refuses-values" = "ok";
+  | "refuses-values"
+  | "before-15" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
 /** The writes the admin API was sent, with their body as it came. */
 const written: {
@@ -344,6 +345,7 @@ function serveWrite(
       key?: Record<string, unknown>;
       keys?: unknown[];
       values?: Record<string, unknown>;
+      rows?: Record<string, unknown>[];
     };
     written.push({
       method: incoming.method ?? "",
@@ -359,6 +361,12 @@ function serveWrite(
       return answer(400, {
         statusCode: 400,
         message: 'invalid input syntax for type integer: "two"',
+      });
+    }
+    // Revision 15: rows added by the hundred, each the first row with its values.
+    if (path === "/admin/v1/tables/orders/rows/batch" && incoming.method === "POST") {
+      return answer(201, {
+        rows: (body.rows ?? []).map((values) => ({ ...rows.rows[0], ...values })),
       });
     }
     if (path !== "/admin/v1/tables/orders/rows") {
@@ -461,10 +469,13 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const revision2 = /^\/r2\/([a-z]+)(\/admin\/v1\/.*)$/.exec(url.pathname);
   const path = revision2 ? revision2[2]! : decodeURIComponent(url.pathname);
   if (revision2 && path === "/admin/v1/meta") {
+    // Before revision 15: the data without a filter `in`, rows added by the hundred, nor what
+    // deleting a row does to those that point at it.
+    const newer = ["rows.in", "rows.batch", "tables.onDelete"];
     return answer(200, {
       ...meta,
       revision: 2,
-      features: [...ADMIN_FEATURES],
+      features: ADMIN_FEATURES.filter((name) => mode !== "before-15" || !newer.includes(name)),
       app: { id: revision2[1] },
     });
   }
@@ -2808,6 +2819,9 @@ describe("the projects of the platform and their environments", () => {
         await api()
           .delete(orders)
           .send({ keys: [{ id: RUN }] }),
+        await api()
+          .post(`${orders}/batch`)
+          .send({ rows: [{ status: "paid" }] }),
       ];
 
       for (const response of refused) {
@@ -2845,6 +2859,79 @@ describe("the projects of the platform and their environments", () => {
       expect(written).toHaveLength(2);
     });
 
+    it("relays rows added by the hundred (revision 15), their body as it is, sent once", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const orders = `/projects/${projectId}/environments/${environmentId}/tables/orders/rows`;
+
+      const added = await api()
+        .post(`${orders}/batch`)
+        .send({ rows: [{ status: "paid" }, { status: "pending", quantity: 2 }] })
+        .expect(201);
+
+      expect(added.body).toEqual({
+        rows: [
+          { id: RUN, product_id: null, status: "paid" },
+          { id: RUN, product_id: null, status: "pending", quantity: 2 },
+        ],
+      });
+      expect(written).toEqual([
+        {
+          method: "POST",
+          path: "/r2/api/admin/v1/tables/orders/rows/batch",
+          type: "application/json",
+          authorization: `Bearer ${KEY}`,
+          body: { rows: [{ status: "paid" }, { status: "pending", quantity: 2 }] },
+        },
+      ]);
+    });
+
+    it("relays a filter by a list of values (revision 15) as it is", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const filter = JSON.stringify([{ column: "id", op: "in", value: [RUN, randomUUID()] }]);
+
+      const { body } = await api()
+        .get(
+          `/projects/${projectId}/environments/${environmentId}/tables/orders/rows?filter=${encodeURIComponent(filter)}`,
+        )
+        .expect(200);
+
+      expect(body).toEqual(rows);
+      const asked = received.find((call) => call.path === "/r2/api/admin/v1/tables/orders/rows");
+      expect(new URLSearchParams(asked!.query).get("filter")).toBe(filter);
+    });
+
+    it("says to regenerate a project before revision 15 asked rows by the hundred or a filter by a list, and asks it neither", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const orders = `/projects/${projectId}/environments/${environmentId}/tables/orders/rows`;
+      mode = "before-15";
+      const filter = JSON.stringify([{ column: "id", op: "in", value: [RUN] }]);
+
+      const batch = await api()
+        .post(`${orders}/batch`)
+        .send({ rows: [{ status: "paid" }] })
+        .expect(502);
+      const page = await api()
+        .get(`${orders}?filter=${encodeURIComponent(filter)}`)
+        .expect(502);
+      // Its other filters are still asked.
+      await api()
+        .get(`${orders}?filter=${encodeURIComponent('[{"column":"id","op":"notNull"}]')}`)
+        .expect(200);
+
+      expect(batch.body).toMatchObject({ problem: "outdated" });
+      expect(page.body).toMatchObject({ problem: "outdated" });
+      expect(written).toEqual([]);
+      expect(
+        received.filter((call) => call.path.endsWith("/rows")).map((call) => call.query),
+      ).toEqual([`?filter=${encodeURIComponent('[{"column":"id","op":"notNull"}]')}`]);
+    });
+
     it("says to regenerate a project older than revision 6 asked to write, and sends it nothing", async () => {
       const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
 
@@ -2879,6 +2966,26 @@ describe("the projects of the platform and their environments", () => {
 
         await api()
           [method](`/projects/${projectId}/environments/${environmentId}/tables/${table}/rows`)
+          .send(body)
+          .expect(400);
+        expect(received).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["no row", { rows: [] }],
+      ["more than 100 rows", { rows: Array.from({ length: 101 }, () => ({})) }],
+      ["rows that are not objects", { rows: [1] }],
+      ["values instead of rows", { values: {} }],
+    ])(
+      "refuses rows added by the hundred with %s, without asking the project",
+      async (_name, body) => {
+        const { projectId, environmentId } = await deployedAt([
+          { slug: "api", url: `${adminUrl}/r2/api` },
+        ]);
+
+        await api()
+          .post(`/projects/${projectId}/environments/${environmentId}/tables/orders/rows/batch`)
           .send(body)
           .expect(400);
         expect(received).toEqual([]);

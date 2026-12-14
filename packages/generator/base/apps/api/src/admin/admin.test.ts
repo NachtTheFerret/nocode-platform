@@ -443,8 +443,10 @@ describe("the admin API", () => {
   });
 
   it("gives the statistics of a window: runs by bucket, durations, slowest steps, errors", async () => {
-    const from = new Date(Date.now() - 60 * 60_000).toISOString();
-    const to = new Date(Date.now() + 5 * 60_000).toISOString();
+    // One reading of the clock: two would make the window a millisecond longer, a 14th bucket.
+    const now = Date.now();
+    const from = new Date(now - 60 * 60_000).toISOString();
+    const to = new Date(now + 5 * 60_000).toISOString();
     const window = `from=${from}&to=${to}&workflow=admin-probe-ship,admin-probe-charge`;
     const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 

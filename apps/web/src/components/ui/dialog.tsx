@@ -80,9 +80,10 @@ export function DialogShell({
       />
       <Dialog.Viewport
         className={cn(
-          "fixed inset-0 z-50 flex justify-center px-2",
+          // It scrolls a dialog taller than the screen, whose last buttons were out of reach.
+          "fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-2",
           // The small viewport: the place stays as the bars of a mobile browser come and go.
-          placement === "top" ? "items-start pt-[12svh]" : "items-center py-4",
+          placement === "top" ? "pt-[12svh] pb-4" : "py-4",
           viewportClassName,
         )}
       >
@@ -93,7 +94,9 @@ export function DialogShell({
           finalFocus={finalFocus}
           className={cn(
             "w-full motion-popup rounded-xl border bg-popover text-popover-foreground shadow-2xl outline-none",
-            placement === "top" ? "origin-top" : "origin-center",
+            // In the middle by its margins, not by the viewport: taller than the screen, it starts
+            // at its top, where `items-center` cut it above the screen.
+            placement === "top" ? "origin-top" : "my-auto origin-center",
             className,
           )}
         >

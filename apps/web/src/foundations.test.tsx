@@ -331,6 +331,30 @@ describe("a dialog", () => {
     await expect.element(dialog).toHaveFocus();
   });
 
+  // A dialog taller than the screen did not scroll: under « Nouveau workflow », 800 px high, its
+  // buttons were out of reach; in the middle, its top was cut (2026-12-14).
+  it("scrolls a dialog taller than the screen to its last button, placed high or in the middle", async () => {
+    for (const placement of ["top", "center"] as const) {
+      const pressed = vi.fn();
+      const screen = await render(
+        <DialogShell open onOpenChange={() => {}} label="Haute" placement={placement}>
+          <input aria-label="Nom" />
+          <div style={{ height: "150vh" }}>Dedans</div>
+          <Button onClick={pressed}>Créer</Button>
+        </DialogShell>,
+      );
+      const dialog = screen.getByRole("dialog", { name: "Haute" });
+      await expect.element(dialog).toBeVisible();
+      // Its first control takes the focus, high in it: nothing scrolls before it is measured.
+      await expect.element(screen.getByRole("textbox", { name: "Nom" })).toHaveFocus();
+      // Its top on the screen, never above it.
+      expect(dialog.element().getBoundingClientRect().top, placement).toBeGreaterThanOrEqual(0);
+      await screen.getByRole("button", { name: "Créer" }).click();
+      expect(pressed, placement).toHaveBeenCalledOnce();
+      await screen.unmount();
+    }
+  });
+
   it("closes at once from the keyboard: a key typed next never lands in it", async () => {
     let open = true;
     const screen = await render(

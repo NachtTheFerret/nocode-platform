@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { MigrationHint, MigrationQuestion } from "#src/migration-hints";
+import type { MigrationWarning } from "#src/migration-warnings";
 
 /**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
@@ -57,6 +58,8 @@ export interface Job {
   hints?: MigrationHint[];
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
   questions?: MigrationQuestion[];
+  /** A migrations job that committed a migration: what its statements may do to the rows there. */
+  warnings?: MigrationWarning[];
 }
 
 /** The most of a step's output a job keeps: its end, where the errors are. */

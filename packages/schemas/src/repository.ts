@@ -633,6 +633,28 @@ export const migrationQuestionSchema = z.object({
 });
 
 /**
+ * What a statement of a migration may do to the rows already there: fail on a table that has some
+ * (a column added NOT NULL without a default, NOT NULL set, a type changed), or lose them (a
+ * column or a table dropped). drizzle-kit warns of them on a push only, never on `generate`.
+ */
+export const MIGRATION_WARNING_KINDS = [
+  "not_null_without_default",
+  "set_not_null",
+  "type_change",
+  "drop_column",
+  "drop_table",
+] as const;
+
+/** One of them, in a migration file of the branch: its table, and its column but for a table. */
+export const migrationWarningSchema = z.object({
+  kind: z.enum(MIGRATION_WARNING_KINDS),
+  /** The file of the migration, from the root of the repository. */
+  path: z.string(),
+  table: z.string(),
+  column: z.string().optional(),
+});
+
+/**
  * A job of the executor on a branch: its checks (ADR 0019), a deploy of Dev (ADR 0020), or its
  * migrations written and committed.
  */
@@ -656,6 +678,8 @@ export const jobSchema = z.object({
   hints: z.array(migrationHintSchema).optional(),
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
   questions: z.array(migrationQuestionSchema).optional(),
+  /** A migrations job that committed a migration: what its statements may do to the rows there. */
+  warnings: z.array(migrationWarningSchema).optional(),
 });
 
 /** An application of Dev, as the executor runs it (ADR 0020). */

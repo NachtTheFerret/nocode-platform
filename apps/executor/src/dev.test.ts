@@ -1172,6 +1172,39 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
     expect(after.branches).toEqual(before.branches);
   });
 
+  it("says what a migration it commits may do to the rows there (test of 2026-12-14, J33)", async () => {
+    // drizzle-kit's own statements, as its `generate` writes them: it warns of none of them.
+    const statements = [
+      'ALTER TABLE "chantiers" ADD COLUMN "reference" text NOT NULL;',
+      'ALTER TABLE "chantiers" ADD COLUMN "note" text;',
+      'ALTER TABLE "chantiers" ADD COLUMN "etat" text DEFAULT \'ouvert\' NOT NULL;',
+      'ALTER TABLE "taches" DROP COLUMN "ancienne";',
+      'DROP TABLE "brouillons";',
+    ];
+    const { id } = await project(
+      'const fs = require("node:fs");\n' +
+        'fs.mkdirSync("migrations/0001_reference", { recursive: true });\n' +
+        `fs.writeFileSync("migrations/0001_reference/migration.sql", ${JSON.stringify(statements.join("\n--> statement-breakpoint\n"))});\n` +
+        'fs.writeFileSync("migrations/0001_reference/snapshot.json", "{}\\n");\n',
+    );
+    const job = await ended(id, (await migrations(id)).body.id);
+    expect(job.status).toBe("passed");
+    const path = "packages/db/migrations/0001_reference/migration.sql";
+    expect(job.warnings).toEqual([
+      { kind: "not_null_without_default", path, table: "chantiers", column: "reference" },
+      { kind: "drop_column", path, table: "taches", column: "ancienne" },
+      { kind: "drop_table", path, table: "brouillons" },
+    ]);
+    expect(job.steps[3].output).toContain(
+      'chantiers.reference: NOT NULL without a default, which fails when "chantiers" has rows',
+    );
+    // A migration with none of them: no warnings.
+    const { id: calm } = await project();
+    const quiet = await ended(calm, (await migrations(calm, "init")).body.id);
+    expect(quiet.status).toBe("passed");
+    expect(quiet.warnings).toBeUndefined();
+  });
+
   it("refuses a name drizzle-kit would not take, and a branch that is not there", async () => {
     const { id } = await project();
     await call("post", `/v1/projects/${id}/jobs`)

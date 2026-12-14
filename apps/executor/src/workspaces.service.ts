@@ -31,6 +31,7 @@ import {
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
+import { migrationWarnings, warningLines } from "#src/migration-warnings";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import { pnpmCommand } from "#src/pnpm";
 import {
@@ -700,9 +701,14 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       changes,
       token: input.token,
     });
+    // Said once it is committed: the console shows them beside the deploy that applies them.
+    const warnings = changes
+      .filter((change) => change.path.endsWith("/migration.sql"))
+      .flatMap((change) => migrationWarnings(change.path, change.content));
+    if (warnings.length > 0) job.warnings = warnings;
     return {
       exitCode: 0,
-      output: `${changes.map((change) => change.path).join("\n")}\nCommit ${result.commit}${result.pushed ? ", pushed" : ""}\n`,
+      output: `${changes.map((change) => change.path).join("\n")}\nCommit ${result.commit}${result.pushed ? ", pushed" : ""}\n${warningLines(warnings)}`,
     };
   }
 

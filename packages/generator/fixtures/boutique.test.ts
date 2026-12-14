@@ -36,6 +36,22 @@ async function createProduct(db: Db, stock: number) {
   return row;
 }
 
+async function createGadget(db: Db, parentId: string | null = null) {
+  const [row] = await db
+    .insert(gadgetsTable)
+    .values({ title: `gadget-${randomUUID()}`, parent_id: parentId })
+    .returning();
+  if (!row) {
+    throw new Error("The gadget was not created");
+  }
+  return row;
+}
+
+async function gadgetOf(db: Db, gadgetId: string) {
+  const [row] = await db.select().from(gadgetsTable).where(eq(gadgetsTable.id, gadgetId));
+  return row;
+}
+
 async function stockOf(db: Db, productId: string) {
   const [row] = await db.select().from(productsTable).where(eq(productsTable.id, productId));
   return row?.stock;
@@ -337,12 +353,30 @@ describe("the project generated from the definition", () => {
 
     it("compares in the statement, for every operator", async () => {
       const book = await createProduct(db, 5);
-      const compare = async (n: number) =>
-        (await (await client()).post("/generated-compare").send({ product_id: book.id, n })).body;
+      // The null test writes only the gadget it is given: the files of tests run at once on one
+      // database, and the contract test writes a gadget without a parent of its own meanwhile.
+      const orphan = await createGadget(db);
+      const child = await createGadget(db, orphan.id);
+      const bystander = await createGadget(db);
+      const compare = async (n: number, gadget = orphan) => {
+        const input = { product_id: book.id, n, gadget_id: gadget.id };
+        return (await (await client()).post("/generated-compare").send(input)).body;
+      };
 
-      expect(await compare(5)).toEqual({ gte: 1, gt: 0, lte: 1, lt: 0, ne: 0 });
-      expect(await compare(4)).toEqual({ gte: 1, gt: 1, lte: 0, lt: 0, ne: 1 });
-      expect(await compare(6)).toEqual({ gte: 0, gt: 0, lte: 1, lt: 1, ne: 1 });
+      expect(await compare(5)).toEqual({ gte: 1, gt: 0, lte: 1, lt: 0, ne: 0, is_null: 1 });
+      expect(await compare(4)).toEqual({ gte: 1, gt: 1, lte: 0, lt: 0, ne: 1, is_null: 1 });
+      expect(await compare(6, child)).toEqual({
+        gte: 0,
+        gt: 0,
+        lte: 1,
+        lt: 1,
+        ne: 1,
+        is_null: 0,
+      });
+      expect(await gadgetOf(db, bystander.id)).toMatchObject({
+        title: bystander.title,
+        active: true,
+      });
     });
 
     it.each([

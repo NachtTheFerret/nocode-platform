@@ -12,6 +12,9 @@
     },
     "n": {
       "type": "int"
+    },
+    "gadget_id": {
+      "type": "uuid"
     }
   },
   "steps": [
@@ -110,10 +113,13 @@
       "op": "db.update",
       "table": "gadgets",
       "where": {
+        "id": {
+          "ref": "input.gadget_id"
+        },
         "parent_id": null
       },
       "set": {
-        "title": "Absent"
+        "active": false
       },
       "on_failure": {
         "action": "skip",
@@ -136,6 +142,9 @@
     },
     "ne": {
       "ref": "test_ne.count"
+    },
+    "is_null": {
+      "ref": "test_null.count"
     }
   }
 }

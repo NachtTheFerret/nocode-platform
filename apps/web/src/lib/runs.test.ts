@@ -181,6 +181,36 @@ describe("diagnosis", () => {
     });
   });
 
+  // Between two attempts of a step, the run sleeps as the engine says it: the banner said
+  // « Dort (étape prevenir) », as for a step « Dormir » (test of 2026-12-13, J31).
+  it("says a run between two attempts of a step waits for the next one, not that it sleeps (J31)", () => {
+    const retrying = {
+      ...run,
+      status: "sleeping" as const,
+      wakeAt: new Date(now + 5_000).toISOString(),
+      steps: [
+        run.steps[0]!,
+        {
+          ...run.steps[1]!,
+          status: "pending",
+          attempts: 2,
+          finishedAt: null,
+          error: { name: "TypeError", message: "fetch failed" },
+        },
+      ],
+    };
+    expect(diagnosis(retrying, now, "utc")).toEqual({
+      tone: "neutral",
+      text: expect.stringMatching(
+        /^Prochain essai de l'étape label dans 5 secondes \(essai 3, à .*12:00:05.*\) : l'essai 2 a échoué, fetch failed\.$/,
+      ),
+    });
+    expect(diagnosis({ ...retrying, wakeAt: before(2 * 60_000) }, now)).toEqual({
+      tone: "warning",
+      text: "Son essai 3 de l'étape label aurait dû partir il y a 2 minutes : réveil en retard.",
+    });
+  });
+
   it("says a run that sleeps until when, and one that should have woken up", () => {
     const nap = {
       ...run.steps[0]!,
@@ -205,10 +235,12 @@ describe("diagnosis", () => {
     });
   });
 
-  it("says a paused run waits to be resumed", () => {
+  // « Relancer » is another action, which makes a new run: the button is « Reprendre » (test of
+  // 2026-12-13, J28).
+  it("says a paused run waits to be resumed, as its button says (J28)", () => {
     expect(diagnosis({ ...run, status: "paused" }, now)).toEqual({
       tone: "warning",
-      text: "En pause : il reprend quand on le relance.",
+      text: "En pause : il continue quand on le reprend.",
     });
   });
 

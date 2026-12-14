@@ -214,6 +214,22 @@ export function diagnosis(
       };
     }
     case "sleeping":
+      // A step that failed and is tried again later: the run sleeps until then, but it is not a
+      // step « Dormir » (test of 2026-12-13, J31).
+      if (open?.kind === "step" && open.status === "pending" && open.attempts > 0) {
+        const next = open.attempts + 1;
+        if (late(run.wakeAt)) {
+          return {
+            tone: "warning",
+            text: `Son essai ${next} de l'étape ${open.key} aurait dû partir ${ago(run.wakeAt!, now)} : réveil en retard.`,
+          };
+        }
+        const why = open.error?.message;
+        return {
+          tone: "neutral",
+          text: `Prochain essai de l'étape ${open.key}${run.wakeAt ? ` ${ago(run.wakeAt, now)} (essai ${next}, à ${at(run.wakeAt)})` : ` (essai ${next})`} : l'essai ${open.attempts} a échoué${why ? `, ${why}` : ""}.`,
+        };
+      }
       return late(run.wakeAt)
         ? {
             tone: "warning",
@@ -229,7 +245,7 @@ export function diagnosis(
         text: `Attend un événement${open ? ` (étape ${open.key})` : ""}${run.wakeAt ? ` ; abandonne le ${at(run.wakeAt)}, ${ago(run.wakeAt, now)}, et continue alors avec null` : ""}.`,
       };
     case "paused":
-      return { tone: "warning", text: "En pause : il reprend quand on le relance." };
+      return { tone: "warning", text: "En pause : il continue quand on le reprend." };
     case "blocked":
       return {
         tone: "danger",

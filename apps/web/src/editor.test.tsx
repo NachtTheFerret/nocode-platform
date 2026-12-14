@@ -1,4 +1,5 @@
 import "./styles.css";
+import { readFile } from "@repo/element-index";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
@@ -1736,6 +1737,99 @@ describe("the drafts of the editor", () => {
     await expect
       .element(screen.getByRole("dialog").getByRole("textbox", { name: "Auteur" }))
       .toHaveValue("Ada");
+  });
+
+  it("keeps the old code of a workflow whose change breaks its runs, and says so (ADR 0022)", async () => {
+    resetDrafts();
+    const path = "apps/api/src/orders/workflows/ship-order.workflow.ts";
+    const modulePath = "apps/api/src/orders/orders.module.ts";
+    const workflow = (steps: string[]) => `import { step, Workflow } from "@repo/workflow";
+
+@Workflow({
+  slug: "ship-order",
+  version: 1,
+  trigger: { type: "event", event: "order.paid" },
+})
+export class ShipOrderWorkflow {
+  async run() {
+${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n")}
+  }
+}
+`;
+    const head: Record<string, string> = {
+      [path]: workflow(["reserve", "label"]),
+      [modulePath]: `import { Module } from "@nestjs/common";
+
+import { ShipOrderWorkflow } from "#src/orders/workflows/ship-order.workflow";
+
+@Module({ providers: [ShipOrderWorkflow] })
+export class OrdersModule {}
+`,
+    };
+    const [element] = readFile(path, head[path]!).elements;
+    const batches: { path: string; content: string }[][] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository/file", ({ request }) => {
+        const asked = new URL(request.url).searchParams.get("path")!;
+        return head[asked] === undefined
+          ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+          : HttpResponse.json({
+              branch: "main",
+              path: asked,
+              sha: SHA,
+              commit: HEAD,
+              size: head[asked]!.length,
+              encoding: "utf-8",
+              content: head[asked],
+            });
+      }),
+      http.get("*/projects/:projectId/repository/index", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          truncated: false,
+          problems: [],
+          elements: [{ ...element, modules: [modulePath] }],
+        }),
+      ),
+      http.post("*/projects/:projectId/repository/format", async ({ request }) =>
+        HttpResponse.json({ content: ((await request.json()) as { content: string }).content }),
+      ),
+      http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+        const body = (await request.json()) as { drafts: { path: string; content: string }[] };
+        batches.push(body.drafts);
+        for (const draft of body.drafts) serverDrafts.set(draft.path, { content: draft.content });
+        return HttpResponse.json({
+          drafts: body.drafts.map((draft) => draftBody(draft.path, { content: draft.content })),
+        });
+      }),
+    );
+    serverDrafts.set(path, { content: workflow(["reserve"]) });
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+
+    const raised = dialog.getByRole("list", { name: "Nouvelles versions" });
+    await expect
+      .element(raised)
+      .toHaveTextContent(
+        "ship-order passe en version 2 : étape label supprimée. Un run garde jusqu'au bout le code avec lequel il a démarré : l'ancien code reste dans ship-order.v1.workflow.ts pour les runs en cours.",
+      );
+
+    await dialog.getByRole("textbox", { name: "Message du commit" }).fill("feat: sans étiquette");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    const keptPath = "apps/api/src/orders/workflows/ship-order.v1.workflow.ts";
+    expect(commits).toEqual([expect.objectContaining({ paths: [path, keptPath, modulePath] })]);
+    const written = new Map(batches.flat().map((draft) => [draft.path, draft.content]));
+    expect(written.get(keptPath)).toContain("export class ShipOrderWorkflowV1 {");
+    expect(written.get(path)).toContain("  version: 2,");
+    expect(written.get(modulePath)).toContain(
+      "providers: [ShipOrderWorkflow, ShipOrderWorkflowV1]",
+    );
   });
 
   it("says why a commit is refused", async () => {

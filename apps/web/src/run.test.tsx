@@ -461,6 +461,48 @@ describe("the page of a run", () => {
       .toBeVisible();
   });
 
+  // « Réessayer » started « label » again: its first attempts, and why they failed, were gone
+  // from the page (test of 2026-12-13, J31).
+  it("says the attempts of a step before each retry, and why they failed (J31)", async () => {
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        retries: [
+          {
+            at: "2026-11-10T09:59:00.000Z",
+            steps: [
+              {
+                key: "label",
+                attempts: 3,
+                startedAt: "2026-11-10T09:58:00.000Z",
+                finishedAt: "2026-11-10T09:58:01.000Z",
+                error: { name: "TypeError", message: "fetch failed" },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+    const fact = () =>
+      screen.getByText("Étapes · essais").element().nextElementSibling?.textContent;
+
+    await expect.poll(fact).toBe("2 · 4 + 3 essais avant la reprise");
+    await screen
+      .getByRole("table", { name: "Étapes du run" })
+      .getByRole("row")
+      .filter({ hasText: "label" })
+      .first()
+      .click();
+    const step = screen.getByRole("region", { name: "label" });
+    await expect.element(step.getByText(/3 essais \(6 en tout\)/)).toBeVisible();
+    await expect
+      .element(
+        step.getByText(/^Avant la reprise du .* : 3 essais, le dernier en échec : fetch failed\.$/),
+      )
+      .toBeVisible();
+  });
+
   it("keeps the folds of the raw answer while a run that waits is read again", async () => {
     let reads = 0;
     worker.use(

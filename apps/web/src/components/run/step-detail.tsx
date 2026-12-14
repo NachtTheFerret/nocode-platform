@@ -11,6 +11,7 @@ import { StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { TabList } from "#src/components/ui/page-tabs";
 import { formatMs, plural } from "#src/lib/format";
+import { usePreference } from "#src/lib/preferences";
 import { useStep } from "#src/lib/run-queries";
 import {
   heldAfterWake,
@@ -20,8 +21,9 @@ import {
   statusOf,
   stepEnd,
   stepStatus,
+  triesBefore,
 } from "#src/lib/runs";
-import { duration } from "#src/lib/time";
+import { absolute, duration } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /** What stands in for blocks that are not there: a dashed box, as the step not chosen yet. */
@@ -66,6 +68,10 @@ export function StepDetail({
   // The blocks of the step read before, while this one loads.
   const previous = step.isPlaceholderData;
   const held = summary && heldAfterWake(summary);
+  // Its tries before the retries of the run: the engine kept them as they were (J31).
+  const before = useMemo(() => triesBefore(run, stepKey), [run, stepKey]);
+  const timeZone = usePreference((preferences) => preferences.timeZone);
+  const all = (summary?.attempts ?? 0) + before.reduce((sum, tried) => sum + tried.attempts, 0);
   return (
     <section aria-labelledby="step" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -87,10 +93,19 @@ export function StepDetail({
             {STEP_ROLE[roleOf(summary)]} · {stepStatus(summary.status).label} ·{" "}
             {duration(summary.startedAt, stepEnd(summary), now)}
             {summary.kind === "step" &&
-              ` · ${summary.attempts} ${plural(summary.attempts, "essai")}`}
+              ` · ${summary.attempts} ${plural(summary.attempts, "essai")}${before.length > 0 ? ` (${all} en tout)` : ""}`}
           </span>
         )}
       </div>
+      {before.length > 0 && (
+        <ul className="space-y-0.5 text-xs text-muted-foreground">
+          {before.map((tried) => (
+            <li key={tried.retriedAt}>
+              {`Avant la reprise du ${absolute(tried.retriedAt, timeZone)} : ${tried.attempts} ${plural(tried.attempts, "essai")}${tried.error?.message ? `, le dernier en échec : ${tried.error.message}` : ""}.`}
+            </li>
+          ))}
+        </ul>
+      )}
       {summary && held !== undefined && (
         <p className="text-xs text-muted-foreground">
           A dormi {duration(summary.startedAt, stepEnd(summary), now)} ; son run n'a continué que{" "}

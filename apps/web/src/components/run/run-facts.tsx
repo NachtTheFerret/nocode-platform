@@ -55,15 +55,22 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
   // Counted once per read, not on each render.
   // Its sleeps and waits are not steps either, but a « 0 · 0 » beside a pause that ran read as
   // nothing done (test of 2026-12-13): they are counted after.
-  const { steps, attempts, sleeps, waits } = useMemo(() => {
+  // The attempts made before its retries are said apart: a retry deletes the step it starts again
+  // (revision 16, test of 2026-12-13, J31).
+  const { steps, attempts, sleeps, waits, before } = useMemo(() => {
     const flow = run.steps.filter((step) => roleOf(step) === "step");
     return {
       steps: flow.length,
       attempts: flow.reduce((sum, step) => sum + step.attempts, 0),
       sleeps: run.steps.filter((step) => roleOf(step) === "sleep").length,
       waits: run.steps.filter((step) => roleOf(step) === "wait").length,
+      before: (run.retries ?? []).reduce(
+        (sum, retry) => sum + retry.steps.reduce((tries, step) => tries + step.attempts, 0),
+        0,
+      ),
     };
-  }, [run.steps]);
+  }, [run.steps, run.retries]);
+  const retries = run.retries?.length ?? 0;
   const atLeast = (value: number) => `${run.truncated ? "au moins " : ""}${formatCount(value)}`;
   const muted = (text: string) => <span className="text-muted-foreground">{text}</span>;
   return (
@@ -84,6 +91,10 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
           {atLeast(steps)} · {atLeast(attempts)}
           {sleeps > 0 && muted(` + ${countOf(sleeps, "pause")}`)}
           {waits > 0 && muted(` + ${countOf(waits, "attente")}`)}
+          {before > 0 &&
+            muted(
+              ` + ${countOf(before, "essai")} avant ${retries > 1 ? "les reprises" : "la reprise"}`,
+            )}
         </Fact>
         <Fact label="Prochain réveil">
           <Time value={run.wakeAt} className="whitespace-normal" />

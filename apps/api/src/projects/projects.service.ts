@@ -170,7 +170,6 @@ export class ProjectsService {
           environmentId: deploymentsTable.environmentId,
           applicationId: deploymentsTable.applicationId,
           url: deploymentsTable.url,
-          keySetAt: deploymentsTable.keySetAt,
           type: applicationsTable.type,
         })
         .from(deploymentsTable)
@@ -199,15 +198,10 @@ export class ProjectsService {
             applicationId: deployment.applicationId,
             url: deployment.url,
             // When the key of the environment was given, for an address it goes to (ADR 0022).
-            // Before its first use, the environment has none yet: each API's own says.
             keySetAt:
-              deployment.type === "web"
-                ? null
-                : row.adminKey
-                  ? row.keyUrls.includes(deployment.url)
-                    ? (row.keySetAt?.toISOString() ?? null)
-                    : null
-                  : (deployment.keySetAt?.toISOString() ?? null),
+              deployment.type !== "web" && row.adminKey && row.keyUrls.includes(deployment.url)
+                ? (row.keySetAt?.toISOString() ?? null)
+                : null,
           }));
           return {
             id: row.id,

@@ -231,6 +231,20 @@ export function mayHaveBeenMade(action: Action, error: unknown) {
   return problem === undefined || !BEFORE_ACTING.has(problem);
 }
 
+/**
+ * A refusal that says the run is no longer in a state for the action, as the engine words it (a run
+ * that failed is not cancelled, a run not paused is not resumed): sending it again would be
+ * refused again (test of 2026-12-13, J30).
+ */
+export function noLongerApplies(error: unknown) {
+  return (
+    statusOf(error) === 409 &&
+    /^The run is \w+(?:: it cannot be (?:cancelled|paused)|, not paused|: only a failed run is retried)$/.test(
+      messageOf(error),
+    )
+  );
+}
+
 /** What a failed action says, in French: what the project or the tool said of it. */
 export function actionFailure(
   error: unknown,

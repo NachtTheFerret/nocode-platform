@@ -28,6 +28,7 @@ import {
   actingApplication,
   actionFailure,
   mayHaveBeenMade,
+  noLongerApplies,
   actionsOf,
   confirmationOf,
   rereadAfterAction,
@@ -72,6 +73,8 @@ interface Asked {
   failure?: string;
   /** The last try may have been made: it is not offered again. */
   final?: boolean;
+  /** The run is no longer in a state for it: nothing to send again, the dialog only closes. */
+  moot?: boolean;
 }
 
 /**
@@ -154,6 +157,7 @@ export function useOperatorActions({
         (item) => item.applicationId === next.applicationId,
       )?.url;
       const final = mayHaveBeenMade(next.action, error);
+      const moot = noLongerApplies(error);
       const name = application?.name ?? "L'API";
       setAsked({
         ...next,
@@ -161,6 +165,7 @@ export function useOperatorActions({
           ? `${name} ${problemOf(error) === "unreachable" ? "n'a pas répondu" : "n'a pas confirmé la relance"} : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.`
           : actionFailure(error, { name, url }, environment),
         final,
+        moot,
       });
       setOpen(true);
     } finally {
@@ -196,7 +201,9 @@ export function useOperatorActions({
       environment={environment}
       named={confirmationOf(asked.action, environment) === "named"}
       busy={busy}
-      onConfirm={() => void run({ ...asked, failure: undefined, final: undefined })}
+      onConfirm={() =>
+        void run({ ...asked, failure: undefined, final: undefined, moot: undefined })
+      }
     />
   );
 
@@ -248,10 +255,10 @@ function ActionDialog({
       setTyped("");
     }
   }
-  const { action, target, failure, final } = asked;
+  const { action, target, failure, final, moot } = asked;
   const about = ACTIONS[action];
   // Nothing to confirm for an action that is not offered again.
-  const asking = named && !final;
+  const asking = named && !final && !moot;
   const exact = !asking || typed === environment.name;
   return (
     <DialogShell
@@ -310,10 +317,17 @@ function ActionDialog({
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-          <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
-            Retour
-          </Dialog.Close>
-          {!final && (
+          {moot ? (
+            // Its page shows the run as it is now, read again: nothing is left to do here.
+            <Dialog.Close render={<Button />} disabled={busy}>
+              Fermer
+            </Dialog.Close>
+          ) : (
+            <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
+              Retour
+            </Dialog.Close>
+          )}
+          {!final && !moot && (
             <Button
               type="submit"
               variant={about.destructive ? "destructive" : "default"}

@@ -201,6 +201,33 @@ describe("the actions on a run", () => {
     expect(sent).toHaveLength(1);
   });
 
+  // « Annuler le run » while a retry ran: its last try failed with the dialog open, which then
+  // said the run no longer cancels, and offered « Annuler le run de nouveau » (test of 2026-12-13,
+  // J30).
+  it("offers nothing to send again when the run is no longer in a state for it, only to close (J30)", async () => {
+    runAs("running");
+    answers = {
+      cancel: {
+        status: 409,
+        body: { statusCode: 409, message: "The run is failed: it cannot be cancelled" },
+      },
+    };
+    const screen = await renderApp(runPage("local"));
+
+    await screen.getByRole("button", { name: "Annuler le run" }).click();
+    const dialog = screen.getByRole("alertdialog");
+    await dialog.getByRole("button", { name: "Annuler le run" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("Ce run est « Échoué » : il ne s'annule plus.");
+    expect(dialog.getByRole("button", { name: /Annuler le run/ }).query()).toBeNull();
+    expect(dialog.getByRole("button", { name: "Retour" }).query()).toBeNull();
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+    await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
+    expect(sent).toEqual([{ method: "POST", path: `/runs/${RUN}/cancel` }]);
+  });
+
   it("goes to the new run of a relaunch", async () => {
     runAs("completed");
     const screen = await renderApp(runPage("local"));

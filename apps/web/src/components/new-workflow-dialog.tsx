@@ -3,9 +3,12 @@ import {
   checkNewWorkflow,
   controllerOf,
   createWorkflow,
+  defaultStatusOf,
   isSlug,
   NEW_ROUTE_METHODS,
+  NEW_ROUTE_STATUSES,
   type NewRouteMethod,
+  type NewRouteStatus,
   type NewWorkflow,
   pathParametersOf,
   slugOf,
@@ -51,6 +54,14 @@ function parametersSaid(parameters: string[]) {
     : `${list} deviennent des champs texte de l'entrée du workflow, que la route lit dans le chemin.`;
 }
 
+/** The name of each code a route may answer, as HTTP gives it. */
+const STATUS_NAMES: Record<NewRouteStatus, string> = {
+  200: "OK",
+  201: "Created",
+  202: "Accepted",
+  204: "No Content",
+};
+
 export function NewWorkflowDialog({
   projectId,
   branch,
@@ -80,6 +91,7 @@ export function NewWorkflowDialog({
     slug: useId(),
     method: useId(),
     path: useId(),
+    status: useId(),
     event: useId(),
   };
   const [chosenFolder, setChosenFolder] = useState<string>();
@@ -88,6 +100,9 @@ export function NewWorkflowDialog({
   const [typedSlug, setTypedSlug] = useState<string>();
   const [trigger, setTrigger] = useState<"http" | "event">("http");
   const [method, setMethod] = useState<NewRouteMethod>("POST");
+  // Nest's own until another is chosen: a method changed then gives its own (J41).
+  const [chosenStatus, setChosenStatus] = useState<NewRouteStatus>();
+  const status = chosenStatus ?? defaultStatusOf(method);
   const [typedPath, setTypedPath] = useState<string>();
   const [eventName, setEventName] = useState<string>();
   const [tried, setTried] = useState(false);
@@ -141,7 +156,7 @@ export function NewWorkflowDialog({
     name,
     trigger:
       trigger === "http"
-        ? { type: "http", method, path: routePath }
+        ? { type: "http", method, path: routePath, status }
         : { type: "event", event: event ?? { name: "", variable: "", path: "" } },
   };
   const file = workflowPathOf(workflow);
@@ -178,6 +193,7 @@ export function NewWorkflowDialog({
     setTypedSlug(undefined);
     setTrigger("http");
     setMethod("POST");
+    setChosenStatus(undefined);
     setTypedPath(undefined);
     setEventName(undefined);
     setTried(false);
@@ -334,7 +350,9 @@ export function NewWorkflowDialog({
           />
         </div>
         {trigger === "http" ? (
-          <div className="grid grid-cols-[8rem_minmax(0,1fr)] gap-3">
+          // The answer beside the path: a row more, and the window went past a screen 800 px high,
+          // which it does not scroll.
+          <div className="grid grid-cols-[8rem_minmax(0,1fr)_10rem] gap-3">
             <Field>
               <FieldLabel htmlFor={ids.method}>Méthode</FieldLabel>
               <Select
@@ -363,6 +381,29 @@ export function NewWorkflowDialog({
               />
               <FieldDescription id={`${ids.path}-hint`}>
                 {parametersSaid(pathParametersOf(routePath))}
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={ids.status}>Réponse</FieldLabel>
+              <Select
+                id={ids.status}
+                value={String(status)}
+                className="font-mono"
+                aria-describedby={`${ids.status}-hint`}
+                onChange={(changed) =>
+                  setChosenStatus(Number(changed.target.value) as NewRouteStatus)
+                }
+              >
+                {NEW_ROUTE_STATUSES.map((code) => (
+                  <option key={code} value={code}>
+                    {code} {STATUS_NAMES[code]}
+                  </option>
+                ))}
+              </Select>
+              <FieldDescription id={`${ids.status}-hint`}>
+                {status === 204
+                  ? "Ce que rend le workflow ne part pas."
+                  : `${defaultStatusOf(method)} par défaut pour un ${method}.`}
               </FieldDescription>
             </Field>
           </div>

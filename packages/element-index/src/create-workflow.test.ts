@@ -224,6 +224,31 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
     });
   });
 
+  // An action answered 201 Created, Nest's own for a POST, with no way to change it (J41).
+  it("writes the code its route answers when it is not Nest's own, and nothing when it is (J41)", () => {
+    const [, , controller] = written(
+      notify({ type: "http", method: "POST", path: "/orders/:id/finish", status: 200 }),
+      { path: ORDERS, text: ordersModule },
+      listed,
+    );
+    expect(controller!.text).toContain(`  @Post("/orders/:id/finish")
+  @HttpCode(200)
+  async notifyCarrier(`);
+    expect(controller!.text).toContain(
+      'import { Body, Controller, HttpCode, Inject, Param, Post } from "@nestjs/common";',
+    );
+    for (const trigger of [
+      { ...POST, status: 201 },
+      { type: "http", method: "GET", path: "/notify-carrier", status: 200 },
+    ] as const) {
+      const [, , own] = written(notify(trigger), { path: ORDERS, text: ordersModule }, listed);
+      expect(own!.text).not.toContain("HttpCode");
+    }
+    expect(checkNewWorkflow(notify({ ...POST, status: 418 as unknown as 200 }))).toBe(
+      "Le code 418 n'est pas un de 200, 201, 202, 204.",
+    );
+  });
+
   it("reads each parameter of the path of a GET, the rest of its input in the query (J34)", () => {
     const [workflow, , controller] = written(
       notify({ type: "http", method: "GET", path: "/orders/:orderId/lines/:line" }),

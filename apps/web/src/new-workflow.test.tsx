@@ -359,6 +359,35 @@ describe("a new workflow", () => {
     );
   });
 
+  // An action (« terminer ») answered 201 Created, Nest's own for a POST, with no way to change it
+  // in the form (test of 2026-12-13, J41).
+  it("chooses the code its route answers, Nest's own until another is chosen (J41)", async () => {
+    const screen = await renderApp(`${editor}?path=${CHECKOUT}`);
+    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Terminer");
+    const answer = dialog.getByRole("combobox", { name: "Réponse" });
+    await expect.element(answer).toHaveValue("201");
+    await expect.element(answer).toHaveAccessibleDescription("201 par défaut pour un POST.");
+    const method = dialog.getByRole("combobox", { name: "Méthode" });
+    await method.selectOptions("GET");
+    await expect.element(answer).toHaveValue("200");
+    await method.selectOptions("POST");
+    await answer.selectOptions("204");
+    await expect
+      .element(answer)
+      .toHaveAccessibleDescription("Ce que rend le workflow ne part pas.");
+    await answer.selectOptions("200");
+    await dialog.getByRole("textbox", { name: "Chemin" }).fill("/chantiers/:id/terminer");
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "terminer.workflow.ts" }), SOON)
+      .toBeVisible();
+    const [, , controller] = batches[0]!.map((draft) => draft.content);
+    expect(controller).toContain('@Post("/chantiers/:id/terminer")\n  @HttpCode(200)\n');
+  });
+
   // From the home of the editor, it went in apps/api/src/ with no way to change it: the workflow
   // and its route out of the module of the folder meant (test of 2026-12-13, J27).
   it("goes in a folder of its application chosen in its window, provided by its module (J27)", async () => {

@@ -27,9 +27,27 @@ import { children } from "./syntax";
 export const NEW_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type NewRouteMethod = (typeof NEW_ROUTE_METHODS)[number];
 
+/**
+ * The codes the route of a new workflow may answer. Nest answers 201 to a POST and 200 to the
+ * others: an action (« terminer », « valider ») answered 201 Created, with no way to change it in
+ * the form (test of 2026-12-13, J41).
+ */
+export const NEW_ROUTE_STATUSES = [200, 201, 202, 204] as const;
+export type NewRouteStatus = (typeof NEW_ROUTE_STATUSES)[number];
+
+/** What Nest answers a route of `method` with, unless `@HttpCode` says otherwise. */
+export const defaultStatusOf = (method: NewRouteMethod): NewRouteStatus =>
+  method === "POST" ? 201 : 200;
+
 /** What starts a new workflow: a request, or an event of its application. */
 export type NewTrigger =
-  | { type: "http"; method: NewRouteMethod; path: string }
+  | {
+      type: "http";
+      method: NewRouteMethod;
+      path: string;
+      /** The code its route answers; Nest's own (`defaultStatusOf`) without one. */
+      status?: NewRouteStatus;
+    }
   | {
       type: "event";
       /** The event: its name, the variable that holds it and the file that exports it. */
@@ -119,9 +137,12 @@ export function checkNewWorkflow(workflow: NewWorkflow): string | undefined {
     return "Le slug s'écrit en minuscules, chiffres et tirets, sans tiret au bout : notify-carrier.";
   }
   if (workflow.trigger.type === "http") {
-    const { method, path } = workflow.trigger;
+    const { method, path, status } = workflow.trigger;
     if (!(NEW_ROUTE_METHODS as readonly string[]).includes(method)) {
       return `La méthode ${method} n'est pas une de ${NEW_ROUTE_METHODS.join(", ")}.`;
+    }
+    if (status !== undefined && !(NEW_ROUTE_STATUSES as readonly number[]).includes(status)) {
+      return `Le code ${status} n'est pas un de ${NEW_ROUTE_STATUSES.join(", ")}.`;
     }
     if (!path.startsWith("/")) return "Le chemin commence par / : /notify-carrier.";
     const segments = path.split("/");
@@ -292,7 +313,14 @@ function nestNames(workflow: NewWorkflow) {
     method[0] + method.slice(1).toLowerCase(),
     WITH_BODY.has(method) ? "Body" : "Query",
     ...(pathParametersOf(path).length > 0 ? ["Param"] : []),
+    ...(httpCodeOf(workflow.trigger) === undefined ? [] : ["HttpCode"]),
   ];
+}
+
+/** The code the route of `trigger` is written to answer: none when it is Nest's own. */
+function httpCodeOf(trigger: NewTrigger) {
+  if (trigger.type !== "http" || trigger.status === undefined) return undefined;
+  return trigger.status === defaultStatusOf(trigger.method) ? undefined : trigger.status;
 }
 
 /**
@@ -345,11 +373,15 @@ function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow):
   const from = WITH_BODY.has(method) ? "Body" : "Query";
   const value = from === "Body" ? "body" : "query";
   const parameters = pathParametersOf(path);
-  const decorator = `@${method[0]}${method.slice(1).toLowerCase()}(${quoted(path)})`;
+  const code = httpCodeOf(workflow.trigger);
+  const decorators = [
+    `@${method[0]}${method.slice(1).toLowerCase()}(${quoted(path)})`,
+    ...(code === undefined ? [] : [`@HttpCode(${code})`]),
+  ];
   let route: string[];
   if (parameters.length === 0) {
     route = [
-      decorator,
+      ...decorators,
       `async ${handler}(@${from}({ schema: ${input} }) ${value}: z.output<typeof ${input}>) {`,
       `${unit}return this.${field}.run(${className}, ${value});`,
       "}",
@@ -361,7 +393,7 @@ function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow):
     const names = parameters.map((name) => quoted(name)).join(" | ");
     const output = `z.output<typeof ${input}>`;
     route = [
-      decorator,
+      ...decorators,
       `async ${handler}(`,
       `${unit}@Param({ schema: ${input}.pick(${picked}) }) params: Pick<${output}, ${names}>,`,
       `${unit}@${from}({ schema: ${input}.omit(${picked}) }) ${value}: Omit<${output}, ${names}>,`,

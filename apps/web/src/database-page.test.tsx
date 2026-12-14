@@ -1431,3 +1431,154 @@ describe("the relations of a row", () => {
     expect(asked.some((call) => call.query.filter?.includes('"op":"in"'))).toBe(false);
   });
 });
+
+// The question of a deletion did not say that rows of other tables point at the row (gardening
+// test of 2026-12-13, J10).
+describe("what deleting a row does to the rows that point at it", () => {
+  beforeEach(() => {
+    asked = [];
+    sent = [];
+    shop();
+  });
+
+  /** The tables of the shop, the key of orders to products saying what a deletion does. */
+  const orderKeyDoes = (
+    onDelete: "no action" | "restrict" | "cascade" | "set null" | "set default",
+  ) =>
+    worker.use(
+      getReadEnvironmentTablesMockHandler({
+        ...tables,
+        tables: tables.tables.map((table) => ({
+          ...table,
+          foreignKeys: table.foreignKeys.map((key) => ({ ...key, onDelete })),
+        })),
+      }),
+    );
+
+  /** Asks to delete the products whose keys are given, from the grid of products. */
+  async function askToDelete(keys: string[]) {
+    const screen = await renderApp(`${page}?table=products`);
+    for (const key of keys) {
+      await screen.getByRole("checkbox", { name: `Choisir la ligne ${key}` }).click();
+    }
+    await screen
+      .getByRole("button", {
+        name: keys.length === 1 ? "Supprimer 1 ligne" : `Supprimer ${keys.length} lignes`,
+      })
+      .click();
+    const dialog = screen.getByRole("alertdialog", {
+      name:
+        keys.length === 1
+          ? "Supprimer une ligne de products ?"
+          : `Supprimer ${keys.length} lignes de products ?`,
+    });
+    return { screen, dialog };
+  }
+
+  it("counts the orders of a product, says the project will refuse, and leads to them (revision 15)", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(15)));
+    orderKeyDoes("no action");
+    const { screen, dialog } = await askToDelete([PRODUCT]);
+
+    await expect
+      .element(
+        dialog.getByText(
+          "2 lignes de orders renvoient à celle-ci par product_id : le projet refusera la suppression. Changez-les ou supprimez-les d'abord.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    const filter = JSON.stringify([{ column: "product_id", op: "eq", value: PRODUCT }]);
+    expect(asked).toContainEqual({ table: "orders", query: { limit: "1", filter } });
+
+    await dialog.getByRole("button", { name: "Voir ces lignes" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(screen.router.state.location.search).toEqual({
+      table: "orders",
+      filters: [{ column: "product_id", op: "eq", value: PRODUCT }],
+    });
+    await expect.element(screen.getByRole("combobox", { name: "Table" })).toHaveValue("orders");
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    [
+      "cascade",
+      "2 lignes de orders renvoient à celle-ci par product_id : elles seront supprimées avec elle.",
+    ],
+    [
+      "set null",
+      "2 lignes de orders renvoient à celle-ci par product_id : leur colonne product_id sera vidée.",
+    ],
+    [
+      "set default",
+      "2 lignes de orders renvoient à celle-ci par product_id : leur colonne product_id reprendra sa valeur par défaut.",
+    ],
+  ] as const)("says what %s does to the orders of a product deleted", async (onDelete, said) => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(15)));
+    orderKeyDoes(onDelete);
+    const { dialog } = await askToDelete([PRODUCT]);
+
+    await expect.element(dialog.getByText(said, { exact: false })).toBeVisible();
+  });
+
+  it("counts the orders of several products in one request (revision 15)", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(15)));
+    orderKeyDoes("cascade");
+    const { dialog } = await askToDelete([PRODUCT, BENCH]);
+
+    await expect
+      .element(
+        dialog.getByText(
+          "2 lignes de orders renvoient à celles-ci par product_id : elles seront supprimées avec elles.",
+        ),
+      )
+      .toBeVisible();
+    const filter = JSON.stringify([{ column: "product_id", op: "in", value: [PRODUCT, BENCH] }]);
+    expect(asked.filter((call) => call.table === "orders")).toEqual([
+      { table: "orders", query: { limit: "1", filter } },
+    ]);
+    // Several rows: no one value to show their rows by.
+    await expect
+      .element(dialog.getByRole("button", { name: "Voir ces lignes" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("says nothing more of a product no order points at", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(15)));
+    orderKeyDoes("no action");
+    const { dialog } = await askToDelete([BENCH]);
+
+    await expect
+      .element(dialog.getByText("Elle est supprimée de la base de Local. Cela ne s'annule pas."))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/renvoi/)).not.toBeInTheDocument();
+    const filter = JSON.stringify([{ column: "product_id", op: "eq", value: BENCH }]);
+    expect(asked).toContainEqual({ table: "orders", query: { limit: "1", filter } });
+  });
+
+  it("counts the orders of one product before revision 15, without saying what the code declares", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(14)));
+    const { dialog } = await askToDelete([PRODUCT]);
+
+    await expect
+      .element(
+        dialog.getByText(
+          "2 lignes de orders renvoient à celle-ci par product_id. Selon ce que le code déclare, le projet refusera la suppression, ou les supprimera ou les changera avec elle.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("does not count the orders of several products before revision 15, which has no filter in", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(14)));
+    const { dialog } = await askToDelete([PRODUCT, BENCH]);
+
+    await expect
+      .element(dialog.getByText("Elles sont supprimées de la base de Local. Cela ne s'annule pas."))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/renvoi/)).not.toBeInTheDocument();
+    expect(asked.filter((call) => call.table === "orders")).toEqual([]);
+  });
+});

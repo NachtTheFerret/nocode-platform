@@ -36,6 +36,7 @@ import {
 } from "#src/components/database/column-kinds";
 import { ColumnMenu } from "#src/components/database/column-menu";
 import { DeleteRowsDialog } from "#src/components/database/delete-rows-dialog";
+import { type Pointing, usePointingRows } from "#src/components/database/pointing-rows";
 import { usePointedLabels } from "#src/components/database/relation-field";
 import { type Relation, relationOf } from "#src/components/database/relations";
 import {
@@ -696,6 +697,22 @@ function TableRows({
     setDeleting(doomed);
     setAsking(true);
   };
+  const pointing = usePointingRows({
+    ids,
+    revision,
+    tables,
+    table,
+    rows: deleting,
+    enabled: asking,
+  });
+  /** The rows that point at the one about to be deleted, in their table: the question closes. */
+  const showPointing = (item: Pointing) => {
+    setAsking(false);
+    onSearch({
+      table: item.table,
+      filters: [{ column: item.columns[0]!, op: "eq", value: cellText(item.value) ?? "" }],
+    });
+  };
   const [said, setSaid] = useState<string>();
   const shown = rows.data?.rows ?? [];
   const picked = shown.filter((row) => chosen.has(keyText(table, row)));
@@ -1073,9 +1090,11 @@ function TableRows({
         table={table.name}
         environment={environment}
         keys={deleting.map((row) => keySaid(table, row))}
+        pointing={pointing}
         open={asking}
         onOpenChange={setAsking}
         onDelete={() => deleteRows(deleting)}
+        onShow={showPointing}
       />
     </div>
   );

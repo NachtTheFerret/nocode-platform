@@ -286,6 +286,124 @@ describe("the page of a workflow", () => {
     await expect.element(screen.getByRole("region", { name: "Ses versions" })).toBeVisible();
   });
 
+  // Dev › Workflows › saisir-des-heures said what starts it, not its steps, and nothing led to its
+  // test but the editor's « Tester » (test of 2026-12-13, J19).
+  describe("its steps and its test (J19)", () => {
+    const SHIP_ORDER = "apps/shipping/src/ship-order.workflow.ts";
+    const code = `import { Step } from "@repo/workflow";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+
+@Workflow({ slug: "ship-order", trigger: { type: "event", event: "order.paid" } })
+export class ShipOrderWorkflow {
+  async run() {
+    await this.label();
+    await this.notify();
+  }
+
+  @Step()
+  async label() {
+    return "label";
+  }
+
+  @Step()
+  async notify() {
+    return "sent";
+  }
+}
+`;
+    /** Boutique, its Local on `main`; deployed by the tool, as Dev is, or as Staging is. */
+    const withLocal = (local: Partial<Project["environments"][number]>): Project => ({
+      ...boutique,
+      environments: boutique.environments.map((environment) =>
+        environment.slug === "local" ? { ...environment, branch: "main", ...local } : environment,
+      ),
+    });
+    const branches: string[] = [];
+    const serve = (served: Project) =>
+      worker.use(
+        getListProjectsMockHandler({ projects: [served] }),
+        http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+        http.get("*/projects/:projectId/repository/index", ({ request }) => {
+          const branch = new URL(request.url).searchParams.get("branch")!;
+          branches.push(branch);
+          return HttpResponse.json({
+            branch,
+            head: "a".repeat(40),
+            truncated: false,
+            problems: [],
+            elements: [
+              {
+                kind: "workflow",
+                path: SHIP_ORDER,
+                at: { from: 0, to: 0, line: 5, endLine: 21 },
+                declaredAs: "ShipOrderWorkflow",
+                slug: "ship-order",
+                name: "Expédier la commande",
+                version: 1,
+                trigger: { type: "event", event: "order.paid" },
+                emits: [],
+                waits: [],
+              },
+            ],
+          });
+        }),
+        http.get("*/projects/:projectId/repository/file", ({ request }) =>
+          HttpResponse.json({
+            branch: new URL(request.url).searchParams.get("branch"),
+            path: SHIP_ORDER,
+            sha: "b".repeat(40),
+            commit: "a".repeat(40),
+            size: code.length,
+            encoding: "utf-8",
+            content: code,
+          }),
+        ),
+      );
+
+    it("lists its steps as the branch of the environment has them, each opening the editor at its line", async () => {
+      branches.length = 0;
+      serve(withLocal({}));
+      const screen = await renderApp(`${local}/workflows/ship-order`);
+
+      const does = screen.getByRole("region", { name: "Ce qu'il fait" });
+      const steps = does.getByRole("list", { name: "Étapes de ship-order" });
+      await expect.element(steps.getByRole("button", { name: /^label/ })).toBeVisible();
+      await expect.element(steps.getByRole("button", { name: /^notify/ })).toBeVisible();
+      expect(branches.every((branch) => branch === "main")).toBe(true);
+
+      await steps.getByRole("button", { name: /^notify/ }).click();
+      await expect
+        .poll(() => screen.router.state.location.pathname)
+        .toBe("/projects/boutique/editor");
+      expect(screen.router.state.location.search).toEqual({
+        branch: "main",
+        path: SHIP_ORDER,
+        line: 9,
+      });
+    });
+
+    it("leads to its test in the editor where the environment has a test mode, and not elsewhere", async () => {
+      serve(withLocal({ deployedByTool: true }));
+      const screen = await renderApp(`${local}/workflows/ship-order`);
+      await expect
+        .element(screen.getByRole("link", { name: "Essayer en mode test" }))
+        .toHaveAttribute(
+          "href",
+          "/projects/boutique/editor?branch=main&workflow=ship-order&test=true",
+        );
+      await screen.unmount();
+
+      // As Staging: deployed by the developer, it has no test mode.
+      serve(withLocal({ deployedByTool: false, protected: true }));
+      const staging = await renderApp(`${local}/workflows/ship-order`);
+      await expect
+        .element(staging.getByRole("link", { name: "Ouvrir dans l'éditeur" }))
+        .toBeVisible();
+      expect(staging.getByRole("link", { name: "Essayer en mode test" }).elements()).toEqual([]);
+    });
+  });
+
   it("opens the workflow in the editor from its main button, on the branch of the environment", async () => {
     worker.use(
       getListProjectsMockHandler({

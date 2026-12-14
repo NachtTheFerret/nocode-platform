@@ -65,6 +65,8 @@ export const projectEditorLink = (
     workflow?: string;
     table?: string;
     tableColumn?: string;
+    /** Where the caret goes in the file opened, from 1. */
+    line?: number;
   } = {},
 ) => linkOptions({ to: "/projects/$project/editor", params: { project }, search });
 

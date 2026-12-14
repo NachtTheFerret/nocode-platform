@@ -17,7 +17,13 @@ import { type FormEvent, useId, useState } from "react";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
 import { useIndexWithDrafts } from "#src/components/index-with-drafts";
-import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
+import {
+  saveCreation,
+  settledFile,
+  sourceOf,
+  useNearestModule,
+  useSourceFolders,
+} from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -25,7 +31,7 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
-import { fileName } from "#src/lib/files";
+import { fileName, folderOf } from "#src/lib/files";
 
 // « Nouveau workflow » (mockup V3-nouvel-element, lot 8 of the big test): its file in a folder of
 // an application, its class in the providers of the nearest module, and, for a request, its route
@@ -42,7 +48,10 @@ export function NewWorkflowDialog({
 }: {
   projectId: string;
   branch: string;
-  /** The folder it goes in: the one last gone to in the explorer, or that of the file open. */
+  /**
+   * The folder it goes in at first: the one last gone to in the explorer, or that of the file
+   * open. Another of its application can be chosen in the window.
+   */
   folder: string;
   drafts: Drafts;
   open: boolean;
@@ -52,12 +61,15 @@ export function NewWorkflowDialog({
 }) {
   const queryClient = useQueryClient();
   const ids = {
+    folder: useId(),
     name: useId(),
     slug: useId(),
     method: useId(),
     path: useId(),
     event: useId(),
   };
+  const [chosenFolder, setChosenFolder] = useState<string>();
+  const place = chosenFolder ?? folder;
   const [name, setName] = useState("");
   const [typedSlug, setTypedSlug] = useState<string>();
   const [trigger, setTrigger] = useState<"http" | "event">("http");
@@ -73,10 +85,11 @@ export function NewWorkflowDialog({
 
   const index = useIndexWithDrafts(projectId, branch, { enabled: open });
   const elements = index.data?.elements ?? [];
+  const folders = useSourceFolders({ projectId, branch, folder, drafts, open });
   const { app, entries, modulePath, module, placeProblem } = useNearestModule({
     projectId,
     branch,
-    folder,
+    folder: place,
     drafts,
     open,
     nothing: "rien ne fournirait le workflow",
@@ -109,7 +122,7 @@ export function NewWorkflowDialog({
       : undefined;
 
   const workflow: NewWorkflow = {
-    folder,
+    folder: place,
     slug,
     name,
     trigger:
@@ -146,6 +159,7 @@ export function NewWorkflowDialog({
         (controller && "refused" in controller ? controller.refused : undefined));
 
   const reset = () => {
+    setChosenFolder(undefined);
     setName("");
     setTypedSlug(undefined);
     setTrigger("http");
@@ -237,7 +251,7 @@ export function NewWorkflowDialog({
           <Dialog.Description className="text-sm text-muted-foreground">
             Dans{" "}
             <code className="font-mono break-all">
-              {folder === "" ? "la racine du dépôt" : `${folder}/`}
+              {place === "" ? "la racine du dépôt" : `${place}/`}
             </code>
           </Dialog.Description>
         </div>
@@ -360,6 +374,26 @@ export function NewWorkflowDialog({
                   ? `Le workflow reçoit la charge de l'événement : ${event.fields.join(", ")}.`
                   : "Le workflow reçoit la charge de l'événement."}
             </FieldDescription>
+          </Field>
+        )}
+        {/* Beside what it decides: the module that provides the workflow, and serves its route. */}
+        {folders.length > 0 && (
+          <Field>
+            <FieldLabel htmlFor={ids.folder}>Dossier</FieldLabel>
+            <Select
+              id={ids.folder}
+              value={place}
+              className="font-mono"
+              disabled={sending}
+              onChange={(changed) => setChosenFolder(changed.target.value)}
+            >
+              {/* Named from its application, which the window says above. */}
+              {folders.map((path) => (
+                <option key={path} value={path}>
+                  {`${path.slice(folderOf(sourceOf(path) ?? path).length + 1)}/`}
+                </option>
+              ))}
+            </Select>
           </Field>
         )}
         {modulePath && module.data && (

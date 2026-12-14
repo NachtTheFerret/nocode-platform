@@ -318,6 +318,60 @@ describe("a new workflow", () => {
     );
   });
 
+  // From the home of the editor, it went in apps/api/src/ with no way to change it: the workflow
+  // and its route out of the module of the folder meant (test of 2026-12-13, J27).
+  it("goes in a folder of its application chosen in its window, provided by its module (J27)", async () => {
+    const screen = await renderApp(editor);
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    const place = dialog.getByRole("combobox", { name: "Dossier" });
+    await expect.element(place).toHaveValue("apps/api/src");
+    // The source of the application and the folders right under it, named from the application.
+    await expect
+      .poll(
+        () =>
+          [...(place.element() as HTMLSelectElement).options].map((option) => [
+            option.value,
+            option.textContent,
+          ]),
+        SOON,
+      )
+      .toEqual([
+        ["apps/api/src", "src/"],
+        ["apps/api/src/orders", "src/orders/"],
+        ["apps/api/src/workflows", "src/workflows/"],
+      ]);
+
+    await place.selectOptions("apps/api/src/orders");
+    await expect.element(dialog.getByText("Dans apps/api/src/orders/")).toBeVisible();
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Prévenir le transporteur");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée prevenir-le-transporteur.workflow.ts et l'ajoute aux providers de orders.module.ts. Sa route va dans orders.controller.ts. En brouillon, jusqu'au commit.",
+      );
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(
+        screen.getByRole("heading", { level: 1, name: "prevenir-le-transporteur.workflow.ts" }),
+        SOON,
+      )
+      .toBeVisible();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.map(({ path }) => path)).toEqual([
+      "apps/api/src/orders/prevenir-le-transporteur.workflow.ts",
+      MODULE,
+      CONTROLLER,
+    ]);
+    expect(batches[0]![1]!.content).toContain(
+      "providers: [CheckoutWorkflow, PrevenirLeTransporteurWorkflow],",
+    );
+  });
+
   it("in the folder of the engine, is provided by the module of the application, never the engine's", async () => {
     const screen = await renderApp(editor);
     const tree = screen.getByRole("tree");

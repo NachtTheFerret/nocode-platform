@@ -1,6 +1,6 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { repositoryPathSchema } from "@repo/schemas";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
   Blocks,
@@ -643,15 +643,23 @@ export function FileExplorer({
     menuOn?.type === "file" &&
     readOnlyReason(menuOn.path) === undefined &&
     marks.get(menuOn.path)?.kind !== "deleted";
-  // What can be made a module: a folder under the source of an application with no module in
-  // sight. One in a folder not opened yet, the dialog finds.
-  const modulable =
-    !readOnly &&
-    onMakeModule !== undefined &&
+  // The folder the menu opened on, read when it is not open yet: as one, the same request. A
+  // closed folder that had its module was offered « En faire un module… » (test of 2026-12-13,
+  // J27); a folder only drafts make is not on the branch (404), its drafts are all it holds.
+  const menuTree = useQuery(
+    getReadRepositoryTreeQueryOptions(
+      projectId,
+      { branch, path: menuOn?.type === "folder" ? menuOn.path : "" },
+      { query: { enabled: menuOn?.type === "folder", staleTime: 30_000 } },
+    ),
+  );
+  const menuFolderRead =
+    menuTree.data !== undefined || (menuTree.error as { status?: number } | null)?.status === 404;
+  // A folder that is a module already: the menu does not offer to make it one.
+  const isModule =
     menuOn?.type === "folder" &&
-    /^apps\/[^/]+\/src\/./.test(menuOn.path) &&
-    ![
-      ...(byFolder.get(menuOn.path)?.data?.entries ?? []).map((entry) => entry.path),
+    [
+      ...(menuTree.data?.entries ?? []).map((entry) => entry.path),
       ...[...marks].flatMap(([path, mark]) => (mark.kind === "added" ? [path] : [])),
     ].some(
       (path) =>
@@ -659,6 +667,14 @@ export function FileExplorer({
         path.endsWith(".module.ts") &&
         marks.get(path)?.kind !== "deleted",
     );
+  // What can be made a module: a folder under the source of an application, read, with no module.
+  const modulable =
+    !readOnly &&
+    onMakeModule !== undefined &&
+    menuOn?.type === "folder" &&
+    /^apps\/[^/]+\/src\/./.test(menuOn.path) &&
+    menuFolderRead &&
+    !isModule;
   // What can be renamed or moved: the same, on a branch that takes drafts.
   const movable = (entry: TreeEntry | undefined): entry is TreeEntry =>
     !readOnly &&
@@ -1079,16 +1095,18 @@ export function FileExplorer({
                   startNaming(menuFolder, "folder");
                 }}
               />
-              <MenuItem
-                icon={<Blocks aria-hidden />}
-                label="En faire un module…"
-                disabled={!modulable}
-                onClick={() => {
-                  if (menuOn?.type !== "folder") return;
-                  opened.current = "dialog";
-                  onMakeModule?.(menuOn.path);
-                }}
-              />
+              {!isModule && (
+                <MenuItem
+                  icon={<Blocks aria-hidden />}
+                  label="En faire un module…"
+                  disabled={!modulable}
+                  onClick={() => {
+                    if (menuOn?.type !== "folder") return;
+                    opened.current = "dialog";
+                    onMakeModule?.(menuOn.path);
+                  }}
+                />
+              )}
               <Separator className="my-1" />
               <MenuItem
                 icon={<PencilLine aria-hidden />}

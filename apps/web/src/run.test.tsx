@@ -422,6 +422,45 @@ describe("the page of a run", () => {
     await expect.element(header).toMatchTextContent(/réveil à 10,1\s?s/);
   });
 
+  // « regrouper » (Dormir 1m) read « 2 min » once its run, paused past its wake, was resumed
+  // (test of 2026-12-13, J28).
+  it("gives a sleep the length it slept, and says how much later its run went on (J28)", async () => {
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        status: "completed",
+        error: null,
+        finishedAt: "2026-11-10T10:02:00.200Z",
+        steps: [
+          run.steps[0]!,
+          {
+            key: "regrouper",
+            kind: "sleep",
+            role: "sleep",
+            status: "completed",
+            attempts: 1,
+            wakeAt: "2026-11-10T10:01:00.100Z",
+            startedAt: "2026-11-10T10:00:00.100Z",
+            finishedAt: "2026-11-10T10:02:00.100Z",
+            error: null,
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+    const row = screen
+      .getByRole("table", { name: "Étapes du run" })
+      .getByRole("row")
+      .filter({ hasText: "regrouper" });
+
+    await expect.element(row).toMatchTextContent(/1 min/);
+    expect(row.element().textContent).not.toMatch(/2 min/);
+    await row.click();
+    await expect
+      .element(screen.getByText(/^A dormi 1 min ; son run n'a continué que 1 min après son réveil/))
+      .toBeVisible();
+  });
+
   it("keeps the folds of the raw answer while a run that waits is read again", async () => {
     let reads = 0;
     worker.use(

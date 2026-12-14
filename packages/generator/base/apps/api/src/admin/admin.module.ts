@@ -14,7 +14,7 @@ import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { createData, tablesOf } from "#src/admin/data";
 import { AdminDataController, DATA } from "#src/admin/data.controller";
-import { branchOf } from "#src/admin/local";
+import { branchOf, commitOf } from "#src/admin/local";
 import { LOG_TAIL } from "#src/admin/log-tail";
 import { METRICS, type Metrics } from "#src/admin/metrics";
 import {
@@ -71,11 +71,15 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
       provide: ADMIN,
       inject: [ADMIN_DB, ENV],
       // In development, the branch the developer checked out: the console says what Local runs.
-      // The test mode is open there, and where ADMIN_TEST_MODE opens it.
+      // The commit as APP_COMMIT says it, set by whoever built or started the app; in development,
+      // the one checked out. The test mode is open there, and where ADMIN_TEST_MODE opens it.
       useFactory: async (db: Db, env: ApiEnv) =>
         createAdmin(db, {
           app: { id: IDENTITY.id },
           branch: env.NODE_ENV === "production" ? null : await branchOf(process.cwd()),
+          commit:
+            env.APP_COMMIT ??
+            (env.NODE_ENV === "production" ? null : await commitOf(process.cwd())),
           test: testModeOpen(env),
           instance: INSTANCE,
         }),

@@ -124,6 +124,13 @@ describe("the health of an environment, from its applications", () => {
     expect(health.notices).toEqual([{ kind: "notInDatabase", applicationId: B }]);
   });
 
+  it("gives the commit an API runs, where it says it (revision 11), and nothing for one that does not", () => {
+    const health = healthOf(AT, [{ ...app(A, []), commit: "4e1f0c2a9b8d" }, app(B, [])], read([]));
+
+    expect(health.applications.map((item) => item.commit)).toEqual(["4e1f0c2a9b8d", undefined]);
+    expect(Object.keys(health.applications[1] ?? {})).not.toContain("commit");
+  });
+
   it("counts a workflow run in a request for its application, though the database has no row of it", () => {
     const health = healthOf(AT, [app(A, [], ["create"])], read([], []));
 

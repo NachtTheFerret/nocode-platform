@@ -23,6 +23,12 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
       // Whether the admin API opens the test mode (/admin/v1/test): `on` or `off`. Unset, it does
       // in development only: in production, the key would reset the database.
       ADMIN_TEST_MODE: z.enum(["on", "off"]).optional(),
+      // The commit of the code that runs, that the admin API says: given to the build of the image,
+      // or by whoever starts the app. Unset: read with git in development, unknown in production.
+      APP_COMMIT: z
+        .string()
+        .regex(/^[0-9a-f]{7,64}$/, "a commit in hexadecimal, as git writes it")
+        .optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

@@ -55,6 +55,8 @@ const metaResponse = z
     app: z.object({ id: z.string() }),
     /** Revision 4: the git branch of the code that runs, in development; none in production. */
     branch: z.string().nullable(),
+    /** Revision 11: the commit of the code that runs: APP_COMMIT, or read with git in development. */
+    commit: z.string().nullable(),
     /** Revision 5: whether the test mode is open (`/admin/v1/test`): in development, or on. */
     test: z.boolean(),
     /** Revision 5: when this process started; the breakpoints of the test mode go with it. */

@@ -519,6 +519,8 @@ export const applicationHealthSchema = z.object({
   /** An API: which application answered (revision 2), and its revision. */
   self: z.string().nullable(),
   revision: z.int().nullable(),
+  /** An API of revision 11 that knows the commit it runs (ADR 0022); absent otherwise. */
+  commit: z.string().optional(),
   /** A web app: the status of its page. */
   http: z.object({ status: z.int() }).nullable(),
   /** The figures of the workflows its description claims; null when they cannot be told. */

@@ -71,10 +71,12 @@ const boutique: Project = {
 
 const up = health.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>;
 
-/** Local at revision 8 of the admin API: it counts its runs by the hour. */
+/** Local at revision 8 of the admin API: it counts its runs by the hour. It says its commit too. */
 const counted: EnvironmentHealth = {
   ...health,
-  applications: [{ ...health.applications[0]!, revision: 8 }],
+  applications: [
+    { ...health.applications[0]!, revision: 8, commit: "4e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f" },
+  ],
   environment: {
     ...up,
     revision: 8,
@@ -263,13 +265,18 @@ describe("the monitoring of an environment", () => {
     ]);
   });
 
-  it("says the revision an API serves, and leads to the settings of an application not deployed", async () => {
+  it("says the revision an API serves and the commit it runs, and leads to the settings of an application not deployed", async () => {
     const screen = await renderApp(pageOf("local"));
     const table = panelOf(screen, "Applications").getByRole("table");
 
     await expect.element(table.getByRole("link", { name: "API principale" })).toBeVisible();
     expect(cellsOf(table)).toEqual([
-      ["API principale", "Répond", "http://localhost:3000", "Révision 8 de l'API d'administration"],
+      [
+        "API principale",
+        "Répond",
+        "http://localhost:3000",
+        "Révision 8 de l'API d'administration · commit 4e1f0c2",
+      ],
       ["Site", "Non déployée", "Ajouter son adresse", ""],
     ]);
     await expect

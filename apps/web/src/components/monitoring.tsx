@@ -183,7 +183,18 @@ function Applications({
                               `HTTP ${state.http.status}`
                             ) : null
                           ) : state.revision === null ? null : (
-                            `Révision ${state.revision} de l'API d'administration`
+                            <>
+                              Révision {state.revision} de l'API d'administration
+                              {/* The commit it runs, as git abbreviates it; whole on hover. */}
+                              {state.commit !== undefined && (
+                                <>
+                                  {" · commit "}
+                                  <code title={state.commit} className="font-mono">
+                                    {state.commit.slice(0, 7)}
+                                  </code>
+                                </>
+                              )}
+                            </>
                           ))}
                       </td>
                     </tr>

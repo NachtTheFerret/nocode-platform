@@ -32,7 +32,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 10;
+export const ADMIN_REVISION = 11;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -64,6 +64,8 @@ export const ADMIN_FEATURES = [
   // Revision 10: the actions on the runs and the workflows: cancel, pause, resume,
   // retry and relaunch a run, cut a workflow and let it go on again.
   "actions",
+  // Revision 11: the commit of the code that runs (`meta.commit`), as APP_COMMIT says it.
+  "meta.commit",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -341,11 +343,14 @@ export function createAdmin(
   {
     app,
     branch = null,
+    commit = null,
     test = false,
     instance = { id: randomUUID(), startedAt: new Date() },
   }: {
     app: AdminApp;
     branch?: string | null;
+    /** Revision 11: the commit of the code that runs, as it was told at its start; none unknown. */
+    commit?: string | null;
     /** Whether the test mode is open: in development by default. */
     test?: boolean;
     /**
@@ -371,6 +376,7 @@ export function createAdmin(
         app: { id: app.id },
         // The branch of the code that runs, read once at its start: none in production.
         branch,
+        commit,
         test,
         startedAt,
         instance: { id: instance.id },

@@ -22,6 +22,9 @@ RUN pnpm turbo run build --filter={{APP_NAME}}
 
 FROM node:26.13.0-slim
 ENV NODE_ENV=production
+# The commit of the code, that the admin API says: docker build --build-arg APP_COMMIT=$(git rev-parse HEAD).
+ARG APP_COMMIT=
+ENV APP_COMMIT=${APP_COMMIT}
 WORKDIR /app
 # Owned by root: the app reads its code, never writes it.
 COPY --from=build /prod/app/package.json ./

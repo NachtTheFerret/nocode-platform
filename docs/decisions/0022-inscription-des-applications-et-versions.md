@@ -131,3 +131,17 @@ a démarré. »**
 - **Le commit de Staging et de Production dépend de l'hébergeur**, qui doit poser `APP_COMMIT` au
   build ; le Dockerfile des applications générées prend un argument de build pour cela.
 - **L'API d'administration à part reste une porte ouverte**, pas un projet.
+
+## Mise en œuvre
+
+Cette partie suit ce qui est construit ; elle ne change pas la décision.
+
+- **14 décembre 2026 : la version courante ne descend plus.** Au démarrage, une instance garde la
+  plus haute des deux : la sienne et celle de la base.
+- **14 décembre 2026 : le commit.**
+  - Il est donné par `meta.commit` en révision 11 de l'API d'administration. La révision 6 que
+    cette ADR prévoyait a été prise entre-temps par les tables.
+  - `APP_COMMIT` est posée par l'exécuteur pour Dev, et le Dockerfile la prend en argument de build.
+  - Local lit le commit dans les fichiers de git.
+  - Le Monitoring le montre à côté de la révision.
+  - `wf.instances` viendra avec la révision suivante.

@@ -311,7 +311,12 @@ export class EnvironmentReader {
       const target = await item.target();
       const meta = await this.admin.meta(target);
       const self = meta.app?.id ?? null;
-      const answered = { ...base, self, revision: meta.revision };
+      const answered = {
+        ...base,
+        self,
+        revision: meta.revision,
+        ...(typeof meta.commit === "string" ? { commit: meta.commit } : {}),
+      };
       if (self !== null && self !== item.slug) {
         const error = mismatch(item, self);
         return {

@@ -54,11 +54,26 @@ describe("createLoggerOptions", () => {
     expect(at("HEAD", 304)).toBe("debug");
     expect(at("POST", 201)).toBe("info");
     expect(at("DELETE", 204)).toBe("info");
-    expect(at("GET", 404, new Error("No draft of README.md"))).toBe("warn");
+    expect(at("GET", 409, new Error("The branch moved"))).toBe("warn");
     expect(at("PATCH", 409)).toBe("warn");
     expect(at("GET", 200, new Error("aborted"))).toBe("warn");
     expect(at("GET", 502, new Error("The environment does not answer"))).toBe("error");
     expect(at("POST", 500)).toBe("error");
+  });
+
+  // The console asks whether a draft, or a committed file, is there each time it opens one: the
+  // answer « no » was dozens of warnings, which buried the true ones (test of 2026-12-13, J32).
+  it("logs a read that finds nothing at debug, a write to nothing as a warning (J32)", () => {
+    const { customLogLevel } = createLoggerOptions("info");
+    const at = (method: string, statusCode: number) =>
+      customLogLevel({ method, url: "/projects" }, { statusCode }, new Error("No draft of a.ts"));
+
+    expect(at("GET", 404)).toBe("debug");
+    expect(at("HEAD", 404)).toBe("debug");
+    expect(at("PUT", 404)).toBe("warn");
+    expect(at("DELETE", 404)).toBe("warn");
+    expect(at("GET", 400)).toBe("warn");
+    expect(at("GET", 403)).toBe("warn");
   });
 
   // Each file opened wrote expected 404s with their whole stack (test of 2026-12-13).

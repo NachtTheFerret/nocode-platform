@@ -12,8 +12,41 @@ function notOfType(type: string) {
   return undefined;
 }
 
+/** The table a write was sent to, whose foreign keys name the columns of a refusal. */
+export interface WrittenTable {
+  name: string;
+  foreignKeys: readonly { columns: string[]; table: string; foreignColumns: string[] }[];
+}
+
+/** The longest name of Postgres: a longer one is cut there. */
+const NAME_BYTES = 63;
+
+/** A name as Postgres keeps it: cut at 63 bytes, never inside a character. */
+function keptName(name: string) {
+  const bytes = new TextEncoder().encode(name);
+  if (bytes.length <= NAME_BYTES) return name;
+  return new TextDecoder().decode(bytes.slice(0, NAME_BYTES)).replace(/\uFFFD$/, "");
+}
+
+/**
+ * The foreign key of `table` a constraint is named after: as Drizzle names it
+ * (`orders_product_id_products_id_fk`), or Postgres (`orders_product_id_fkey`).
+ */
+function foreignKeyNamed(table: WrittenTable | undefined, constraint: string) {
+  return table?.foreignKeys.find((key) => {
+    const columns = key.columns.join("_");
+    const full = `${table.name}_${columns}_${key.table}_${key.foreignColumns.join("_")}`;
+    return [`${full}_fk`, `${full}_fkey`, `${table.name}_${columns}_fkey`]
+      .map(keptName)
+      .includes(constraint);
+  });
+}
+
 /** The refusals of Postgres that a form meets most, in French; undefined for the others. */
-const POSTGRES: { match: RegExp; say: (found: RegExpExecArray) => string }[] = [
+const POSTGRES: {
+  match: RegExp;
+  say: (found: RegExpExecArray, table?: WrittenTable) => string;
+}[] = [
   {
     match: /^null value in column "([^"]+)"(?: of relation "[^"]+")? violates not-null constraint/,
     say: ([, column]) => `${column} est obligatoire : donnez-lui une valeur.`,
@@ -36,8 +69,16 @@ const POSTGRES: { match: RegExp; say: (found: RegExpExecArray) => string }[] = [
   },
   {
     match: /^insert or update on table "[^"]+" violates foreign key constraint "([^"]+)"/,
-    say: ([, constraint]) =>
-      `Une valeur renvoie à une ligne qui n'existe pas dans la table liée (${constraint}).`,
+    say: ([, constraint], table) => {
+      // Its columns, which the form shows, rather than a name only the migration gave.
+      const key = foreignKeyNamed(table, constraint!);
+      if (key === undefined) {
+        return `Une valeur renvoie à une ligne qui n'existe pas dans la table liée (${constraint}).`;
+      }
+      return key.columns.length === 1
+        ? `${key.columns[0]} ne renvoie à aucune ligne de ${key.table}.`
+        : `${key.columns.join(", ")} ne renvoient à aucune ligne de ${key.table}.`;
+    },
   },
   {
     match:
@@ -59,11 +100,14 @@ const POSTGRES: { match: RegExp; say: (found: RegExpExecArray) => string }[] = [
   },
 ];
 
-/** A refusal of Postgres said in French, from its message; undefined for one it does not know. */
-export function frenchPostgres(message: string) {
+/**
+ * A refusal of Postgres said in French, from its message; undefined for one it does not know.
+ * Given the table written, a foreign key is said by its columns.
+ */
+export function frenchPostgres(message: string, table?: WrittenTable) {
   for (const rule of POSTGRES) {
     const found = rule.match.exec(message);
-    if (found) return rule.say(found);
+    if (found) return rule.say(found, table);
   }
   return undefined;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  choiceSaid,
   fieldOf,
   kindOf,
   numberKindOf,
@@ -8,6 +9,23 @@ import {
   shortType,
   typedOf,
 } from "#src/components/database/column-kinds";
+
+// The lists of the form showed `en_cours`, `termine` as the code writes them (gardening test of
+// 2026-12-13).
+describe("a value of a list said in words", () => {
+  it("reads its underscores and dashes as spaces, its first letter upper case", () => {
+    expect(choiceSaid("en_cours")).toBe("En cours");
+    expect(choiceSaid("a-faire")).toBe("A faire");
+    expect(choiceSaid("termine")).toBe("Termine");
+    expect(choiceSaid("EUR")).toBe("EUR");
+    expect(choiceSaid("été")).toBe("Été");
+  });
+
+  it("keeps a value with no word as it is", () => {
+    expect(choiceSaid("_")).toBe("_");
+    expect(choiceSaid("")).toBe("");
+  });
+});
 
 describe("the kind of a column, by its type in Postgres", () => {
   it("knows booleans, dates, moments, dates and times and times, with their precision", () => {

@@ -16,10 +16,13 @@ export function SortButton({
   label,
   direction,
   onClick,
+  children = label,
 }: {
   label: string;
   direction: SortDirection | undefined;
   onClick: () => void;
+  /** What it shows, its label by default: a name with its places to break, say. */
+  children?: React.ReactNode;
 }) {
   return (
     <button
@@ -28,7 +31,7 @@ export function SortButton({
       aria-label={`Trier par ${label}`}
       className="hit-area inline-flex min-h-[24px] items-center gap-1 rounded-sm transition-colors duration-fast ease-move outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
-      {label}
+      <span>{children}</span>
       {direction === "descending" && <ArrowDown aria-hidden className="size-3" />}
       {direction === "ascending" && <ArrowUp aria-hidden className="size-3" />}
     </button>

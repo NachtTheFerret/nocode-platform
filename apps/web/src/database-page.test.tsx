@@ -360,6 +360,53 @@ describe("the rows of a table, written from the tab Données", () => {
     await expect.poll(() => asked.length).toBe(2);
   });
 
+  // The panel of the next new row still said « Ligne ajoutée. » of the one before (gardening
+  // test of 2026-12-13).
+  it("says « Ligne ajoutée. » of the row added only, not on the next new row", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText(ORDER)).toBeVisible();
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de orders" });
+    await panel.getByLabelText("product_id", { exact: true }).fill(PRODUCT);
+    await panel.getByLabelText("quantity", { exact: true }).fill("3");
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+    await expect
+      .element(screen.getByRole("region", { name: `Ligne ${ADDED}` }).getByRole("status"))
+      .toHaveTextContent("Ligne ajoutée.");
+
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const next = screen.getByRole("region", { name: "Nouvelle ligne de orders" });
+    await expect.element(next.getByLabelText("quantity", { exact: true })).toHaveValue("");
+    await expect.element(next.getByText("Ligne ajoutée.")).not.toBeInTheDocument();
+  });
+
+  // The refusal named the constraint, `orders_product_id_products_id_fk`, not the column
+  // (gardening test of 2026-12-13).
+  it("names the column of a foreign key the project refuses, not its constraint", async () => {
+    worker.use(
+      http.post("*/projects/:projectId/environments/:environmentId/tables/:table/rows", () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            message:
+              'The admin API refuses this request: insert or update on table "orders" violates foreign key constraint "orders_product_id_products_id_fk"',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de orders" });
+    await panel.getByLabelText("product_id", { exact: true }).fill(PRODUCT);
+    await panel.getByLabelText("quantity", { exact: true }).fill("3");
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+
+    await expect
+      .element(panel.getByRole("alert"))
+      .toHaveTextContent("Le projet refuse : product_id ne renvoie à aucune ligne de products.");
+  });
+
   // A new row sent empty, then « abc » and « 25,5 » in a number: Postgres refused each in
   // English, and nothing said which columns a row must give (test of 2026-12-13).
   it("marks the columns a new row must give, says one missing and a number that is none, and reads a comma", async () => {
@@ -626,6 +673,35 @@ describe("the rows of a table, written from the tab Données", () => {
     await expect
       .element(screen.getByRole("checkbox", { name: `Choisir la ligne ${ORDER}` }))
       .toBeChecked();
+  });
+
+  // A refusal began « Rien n'est supprimé, sauf si la réponse s'est perdue », which cast a doubt
+  // where the project had clearly refused (gardening test of 2026-12-13).
+  it("says plainly that nothing was deleted when the project refuses", async () => {
+    worker.use(
+      http.delete("*/projects/:projectId/environments/:environmentId/tables/:table/rows", () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            message:
+              'The admin API refuses this request: update or delete on table "orders" violates foreign key constraint "refunds_order_id_orders_id_fk" on table "refunds"',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("checkbox", { name: `Choisir la ligne ${ORDER}` }).click();
+    await screen.getByRole("button", { name: "Supprimer 1 ligne" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer une ligne de orders ?" });
+    await dialog.getByRole("button", { name: "Supprimer la ligne" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Rien n'est supprimé. Le projet refuse : Des lignes de refunds renvoient à celle-ci : changez-les ou supprimez-les d'abord.",
+      );
   });
 
   it("reads only the rows of a protected environment, and says why", async () => {
@@ -1068,5 +1144,94 @@ describe("the fields of a row, each by the type of its column", () => {
     expect(sent).toEqual([
       { method: "POST", table: "deliveries", body: { values: { gift: true } } },
     ]);
+  });
+
+  /** A table of works: a list of stages, a rate whose name is longer than its type is wide. */
+  const works = () =>
+    worker.use(
+      getReadEnvironmentTablesMockHandler({
+        writes: true,
+        tables: [
+          {
+            name: "works",
+            columns: [
+              { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
+              {
+                ...column("stage", "text", true, true),
+                values: ["a_faire", "en_cours", "termine"],
+              },
+              column("taux_horaire", "numeric(12, 2)"),
+            ],
+            primaryKey: ["id"],
+            foreignKeys: [],
+          },
+        ],
+      }),
+      getListEnvironmentRowsMockHandler({ rows: [], total: 0 }),
+    );
+
+  // The lists showed the values as the code writes them, `en_cours`, `termine` (gardening test
+  // of 2026-12-13).
+  it("says the values of a list in words, and sends them as the code writes them", async () => {
+    works();
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de works" });
+    const stage = panel.getByRole("combobox", { name: "stage" });
+    await expect.element(stage).toBeVisible();
+    expect(
+      panel
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    ).toEqual(["Valeur par défaut", "A faire", "En cours", "Termine"]);
+    await stage.selectOptions("En cours");
+    await expect.element(stage).toHaveValue("en_cours");
+    await expect.element(stage).toHaveAccessibleDescription("text · en base : en_cours");
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+
+    await expect
+      .poll(() => sent)
+      .toEqual([{ method: "POST", table: "works", body: { values: { stage: "en_cours" } } }]);
+  });
+
+  // `taux_horaire` was cut in the middle of a word, « taux_hor / aire » (gardening test of
+  // 2026-12-13).
+  it("starts a column as wide as its name, which breaks only after an underscore", async () => {
+    works();
+    const screen = await renderApp(page);
+
+    const sort = screen.getByRole("button", { name: "Trier par taux_horaire" });
+    await expect.element(sort).toBeVisible();
+    /** The lines a text takes: the tops of its boxes. */
+    const lines = (element: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size;
+    };
+    expect(lines(sort.element())).toBe(1);
+
+    // Narrowed to the width it had, it breaks after its underscore, not inside a word.
+    const edge = screen.getByRole("separator", { name: "Largeur de la colonne taux_horaire" });
+    (edge.element() as HTMLElement).focus();
+    while (Number(edge.element().getAttribute("aria-valuenow")) > 110) {
+      await userEvent.keyboard("{ArrowLeft}");
+    }
+    await expect.poll(() => lines(sort.element())).toBe(2);
+    /** The top of each line of a text node of the name. */
+    const topsOf = (text: string) => {
+      const name = sort.element().querySelector("span")!;
+      const node = [...name.childNodes].find((child) => child.textContent === text)!;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...new Set([...range.getClientRects()].map((box) => Math.round(box.top)))];
+    };
+    expect(sort.element().textContent).toBe("taux_horaire");
+    const [first] = topsOf("taux_");
+    const [second] = topsOf("horaire");
+    expect(topsOf("taux_")).toHaveLength(1);
+    expect(topsOf("horaire")).toHaveLength(1);
+    expect(second).toBeGreaterThan(first!);
   });
 });

@@ -172,3 +172,12 @@ export function typedOf(kind: ClockKind, typed: string): string {
 export function browserZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+/**
+ * A value of a list said in words, as the form of a row shows it: `en_cours` reads « En cours ».
+ * The code gives no label, only the value: its words are all there is to show.
+ */
+export function choiceSaid(value: string) {
+  const words = value.replace(/[_-]+/g, " ").trim();
+  return words === "" ? value : words.charAt(0).toLocaleUpperCase("fr") + words.slice(1);
+}

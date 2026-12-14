@@ -9,6 +9,7 @@ import type {
 import {
   booleanOf,
   browserZone,
+  choiceSaid,
   fieldOf,
   kindOf,
   NOT_A_NUMBER,
@@ -153,6 +154,8 @@ function ColumnField({
     asClock && clockKind === "instant" && `à l'heure de ${browserZone()}`,
     asClock && clockKind === "timestamp" && "sans fuseau",
     asClock && toDefault && "vide : sa valeur par défaut",
+    // Its words in the list, its value as the code writes it here.
+    asChoice && given && choiceSaid(value as string) !== value && `en base : ${value as string}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -176,7 +179,7 @@ function ColumnField({
         value={given ? (value as string) : ""}
         onChange={(event) => typed(event.target.value)}
         wrapperClassName="min-w-0 flex-1"
-        className="w-full font-mono text-xs"
+        className="w-full text-sm"
       >
         {/* A new row may go back to leaving it out. */}
         {(creating || !given) && (
@@ -190,7 +193,7 @@ function ColumnField({
         )}
         {choices.map((choice) => (
           <option key={choice} value={choice}>
-            {choice}
+            {choiceSaid(choice)}
           </option>
         ))}
       </Select>
@@ -393,7 +396,7 @@ export function RowPanel({
   said: (column: AdminTablesTablesItemColumnsItem) => string;
   onSide: (side: RowSide) => void;
   /** Settles with the row as the project wrote it, or rejects with what to say. */
-  onSave: (values: Record<string, unknown>) => Promise<void>;
+  onSave: (values: Record<string, unknown>) => Promise<AdminRowsRowsItem>;
   onDelete: () => void;
   onClose: () => void;
 }) {
@@ -404,7 +407,8 @@ export function RowPanel({
   const [draft, setDraft] = useState<Record<string, unknown>>(() => ({ ...row }));
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
-  const [done, setDone] = useState<string>();
+  // What a write did, said on the row it wrote only: the panel of a new row after it says nothing.
+  const [done, setDone] = useState<{ said: string; row: string }>();
   // Another row, or the same one read again after a write: its values, and nothing pending.
   const [shown, setShown] = useState(row);
   // Each draft set from outside the fields (another row, the row read again, the changes undone):
@@ -469,8 +473,11 @@ export function RowPanel({
     );
     setSending(true);
     try {
-      await onSave(sent);
-      setDone(creating ? "Ligne ajoutée." : "Ligne enregistrée.");
+      const written = await onSave(sent);
+      setDone({
+        said: creating ? "Ligne ajoutée." : "Ligne enregistrée.",
+        row: keyText(table, written),
+      });
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));
     } finally {
@@ -555,7 +562,7 @@ export function RowPanel({
             </p>
           )}
           <p role="status" className="text-sm text-muted-foreground empty:hidden">
-            {done}
+            {done !== undefined && done.row === rowKey ? done.said : undefined}
           </p>
           <div className="flex justify-end gap-2">
             {!creating && changed && (

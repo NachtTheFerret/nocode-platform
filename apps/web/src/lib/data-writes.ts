@@ -1,4 +1,4 @@
-import { frenchPostgres } from "#src/lib/postgres-words";
+import { frenchPostgres, type WrittenTable } from "#src/lib/postgres-words";
 import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
 
 /** What the tool adds before the words of the project when it relays a refusal. */
@@ -17,12 +17,12 @@ function messageOf(error: unknown) {
  * data is read only here, a row gone. A write without an answer may have been made: sent again, it
  * could be made twice, so the page says to read the table first.
  */
-export function writeFailure(error: unknown) {
+export function writeFailure(error: unknown, table?: WrittenTable) {
   const status = statusOf(error);
   if (status === 400) {
     const message = messageOf(error);
     if (message === "") return "Le projet refuse ces valeurs.";
-    return `Le projet refuse : ${frenchPostgres(message) ?? message}`;
+    return `Le projet refuse : ${frenchPostgres(message, table) ?? message}`;
   }
   if (status === 403) {
     return /protected/.test(messageOf(error))
@@ -37,4 +37,12 @@ export function writeFailure(error: unknown) {
     return `${PROBLEM.unreachable}. L'écriture a pu se faire : relisez la table avant de recommencer.`;
   }
   return problem ? `${PROBLEM[problem]}.` : "L'outil n'a pas pu écrire dans cet environnement.";
+}
+
+/**
+ * Whether a write failed with no answer from the project: it may have been made. Any answer, a
+ * refusal or a failure of its API, means the statement did nothing.
+ */
+export function answerLost(error: unknown) {
+  return statusOf(error) === undefined || problemOf(error) === "unreachable";
 }

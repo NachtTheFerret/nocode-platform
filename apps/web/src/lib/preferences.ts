@@ -68,6 +68,11 @@ export const preferencesSchema = z.object({
    */
   secondaryFiles: z.enum(["normal", "dimmed", "hidden"]).catch("dimmed"),
   /**
+   * The explorer shows only the files of elements and the folders that hold one (ADR 0019,
+   * « Éléments seulement »), what is open or has a draft kept.
+   */
+  elementsOnly: z.boolean().catch(false),
+  /**
    * The chains and the groups of the Flux folded, by project id (R-flux-chaines): a way of reading
    * kept in this browser. A list that does not read is dropped alone.
    */

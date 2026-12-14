@@ -265,7 +265,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 16,
+      revision: 17,
       features: [
         "meta",
         "workflows.counts",
@@ -294,6 +294,7 @@ describe("the admin API", () => {
         "rows.batch",
         "tables.onDelete",
         "runs.retries",
+        "runs.relaunch",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),

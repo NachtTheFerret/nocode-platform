@@ -33,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 16;
+export const ADMIN_REVISION = 17;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -83,6 +83,9 @@ export const ADMIN_FEATURES = [
   // Revision 16: the retries of a run, with the steps each started again as they were
   // (`runs/:id`, `retries`).
   "runs.retries",
+  // Revision 17: the run a run relaunches, and the runs that relaunch it (`runs/:id`,
+  // `relaunchOf`, `relaunches`).
+  "runs.relaunch",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -944,7 +947,7 @@ export function createAdmin(
      */
     async run(id: string) {
       // The steps need only the id: both are read at once, the steps dropped if there is no run.
-      const [[row], steps] = await Promise.all([
+      const [[row], steps, relaunches] = await Promise.all([
         db
           .select({
             run: wfRuns,
@@ -974,6 +977,12 @@ export function createAdmin(
           .where(eq(wfSteps.runId, id))
           .orderBy(sql`${wfSteps.startedAt} asc nulls last`, asc(wfSteps.stepKey))
           .limit(MAX_STEPS + 1),
+        db
+          .select({ id: wfRuns.id, status: wfRuns.status, createdAt: wfRuns.createdAt })
+          .from(wfRuns)
+          .where(eq(wfRuns.relaunchOf, id))
+          .orderBy(asc(wfRuns.createdAt), asc(wfRuns.id))
+          .limit(MAX_RUNS),
       ]);
       if (!row) {
         return undefined;
@@ -989,6 +998,10 @@ export function createAdmin(
         /** The worker that holds it, while it runs. */
         leaseOwner: run.leaseOwner,
         idempotencyKey: run.idempotencyKey,
+        /** Revision 17: the run « Relancer avec la même entrée » made it from, if it did. */
+        relaunchOf: run.relaunchOf,
+        /** Revision 17: the runs made from it the same way, the oldest first, `MAX_RUNS` at most. */
+        relaunches,
         /** The emission that started it, if an event did. */
         trigger:
           run.triggerOccurrenceId === null

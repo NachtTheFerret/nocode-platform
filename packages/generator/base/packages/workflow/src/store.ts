@@ -317,14 +317,20 @@ export class Store {
    * A new run is due at once: the catch-up task sees it, should its wake-up never arrive. Its
    * `emissions_after` marks where its `waitFor` starts looking.
    */
-  async createRun(slug: string, input: Json, idempotencyKey?: string): Promise<WakeUp> {
+  async createRun(
+    slug: string,
+    input: Json,
+    idempotencyKey?: string,
+    relaunchOf?: string,
+  ): Promise<WakeUp> {
     // The column is unique across workflows, and a key belongs to one of them.
     const key = idempotencyKey === undefined ? null : `${slug}:${idempotencyKey}`;
     const { rows } = await this.db.execute<{ id: string; due_at: string }>(sql`
       insert into wf.runs
-        (workflow_id, version, status, input, idempotency_key, wake_at, emissions_after)
+        (workflow_id, version, status, input, idempotency_key, wake_at, emissions_after,
+          relaunch_of)
       select id, current_version, 'pending', ${JSON.stringify(input)}::jsonb, ${key}, ${CLOCK},
-        ${LAST_EMISSION}
+        ${LAST_EMISSION}, ${relaunchOf ?? null}::uuid
       from wf.workflows where slug = ${slug} and enabled
       on conflict (idempotency_key) do nothing
       returning id, ${dueAtOf(sql`wake_at`)} as due_at

@@ -59,6 +59,11 @@ export const wfRuns = wf.table(
     triggerOccurrenceId: uuid().references((): AnyPgColumn => wfEventOccurrences.id, {
       onDelete: "set null",
     }),
+    /**
+     * The run « Relancer avec la même entrée » made it from; null for a run started otherwise, or
+     * relaunched before the column. Its run gone, it is said no more.
+     */
+    relaunchOf: uuid().references((): AnyPgColumn => wfRuns.id, { onDelete: "set null" }),
     idempotencyKey: text().unique(),
     leaseOwner: text(),
     leaseUntil: instant(),
@@ -108,5 +113,10 @@ export const wfRuns = wf.table(
     index()
       .on(table.workflowId, table.finishedAt)
       .where(sql`${table.status} = 'failed'`),
+    // The runs that relaunch a run, in the admin API; and its own deletion, that sets theirs to
+    // null. Few runs are relaunched.
+    index()
+      .on(table.relaunchOf)
+      .where(sql`${table.relaunchOf} is not null`),
   ],
 );

@@ -583,6 +583,65 @@ export function migrationRefusal(job: Job) {
 const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
   jobs?.jobs.find((job) => job.kind === "migrations");
 
+type MigrationWarning = NonNullable<Job["warnings"]>[number];
+
+/** What a statement of the migration may do to the rows already there, as the list says it. */
+const WARNING_TEXT: Record<MigrationWarning["kind"], (table: string) => string> = {
+  not_null_without_default: (table) =>
+    `ajoutée obligatoire, sans valeur par défaut : la migration échoue si « ${table} » a des lignes`,
+  set_not_null: (table) =>
+    `rendue obligatoire : la migration échoue si une ligne de « ${table} » n'en a pas`,
+  type_change: () => "type changé : la migration échoue si une valeur ne se convertit pas",
+  drop_column: () => "supprimée, avec ses valeurs",
+  drop_table: () => "supprimée, avec ses lignes",
+};
+
+/**
+ * What the migration the tool committed may do to the rows already there, which drizzle-kit does
+ * not say when it writes it (test of 2026-12-14, J33): a list, and the file to open, once per file.
+ */
+function MigrationWarnings({
+  warnings,
+  onOpen,
+}: {
+  warnings: MigrationWarning[];
+  onOpen?: (path: string) => void;
+}) {
+  const paths = [...new Set(warnings.map((warning) => warning.path))];
+  return (
+    <div className="flex flex-col gap-1">
+      <p>Ce qu'elle peut faire aux lignes déjà là :</p>
+      <ul className="flex list-disc flex-col gap-0.5 pl-4 text-muted-foreground">
+        {warnings.map((warning) => (
+          <li key={`${warning.path}:${warning.kind}:${warning.table}:${warning.column ?? ""}`}>
+            <code className="font-mono text-foreground">
+              {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
+            </code>{" "}
+            : {WARNING_TEXT[warning.kind](warning.table)}
+          </li>
+        ))}
+      </ul>
+      {onOpen &&
+        paths.map((path) => (
+          <div key={path} className="flex gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-xs"
+              title={path}
+              onClick={() => onOpen(path)}
+            >
+              {/* The folder names it when the commit wrote more than one. */}
+              {paths.length === 1
+                ? "Ouvrir la migration"
+                : `Ouvrir ${path.split("/").at(-2) ?? path}`}
+            </Button>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 /**
  * The latest migration of the tables of the branch, which the tool writes and commits after a
  * commit that changed them, in the header of the editor once there is one. drizzle-kit asks
@@ -590,7 +649,16 @@ const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
  * under its badge, or, when the executor could not read them, it says to write it on a
  * developer's machine.
  */
-export function MigrationsStatus({ projectId, branch }: { projectId: string; branch: string }) {
+export function MigrationsStatus({
+  projectId,
+  branch,
+  onOpen,
+}: {
+  projectId: string;
+  branch: string;
+  /** Opens a file of the branch in the editor: the migration a warning is about. */
+  onOpen?: (path: string) => void;
+}) {
   const jobs = useListJobs(
     projectId,
     { branch, kind: "migrations" },
@@ -630,6 +698,7 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
   const commit = /^Commit ([0-9a-f]{7,40})/m.exec(
     latest.steps.find((step) => step.name === "commit")?.output ?? "",
   )?.[1];
+  const warnings = latest.status === "passed" ? (latest.warnings ?? []) : [];
   const badge: { tone: Tone; icon: ReactNode; word?: string; message: string } = running(latest)
     ? {
         tone: "neutral",
@@ -637,28 +706,35 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
         word: "Migration en cours",
         message: `Migration en cours : ${stepAt(latest)}`,
       }
-    : latest.status === "passed"
+    : latest.status === "passed" && warnings.length > 0
       ? {
-          tone: "ok",
-          icon: <Database aria-hidden />,
-          message:
-            commit === undefined
-              ? "Base à jour : aucune migration à écrire"
-              : `Migration de la base commitée : ${commit.slice(0, 7)}`,
+          tone: "warning",
+          icon: <TriangleAlert aria-hidden />,
+          word: "Migration à vérifier",
+          message: `Migration de la base commitée${commit === undefined ? "" : ` : ${commit.slice(0, 7)}`}, à vérifier`,
         }
-      : refused
+      : latest.status === "passed"
         ? {
-            tone: "warning",
-            icon: <TriangleAlert aria-hidden />,
-            word: "Migration refusée",
-            message: "Migration refusée : renommages ou ajouts à préciser",
+            tone: "ok",
+            icon: <Database aria-hidden />,
+            message:
+              commit === undefined
+                ? "Base à jour : aucune migration à écrire"
+                : `Migration de la base commitée : ${commit.slice(0, 7)}`,
           }
-        : {
-            tone: "danger",
-            icon: <CircleX aria-hidden />,
-            word: "Migration en échec",
-            message: `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
-          };
+        : refused
+          ? {
+              tone: "warning",
+              icon: <TriangleAlert aria-hidden />,
+              word: "Migration refusée",
+              message: "Migration refusée : renommages ou ajouts à préciser",
+            }
+          : {
+              tone: "danger",
+              icon: <CircleX aria-hidden />,
+              word: "Migration en échec",
+              message: `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+            };
   return (
     <>
       <JobBadge
@@ -677,7 +753,11 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
             </>
           ) : latest.status === "passed" ? (
             <>
-              <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
+              {warnings.length > 0 ? (
+                <TriangleAlert aria-hidden className="size-3.5 text-status-waiting" />
+              ) : (
+                <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
+              )}
               <span>
                 {commit === undefined ? (
                   "Base à jour : aucune migration à écrire"
@@ -706,6 +786,17 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
             </>
           )}
         </div>
+        {warnings.length > 0 && (
+          <MigrationWarnings
+            warnings={warnings}
+            {...(onOpen && {
+              onOpen: (path: string) => {
+                setShown(false);
+                onOpen(path);
+              },
+            })}
+          />
+        )}
         {refused &&
           (questions.length > 0 ? (
             <MigrationAnswers key={latest.id} projectId={projectId} branch={branch} job={latest} />

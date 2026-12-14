@@ -396,7 +396,7 @@ export function EditorWorkspace({
             className="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3"
           >
             <ChecksStatus projectId={project.id} branch={branch} />
-            <MigrationsStatus projectId={project.id} branch={branch} />
+            <MigrationsStatus projectId={project.id} branch={branch} onOpen={onOpen} />
           </div>,
           statusSlot,
         )}

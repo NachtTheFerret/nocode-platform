@@ -2475,4 +2475,63 @@ describe("the migration of the tables", () => {
     expect(sent).toEqual([{ branch: "main" }]);
     expect(popup.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
   });
+
+  it("says what the migration it committed may do to the rows there, and opens it (test of 2026-12-14, J33)", async () => {
+    resetDrafts();
+    const path = "packages/db/migrations/20261214120000_reference/migration.sql";
+    worker.use(
+      ...jobsOf(() => [
+        {
+          ...migration("passed", [
+            step("checkout", "passed"),
+            step("install", "passed"),
+            step("generate", "passed"),
+            step("commit", "passed", `${path}\nCommit 4f5e6d7c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e\n`),
+          ]),
+          warnings: [
+            { kind: "not_null_without_default", path, table: "chantiers", column: "reference" },
+            { kind: "set_not_null", path, table: "chantiers", column: "client" },
+            { kind: "type_change", path, table: "chantiers", column: "surface" },
+            { kind: "drop_column", path, table: "taches", column: "ancienne" },
+            { kind: "drop_table", path, table: "brouillons" },
+          ],
+        },
+      ]),
+    );
+    const screen = await renderApp(editor);
+    // Not all well: a word beside its icon, as a refusal.
+    const name = "Migration de la base commitée : 4f5e6d7, à vérifier";
+    await expect
+      .element(branchState(screen).getByRole("button", { name }), SOON)
+      .toHaveTextContent("Migration à vérifier");
+    const popup = await openBadge(screen, name, MIGRATION);
+    await expect.element(popup.getByText(/^Migration de la base commitée : 4f5e6d7/)).toBeVisible();
+    await expect
+      .element(popup.getByText("Ce qu'elle peut faire aux lignes déjà là :"))
+      .toBeVisible();
+    const said = popup.getByRole("listitem");
+    await expect
+      .element(said.nth(0))
+      .toHaveTextContent(
+        "chantiers.reference : ajoutée obligatoire, sans valeur par défaut : la migration échoue si « chantiers » a des lignes",
+      );
+    await expect
+      .element(said.nth(1))
+      .toHaveTextContent(
+        "chantiers.client : rendue obligatoire : la migration échoue si une ligne de « chantiers » n'en a pas",
+      );
+    await expect
+      .element(said.nth(2))
+      .toHaveTextContent(
+        "chantiers.surface : type changé : la migration échoue si une valeur ne se convertit pas",
+      );
+    await expect
+      .element(said.nth(3))
+      .toHaveTextContent("taches.ancienne : supprimée, avec ses valeurs");
+    await expect.element(said.nth(4)).toHaveTextContent("brouillons : supprimée, avec ses lignes");
+
+    await popup.getByRole("button", { name: "Ouvrir la migration" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ path });
+    await expect.element(screen.getByRole("dialog", { name: MIGRATION })).not.toBeInTheDocument();
+  });
 });

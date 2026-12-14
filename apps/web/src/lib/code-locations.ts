@@ -91,6 +91,13 @@ export function offsetIn(text: string, { line, character }: Position) {
   return Math.min(offset + character, end === -1 ? text.length : end);
 }
 
+/** The position of an offset in a text whose lines end with \n, as the language server counts. */
+export function positionIn(text: string, offset: number): Position {
+  const before = text.slice(0, offset);
+  const line = before.split("\n").length - 1;
+  return { line, character: offset - (before.lastIndexOf("\n") + 1) };
+}
+
 /** The text of a range of a text. */
 export const textAt = (text: string, range: Range) =>
   text.slice(offsetIn(text, range.start), offsetIn(text, range.end));

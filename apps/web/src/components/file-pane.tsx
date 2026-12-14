@@ -1,10 +1,12 @@
 import { Tabs } from "@base-ui/react/tabs";
 import {
+  type IndexedTable,
   type IndexedWorkflow,
   kindOfPath,
   namesAt,
   type OutlineNode,
   tableOf,
+  tableReferenceOf,
 } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
@@ -98,6 +100,7 @@ import {
 } from "#src/components/organigram/workflow-settings";
 import { ReferencesPanel } from "#src/components/references-panel";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { keyOffset, TableForm, type TableFormEdits } from "#src/components/table-form";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { InlineCode } from "#src/components/ui/inline-code";
@@ -369,6 +372,16 @@ export function FilePane({
   const event = workflow
     ? undefined
     : elementFile?.elements.find((element) => element.kind === "event");
+  // A table file opens on the form of its tables (J3), or on its code.
+  const tablesHere = useMemo(
+    () =>
+      workflow || event
+        ? []
+        : (elementFile?.elements ?? []).filter(
+            (element): element is IndexedTable => element.kind === "table",
+          ),
+    [elementFile, workflow, event],
+  );
   // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages): those
   // its entry of the history left, the steps at first.
   const entry = useLocation({ select: (location) => location.state.__TSR_key });
@@ -390,6 +403,8 @@ export function FilePane({
   const pile = workflow !== undefined && view === "pile";
   const eventView = usePreference((preferences) => preferences.eventView);
   const eventForm = event !== undefined && eventView === "form";
+  const tableView = usePreference((preferences) => preferences.tableView);
+  const tableForm = tablesHere.length > 0 && tableView === "form";
   // A CSV opens on the table of its rows, or on its source (V3-fichier-ordinaire).
   const csvView = usePreference((preferences) => preferences.csvView);
   const csvTable = language === "csv" && csvView === "table";
@@ -399,13 +414,14 @@ export function FilePane({
   const markdownOnly = markdown && markdownView === "preview";
   const markdownBeside = markdown && markdownView === "split";
   // The code stays mounted behind the views that read it, with its caret and its history.
-  const codeHidden = organigram || pile || eventForm || csvTable || markdownOnly;
+  const codeHidden = organigram || pile || eventForm || tableForm || csvTable || markdownOnly;
   // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
   // An event file has no outline: the constraints of its fields are written in the text it was
   // read in, as the edits of a workflow are.
+  const formed = event !== undefined || tablesHere.length > 0;
   const edited = useMemo(
-    () => outline ?? (elementFile && event ? { text: elementFile.text, nodes: [] } : undefined),
-    [outline, elementFile, event],
+    () => outline ?? (elementFile && formed ? { text: elementFile.text, nodes: [] } : undefined),
+    [outline, elementFile, formed],
   );
   const visual = useVisualEdits({
     projectId: project.id,
@@ -447,6 +463,30 @@ export function FilePane({
   // A field of that schema renamed, typed, made a list or optional, taken off, or added: to the
   // first event of the file, or to the input of its first workflow, those the pane shows.
   const onField: EditField = (edit) => visual.edit(edit);
+  // The tables a column added here can point at: those of the other files of the branch, its
+  // drafts read; one of this file would point at itself, which Drizzle types only by hand.
+  const relationTargets = useMemo(
+    () =>
+      (index.data?.elements ?? [])
+        .flatMap((element) =>
+          element.kind === "table" && element.path !== path ? [tableReferenceOf(element)] : [],
+        )
+        .filter((reference) => reference !== undefined)
+        .toSorted((a, b) => a.name.localeCompare(b.name)),
+    [index.data, path],
+  );
+  // A column of a table of the file added, made optional, taken off, or renamed by TypeScript at
+  // its name, which renames the code that reads it too.
+  const tableEdits: TableFormEdits = {
+    edit: (edit) => visual.edit(edit),
+    rename: (column, next) => {
+      const text = elementFile?.text ?? "";
+      const key = keyOffset(text, column.name, column.at.from);
+      return key === undefined
+        ? Promise.resolve("Le nom de cette colonne ne se renomme que dans la vue Code.")
+        : commands.renameAt(key, column.name, next);
+    },
+  };
   const onAddField: AddField = (name) =>
     visual.edit({ kind: "field-add", to: workflow ? { workflow: 0 } : { event: 0 }, name });
   // A rule in code of that schema changed or taken off, a field's or one on all its fields, or one
@@ -516,6 +556,7 @@ export function FilePane({
         // The form of an event has no place: its code shows. Known by the name of the file, which
         // the arrival does not wait for the file to be read to know.
         if (kindOfPath(path) === "event") setPreferences({ eventView: "code" });
+        if (kindOfPath(path) === "table") setPreferences({ tableView: "code" });
         handle.current?.goTo(line, character);
         return;
       }
@@ -1183,6 +1224,26 @@ export function FilePane({
           onChange={(next) => setPreferences({ eventView: next })}
         />
       )}
+      {tablesHere.length > 0 && (
+        <Segmented
+          label="Vue de la table"
+          size="sm"
+          value={tableView}
+          options={[
+            {
+              value: "form",
+              label: "Formulaire",
+              icon: <List aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "code",
+              label: "Code",
+              icon: <Code aria-hidden className="@max-5xl:hidden" />,
+            },
+          ]}
+          onChange={(next) => setPreferences({ tableView: next })}
+        />
+      )}
       {language === "csv" && (
         <Segmented
           label="Vue du CSV"
@@ -1444,6 +1505,26 @@ export function FilePane({
             onAddRule={onAddRule}
             locked={locked}
           />
+        </div>
+      )}
+      {tableForm && (
+        <div className="min-h-0 flex-1 overflow-auto" data-scroll="">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+            {tablesHere.map((table, place) => (
+              <TableForm
+                key={table.declaredAs ?? place}
+                table={table}
+                place={place}
+                tables={relationTargets}
+                edits={tableEdits}
+                locked={locked}
+              />
+            ))}
+            <p className="text-xs text-muted-foreground">
+              Renommer une colonne renomme aussi le code qui la lit. Au commit, l'outil écrit la
+              migration de ces changements.
+            </p>
+          </div>
         </div>
       )}
       {csvTable && (

@@ -167,3 +167,7 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - Un changement cassant y est l'erreur « changement cassant sans nouvelle version », dans le panneau Problèmes, avec la raison et la version à créer.
   - L'historique lu est borné : les 500 derniers commits qui touchent un workflow, et 50 par fichier. Au-delà, la comparaison part du plus ancien lu.
   - « Créer la version N », dans le panneau Problèmes de l'accueil de l'éditeur, lit le fichier au commit le plus récent de la version encore compatible avec son début (le problème porte ce commit, `since`) : un run démarré après une étape ajoutée à la fin la fait aussi. Il écrit en brouillons le fichier gardé, le workflow à la version suivante et le module ; on les commite depuis Changements.
+- **14 décembre 2026 : « Retirer ».**
+  - L'accueil de l'éditeur lit, pour chaque version gardée de la branche, les runs pas finis de cette version dans chaque environnement du projet (révision 14, `versions.unfinished`).
+  - Quand aucun n'en a, le panneau Problèmes dit « … peut être retiré », avec « Retirer » : la suppression du fichier, avec ce qui le déclare dans le module, part en brouillon après confirmation, comme « Supprimer » dans l'explorateur.
+  - Un environnement sans API n'est pas lu et ne compte pas. Un environnement qui ne répond pas, ou d'une révision plus ancienne, suspend la proposition, et le panneau dit lequel.

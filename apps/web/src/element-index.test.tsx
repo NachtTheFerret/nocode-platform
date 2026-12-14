@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
-import { linkedRepository, project } from "#src/test-fixtures";
+import { health, linkedRepository, project, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
@@ -413,6 +413,123 @@ export class OrdersModule {}
     expect(written.get(modulePath)).toContain(
       "providers: [PackOrderWorkflow, PackOrderWorkflowV1]",
     );
+    index = indexed;
+  });
+});
+
+describe("a version kept beside its workflow", () => {
+  const KEPT = "apps/api/src/orders/ship-order.v1.workflow.ts";
+  const withKept: ElementIndex = {
+    ...indexed,
+    elements: [
+      ...indexed.elements,
+      {
+        kind: "workflow",
+        path: KEPT,
+        at: at(3),
+        declaredAs: "ShipOrderWorkflowV1",
+        slug: "ship-order",
+        version: 1,
+        trigger: { type: "event", event: "order.created" },
+        emits: [],
+        waits: [],
+      },
+    ],
+    problems: [],
+  };
+  /** The workflows of each environment: ship-order with `unfinished` runs on its version 1. */
+  const answering = (unfinished: Record<string, number | "down">) => [
+    http.get("*/projects/:projectId/environments/:environmentId/health", ({ params }) => {
+      const state = unfinished[params.environmentId as string];
+      return state === "down"
+        ? HttpResponse.json({ statusCode: 503, message: "Down" }, { status: 503 })
+        : HttpResponse.json({
+            ...health,
+            environment: { ...health.environment, revision: 14 },
+          });
+    }),
+    http.get("*/projects/:projectId/environments/:environmentId/workflows", ({ params }) =>
+      HttpResponse.json({
+        workflows: [
+          {
+            ...workflows.workflows[0]!,
+            slug: "ship-order",
+            currentVersion: 2,
+            versions: [
+              {
+                version: 1,
+                status: "draining",
+                trigger: "event",
+                createdAt: null,
+                unfinished: unfinished[params.environmentId as string],
+              },
+              { version: 2, status: "active", trigger: "event", createdAt: null, unfinished: 0 },
+            ],
+          },
+        ],
+      }),
+    ),
+  ];
+  const [local, production] = project.environments;
+  /** What « Supprimer » reads first: no draft of it, and no file that names it. */
+  const deletable = [
+    http.get("*/projects/:projectId/repository/drafts/file", () =>
+      HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+    ),
+    http.post("*/projects/:projectId/repository/search", () =>
+      HttpResponse.json({
+        branch: "main",
+        head: HEAD,
+        files: [],
+        total: 0,
+        truncated: false,
+        partial: false,
+        timedOut: false,
+      }),
+    ),
+  ];
+
+  it("is proposed for retirement once no unfinished run uses it, and « Retirer » asks its deletion (ADR 0022)", async () => {
+    index = withKept;
+    worker.use(...answering({ [local!.id]: 0, [production!.id]: 0 }), ...deletable);
+    const screen = await renderApp(editor);
+    const elements = screen.getByRole("region", { name: "Éléments" });
+
+    await expect
+      .element(elements.getByText(/peut être retiré : aucun run pas fini ne l'utilise/))
+      .toBeVisible();
+    await expect.element(elements.getByRole("heading", { name: "Problèmes · 1" })).toBeVisible();
+    await elements.getByRole("button", { name: "Retirer" }).click();
+    await expect
+      .element(screen.getByRole("alertdialog", { name: "Supprimer ship-order.v1.workflow.ts ?" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Supprimer", exact: true }))
+      .toBeEnabled();
+    index = indexed;
+  });
+
+  it("drains while runs use it, and waits for an environment that does not answer", async () => {
+    index = withKept;
+    worker.use(...answering({ [local!.id]: 0, [production!.id]: 2 }));
+    const screen = await renderApp(editor);
+    const elements = screen.getByRole("region", { name: "Éléments" });
+    await expect.element(elements.getByRole("heading", { name: "Workflows · 3" })).toBeVisible();
+    await expect
+      .element(elements.getByRole("heading", { name: /^Problèmes/ }))
+      .not.toBeInTheDocument();
+    await screen.unmount();
+
+    worker.use(...answering({ [local!.id]: "down", [production!.id]: 0 }));
+    const again = await renderApp(editor);
+    await expect
+      .element(
+        again
+          .getByRole("region", { name: "Éléments" })
+          .getByText(/pourra peut-être être retiré : Local ne répond pas/),
+      )
+      .toBeVisible();
+    await expect.element(again.getByRole("button", { name: "Retirer" })).not.toBeInTheDocument();
     index = indexed;
   });
 });

@@ -7,6 +7,7 @@ import { page as browser, userEvent } from "vitest/browser";
 import {
   getDeleteEnvironmentRowsMockHandler,
   getInsertEnvironmentRowMockHandler,
+  getInsertEnvironmentRowsMockHandler,
   getListEnvironmentRowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
@@ -1580,5 +1581,149 @@ describe("what deleting a row does to the rows that point at it", () => {
       .toBeVisible();
     await expect.element(dialog.getByText(/renvoi/)).not.toBeInTheDocument();
     expect(asked.filter((call) => call.table === "orders")).toEqual([]);
+  });
+});
+
+// Rows were added one at a time only (gardening test of 2026-12-13, J11).
+describe("rows added together, pasted in JSON or from a spreadsheet", () => {
+  /** The rows the project wrote for a batch: each with its key and its default. */
+  const batchWrites = () =>
+    worker.use(
+      getInsertEnvironmentRowsMockHandler(
+        write(({ rows }: { rows: Record<string, unknown>[] }) => ({
+          rows: rows.map((values, index) => ({
+            id: `01a1d2b6-4f0e-7c19-a8d3-5b7e9c2f4a${String(20 + index)}`,
+            status: null,
+            created_at: "2026-11-15T10:00:00.000Z",
+            ...values,
+          })),
+        })),
+      ),
+    );
+
+  beforeEach(() => {
+    asked = [];
+    sent = [];
+    batchWrites();
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(15)));
+  });
+
+  async function openBulk() {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText(ORDER)).toBeVisible();
+    await screen.getByRole("button", { name: "Ajouter en lot" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter des lignes à orders" });
+    return { screen, dialog, field: dialog.getByRole("textbox", { name: "Lignes à ajouter" }) };
+  }
+
+  it("adds rows copied from a spreadsheet, shown before anything is sent (revision 15)", async () => {
+    const { screen, dialog, field } = await openBulk();
+
+    await field.fill(`product_id\tquantity\tstatus\n${PRODUCT}\t2\tpaid\n${BENCH}\t1\t\n`);
+    await expect
+      .element(dialog.getByText("2 lignes lues en CSV, à ajouter telles que ci-dessous."))
+      .toBeVisible();
+    const preview = dialog.getByRole("table", { name: "Aperçu des lignes à ajouter" });
+    await expect.element(preview.getByText(BENCH)).toBeVisible();
+    // The empty cell of the bench: its status left to its default.
+    await expect.element(preview.getByText("défaut")).toBeVisible();
+    expect(sent).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Ajouter les 2 lignes" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(screen.getByText("2 lignes ajoutées.")).toBeVisible();
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        table: "orders",
+        body: {
+          rows: [
+            { product_id: PRODUCT, quantity: "2", status: "paid" },
+            { product_id: BENCH, quantity: "1" },
+          ],
+        },
+      },
+    ]);
+    await expect.poll(() => asked.filter((call) => call.table === "orders").length).toBe(2);
+  });
+
+  it("adds the rows of a list in JSON, their values as they are", async () => {
+    const { dialog, field } = await openBulk();
+
+    await field.fill(JSON.stringify([{ product_id: PRODUCT, quantity: 3, status: null }]));
+    await expect
+      .element(dialog.getByText("1 ligne lue en JSON, à ajouter telles que ci-dessous."))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Ajouter la ligne" }).click();
+
+    await expect
+      .poll(() => sent)
+      .toEqual([
+        {
+          method: "POST",
+          table: "orders",
+          body: { rows: [{ product_id: PRODUCT, quantity: 3, status: null }] },
+        },
+      ]);
+  });
+
+  it("says what is wrong with what is pasted, and sends nothing", async () => {
+    const { dialog, field } = await openBulk();
+    const add = dialog.getByRole("button", { name: "Ajouter les lignes" });
+
+    await field.fill("product_id;nope\nabc;1");
+    await expect.element(dialog.getByText("Colonne inconnue de orders : nope.")).toBeVisible();
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    await expect.element(add).toBeDisabled();
+
+    await field.fill('[{"quantity": 1}, 2]');
+    await expect
+      .element(
+        dialog.getByText(
+          "L'élément 2 n'est pas un objet : chaque ligne s'écrit { \"colonne\": valeur }.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(add).toBeDisabled();
+    expect(sent).toEqual([]);
+  });
+
+  it("says which row the project refuses, adds none, and keeps what was pasted", async () => {
+    worker.use(
+      http.post("*/projects/:projectId/environments/:environmentId/tables/:table/rows/batch", () =>
+        HttpResponse.json(
+          {
+            message:
+              'Row 2: null value in column "quantity" of relation "orders" violates not-null constraint',
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { dialog, field } = await openBulk();
+
+    const pasted = `product_id,quantity\n${PRODUCT},2\n${BENCH},\n`;
+    await field.fill(pasted);
+    await dialog.getByRole("button", { name: "Ajouter les 2 lignes" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Le projet refuse la ligne 2 : quantity est obligatoire : donnez-lui une valeur. Aucune ligne n'est ajoutée.",
+      );
+    await expect.element(field).toHaveValue(pasted);
+  });
+
+  it("says to regenerate a project before revision 15, which adds a row at a time", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(healthAt(14)));
+    const { dialog } = await openBulk();
+
+    await expect
+      .element(dialog.getByText(/sert la révision 14 de l'API d'administration/))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/Régénérez le projet pour la révision 15/)).toBeVisible();
+    await expect.element(dialog.getByRole("textbox")).not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 });

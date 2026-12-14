@@ -22,6 +22,12 @@ export function writeFailure(error: unknown, table?: WrittenTable) {
   if (status === 400) {
     const message = messageOf(error);
     if (message === "") return "Le projet refuse ces valeurs.";
+    // Rows added together: the refusal says which, numbered from 1 (revision 15).
+    const numbered = /^Row (\d+): ([\s\S]*)$/.exec(message);
+    if (numbered) {
+      const [, row, why] = numbered as unknown as [string, string, string];
+      return `Le projet refuse la ligne ${row} : ${frenchPostgres(why, table) ?? why} Aucune ligne n'est ajoutée.`;
+    }
     return `Le projet refuse : ${frenchPostgres(message, table) ?? message}`;
   }
   if (status === 403) {

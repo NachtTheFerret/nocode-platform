@@ -7,8 +7,9 @@ import type {
 // points at a row of another table is chosen among its rows, and shown by what names that row.
 
 /**
- * The revision of the admin API that reads a page of rows by a list of values (`rows.in`) and
- * says what deleting a row does to those that point at it (`tables.onDelete`).
+ * The revision of the admin API that reads a page of rows by a list of values (`rows.in`), says
+ * what deleting a row does to those that point at it (`tables.onDelete`), and adds rows by the
+ * hundred (`rows.batch`).
  */
 export const RELATIONS_REVISION = 15;
 

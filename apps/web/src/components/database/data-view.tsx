@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
+  ListPlus,
   Lock,
   PanelRight,
   Plus,
@@ -18,6 +19,7 @@ import {
   getListEnvironmentRowsQueryKey,
   useDeleteEnvironmentRows,
   useInsertEnvironmentRow,
+  useInsertEnvironmentRows,
   useListEnvironmentRows,
   useUpdateEnvironmentRow,
 } from "#src/api/generated/api";
@@ -26,6 +28,7 @@ import type {
   AdminTablesTablesItem,
   AdminTablesTablesItemColumnsItem,
 } from "#src/api/generated/api.schemas";
+import { BulkRowsDialog } from "#src/components/database/bulk-rows-dialog";
 import {
   booleanOf,
   browserZone,
@@ -684,6 +687,8 @@ function TableRows({
       queryKey: getListEnvironmentRowsQueryKey(ids.projectId, ids.environmentId, table.name),
     });
   const insert = useInsertEnvironmentRow();
+  const insertMany = useInsertEnvironmentRows();
+  const [bulkOpen, setBulkOpen] = useState(false);
   const update = useUpdateEnvironmentRow();
   const remove = useDeleteEnvironmentRows();
   const where = { projectId: ids.projectId, environmentId: ids.environmentId, table: table.name };
@@ -733,6 +738,18 @@ function TableRows({
           : await insert.mutateAsync({ ...where, data: { values } });
       setOpened({ mode: "row", row, side: opened?.side ?? "form" });
       return row;
+    } catch (error) {
+      throw new Error(writeFailure(error, table));
+    } finally {
+      void reread();
+    }
+  };
+
+  /** Adds the rows pasted, all or none (revision 15). */
+  const addRows = async (values: Record<string, unknown>[]) => {
+    try {
+      const { rows: added } = await insertMany.mutateAsync({ ...where, data: { rows: values } });
+      setSaid(`${countOf(added.length, "ligne ajoutée", "lignes ajoutées")}.`);
     } catch (error) {
       throw new Error(writeFailure(error, table));
     } finally {
@@ -817,6 +834,16 @@ function TableRows({
               }}
             >
               <Plus aria-hidden /> Ajouter une ligne
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setSaid(undefined);
+                setBulkOpen(true);
+              }}
+            >
+              <ListPlus aria-hidden /> Ajouter en lot
             </Button>
             {picked.length > 0 && (
               <Button variant="destructive" size="sm" onClick={() => askDelete(picked)}>
@@ -1086,6 +1113,13 @@ function TableRows({
           onClose={close}
         />
       )}
+      <BulkRowsDialog
+        table={table}
+        revision={revision}
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        onAdd={addRows}
+      />
       <DeleteRowsDialog
         table={table.name}
         environment={environment}

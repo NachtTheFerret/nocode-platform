@@ -176,6 +176,29 @@ describe("the admin API", () => {
     expect(JSON.stringify(body)).not.toMatch(/"(?:input|schema|payload|order)"/);
   });
 
+  it("lists this process among those of the project, with its commit and what its code does", async () => {
+    const { body: described } = await get("/admin/v1/app").expect(200);
+    // Its first sign of life is written as the app starts, without the start waiting for it.
+    const body = await vi.waitFor(async () => {
+      const { body: read } = await get("/admin/v1/instances").expect(200);
+      expect(read.instances.map((instance: { id: string }) => instance.id)).toContain(INSTANCE.id);
+      return read;
+    });
+
+    expect(Date.parse(body.now)).toEqual(expect.any(Number));
+    expect(body.instances).toContainEqual({
+      id: INSTANCE.id,
+      app: IDENTITY.id,
+      commit: expect.toSatisfy((value: unknown) => value === null || typeof value === "string"),
+      // The description of its code, written once it started: what GET /app says.
+      description: described,
+      startedAt: expect.any(String),
+      seenAt: expect.any(String),
+      running: true,
+    });
+    await anonymous("/admin/v1/instances").expect(401);
+  });
+
   it("lists the workflows of the project, with their versions and their runs by status", async () => {
     const { body } = await get("/admin/v1/workflows").expect(200);
     const ship = body.workflows.find(
@@ -232,7 +255,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 11,
+      revision: 12,
       features: [
         "meta",
         "workflows.counts",
@@ -254,6 +277,7 @@ describe("the admin API", () => {
         "meta.instance",
         "actions",
         "meta.commit",
+        "instances",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),

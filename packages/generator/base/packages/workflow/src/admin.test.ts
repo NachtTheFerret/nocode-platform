@@ -10,6 +10,7 @@ import {
   MAX_STEPS,
   StatWindowError,
 } from "./admin";
+import { beatInstance } from "./instances";
 import { wfEventOccurrences } from "./tables";
 import { testEvent, testWorkflow } from "./testing/fixtures";
 import { useHarness } from "./testing/harness";
@@ -45,13 +46,38 @@ async function setRun(id: string, columns: SQL) {
 }
 
 describe("the reads of the admin API", () => {
+  it("lists the processes of every app, with their commit, their code and whether they still run", async () => {
+    const description = { id: "worker", workflows: [] };
+    await beatInstance(t.db, {
+      id: "0190a3c0-0000-7000-8000-00000000000a",
+      app: "worker",
+      commit: "4e1f0c2",
+      description,
+    });
+
+    const { now, instances } = await createAdmin(t.db).instances();
+
+    expect(now).toEqual(expect.any(Date));
+    expect(instances).toEqual([
+      {
+        id: "0190a3c0-0000-7000-8000-00000000000a",
+        app: "worker",
+        commit: "4e1f0c2",
+        description,
+        startedAt: expect.any(Date),
+        seenAt: expect.any(Date),
+        running: true,
+      },
+    ]);
+  });
+
   it("says its revision, what each revision adds, and which app answers", async () => {
     const meta = await adminOf(t.db, { app: { id: "shipping" } }).meta();
 
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 11,
+      revision: 12,
       features: [
         "meta",
         "workflows.counts",
@@ -73,6 +99,7 @@ describe("the reads of the admin API", () => {
         "meta.instance",
         "actions",
         "meta.commit",
+        "instances",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -83,7 +110,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([11, 20]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([12, 21]);
     // The commit the app runs, as it was told at its start.
     expect(
       (await adminOf(t.db, { app: { id: "shipping" }, commit: "4e1f0c2a9b" }).meta()).commit,

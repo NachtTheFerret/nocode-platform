@@ -24,6 +24,8 @@ export interface ApplicationReading {
   revision: number | null;
   /** The commit an API runs, where its meta says it (revision 11). */
   commit?: string;
+  /** How many processes of its app run, where its API lists them (revision 12). */
+  instances?: number;
   http: { status: number } | null;
   /**
    * The workflows its description says it runs, live or kept: those it runs durably, and those it
@@ -145,6 +147,7 @@ export function healthOf(
       self: application.self,
       revision: application.revision,
       ...(application.commit === undefined ? {} : { commit: application.commit }),
+      ...(application.instances === undefined ? {} : { instances: application.instances }),
       http: application.http,
       figures,
     };

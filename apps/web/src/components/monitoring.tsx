@@ -73,6 +73,12 @@ export function Monitoring({
   );
 }
 
+/** How many processes of an app run, in words. */
+function processes(count: number) {
+  if (count === 0) return "aucune instance en marche";
+  return count === 1 ? "1 instance en marche" : `${count} instances en marche`;
+}
+
 /**
  * Each application of the project in the environment, a row each: how it answers, at which
  * address, and what its check says beyond that (what it serves, or why it does not answer).
@@ -194,6 +200,8 @@ function Applications({
                                   </code>
                                 </>
                               )}
+                              {/* Revision 12: its processes seen within 30 s, as wf.instances says. */}
+                              {state.instances !== undefined && ` · ${processes(state.instances)}`}
                             </>
                           ))}
                       </td>

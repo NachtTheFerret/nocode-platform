@@ -8,7 +8,7 @@ import type { Db } from "@repo/db";
 import { defineEvent, type Engine, Step, waitFor } from "@repo/workflow";
 import { sql } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -20,6 +20,7 @@ import {
   adminErrorStatsSchema,
   adminLogsSchema,
   adminMetaSchema,
+  adminInstancesSchema,
   adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
@@ -303,6 +304,22 @@ describe("the admin API, as the platform reads it", () => {
     expect(after.lines).toEqual([]);
   });
 
+  it("lists its processes in the shape the console reads, with the description of their code (revision 12)", async () => {
+    const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
+    // Its first sign of life is written as the app starts, without the start waiting for it.
+    const listed = await vi.waitFor(async () => {
+      const read = adminInstancesSchema.parse((await get("/admin/v1/instances")).body);
+      expect(read.instances.map((instance) => instance.id)).toContain(meta.instance?.id);
+      return read;
+    });
+    const mine = listed.instances.find((instance) => instance.id === meta.instance?.id);
+
+    expect(mine).toMatchObject({ app: IDENTITY.id, commit: meta.commit, running: true });
+    expect(mine?.description?.workflows.map((workflow) => workflow.slug)).toContain(
+      "contract-probe",
+    );
+  });
+
   it("serves the revision the platform knows, with every feature it reads", async () => {
     const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
     const active = adminWorkflowsSchema.parse(
@@ -311,7 +328,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(11);
+    expect(meta.revision).toBe(12);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.

@@ -104,6 +104,27 @@ const appResponse = z
   })
   .meta({ id: "AdminApp" });
 
+/**
+ * Revision 12: the processes of every app of the project, from wf.instances. A process runs while
+ * it was seen within the last 30 s; its description is what `GET /admin/v1/app` said of its code.
+ */
+const instancesResponse = z
+  .object({
+    now: instant,
+    instances: z.array(
+      z.object({
+        id: z.string(),
+        app: z.string(),
+        commit: z.string().nullable(),
+        description: value,
+        startedAt: z.iso.datetime({ offset: true }),
+        seenAt: z.iso.datetime({ offset: true }),
+        running: z.boolean(),
+      }),
+    ),
+  })
+  .meta({ id: "AdminInstances" });
+
 const workflowsQuery = z.object({ counts: z.enum(WORKFLOW_COUNTS).default("all") });
 
 const workflowSchema = z.object({
@@ -399,6 +420,14 @@ export class AdminController {
   @ApiOkResponse({ standardSchema: appResponse })
   adminReadApp() {
     return describeApp(IDENTITY, this.catalog);
+  }
+
+  /** Revision 12: the processes of every app of the project, and whether each still runs. */
+  @Get("instances")
+  @SerializeOptions({ schema: instancesResponse })
+  @ApiOkResponse({ standardSchema: instancesResponse })
+  async adminListInstances() {
+    return toResponse(await this.admin.instances());
   }
 
   /** `counts=active` counts the runs that are not finished only: cheap on a big table. */

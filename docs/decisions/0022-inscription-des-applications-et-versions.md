@@ -144,4 +144,8 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - `APP_COMMIT` est posée par l'exécuteur pour Dev, et le Dockerfile la prend en argument de build.
   - Local lit le commit dans les fichiers de git.
   - Le Monitoring le montre à côté de la révision.
-  - `wf.instances` viendra avec la révision suivante.
+- **14 décembre 2026 : `wf.instances`.**
+  - Révision 12 : `GET /admin/v1/instances` donne les processus de toutes les applications. Pour chacun, il dit son commit, sa description et s'il tourne encore (vu il y a moins de 30 s).
+  - Le signe de vie part dès que l'application démarre, toutes les 10 s. Une instance qui s'arrête efface sa ligne. Une ligne qu'on n'a pas vue depuis 24 h est effacée.
+  - Le Monitoring dit combien d'instances de chaque API sont en marche.
+  - Le statut « bloqué » et la clé unique par environnement viendront ensuite.

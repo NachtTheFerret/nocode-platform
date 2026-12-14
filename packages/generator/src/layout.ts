@@ -184,6 +184,7 @@ export const BASE_OPERATIONS = new Map([
     "adminReadStep",
     "adminReadEngine",
     "adminReadApp",
+    "adminListInstances",
     "adminListTables",
     "adminListRows",
     "adminInsertRow",

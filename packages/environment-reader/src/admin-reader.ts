@@ -1,6 +1,7 @@
 import {
   type AdminApp,
   adminAppSchema,
+  adminInstancesSchema,
   type AdminFeature,
   type AdminMeta,
   adminMetaSchema,
@@ -32,6 +33,8 @@ export const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
 
 /** The most the description of an app takes: names and paths, far below this. */
 export const MAX_APP_BYTES = 1024 * 1024;
+/** The processes of a project, each with a description: a few apps of a few instances. */
+export const MAX_INSTANCES_BYTES = 16 * MAX_APP_BYTES;
 
 /** The most of an OpenAPI document the platform reads: the routes of an app, with their schemas. */
 export const MAX_OPENAPI_BYTES = 4 * 1024 * 1024;
@@ -410,6 +413,14 @@ export class AdminReader {
     this.metas.clear();
     this.apps.clear();
     this.inflight.clear();
+  }
+
+  /**
+   * The processes of every app of the project (revision 12), with the description of each one's
+   * code: up to several, each as big as an app's description.
+   */
+  async instances(target: AdminTarget) {
+    return this.get(target, "instances", adminInstancesSchema, { maxBytes: MAX_INSTANCES_BYTES });
   }
 
   /** The meta of the environment if it serves `feature`; an EnvironmentError `outdated` otherwise. */

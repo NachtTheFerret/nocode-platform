@@ -75,7 +75,12 @@ const up = health.environment as Extract<EnvironmentHealth["environment"], { sta
 const counted: EnvironmentHealth = {
   ...health,
   applications: [
-    { ...health.applications[0]!, revision: 8, commit: "4e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f" },
+    {
+      ...health.applications[0]!,
+      revision: 8,
+      commit: "4e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f",
+      instances: 2,
+    },
   ],
   environment: {
     ...up,
@@ -265,7 +270,7 @@ describe("the monitoring of an environment", () => {
     ]);
   });
 
-  it("says the revision an API serves and the commit it runs, and leads to the settings of an application not deployed", async () => {
+  it("says the revision an API serves, the commit it runs and its processes, and leads to the settings of an application not deployed", async () => {
     const screen = await renderApp(pageOf("local"));
     const table = panelOf(screen, "Applications").getByRole("table");
 
@@ -275,7 +280,7 @@ describe("the monitoring of an environment", () => {
         "API principale",
         "Répond",
         "http://localhost:3000",
-        "Révision 8 de l'API d'administration · commit 4e1f0c2",
+        "Révision 8 de l'API d'administration · commit 4e1f0c2 · 2 instances en marche",
       ],
       ["Site", "Non déployée", "Ajouter son adresse", ""],
     ]);

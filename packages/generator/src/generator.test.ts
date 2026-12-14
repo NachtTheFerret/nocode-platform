@@ -443,7 +443,8 @@ describe("generate", () => {
     const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.workflow.ts`);
 
     expect(controller).toContain('@ApiTags("orders")\n@Controller()');
-    expect(ship).toContain('module: "orders/shipping",');
+    // Its module is where its file is, and the NestJS module that declares it: the decorator names none.
+    expect(ship).not.toContain("module:");
   });
 
   it("gives a route with neither label nor documentation no operation", () => {

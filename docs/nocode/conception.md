@@ -173,7 +173,7 @@ Dans un workflow durable, la condition d'un Si qui lit autre chose que des étap
 
 Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par des personnes : il doit d'abord être allégé. Ces changements touchent le moteur, et se font dans nocode-platform (`packages/workflow` et `packages/generator/base`).
 
-- **Le champ `module` du décorateur** disparaît : le dossier le dit.
+- **Le champ `module` du décorateur** disparaît : le dossier le dit. L'API d'administration donne, pour chaque workflow, le module NestJS qui le déclare (`OrdersShippingModule`), aucun pour le module racine `AppModule` ; la console range ses workflows par lui (choix du propriétaire, 14 décembre 2026).
 - **`emits` et `waits`** sont lus dans le code par l'outil. S'ils restent dans le décorateur pour l'API d'administration, le lint vérifie qu'ils correspondent au code.
 - **L'entrée répétée de chaque étape** (`input: () => (…)`, pour le journal) a disparu (ADR 0023) : le journal montre les arguments de la méthode, les clés qui nomment un secret masquées, et une adresse sans sa query.
 - **Les opérations en base s'écrivent en Drizzle** (décidé le 6 décembre 2026, plutôt que des aides du moteur) : l'éditeur en reconnaît les formes que le générateur écrit (lire une ligne, insérer, mettre à jour, des conditions jointes par `and`), dans le tableau ci-dessus et l'ADR 0019. Une autre requête s'affiche comme une étape de code.

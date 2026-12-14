@@ -312,7 +312,10 @@ export const adminAppSchema = z.object({
       version: z.int(),
       /** Its documentation, in Markdown; none before the definition gave one. */
       description: z.string().nullable().optional(),
-      /** The module of the definition it is filed in (`orders/shipping`); none at the root. */
+      /**
+       * The NestJS module that declares it (`OrdersShippingModule`); none in the root module of
+       * the app. Before, the module of its definition (`orders/shipping`): a name to show either way.
+       */
       module: z.string().nullable().optional(),
       inRequest: z.boolean(),
       versions: z.array(

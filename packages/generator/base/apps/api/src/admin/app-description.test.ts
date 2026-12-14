@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { describeApp, type Identity } from "#src/admin/app-description";
-import type { WorkflowDescription } from "#src/workflows/workflow.decorator";
+import type { DescribedWorkflow } from "#src/workflows/workflow.decorator";
 
 const IDENTITY: Identity = {
   id: "shipping",
@@ -15,7 +15,7 @@ const workflow = (slug: string, version: number, trigger: WorkflowDefinition["tr
   defineWorkflow({ slug, version, trigger, input: z.object({}), run: async () => undefined });
 
 /** The app with these workflows, and no event. */
-function described(entries: [WorkflowDefinition, WorkflowDescription][]) {
+function described(entries: [WorkflowDefinition, DescribedWorkflow][]) {
   return describeApp(IDENTITY, { descriptions: new Map(entries), events: [] });
 }
 
@@ -78,16 +78,16 @@ describe("the description of an app", () => {
     expect(workflows[0]?.description).toBe("# Expédier\n\nLa *commande*.");
   });
 
-  it("gives the module its current version is filed in", () => {
+  it("gives the module that declares its current version", () => {
     const { workflows } = described([
-      [workflow("ship-order", 1, { type: "cron" }), { module: "orders" }],
-      [workflow("ship-order", 2, { type: "cron" }), { module: "orders/shipping" }],
+      [workflow("ship-order", 1, { type: "cron" }), { module: "OrdersModule" }],
+      [workflow("ship-order", 2, { type: "cron" }), { module: "OrdersShippingModule" }],
       [workflow("nightly", 1, { type: "cron" }), {}],
     ]);
 
     expect(workflows.map((item) => [item.slug, item.module])).toEqual([
       ["nightly", null],
-      ["ship-order", "orders/shipping"],
+      ["ship-order", "OrdersShippingModule"],
     ]);
   });
 

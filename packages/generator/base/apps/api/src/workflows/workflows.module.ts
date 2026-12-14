@@ -30,14 +30,16 @@ import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { IDENTITY } from "#src/identity";
 import { VALKEY } from "#src/valkey";
 import {
+  type DescribedWorkflow,
   EventsMetadata,
-  type WorkflowDescription,
   WorkflowMetadata,
   type WorkflowRun,
 } from "#src/workflows/workflow.decorator";
 
 export const ENGINE = Symbol("ENGINE");
 export const WORKFLOW_CATALOG = Symbol("WORKFLOW_CATALOG");
+/** The root module of the app, as the generator and the console write it: its workflows are filed in none. */
+const ROOT_MODULE = "AppModule";
 /**
  * The database as the steps of a workflow see it: in a transactional step, the transaction of the
  * step, with its emissions; anywhere else, the database itself.
@@ -49,19 +51,22 @@ export interface WorkflowCatalog {
   /** By class: what `Workflows.run` looks up. */
   definitions: Map<Function, WorkflowDefinition>;
   /** What each definition does seen from outside: what the admin API says of the app. */
-  descriptions: Map<WorkflowDefinition, WorkflowDescription>;
+  descriptions: Map<WorkflowDefinition, DescribedWorkflow>;
   events: EventDefinition[];
 }
 
 function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
   const definitions = new Map<Function, WorkflowDefinition>();
-  const descriptions = new Map<WorkflowDefinition, WorkflowDescription>();
+  const descriptions = new Map<WorkflowDefinition, DescribedWorkflow>();
   for (const wrapper of discovery.getProviders({ metadataKey: WorkflowMetadata.KEY })) {
     const options = discovery.getMetadataByDecorator(WorkflowMetadata, wrapper);
     if (options && wrapper.metatype) {
       // The engine gets the workflow alone: its trigger and its code. What it does seen from
-      // outside, its documentation and its module included, is for the admin API.
-      const { route, emits, waits, description, module: filedIn, ...workflow } = options;
+      // outside, its documentation included, is for the admin API.
+      const { route, emits, waits, description, ...workflow } = options;
+      // The module that declares it, by its class: none in the root module of the app.
+      const host = wrapper.host?.metatype?.name;
+      const filedIn = host === undefined || host === ROOT_MODULE ? undefined : host;
       const definition = defineWorkflow({
         ...workflow,
         // The instance Nest made, with what it injected: there when a run starts.

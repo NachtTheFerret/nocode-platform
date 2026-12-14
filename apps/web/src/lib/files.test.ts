@@ -57,6 +57,22 @@ describe("the files of a repository", () => {
     expect(readOnlyReason("package.json", "symlink")).toBe("c'est un lien symbolique");
   });
 
+  it("open read only when generated (ADR 0019), a migration's SQL left open (J33)", () => {
+    const kit = "ce fichier est écrit par drizzle-kit";
+    expect(readOnlyReason("packages/db/migrations/20261214_x/snapshot.json")).toBe(kit);
+    expect(readOnlyReason("packages/db/migrations/meta/_journal.json")).toBe(kit);
+    // Fixed while no environment applied it: the editor says so above it.
+    expect(readOnlyReason("packages/db/migrations/20261214_x/migration.sql")).toBeUndefined();
+    expect(readOnlyReason("apps/web/src/routeTree.gen.ts")).toBe(
+      "ce fichier est écrit par TanStack Router",
+    );
+    expect(readOnlyReason("apps/web/src/api/generated/api.ts")).toBe(
+      "ce fichier est écrit par orval",
+    );
+    expect(readOnlyReason("apps/web/src/api/client.ts")).toBeUndefined();
+    expect(readOnlyReason("docs/snapshot.json")).toBeUndefined();
+  });
+
   it("are secondary when they configure the monorepo at its root, tool it, or a tool writes them (P14)", () => {
     for (const path of [
       "turbo.json",

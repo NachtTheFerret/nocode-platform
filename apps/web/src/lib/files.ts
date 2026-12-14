@@ -72,10 +72,21 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
 /** Files a tool writes, by name, which the editor opens read only, and why. */
 const WRITTEN_BY = new Map([["pnpm-lock.yaml", "ce fichier est écrit par pnpm"]]);
 
+/**
+ * Files a tool generates, by path (ADR 0019): drizzle-kit's snapshots and journal, which it reads
+ * back to write the next migration, the routes of TanStack Router, the client orval writes. A
+ * migration's SQL is not one of them: it is fixed while no environment applied it (J33).
+ */
+const GENERATED: [RegExp, string][] = [
+  [/(^|\/)migrations\/[^/]+\/(snapshot|_journal)\.json$/, "ce fichier est écrit par drizzle-kit"],
+  [/(^|\/)routeTree\.gen\.ts$/, "ce fichier est écrit par TanStack Router"],
+  [/(^|\/)src\/api\/generated\//, "ce fichier est écrit par orval"],
+];
+
 /** Why a file opens read only, or undefined when it can be changed. */
 export function readOnlyReason(path: string, type: "file" | "symlink" = "file") {
   if (type === "symlink") return "c'est un lien symbolique";
-  return WRITTEN_BY.get(fileName(path));
+  return WRITTEN_BY.get(fileName(path)) ?? GENERATED.find(([pattern]) => pattern.test(path))?.[1];
 }
 
 /** A migration as drizzle-kit writes it: a folder of its own in a `migrations` folder. */

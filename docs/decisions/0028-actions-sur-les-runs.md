@@ -118,7 +118,8 @@ vérifie toujours son bail, et accepte désormais `paused` et `cancelled` en plu
 - **Dans la console**, sur Staging et Production (les environnements protégés) : toute action
   ouvre une fenêtre, qui demande de taper le nom de l'environnement avant de confirmer.
 - **Sur Local et Dev** : annuler et couper demandent une confirmation simple. Mettre en pause,
-  reprendre, réessayer, relancer et réactiver se font d'un clic.
+  reprendre, réessayer et réactiver se font d'un clic. Relancer demande aussi une confirmation
+  simple depuis la révision du 14 décembre 2026.
 - **L'API d'administration** les sert partout, derrière sa clé. Il n'y a pas de variable pour les
   fermer, comme `ADMIN_DATA_WRITES` ferme l'écriture des données.
 
@@ -157,3 +158,21 @@ Les réponses aux cas particuliers :
 - `ExecutionOutcome` gagne `stopped` : le run s'est arrêté à la demande, et son bail est rendu.
 - Les projets générés avant la révision 10 n'ont pas ces routes. La console n'y montre pas les
   actions, et dit de régénérer le projet.
+
+## Révision du 14 décembre 2026 : une relance garde son run d'origine
+
+Le test de jardinage du 13 décembre (J38) a montré deux défauts de « Relancer avec la même entrée ».
+Le nouveau run disait « Déclenché par : un appel », et le run d'origine ne disait pas qu'il avait été
+relancé. La relance partait aussi d'un clic, alors qu'elle refait tous les effets du run : un e-mail,
+un paiement. Le propriétaire a accepté la correction proposée (« Oui, continue »).
+
+- **Le moteur garde le run d'origine** dans `wf.runs.relaunch_of`, avec `on delete set null`. Une
+  relance d'une relance désigne le run d'où elle part, pas le premier de la lignée.
+- **La révision 17 de l'API d'administration** (`runs.relaunch`) donne dans `runs/:id` le run
+  d'origine (`relaunchOf`) et les relances (`relaunches`) : identifiant, statut et création, les
+  plus anciennes d'abord, 100 au plus.
+- **La console** dit « relance de » et le run d'origine sous « Déclenché par », et liste les
+  relances d'un run sous « Relances », chacune un lien.
+- **Relancer demande une confirmation simple sur Local et Dev.** La console ne sait pas d'avance si
+  un run a eu des effets, donc elle la demande à chaque relance. Le mode test relance toujours d'un
+  clic : ses runs sont des essais.

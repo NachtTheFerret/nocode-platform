@@ -1,11 +1,14 @@
+import { Link } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
 
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { LongValue } from "#src/components/copy-button";
 import { Time } from "#src/components/time";
-import { countOf, formatCount } from "#src/lib/format";
+import { textLink } from "#src/components/ui/text-link";
+import { countOf, formatCount, shortId } from "#src/lib/format";
+import { runLink, useEnvironmentSlugs } from "#src/lib/links";
 import { usePreference } from "#src/lib/preferences";
-import { roleOf } from "#src/lib/runs";
+import { roleOf, runStatus } from "#src/lib/runs";
 import { absolute, describe, duration } from "#src/lib/time";
 
 /**
@@ -45,6 +48,23 @@ function Instant({ value }: { value: string | null }) {
         </>
       )}
     </time>
+  );
+}
+
+/**
+ * Another run of the environment, by its id cut to its ends: a relaunch made seconds after its run
+ * starts with the same time in its UUIDv7. A link to its page where the page has an environment,
+ * its id alone in the test mode of the editor.
+ */
+function OtherRun({ id }: { id: string }) {
+  const slugs = useEnvironmentSlugs();
+  const short = shortId(id);
+  return slugs ? (
+    <Link {...runLink({ ...slugs, runId: id })} title={id} className={textLink}>
+      {short}
+    </Link>
+  ) : (
+    <span title={id}>{short}</span>
   );
 }
 
@@ -100,7 +120,13 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
           <Time value={run.wakeAt} className="whitespace-normal" />
         </Fact>
         <Fact label="Déclenché par">
-          {run.trigger?.event ? (
+          {/* « Relancer avec la même entrée » made it: the run it comes from (revision 17, J38). */}
+          {run.relaunchOf ? (
+            <>
+              {muted("relance de ")}
+              <OtherRun id={run.relaunchOf} />
+            </>
+          ) : run.trigger?.event ? (
             <span title={[run.trigger.event, run.trigger.occurrenceId].filter(Boolean).join(" · ")}>
               {run.trigger.event}
             </span>
@@ -113,6 +139,20 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
             muted("un appel")
           )}
         </Fact>
+        {/* Before revision 17 the API does not say them: no fact rather than a false « aucune ». */}
+        {run.relaunches && (
+          <Fact label="Relances">
+            {run.relaunches.length === 0
+              ? muted("aucune")
+              : run.relaunches.map((relaunch, index) => (
+                  <span key={relaunch.id}>
+                    {index > 0 && ", "}
+                    <OtherRun id={relaunch.id} />
+                    {muted(` · ${runStatus(relaunch.status).label}`)}
+                  </span>
+                ))}
+          </Fact>
+        )}
         <Fact label="Clé d'idempotence">
           {/* A key, as long as its project made it: on its line, cut rather than widen the band. */}
           {run.idempotencyKey ? (

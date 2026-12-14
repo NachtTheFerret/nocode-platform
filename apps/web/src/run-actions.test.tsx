@@ -228,12 +228,23 @@ describe("the actions on a run", () => {
     expect(sent).toEqual([{ method: "POST", path: `/runs/${RUN}/cancel` }]);
   });
 
-  it("goes to the new run of a relaunch", async () => {
+  // A relaunch went at once, though it does again what the run did (test of 2026-12-13, J38).
+  it("asks before a relaunch, then goes to its new run (J38)", async () => {
     runAs("completed");
     const screen = await renderApp(runPage("local"));
 
     await expect.element(screen.getByRole("button", { name: "Réessayer" })).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    const dialog = screen.getByRole("dialog");
+    await expect
+      .element(dialog.getByText("Relancer ce run avec la même entrée dans Local ?"))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/ses étapes refont ce qu'elles font/)).toBeVisible();
+    expect(sent).toEqual([]);
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Relancer avec la même entrée" })
+      .click();
 
     await expect
       .poll(() => screen.router.state.location.pathname)
@@ -310,6 +321,10 @@ describe("the actions on a run", () => {
     const screen = await renderApp(runPage("local"));
 
     await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Relancer avec la même entrée" })
+      .click();
 
     const dialog = screen.getByRole("dialog");
     await expect
@@ -333,6 +348,10 @@ describe("the actions on a run", () => {
     const screen = await renderApp(runPage("local"));
 
     await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Relancer avec la même entrée" })
+      .click();
 
     const dialog = screen.getByRole("dialog");
     await expect
@@ -349,6 +368,10 @@ describe("the actions on a run", () => {
     const screen = await renderApp(runPage("local"));
 
     await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Relancer avec la même entrée" })
+      .click();
 
     await expect
       .element(screen.getByRole("dialog").getByRole("button", { name: /de nouveau/ }))
@@ -390,6 +413,11 @@ describe("the rules of the actions", () => {
 
   it("offers to cancel a blocked run, which nothing else moves (ADR 0022)", () => {
     expect(actionsOf("blocked")).toEqual(["cancel"]);
+  });
+
+  it("asks before a relaunch too, which does again what the run did (J38)", () => {
+    expect(confirmationOf("relaunch", { protected: false })).toBe("simple");
+    expect(confirmationOf("retry", { protected: false })).toBe("none");
   });
 
   it("asks the name of a protected environment for any action, elsewhere before what stops", () => {

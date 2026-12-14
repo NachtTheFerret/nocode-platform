@@ -54,7 +54,7 @@ export const ACTIONS: Record<
   relaunch: {
     label: "Relancer avec la même entrée",
     question: "Relancer ce run avec la même entrée",
-    does: "Un nouveau run part, à la version courante du workflow, avec l'entrée de celui-ci. Celui-ci ne change pas.",
+    does: "Un nouveau run part, à la version courante du workflow, avec l'entrée de celui-ci : ses étapes refont ce qu'elles font, un e-mail ou un paiement compris. Celui-ci ne change pas.",
     done: "Nouveau run lancé",
     destructive: false,
   },
@@ -107,7 +107,8 @@ export function confirmationOf(
   if (environment.protected) {
     return "named";
   }
-  return action === "cancel" || action === "cut" ? "simple" : "none";
+  // A relaunch does again what the run did, its effects with it (J38).
+  return action === "cancel" || action === "cut" || action === "relaunch" ? "simple" : "none";
 }
 
 /** The API of the environment whose code has `workflow`, as each describes what it runs. */

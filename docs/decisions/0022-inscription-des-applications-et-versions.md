@@ -182,3 +182,7 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
 - **14 décembre 2026 : l'ancienne version d'un run, et l'aide.**
   - La page d'un run d'une version plus ancienne que la courante dit « v3 · ancienne version : ce run garde le code avec lequel il a démarré », avec la version courante (« a gardé » une fois fini).
   - Une page d'aide, « Comment marchent les versions » (`/help/versions`), est la première de la console. L'onglet Versions, la fenêtre de commit (dans un nouvel onglet) et cette ligne y mènent.
+- **14 décembre 2026 : une seule clé par environnement.**
+  - `environments` gagne `admin_key`, `key_set_at` et `key_urls`. La clé est scellée pour l'environnement et les adresses de ses API : elle ne part que vers elles. Ajouter une API ou changer une adresse redemande la clé ; retirer une API la scelle de nouveau pour celles qui restent.
+  - La migration ne déplace aucune donnée : le SQL ne peut pas sceller de nouveau, le secret n'est que dans l'API. Au premier usage d'un environnement, l'API garde la plus récente des clés de ses API qui s'ouvrent encore (le choix du propriétaire, 14 décembre 2026), pour les adresses dont la clé propre s'ouvre. Les clés des déploiements restent dans leur colonne ; une migration à part, soumise au propriétaire, les retirera.
+  - Dev fait une clé pour toutes ses API. La console donne encore la clé à côté de l'adresse de chaque API ; les clés données doivent être la même.

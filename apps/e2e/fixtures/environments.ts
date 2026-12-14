@@ -184,7 +184,6 @@ export function fluxDeployments(ids: Record<string, string>) {
           application: ids[slug],
           deployed: true,
           url: `${ADMIN_ORIGIN}/r2/${slug}`,
-          key: ADMIN_KEY,
         }
       : { application: ids[slug], deployed: true, url: `${ADMIN_ORIGIN}/health` },
   );

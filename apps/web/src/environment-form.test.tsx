@@ -220,12 +220,13 @@ describe("the first settings of Staging", () => {
         color: "slate",
         branch: "staging",
         protected: true,
+        // One key for the environment (ADR 0022), not one beside each address.
+        key: KEY,
         deployments: [
           {
             application: MAIN_API,
             deployed: true,
             url: "https://staging-api.boutique.example",
-            key: KEY,
           },
           { application: SITE, deployed: true, url: "https://staging.boutique.example" },
         ],
@@ -293,7 +294,7 @@ describe("the first settings of Staging", () => {
     await expect
       .poll(() => screen.getByText("Une adresse en http:// ou https://").elements().length)
       .toBe(2);
-    await expect.element(screen.getByText("La clé ADMIN_API_KEY du .env de l'API")).toBeVisible();
+    await expect.element(screen.getByText("La clé ADMIN_API_KEY du .env des API")).toBeVisible();
     // The first field that says why takes the focus.
     await expect.element(screen.getByRole("textbox", { name: "Nom" })).toHaveFocus();
     expect(puts).toBe(0);
@@ -687,25 +688,99 @@ describe("the settings of an environment the tool reads", () => {
     );
     const screen = await renderApp(settings);
 
-    await screen.getByRole("button", { name: "Remplacer la clé d'API principale" }).click();
+    await screen.getByRole("button", { name: "Remplacer la clé de l'environnement" }).click();
     await expect.element(screen.getByLabelText("Clé d'administration")).toHaveValue("");
-    await screen
-      .getByRole("button", { name: "Annuler : garder la clé enregistrée d'API principale" })
-      .click();
+    await screen.getByRole("button", { name: "Annuler : garder la clé enregistrée" }).click();
     await expect.element(screen.getByText(/^Clé enregistrée/)).toBeVisible();
 
-    await screen.getByRole("button", { name: "Remplacer la clé d'API principale" }).click();
+    await screen.getByRole("button", { name: "Remplacer la clé de l'environnement" }).click();
     await screen.getByLabelText("Clé d'administration").fill(KEY);
     await screen.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.element(screen.getByText("Enregistré.")).toBeVisible();
     expect(sent).toMatchObject([
       {
-        deployments: [{ application: MAIN_API, url: "https://api.boutique.example", key: KEY }, {}],
+        key: KEY,
+        deployments: [{ application: MAIN_API, url: "https://api.boutique.example" }, {}],
       },
     ]);
     // Sealed: its field is gone, emptied.
     expect(document.querySelector("input[type=password]")).toBeNull();
+  });
+
+  it("asks one key for the APIs of an environment, again for a new address (ADR 0022)", async () => {
+    const BILLING = "0198f0b2-0000-7000-8000-0000000000b2";
+    const tested: unknown[] = [];
+    const sent: unknown[] = [];
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            applications: [
+              ...boutique.applications,
+              {
+                id: BILLING,
+                slug: "billing",
+                name: "Facturation",
+                type: "api",
+                group: null,
+                missingSince: null,
+                upcoming: false,
+              },
+            ],
+          },
+        ],
+      }),
+      getTestConnectionMockHandler(async ({ request }) => {
+        tested.push(await request.json());
+        return { state: "up", self: null, revision: 2, ms: 84 };
+      }),
+      getSaveEnvironmentMockHandler(async ({ request }) => {
+        sent.push(await request.json());
+        return production;
+      }),
+    );
+    const screen = await renderApp(settings);
+    // The key the tool keeps goes to the address of the API it was given for.
+    await expect.element(screen.getByText(/^Clé enregistrée/)).toBeVisible();
+
+    await screen.getByRole("switch", { name: "Facturation : Déployée dans Production" }).click();
+    await screen
+      .getByRole("textbox", { name: "Adresse" })
+      .nth(2)
+      .fill("https://billing.boutique.example");
+    // A new address: the key is asked again, in its one field, and the test waits for it.
+    await expect
+      .element(screen.getByText(/Une nouvelle adresse demande la clé à nouveau/))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Tester la connexion de Facturation" }))
+      .toBeDisabled();
+    expect(screen.getByLabelText("Clé d'administration").elements()).toHaveLength(1);
+
+    await screen.getByLabelText("Clé d'administration").fill(KEY);
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(screen.getByText("Enregistré.")).toBeVisible();
+    // Both APIs tested with the key typed; it goes once, with the environment.
+    expect(tested).toEqual(
+      expect.arrayContaining([
+        { type: "api", url: "https://api.boutique.example", key: KEY },
+        { type: "api", url: "https://billing.boutique.example", key: KEY },
+      ]),
+    );
+    expect(sent).toMatchObject([
+      {
+        key: KEY,
+        deployments: [
+          { application: MAIN_API, url: "https://api.boutique.example" },
+          {},
+          { application: BILLING, url: "https://billing.boutique.example" },
+        ],
+      },
+    ]);
+    expect(JSON.stringify((sent[0] as { deployments: unknown }).deployments)).not.toContain(KEY);
   });
 
   it("lists what each test said, each a link to its application", async () => {

@@ -19,7 +19,8 @@ const APP = "0198f0b2-0000-7000-8000-000000000006";
 /** An environment that deploys one API at `url`. */
 const environment = (url: string) => ({
   name: "Local",
-  deployments: [{ application: APP, deployed: true, url, key: KEY }],
+  key: KEY,
+  deployments: [{ application: APP, deployed: true, url }],
 });
 const URL_PATH = ["deployments", 0, "url"];
 
@@ -133,6 +134,18 @@ describe("the identifier a name gives", () => {
 
 describe("the body of an environment", () => {
   it("takes an application once, keeps its address normalized, and a key may be left out", () => {
+    // One key for the environment (ADR 0022): one beside an address is no part of it.
+    const beside = saveEnvironmentSchema.parse({
+      name: "Staging",
+      key: ` ${KEY} `,
+      deployments: [{ application: APP, deployed: true, url: "http://localhost:3000", key: KEY }],
+    });
+    expect(beside).toEqual({
+      name: "Staging",
+      key: KEY,
+      deployments: [{ application: APP, deployed: true, url: "http://localhost:3000" }],
+    });
+
     const twice = saveEnvironmentSchema.safeParse({
       name: "Local",
       deployments: [

@@ -50,9 +50,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type DeploymentRow = typeof deploymentsTable.$inferSelect;
 
 /** What a form says an environment deploys of an application. */
-type DeploymentInput =
-  | { deployed: true; url: string; key?: string | undefined }
-  | { deployed: false };
+type DeploymentInput = { deployed: true; url: string } | { deployed: false };
 
 /** The unique indexes, which drizzle-kit names: a 409 says which one refused. */
 const PROJECT_SLUG = "projects_slug_index";
@@ -124,15 +122,15 @@ function noManualDeployment(
   deployments: DeploymentInput[],
   key: string | undefined,
 ) {
-  if (environment.deployedByTool && deployments.some((input) => input.deployed)) {
+  if (
+    environment.deployedByTool &&
+    (key !== undefined || deployments.some((input) => input.deployed))
+  ) {
     throw new BadRequestException(
-      "An environment the tool deploys takes no address: the executor gives them",
+      "An environment the tool deploys takes no address or key: the tool gives them",
     );
   }
-  if (
-    environment.readByBrowser &&
-    (key !== undefined || deployments.some((input) => input.deployed && input.key))
-  ) {
+  if (environment.readByBrowser && key !== undefined) {
     throw new BadRequestException(
       "An environment the browser reads takes no key: it stays in the browser",
     );
@@ -474,9 +472,6 @@ export class ProjectsService {
       return;
     }
     const id = existing?.id ?? randomUUIDv7();
-    if (application.type === "web" && input.key !== undefined) {
-      throw new BadRequestException("A web app has no key: the platform reads its page only");
-    }
     // The key is the environment's (saveKey). That of each deployment, from before the single
     // key, is left as it was: the environment's first use read it.
     const values = { url: input.url };
@@ -494,11 +489,10 @@ export class ProjectsService {
   }
 
   /**
-   * The key the APIs of an environment share (ADR 0022), as its form saves it. A key typed, in
-   * the field of the environment or in that of one of its APIs, becomes it, sealed for the
-   * addresses of its APIs; two different ones are refused. Without one, the kept key goes on to
-   * the addresses it already went to, never to a new one: that needs the key again. Local keeps
-   * none, its key stays in the browser.
+   * The key the APIs of an environment share (ADR 0022), as its form saves it. A key given becomes
+   * it, sealed for the addresses of its APIs. Without one, the kept key goes on to the addresses it
+   * already went to, never to a new one: that needs the key again. Local keeps none, its key stays
+   * in the browser.
    */
   private async saveKey(
     tx: Tx,
@@ -517,20 +511,12 @@ export class ProjectsService {
         .where(where);
       return;
     }
-    const typed = new Set(given === undefined ? [] : [given]);
     const urls: string[] = [];
     for (const application of applications) {
       const input = inputs.get(application.id)!;
-      if (!input.deployed || application.type !== "api") continue;
-      urls.push(input.url);
-      if (input.key !== undefined) typed.add(input.key);
+      if (input.deployed && application.type === "api") urls.push(input.url);
     }
-    if (typed.size > 1) {
-      throw new BadRequestException(
-        "The APIs of an environment share one key: give each the same ADMIN_API_KEY",
-      );
-    }
-    const [key] = typed;
+    const key = given;
     if (key !== undefined) {
       await tx
         .update(environmentsTable)

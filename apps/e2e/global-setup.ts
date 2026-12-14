@@ -1,6 +1,6 @@
 import type { FullConfig } from "@playwright/test";
 
-import { RUNS } from "#fixtures/data";
+import { ADMIN_KEY, RUNS } from "#fixtures/data";
 import {
   type E2eFixture,
   FIXTURE_VARIABLE,
@@ -71,7 +71,8 @@ async function deploy(
   const id = project.environments[slot];
   await call("PUT", `/projects/${project.id}/environments/${id}`, {
     name,
-    deployments: [{ application: project.api, deployed: true, url, key }],
+    key,
+    deployments: [{ application: project.api, deployed: true, url }],
   });
   return { project: project.id, id, environment };
 }
@@ -303,6 +304,8 @@ export default async function globalSetup(config: FullConfig) {
     name: "Staging",
     // Open: the tests write its rows, which a protected environment refuses.
     protected: false,
+    // The key its APIs share (ADR 0022).
+    key: ADMIN_KEY,
     deployments: fluxDeployments(fluxIds),
   });
 

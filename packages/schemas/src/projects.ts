@@ -235,9 +235,8 @@ const about = {
 export const renameProjectSchema = newProjectSchema.extend({ ...appearance, ...about });
 
 /**
- * What an environment deploys of an application: its address, and for an API the key of the
- * environment, as the forms give it beside the address; or nothing. All the keys given are the
- * same one (ADR 0022). Left out, the kept key goes on, to an address it already went to only.
+ * What an environment deploys of an application: its address, or nothing. The key goes with the
+ * environment, one for all its APIs (ADR 0022).
  */
 const deploymentInput = <Ref extends z.ZodType>(ref: Ref) =>
   z.discriminatedUnion("deployed", [
@@ -245,7 +244,6 @@ const deploymentInput = <Ref extends z.ZodType>(ref: Ref) =>
       application: ref,
       deployed: z.literal(true),
       url: apiUrl,
-      key: adminKeySchema.optional(),
     }),
     z.object({ application: ref, deployed: z.literal(false) }),
   ]);

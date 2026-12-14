@@ -13,7 +13,10 @@ import {
   DeploymentFields,
   deploymentInput,
   emptyDeployment,
+  emptyKey,
+  EnvironmentKeyField,
   type KeptDeployment,
+  type KeyDraft,
   missingKey,
   resultOk,
   resultShort,
@@ -21,6 +24,7 @@ import {
   retests,
   testBody,
   useConnectionTests,
+  waitsForKey,
 } from "#src/components/deployment-fields";
 import { errorMessage, FormError } from "#src/components/form";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -37,7 +41,7 @@ import { overviewLink } from "#src/lib/links";
 import { useStaysOn } from "#src/lib/stays-on";
 import { cn } from "#src/lib/utils";
 
-/** What the form refused, by field: `name`, `branch`, `<application id>.url`, `<…>.key`. */
+/** What the form refused, by field: `name`, `branch`, `key`, `<application id>.url`. */
 type Errors = Record<string, string>;
 
 /** What an environment deploys of each application, as the form starts from it. */
@@ -76,7 +80,7 @@ function kindOf(environment: Environment) {
   }
   return {
     label: "Déployé par vous,",
-    text: "chez l'hébergeur de votre choix. L'outil lit chaque application par son adresse, et chaque API avec sa clé ADMIN_API_KEY.",
+    text: "chez l'hébergeur de votre choix. L'outil lit chaque application par son adresse, et ses API avec la clé ADMIN_API_KEY qu'elles partagent.",
   };
 }
 
@@ -102,9 +106,9 @@ function refusalOf(error: Error & { status?: number; info?: unknown }) {
 /**
  * One of the four environments of a project and what it deploys of each application, changed on
  * one page: its name (its identifier is fixed, it is in the addresses), an address for each
- * application, a key for each API, tested before it is saved. Saving tests what was not; a failed
- * test asks before saving anyway (decision 7 of the plan). A key is never shown again: once saved,
- * the fields of the keys are emptied. What it is (Local, Dev) comes with the project.
+ * application, the key its APIs share (ADR 0022), tested before it is saved. Saving tests what was
+ * not; a failed test asks before saving anyway (decision 7 of the plan). The key is never shown
+ * again: once saved, its field is emptied. What it is (Local, Dev) comes with the project.
  */
 export function EnvironmentForm({
   project,
@@ -127,6 +131,7 @@ export function EnvironmentForm({
   const byBrowser = environment.readByBrowser;
   const kind = kindOf(environment);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
+  const [keyDraft, setKeyDraft] = useState<KeyDraft>(emptyKey);
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<string>();
@@ -152,6 +157,19 @@ export function EnvironmentForm({
   const deployed = byTool
     ? []
     : project.applications.filter((application) => draftOf(application.id).deployed);
+  // The key the tool keeps for the environment, said by each address it goes to.
+  const sealedAt =
+    environment.deployments.find((deployment) => deployment.keySetAt !== null)?.keySetAt ?? null;
+  const apis = deployed.filter((application) => application.type === "api");
+  const keyMissing = (application: DeploymentApplication & { id: string }) =>
+    waitsForKey(application, draftOf(application.id), keptOf(application.id), keyDraft);
+  // An API at an address the kept key does not go to: the key is asked again.
+  const moved =
+    sealedAt !== null &&
+    apis.some(
+      (application) => draftOf(application.id).url.trim() !== "" && keyMissing(application),
+    );
+  const takesKey = !byTool && !byBrowser && project.applications.some((app) => app.type === "api");
 
   const body = () => ({
     name,
@@ -159,11 +177,9 @@ export function EnvironmentForm({
     color: look.color,
     branch: branch.trim() === "" ? null : branch.trim(),
     protected: protectedBranch,
+    ...(takesKey && keyDraft.key.trim() !== "" ? { key: keyDraft.key } : {}),
     deployments: (byTool ? [] : project.applications).map((application) =>
-      deploymentInput(application.id, application, draftOf(application.id), {
-        kept: keptOf(application.id),
-        browser: byBrowser,
-      }),
+      deploymentInput(application.id, draftOf(application.id)),
     ),
   });
 
@@ -177,12 +193,18 @@ export function EnvironmentForm({
             ? `${project.applications[index]?.id}.${String(field)}`
             : String(first),
         );
-    // A key is the server's to require; said here first, by the field that needs it. Local has
-    // none: the browser keeps it.
-    for (const application of byBrowser ? [] : deployed) {
-      const missing = missingKey(application, draftOf(application.id), keptOf(application.id));
+    // The key is the server's to require; said here first, by its field. Local has none: the
+    // browser keeps it.
+    for (const application of takesKey ? apis : []) {
+      const missing = missingKey(
+        application,
+        draftOf(application.id),
+        keptOf(application.id),
+        keyDraft,
+        sealedAt !== null,
+      );
       if (missing !== undefined) {
-        found[`${application.id}.key`] ??= missing;
+        found.key ??= missing;
       }
     }
     setErrors(found);
@@ -222,8 +244,9 @@ export function EnvironmentForm({
         // Left meanwhile: saved all the same, and the viewer stays where they went.
         return;
       }
-      // The keys are sealed: their fields empty, the kept ones said.
+      // The key is sealed: its field empty, the kept one said.
       setDrafts(draftsOf(project, result));
+      setKeyDraft(emptyKey());
       setSaved(true);
     } catch (error) {
       setFailure(refusalOf(error as Error & { status?: number }));
@@ -248,7 +271,13 @@ export function EnvironmentForm({
           ? Promise.resolve(test.result)
           : tests.run(
               application.id,
-              testBody(application, draftOf(application.id), keptOf(application.id), stored),
+              testBody(
+                application,
+                draftOf(application.id),
+                keptOf(application.id),
+                keyDraft,
+                stored,
+              ),
             );
       }),
     );
@@ -275,6 +304,17 @@ export function EnvironmentForm({
     setDrafts((all) => ({ ...all, [applicationId]: value }));
     if (retests(draft, value)) {
       tests.forget(applicationId);
+    }
+    setSaved(false);
+  };
+
+  const changeKey = (value: KeyDraft) => {
+    setKeyDraft(value);
+    // What tested the APIs with the key before is stale.
+    for (const application of project.applications) {
+      if (application.type === "api") {
+        tests.forget(application.id);
+      }
     }
     setSaved(false);
   };
@@ -414,9 +454,20 @@ export function EnvironmentForm({
                 {countOf(project.applications.length, "application")} ·{" "}
                 {byBrowser
                   ? "adresse de chacune sur votre machine"
-                  : `adresse et clé de chacune dans ${where}`}
+                  : `adresse de chacune dans ${where}`}
               </p>
             </div>
+            {takesKey && apis.length > 0 && (
+              <div className="rounded-lg border bg-card p-4">
+                <EnvironmentKeyField
+                  value={keyDraft}
+                  onChange={changeKey}
+                  sealedAt={sealedAt}
+                  moved={moved}
+                  error={errors.key}
+                />
+              </div>
+            )}
             {byTool && (
               <ul className="flex flex-col gap-1.5 rounded-xl border bg-card p-4 text-sm">
                 {project.applications.map((application) => {
@@ -446,18 +497,18 @@ export function EnvironmentForm({
                     application={application}
                     environmentName={name}
                     value={draft}
-                    kept={kept}
+                    keyMissing={!byBrowser && keyMissing(application)}
                     onChange={(value) => change(application.id, value)}
                     browser={byBrowser}
                     disabled={sending}
                     test={tests.tests[application.id]}
                     onTest={() =>
-                      void tests.run(application.id, testBody(application, draft, kept, stored))
+                      void tests.run(
+                        application.id,
+                        testBody(application, draft, kept, keyDraft, stored),
+                      )
                     }
-                    errors={{
-                      url: errors[`${application.id}.url`],
-                      key: errors[`${application.id}.key`],
-                    }}
+                    errors={{ url: errors[`${application.id}.url`] }}
                   />
                 );
               })}

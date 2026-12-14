@@ -20,6 +20,10 @@ export const MAX_BODY = 6 * MAX_DRAFT_LENGTH + 64 * 1024;
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: NestExpressApplication) {
   app.useLogger(app.get(Logger));
+  // Nest keeps the logs of an HTTP app back until it listens; main.ts migrates before, and a
+  // failure stopped the API without a word (test of 2026-12-14, J33). Nest's own lines of the
+  // start, kept back for this logger, are written now.
+  app.flushLogs();
   // Before the routes: the API has no accounts, and a page renamed to reach it reads nothing.
   app.use(hostCheck(app.get<ApiEnv>(ENV).ALLOWED_HOSTS));
   app.useSecurityHeaders();

@@ -20,24 +20,11 @@ import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
+import { wordsOf } from "#src/lib/type-words";
 
 // The columns of a new table (V3-nouvel-element): a name and a type each, whether a row may leave
 // it empty, and what its type needs besides: the values of a list of choices, the table a relation
 // points at, a default where a value is picked (gardening test of 2026-12-14, J1, J2 and J4).
-
-/** The types in words, as the tables of fields say them elsewhere: « texte », not `string`. */
-const TYPE_WORDS: Record<NewColumnType, string> = {
-  string: "texte",
-  int: "entier",
-  decimal: "décimal",
-  number: "nombre approché",
-  boolean: "booléen",
-  uuid: "uuid",
-  date: "date",
-  datetime: "date et heure",
-  enum: "liste de choix",
-  relation: "relation",
-};
 
 /** Said under a type whose name does not tell enough: what its values are. */
 const TYPE_NOTES: Partial<Record<NewColumnType, string>> = {
@@ -215,7 +202,7 @@ export function ColumnRowFields({
         >
           {NEW_COLUMN_TYPES.map((type) => (
             <option key={type} value={type}>
-              {TYPE_WORDS[type]}
+              {wordsOf(type)}
             </option>
           ))}
         </Select>
@@ -364,7 +351,7 @@ function Target({
  * The values of a list of choices, typed one by one: Entrée or « + » adds the one typed, each goes
  * by its own button. A value it has already is said, not added twice.
  */
-function ChoiceValues({
+export function ChoiceValues({
   said,
   values,
   onChange,

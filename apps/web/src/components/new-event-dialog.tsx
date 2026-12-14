@@ -81,7 +81,11 @@ export function NewEventDialog({
     folder,
     name: name.trim(),
     description: label.trim(),
-    fields: rows.map((row) => ({ name: row.name.trim(), type: row.type })),
+    fields: rows.map((row) => ({
+      name: row.name.trim(),
+      type: row.type,
+      ...(row.type === "enum" && { values: row.values }),
+    })),
   };
   // The name alone, said as it is typed: the rest waits for Créer.
   const badName = event.name !== "" && !isEventName(event.name);

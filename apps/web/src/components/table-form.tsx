@@ -13,6 +13,7 @@ import {
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
+import { wordsOf } from "#src/lib/type-words";
 
 // The form of a table (gardening test of 2026-12-14, J3): its columns, each renamed, made optional
 // or required, or taken off, and one added with the row of « Nouvelle table », written in its file.
@@ -26,22 +27,23 @@ export interface TableFormEdits {
   rename: (column: TableColumn, name: string) => Promise<string | undefined>;
 }
 
-/** The functions of Drizzle by what « Nouvelle table » calls them. */
+/** The functions of Drizzle by what « Nouvelle table » calls them: the one list of types. */
 const TYPE_WORDS: Record<string, string> = {
-  text: "texte",
-  varchar: "texte",
-  char: "texte",
-  integer: "entier",
-  smallint: "entier",
-  bigint: "entier",
-  serial: "entier",
-  numeric: "décimal",
-  doublePrecision: "nombre approché",
-  real: "nombre approché",
-  boolean: "booléen",
-  uuid: "uuid",
-  date: "date",
-  timestamp: "date et heure",
+  text: wordsOf("text"),
+  varchar: wordsOf("text"),
+  char: wordsOf("text"),
+  integer: wordsOf("int"),
+  smallint: wordsOf("int"),
+  bigint: wordsOf("int"),
+  serial: wordsOf("int"),
+  numeric: wordsOf("decimal"),
+  doublePrecision: wordsOf("number"),
+  real: wordsOf("number"),
+  boolean: wordsOf("boolean"),
+  uuid: wordsOf("uuid"),
+  date: wordsOf("date"),
+  timestamp: wordsOf("datetime"),
+  // Not in the list: « Nouvelle table » does not write them.
   time: "heure",
   jsonb: "JSON",
   json: "JSON",
@@ -54,7 +56,7 @@ function typeOf(column: TableColumn, tables: readonly TableReference[]) {
     const target = tables.find((table) => table.declaredAs === variable);
     return `relation vers ${target?.name ?? variable}`;
   }
-  const words = column.values ? "liste de choix" : (TYPE_WORDS[column.type] ?? column.type);
+  const words = column.values ? wordsOf("enum") : (TYPE_WORDS[column.type] ?? column.type);
   return column.array ? `tableau de ${words}` : words;
 }
 

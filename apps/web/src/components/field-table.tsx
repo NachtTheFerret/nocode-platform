@@ -1,4 +1,10 @@
-import type { FieldEdit, FieldKind, SchemaField, SchemaShape } from "@repo/element-index";
+import {
+  type FieldEdit,
+  type FieldKind,
+  fieldKindOf,
+  type SchemaField,
+  type SchemaShape,
+} from "@repo/element-index";
 import { Check, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
@@ -20,6 +26,7 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { countOf, formatCount } from "#src/lib/format";
+import { wordsOf } from "#src/lib/type-words";
 import { cn } from "#src/lib/utils";
 
 // The fields of a schema as a table (G3 of the big test: one system wherever there are fields):
@@ -38,14 +45,6 @@ export type EditField = (edit: FieldEdit) => Promise<string | undefined>;
 /** Adds a field of that name to the schema: why it could not, or nothing. */
 export type AddField = (name: string) => Promise<string | undefined>;
 
-const TYPES: Record<Exclude<SchemaField["type"], "enum" | "code">, string> = {
-  text: "texte",
-  number: "nombre",
-  boolean: "booléen",
-  date: "date",
-  object: "objet",
-};
-
 /** The formats of a text, in the words of the popover's « Format ». */
 const FORMATS: Record<string, string> = {
   email: "email",
@@ -57,24 +56,14 @@ const FORMATS: Record<string, string> = {
 };
 
 /**
- * A day, `z.iso.date()`: a text in that format to the reader, a date to the table, which writes one
- * so (J14 of the test of 2026-12-13).
+ * The type of a field in words, those of the one list of types: « texte », « uuid »,
+ * « liste · 3 valeurs »; none for a schema in code.
  */
-const isDay = (field: SchemaField) => field.type === "text" && field.format === "date";
-
-/** The type of a field in words: « texte », « liste · 3 valeurs »; none for a schema in code. */
 export function typeWords(field: SchemaField) {
-  if (isDay(field)) return TYPES.date;
-  switch (field.type) {
-    case "enum":
-      return field.values
-        ? `liste · ${countOf(field.values.length, "valeur")}`
-        : "liste de valeurs";
-    case "code":
-      return undefined;
-    default:
-      return TYPES[field.type];
-  }
+  const kind = fieldKindOf(field);
+  if (kind === undefined) return undefined;
+  if (kind === "enum" && field.values) return `liste · ${countOf(field.values.length, "valeur")}`;
+  return wordsOf(kind);
 }
 
 /** A constraint as a chip: its words, and the code it stands for when the words do not say it. */
@@ -102,8 +91,8 @@ function range(min: number | undefined, max: number | undefined, one: string, ma
  */
 export function chipsOf(field: SchemaField): Chip[] {
   const chips: Chip[] = [];
-  // A day's format is its type.
-  if (field.format && !isDay(field)) {
+  // The format of a day, an uuid, a moment is its type.
+  if (field.format && fieldKindOf(field) === "text") {
     chips.push({ label: FORMATS[field.format] ?? field.format });
   }
   if (field.type === "text") {
@@ -120,7 +109,6 @@ export function chipsOf(field: SchemaField): Chip[] {
   // A date's bounds, included as a number's are.
   if (field.after !== undefined) chips.push({ label: `≥ ${field.after}` });
   if (field.before !== undefined) chips.push({ label: `≤ ${field.before}` });
-  if (field.int) chips.push({ label: "entier" });
   if (field.multipleOf !== undefined) {
     chips.push({ label: `multiple de ${formatCount(field.multipleOf)}` });
   }
@@ -159,12 +147,21 @@ function Chips({ chips }: { chips: readonly Chip[] }) {
 const YesNo = ({ yes }: { yes: boolean | undefined }) =>
   yes ? <span>oui</span> : <span className="text-muted-foreground">non</span>;
 
-/** The types a row gives a field, in the order of its menu, as the table says them. */
-const KINDS: readonly FieldKind[] = ["text", "number", "boolean", "date", "enum", "object"];
+/** The types a row gives a field, in the order of the one list of types. */
+const KINDS: readonly FieldKind[] = [
+  "text",
+  "int",
+  "number",
+  "boolean",
+  "uuid",
+  "date",
+  "datetime",
+  "enum",
+  "object",
+];
 
 /** The type of a field its row changes: none for one in code, which keeps its zod. */
-const kindOf = (field: SchemaField): FieldKind | undefined =>
-  isDay(field) ? "date" : field.type === "code" ? undefined : field.type;
+const kindOf = (field: SchemaField): FieldKind | undefined => fieldKindOf(field);
 
 /** The path the fields of an object have, as the reader writes it: `address`, `items[]`. */
 const pathIn = (field: SchemaField) =>
@@ -172,8 +169,8 @@ const pathIn = (field: SchemaField) =>
 
 /** A type in the words of the menu: a list of values with its count once it has values. */
 function kindWords(kind: FieldKind, field: SchemaField) {
-  if (kind !== "enum") return TYPES[kind];
-  return field.type === "enum" && field.values ? (typeWords(field) ?? "") : "liste de valeurs";
+  if (kind !== "enum") return wordsOf(kind);
+  return field.type === "enum" && field.values ? (typeWords(field) ?? "") : wordsOf("enum");
 }
 
 /**

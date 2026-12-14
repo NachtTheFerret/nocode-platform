@@ -102,6 +102,31 @@ export class OrdersModule {}
 
   // « Commande créée » gave the file `events/Commande créée.event.ts`, refused on Créer only
   // (test of 2026-12-13): the dialog takes a label and draws the name from it.
+  // A new event's payload took six types, an input others: no day, no list of choices (test of
+  // 2026-12-13, J15).
+  it("writes a day, a list of choices and an object in its payload, as an input has them (J15)", () => {
+    const event = shipped([
+      { name: "jour", type: "date" },
+      { name: "statut", type: "enum", values: ["prévu", "fait"] },
+      { name: "adresse", type: "object" },
+    ]);
+    expect(checkNewEvent(event)).toBe(undefined);
+    const files = written(createEvent(event, { path: ORDERS, text: ordersModule }));
+    const path = "apps/api/src/orders/events/order-shipped.event.ts";
+    expect(files.get(path)?.text).toContain(
+      'z.object({ jour: z.iso.date(), statut: z.enum(["prévu", "fait"]), adresse: z.object({}) })',
+    );
+    expect(readFile(path, files.get(path)!.text).problems).toEqual([]);
+
+    // A list of choices has values, each once, as a column's.
+    expect(checkNewEvent(shipped([{ name: "statut", type: "enum" }]))).toBe(
+      "La liste de choix statut n'a aucune valeur.",
+    );
+    expect(checkNewEvent(shipped([{ name: "statut", type: "enum", values: ["a", "a"] }]))).toBe(
+      "La liste de choix statut a deux fois la valeur a.",
+    );
+  });
+
   it("draws its name from its label, and writes the label as its description", () => {
     expect(eventNameOf("Commande créée")).toBe("commande.creee");
     expect(eventNameOf("  Paiement reçu — carte  ")).toBe("paiement.recu.carte");

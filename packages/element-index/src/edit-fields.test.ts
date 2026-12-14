@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyChanges, editWorkflow, type FieldEdit, readFile } from "./index";
+import { applyChanges, editWorkflow, type FieldEdit, fieldKindOf, readFile } from "./index";
 import type { IndexedEvent, IndexedWorkflow, SchemaField } from "./types";
 
 // The fields of a zod schema as a field table changes them (G3, the form of an event): one added,
@@ -450,10 +450,58 @@ describe("giving a field another type", () => {
     ).toMatchObject({ schema: "z.object({ status: z.string() })" });
   });
 
-  it("changes nothing for the type it has", () => {
+  it("changes nothing for the type it has, however it is written", () => {
+    for (const [code, type] of [
+      ["z.int().min(1)", "int"],
+      ["z.number().int()", "int"],
+      ["z.number().min(1)", "number"],
+      ["z.uuid()", "uuid"],
+      ["z.string().uuid()", "uuid"],
+      ["z.iso.datetime()", "datetime"],
+    ] as const) {
+      expect(edit(`z.object({ n: ${code} })`, "n", { kind: "field-type", type })).toMatchObject({
+        schema: `z.object({ n: ${code} })`,
+      });
+    }
+  });
+
+  // The types of a column, of an input and of a new event's payload were three lists: an uuid was
+  // a column's, not an input's (test of 2026-12-13, J15).
+  it("gives an integer, an uuid, a moment, each with its constructor, as a column has them (J15)", () => {
+    for (const [type, code, read] of [
+      ["int", "z.int()", { type: "number", int: true }],
+      ["uuid", "z.uuid()", { type: "text", format: "uuid" }],
+      ["datetime", "z.iso.datetime()", { type: "text", format: "datetime" }],
+    ] as const) {
+      expect(
+        edit("z.object({ n: z.string().min(3) })", "n", { kind: "field-type", type }),
+      ).toMatchObject({ schema: `z.object({ n: ${code} })`, fields: [{ name: "n", ...read }] });
+    }
+    // An integer is a number with its bounds, and a number an integer with them.
     expect(
-      edit("z.object({ n: z.int().min(1) })", "n", { kind: "field-type", type: "number" }),
+      edit("z.object({ n: z.int().min(1).max(9) })", "n", { kind: "field-type", type: "number" }),
+    ).toMatchObject({ schema: "z.object({ n: z.number().min(1).max(9) })" });
+    expect(
+      edit("z.object({ n: z.number().min(1) })", "n", { kind: "field-type", type: "int" }),
     ).toMatchObject({ schema: "z.object({ n: z.int().min(1) })" });
+    // « Sans doublon » stays on a list of uuids.
+    const unique = "(items) => new Set(items).size === items.length";
+    expect(
+      edit(`z.object({ n: z.array(z.string()).refine(${unique}) })`, "n", {
+        kind: "field-type",
+        type: "uuid",
+      }),
+    ).toMatchObject({ schema: `z.object({ n: z.array(z.uuid()).refine(${unique}) })` });
+
+    // The type of a field as its row says it.
+    expect(fieldKindOf({ type: "number", int: true })).toBe("int");
+    expect(fieldKindOf({ type: "number" })).toBe("number");
+    expect(fieldKindOf({ type: "text", format: "uuid" })).toBe("uuid");
+    expect(fieldKindOf({ type: "text", format: "date" })).toBe("date");
+    expect(fieldKindOf({ type: "text", format: "datetime" })).toBe("datetime");
+    expect(fieldKindOf({ type: "text", format: "email" })).toBe("text");
+    expect(fieldKindOf({ type: "date" })).toBe("date");
+    expect(fieldKindOf({ type: "code" })).toBe(undefined);
   });
 
   it("refuses what the new type would leave wrong, or what it does not write", () => {

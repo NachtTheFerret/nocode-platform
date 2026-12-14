@@ -77,6 +77,7 @@ export {
 } from "./edit";
 export { blockCode, methodCode } from "./edit-code";
 export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
+export { fieldKindOf } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
 export type { TableEdit } from "./edit-table";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";

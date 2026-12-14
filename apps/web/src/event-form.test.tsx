@@ -199,8 +199,9 @@ describe("the form of an event", () => {
         [...row.querySelectorAll("li")].map((chip) => chip.textContent),
       ]);
     await expect.poll(rows, SOON).toEqual([
-      ["order_id", "texte", ["uuid"]],
-      ["amount", "nombre", ["> 0", "entier"]],
+      // An uuid and an integer said by their type, as a column says them (J15).
+      ["order_id", "uuid", []],
+      ["amount", "entier", ["> 0"]],
       ["lines", "objet", ["1 élément min."]],
       ["lines[].sku", "texte", []],
     ]);
@@ -306,7 +307,7 @@ describe("the form of an event", () => {
 
     await payload
       .getByRole("combobox", { name: "Type de currency" })
-      .selectOptions("liste de valeurs");
+      .selectOptions("liste de choix");
     await userEvent.keyboard("EUR{Enter}");
     await expect.poll(() => formats.at(-1), SOON).toContain('currency: z.enum(["EUR"]),');
     await payload.getByRole("button", { name: "Retirer le champ order_id" }).click();

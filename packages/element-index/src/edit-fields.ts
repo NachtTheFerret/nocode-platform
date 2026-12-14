@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { setProperty } from "./edit-options";
-import { fieldAt, leadOf } from "./edit-schema";
+import { constrainField, constraintsOf, fieldAt, leadOf } from "./edit-schema";
 import { IDENTIFIER, quoted, refuse, same, type Writer, written } from "./edit-writer";
 import { constants, settingOf } from "./read-file";
 import {
@@ -15,6 +15,7 @@ import {
   UNIQUE_TYPES,
 } from "./schema-fields";
 import { argumentsOf, type Source } from "./syntax";
+import type { SchemaField } from "./types";
 import { calleeOf } from "./workflow";
 
 // The fields of a zod schema as a field table changes them (G3: the payload of an event, the input
@@ -22,8 +23,55 @@ import { calleeOf } from "./workflow";
 // out, documented, or taken off. As the writer of constraints (edit-schema.ts), it reads the field as the
 // reader does, and changes only what says what changes: the rest of its zod stays as written.
 
-/** The types a field table gives a field: those the reader reads, but code. */
-export type FieldKind = "text" | "number" | "boolean" | "date" | "enum" | "object";
+/**
+ * The types a field table gives a field: those the reader reads, but code, and those a column
+ * has too, which zod writes with a constructor of their own: an integer, an uuid, a day, a moment.
+ * One list with the columns and the fields of a new event (test of 2026-12-13, J15).
+ */
+export type FieldKind =
+  | "text"
+  | "int"
+  | "number"
+  | "boolean"
+  | "uuid"
+  | "date"
+  | "datetime"
+  | "enum"
+  | "object";
+
+/**
+ * The type of a field as its row says it; none for one in code. A text that is an uuid, a day
+ * or a moment is that, and a whole number is an integer: zod writes each with its constructor
+ * (`z.uuid()`, `z.iso.date()`, `z.iso.datetime()`, `z.int()`), and a column has each.
+ */
+export function fieldKindOf(field: Pick<SchemaField, "type" | "format" | "int">) {
+  switch (field.type) {
+    case "code":
+      return undefined;
+    case "text":
+      return field.format === "uuid" || field.format === "date" || field.format === "datetime"
+        ? field.format
+        : "text";
+    case "number":
+      return field.int ? "int" : "number";
+    default:
+      return field.type;
+  }
+}
+
+/** What the reader reads of what a kind writes: « Sans doublon » stays on a list it keeps. */
+const READ_AS: Record<FieldKind, string> = {
+  text: "text",
+  int: "number",
+  number: "number",
+  boolean: "boolean",
+  uuid: "text",
+  // A day stays as it was: « Sans doublon » goes, as before.
+  date: "date",
+  datetime: "text",
+  enum: "enum",
+  object: "object",
+};
 
 /** A field as the reader read it: where its zod starts, and that zod. */
 export interface FieldAt {
@@ -61,9 +109,12 @@ export type FieldEdit =
  */
 const CONSTRUCTORS: Record<FieldKind, string> = {
   text: "string",
+  int: "int",
   number: "number",
   boolean: "boolean",
+  uuid: "uuid",
   date: "iso.date",
+  datetime: "iso.datetime",
   enum: "enum",
   object: "object",
 };
@@ -366,8 +417,18 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
   }
   // A day is a text in that format to the reader, and a date to the table; `z.date()` is
   // written again as one.
-  const day = read.type === "text" && read.format === "date";
-  if ((day ? "date" : read.type) === type && !(type === "date" && read.type === "date")) return;
+  if (fieldKindOf(read) === type && !(type === "date" && read.type === "date")) return;
+  // An integer and a number are both numbers: their constraints stay, and only « entier »
+  // changes, as the popover's « Nombre entier » changes it.
+  if (read.type === "number" && READ_AS[type] === "number") {
+    const { int: _int, ...others } = constraintsOf(read);
+    constrainField(writer, {
+      at: field.at,
+      code: field.code,
+      constraints: type === "int" ? { ...others, int: true } : others,
+    });
+    return;
+  }
   if (type === "enum") checkValues(values);
   const callee = value.chain.callee;
   const path = source.path(callee) ?? [];
@@ -394,7 +455,7 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
     .map((method) => source.text.slice(method.from, method.to))
     .join("");
   writer.change(value.from, value.to, `${path[0]}.${CONSTRUCTORS[type]}(${args})${kept}`);
-  if (list && !UNIQUE_TYPES.has(type)) {
+  if (list && !UNIQUE_TYPES.has(READ_AS[type])) {
     for (const method of list.methods) {
       if (isUnique(method, source)) writer.change(method.from, method.to, "");
     }

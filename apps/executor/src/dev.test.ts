@@ -717,6 +717,34 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     }
   });
 
+  it("starts the version before again when the new one does not answer (test of 2026-12-14, J33)", async () => {
+    const { id, head } = await project();
+    try {
+      const first = await deploy(id);
+      const port = first.body.apps[0].port as number;
+      expect((await ended(id, first.body.job.id)).status).toBe("passed");
+
+      await commit(id, "dev", head, files("v2", "crashes"));
+      const again = await deploy(id);
+      const job = await ended(id, again.body.job.id);
+
+      expect(job.status).toBe("failed");
+      expect(job.steps[5]).toMatchObject({ name: "start", status: "failed" });
+      expect(job.steps[5].output).toContain("stopped 3 times before it answered /health");
+      expect(job.steps[5].output).toMatch(
+        new RegExp(`The version before, ${head.slice(0, 7)}, runs again\\.\\n$`),
+      );
+      await vi.waitFor(async () => expect((await answer(port)).version).toBe("v1"), {
+        timeout: 10_000,
+        interval: 200,
+      });
+      const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
+      expect(dev.commit).toBe(head);
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    }
+  });
+
   it("starts again an application that stops, and stops it with its Dev", async () => {
     const { id } = await project();
     const { body } = await call("put", `/v1/projects/${id}/dev`)

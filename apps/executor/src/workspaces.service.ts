@@ -1014,9 +1014,58 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         const ids = new Set(built.apps.map((app) => app.id));
         const running = { ...latest, apps: latest.apps.filter((app) => ids.has(app.id)) };
         await this.startDevApps(projectId, running);
-        return this.waitForDev(projectId, running);
+        const result = await this.waitForDev(projectId, running);
+        return result.exitCode === 0
+          ? result
+          : this.startPreviousDev(projectId, built, slot, result);
       },
     });
+  }
+
+  /**
+   * When the new version of a Dev does not answer, the one before runs again, from its folder,
+   * which the deploy built beside it, rather than leaving Dev down (test of 2026-12-14, J33). The
+   * deploy still fails, and says it. Nothing when there was none before, or when the Dev was
+   * removed meanwhile. Its applications as the configuration gives them now, those it built.
+   */
+  private async startPreviousDev(
+    projectId: string,
+    built: DevConfig,
+    slot: "a" | "b",
+    failed: { exitCode: number; output: string },
+  ) {
+    const { slot: previous, commit } = built;
+    if (previous === null || commit === null) return failed;
+    const back = await this.devStore.update(async () => {
+      const now = await this.devStore.read(projectId);
+      if (!now || now.databasePassword !== built.databasePassword || now.slot !== slot) {
+        return undefined;
+      }
+      const next: DevConfig = {
+        ...now,
+        slot: previous,
+        commit,
+        deployedAt: built.deployedAt ?? null,
+      };
+      await this.devStore.write(projectId, next);
+      return next;
+    });
+    if (!back) return failed;
+    const folder = join(this.home(projectId), "dev", previous);
+    const apps: DevConfig["apps"] = [];
+    for (const app of back.apps) {
+      try {
+        await access(join(folder, "apps", app.id, "dist", "main.js"));
+        apps.push(app);
+      } catch {
+        // An application this deploy added: the version before has none.
+      }
+    }
+    await this.startDevApps(projectId, { ...back, apps });
+    return {
+      exitCode: failed.exitCode,
+      output: `${failed.output}The version before, ${commit.slice(0, 7)}, runs again.\n`,
+    };
   }
 
   /**

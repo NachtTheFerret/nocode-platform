@@ -202,7 +202,7 @@ export function NewTableDialog({
               className="font-mono"
               autoComplete="off"
               spellCheck={false}
-              placeholder="shipments"
+              placeholder="livraisons"
               aria-describedby={`${nameId}-hint`}
               onChange={(changed) => setName(changed.target.value)}
             />
@@ -212,7 +212,7 @@ export function NewTableDialog({
             >
               <span>
                 Son nom en base ; le code la lit par{" "}
-                <code className="font-mono">{nameValid ? variable : "shipmentsTable"}</code>.
+                <code className="font-mono">{nameValid ? variable : "livraisonsTable"}</code>.
               </span>
               {takenBy ? (
                 <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
@@ -239,7 +239,8 @@ export function NewTableDialog({
             before={<OwnColumn name="id" type="uuid" role="clé" />}
             after={<OwnColumn name="created_at" type="datetime" role="à la création" />}
           />
-          {schema.data && !badName && (
+          {/* Its file once it has a name: « tables/.table.ts » said nothing (J6). */}
+          {schema.data && nameValid && (
             <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <p className="min-w-0">

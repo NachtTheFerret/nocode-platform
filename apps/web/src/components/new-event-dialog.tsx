@@ -232,7 +232,8 @@ export function NewEventDialog({
           // A field just added has no name yet: said on Créer, not before it is typed.
           onAdd={() => setTried(false)}
         />
-        {modulePath && module.data && (
+        {/* Its file once it has a name: « events/.event.ts » said nothing (J6). */}
+        {modulePath && module.data && isEventName(event.name) && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">

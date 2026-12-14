@@ -1,3 +1,5 @@
+import type { SchemaField as IndexedField } from "@repo/element-index";
+
 import { plural } from "#src/lib/format";
 
 // What the console reads of a JSON Schema from the OpenAPI of an API: the fields of a body or of
@@ -139,6 +141,51 @@ export function fieldsOf(schema: JsonSchema, prefix = "", depth = 0): SchemaFiel
       : [];
     return [field, ...inner];
   });
+}
+
+/**
+ * A value the fields of a schema accept, as the index of a branch reads them: those it asks for,
+ * each of its type. The test mode starts the payload of an event from it, where it had `{}` (J40).
+ */
+export function exampleOfFields(
+  fields: readonly IndexedField[],
+  parent?: string,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    fields
+      .filter((field) => field.parent === parent && field.optional !== true)
+      .map((field) => {
+        const path = parent === undefined ? field.name : `${parent}.${field.name}`;
+        const one = exampleOfField(field, () =>
+          exampleOfFields(fields, field.array ? `${path}[]` : path),
+        );
+        return [field.name, field.array ? [one] : one];
+      }),
+  );
+}
+
+function exampleOfField(field: IndexedField, inner: () => unknown): unknown {
+  switch (field.type) {
+    case "text":
+      return exampleOf({
+        type: "string",
+        // The index says `datetime` as zod does; JSON Schema, `date-time`.
+        ...(field.format && { format: field.format === "datetime" ? "date-time" : field.format }),
+      });
+    case "number":
+      return field.min === undefined ? 1 : field.min.value + (field.min.exclusive ? 1 : 0);
+    case "boolean":
+      return true;
+    case "date":
+      return exampleOf({ type: "string", format: "date-time" });
+    case "enum":
+      return field.values?.[0] ?? "texte";
+    case "object":
+      return inner();
+    default:
+      // Written in code: nothing to guess from.
+      return null;
+  }
 }
 
 /** A value that fits `schema`: its example or default, else one of its type. */

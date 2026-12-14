@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { getListProjectsQueryKey, getReadEnvironmentPlanQueryKey } from "#src/api/generated/api";
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
-import type { AdminMeta, AdminRun, Project, Repository } from "#src/api/generated/api.schemas";
+import type {
+  AdminMeta,
+  AdminRun,
+  ElementIndex,
+  Project,
+  Repository,
+} from "#src/api/generated/api.schemas";
 import { forgetLocal } from "#src/lib/local/relay";
 import { POLL_MS } from "#src/lib/polling";
 import { PREFERENCES_KEY } from "#src/lib/preferences";
@@ -133,6 +139,77 @@ function lastVisited(environment: string, tested?: string) {
 
 const sleeping: AdminRun = { ...run, workflow: "ship-order", status: "sleeping" };
 
+/** The index of the branch the editor reads: no element, unless a test gives some. */
+let indexed: ElementIndex;
+const noElement: ElementIndex = {
+  branch: "main",
+  head: "a".repeat(40),
+  elements: [],
+  problems: [],
+  truncated: false,
+};
+
+const at = { from: 0, to: 10, line: 1, endLine: 1 };
+const CREATE_ORDER = "apps/api/src/workflows/create-order.workflow.ts";
+
+/** The code of Boutique, as the index reads it: its two workflows, and its event with its schema. */
+const boutiqueCode: ElementIndex = {
+  ...noElement,
+  elements: [
+    {
+      kind: "workflow",
+      path: "apps/api/src/workflows/ship-order.workflow.ts",
+      at,
+      slug: "ship-order",
+      version: 1,
+      trigger: { type: "event", event: "order.created" },
+      emits: [],
+      waits: [],
+    },
+    {
+      kind: "workflow",
+      path: CREATE_ORDER,
+      at,
+      slug: "create-order",
+      version: 1,
+      trigger: { type: "http", method: "POST", path: "/orders" },
+      emits: [],
+      waits: [],
+    },
+    {
+      kind: "event",
+      path: "apps/api/src/events/order-created.event.ts",
+      at,
+      name: "order.created",
+      fields: ["order_id", "quantity", "note", "paid", "status", "lines"],
+      schema: {
+        fields: [
+          { name: "order_id", type: "text", format: "uuid", code: "z.uuid()", at },
+          {
+            name: "quantity",
+            type: "number",
+            int: true,
+            min: { value: 0, exclusive: true },
+            code: "z.int().positive()",
+            at,
+          },
+          { name: "note", type: "text", optional: true, code: "z.string().optional()", at },
+          { name: "paid", type: "boolean", code: "z.boolean()", at },
+          {
+            name: "status",
+            type: "enum",
+            values: ["new", "paid"],
+            code: 'z.enum(["new", "paid"])',
+            at,
+          },
+          { name: "lines", type: "object", array: true, code: "z.array(z.object({ … }))", at },
+          { name: "sku", parent: "lines[]", type: "text", code: "z.string()", at },
+        ],
+      },
+    },
+  ],
+};
+
 /** The app Local describes now: `app`, unless a test changes it. */
 let served: AdminApp = app;
 
@@ -168,6 +245,7 @@ const worker = mockApi(
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/tree", () => HttpResponse.json({ entries: [] })),
   http.get("*/projects/:projectId/repository/drafts", () => HttpResponse.json({ drafts: [] })),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(indexed)),
   http.get(`*/projects/:projectId/environments/${LOCAL}/*`, ({ request }) => {
     toTool.push(new URL(request.url).pathname);
     return HttpResponse.json({ statusCode: 409 }, { status: 409 });
@@ -243,6 +321,7 @@ const page = "/projects/boutique/editor?test=true";
 
 beforeEach(() => {
   served = app;
+  indexed = noElement;
   asked = [];
   toTool = [];
   emissions = [
@@ -641,6 +720,73 @@ describe("the test mode of the editor", () => {
     await expect
       .poll(() => (asked.find((call) => call.path === "request")?.body as { path?: string })?.path)
       .toBe("/orders/0198f0b2-0000-7000-8000-000000000001/parcels/A%201%2F2");
+  });
+
+  // The list offered the first workflow, then the last one chosen, never that of the file open
+  // (test of 2026-12-13, J40).
+  it("starts on the workflow of the file open, and keeps the one chosen while that file stays (J40)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    indexed = boutiqueCode;
+    const screen = await renderApp(`${page}&path=${encodeURIComponent(CREATE_ORDER)}`);
+    const workflow = screen.getByLabelText("Workflow");
+    await expect.element(workflow).toHaveValue("create-order");
+    await expect.element(screen.getByLabelText("Corps (JSON)")).toBeVisible();
+
+    await workflow.selectOptions("ship-order");
+    await expect.element(screen.getByLabelText("Contenu de order.created")).toBeVisible();
+    await expect.element(workflow).toHaveValue("ship-order");
+  });
+
+  // An event never emitted was offered `{}`, its schema known all the same (J40).
+  it("starts the payload of an event never emitted from an example of its schema (J40)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    indexed = boutiqueCode;
+    emissions = [];
+    const screen = await renderApp(page);
+    await expect.element(screen.getByLabelText("Contenu de order.created")).toHaveValue(
+      JSON.stringify(
+        {
+          order_id: "00000000-0000-0000-0000-000000000000",
+          quantity: 1,
+          paid: true,
+          status: "new",
+          lines: [{ sku: "texte" }],
+        },
+        null,
+        2,
+      ),
+    );
+    await expect
+      .element(
+        screen.getByText("Un exemple tiré du schéma de order.created : donnez-lui vos valeurs."),
+      )
+      .toBeVisible();
+  });
+
+  // The path typed, with its id, was lost at each change of workflow (J40).
+  it("keeps the path and the body typed for each workflow, when another is chosen and it comes back (J40)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    const workflow = screen.getByLabelText("Workflow");
+    await workflow.selectOptions("create-order");
+    await screen.getByLabelText("Chemin").fill("/orders/42");
+    await screen.getByLabelText("Corps (JSON)").fill('{ "quantity": 5 }');
+    await workflow.selectOptions("ship-order");
+    await screen.getByLabelText("Contenu de order.created").fill('{ "order_id": "o-9" }');
+
+    await workflow.selectOptions("create-order");
+    await expect.element(screen.getByLabelText("Chemin")).toHaveValue("/orders/42");
+    await expect.element(screen.getByLabelText("Corps (JSON)")).toHaveValue('{ "quantity": 5 }');
+    await workflow.selectOptions("ship-order");
+    await expect
+      .element(screen.getByLabelText("Contenu de order.created"))
+      .toHaveValue('{ "order_id": "o-9" }');
+
+    await workflow.selectOptions("create-order");
+    await screen.getByRole("button", { name: "Envoyer la requête" }).click();
+    await expect
+      .poll(() => asked.find((call) => call.path === "request")?.body)
+      .toEqual({ method: "POST", path: "/orders/42", body: { quantity: 5 } });
   });
 
   it("moves a sleeping run on in time", async () => {

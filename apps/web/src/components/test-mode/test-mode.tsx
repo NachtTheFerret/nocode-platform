@@ -1,3 +1,4 @@
+import type { SchemaField } from "@repo/element-index";
 import { Link } from "@tanstack/react-router";
 import { FlaskConical, Unplug } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -100,13 +101,23 @@ function TestModeNotice({
   );
 }
 
+/** What the editor knows of the code it tests: the workflow of the file open, each event's schema. */
+export interface TestSource {
+  /** The file open in the editor. */
+  file?: string | undefined;
+  /** The slug of the workflow the open file declares. */
+  opened?: string | undefined;
+  /** The fields of each event, by name, as the index of the branch reads them. */
+  eventFields?: ReadonlyMap<string, readonly SchemaField[]> | undefined;
+}
+
 /**
  * The test mode of the editor (ADR 0020, revised on 2026-12-09): the environment chosen, Local or
  * Dev, driven from the editor. Its workflows are started as they are in real use, their runs shown
  * with the timeline of the console until the organigramme comes, and its emissions at hand. Local
  * is read by this browser, Dev through the tool; Staging and Production have none.
  */
-export function TestMode({ project }: { project: Project }) {
+export function TestMode({ project, source = {} }: { project: Project; source?: TestSource }) {
   const environment = useTestedEnvironment(project);
   if (!environment) {
     return (
@@ -120,12 +131,29 @@ export function TestMode({ project }: { project: Project }) {
     return <TestModeNotice heading={heading}>{untestable(environment)}</TestModeNotice>;
   }
   if (environment.readByBrowser) {
-    return <LocalTestMode key={environment.id} project={project} local={environment} />;
+    return (
+      <LocalTestMode key={environment.id} project={project} local={environment} source={source} />
+    );
   }
-  return <EnvironmentTestMode key={environment.id} project={project} environment={environment} />;
+  return (
+    <EnvironmentTestMode
+      key={environment.id}
+      project={project}
+      environment={environment}
+      source={source}
+    />
+  );
 }
 
-function LocalTestMode({ project, local }: { project: Project; local: ProjectEnvironmentsItem }) {
+function LocalTestMode({
+  project,
+  local,
+  source,
+}: {
+  project: Project;
+  local: ProjectEnvironmentsItem;
+  source: TestSource;
+}) {
   const key = useLocalKey(project.id, local.id);
   if (key === null) {
     return (
@@ -143,15 +171,17 @@ function LocalTestMode({ project, local }: { project: Project; local: ProjectEnv
       </TestModeNotice>
     );
   }
-  return <EnvironmentTestMode project={project} environment={local} />;
+  return <EnvironmentTestMode project={project} environment={local} source={source} />;
 }
 
 function EnvironmentTestMode({
   project,
   environment,
+  source,
 }: {
   project: Project;
   environment: ProjectEnvironmentsItem;
+  source: TestSource;
 }) {
   const tested = testedOf(project, environment);
   const apis = testedApis(project, environment);
@@ -162,10 +192,18 @@ function EnvironmentTestMode({
       </TestModeNotice>
     );
   }
-  return <Tested tested={tested} apis={apis} />;
+  return <Tested tested={tested} apis={apis} source={source} />;
 }
 
-function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[] }) {
+function Tested({
+  tested,
+  apis,
+  source,
+}: {
+  tested: TestedEnvironment;
+  apis: TestedApi[];
+  source: TestSource;
+}) {
   const { projectId, environmentId } = tested;
   const plan = useReadEnvironmentPlan(projectId, environmentId, { query: { staleTime: 30_000 } });
   // A launch: read at the pace of a run for a while, the timer started again by each launch.
@@ -240,7 +278,13 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
   const [chosenRun, setChosenRun] = useState<string>();
   const [chosenStep, setChosenStep] = useState<string>();
   const [drawer, setDrawer] = useState<"launch" | "step">("launch");
-  const [chosenWorkflow, setChosenWorkflow] = useState<string>();
+  // The workflow of the file open first: the list offered another, never it (J40). One chosen
+  // stays chosen until another file is open, even when the index is read after it.
+  const [choice, setChoice] = useState<{ slug: string; file: string | undefined }>();
+  const chosenWorkflow =
+    choice !== undefined && choice.file === source.file ? choice.slug : source.opened;
+  // What was typed to launch each workflow, kept while another is chosen (J40).
+  const [kept] = useState(() => new Map<string, unknown>());
 
   // A test mode that is not open there, or that the project does not have: nothing to drive.
   if (
@@ -368,7 +412,9 @@ function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[]
                   tested={tested}
                   workflows={workflows}
                   chosen={chosenWorkflow}
-                  onChoose={setChosenWorkflow}
+                  onChoose={(slug) => setChoice({ slug, file: source.file })}
+                  kept={kept}
+                  eventFields={source.eventFields}
                   lastPayloadOf={lastPayloadOf}
                   onLaunched={showNewest}
                   pending={drafts.data?.drafts.length ?? 0}

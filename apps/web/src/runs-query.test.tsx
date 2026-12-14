@@ -246,6 +246,75 @@ describe("the query of the runs, from revision 3", () => {
     expect(left - atStart).toBeLessThan(before + 4);
   });
 
+  it("gives a search of words a period of 7 days when it names none, and keeps the one taken away (ADR 0018)", async () => {
+    const queries = asked();
+    const screen = await renderApp(page);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+
+    await bar.fill("dupont");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ q: "dupont", since: "7j" });
+    await expect.element(conditions(screen)).toHaveTextContent("depuis:7j");
+    await expect.poll(() => queries.at(-1)?.get("input")).toBe("dupont");
+    const from = Date.parse(queries.at(-1)!.get("from")!);
+    expect(Date.now() - from).toBeGreaterThan(6.9 * 86_400_000);
+
+    // Taken away: the search reads every run, as asked.
+    await screen.getByRole("button", { name: "Retirer depuis:7j" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ q: "dupont" });
+    // Another search of words, with no period still: none comes back.
+    await bar.fill("durand");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => screen.router.state.location.search).toEqual({ q: "durand" });
+  });
+
+  it("keeps the period a search of words names", async () => {
+    const screen = await renderApp(page);
+    await screen.getByRole("combobox", { name: "Requête des runs" }).fill("depuis:24h dupont");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ q: "dupont", since: "24h" });
+  });
+
+  it("reads a link to a search of words with no period over every run, and offers to bound it when it fails", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
+        HttpResponse.json(
+          { statusCode: 502, problem: "environment_error", message: "The environment failed" },
+          { status: 502 },
+        ),
+      ),
+    );
+    const screen = await renderApp(`${page}?q=dupont`);
+    const offer = screen.getByRole("button", { name: "Chercher sur les 7 derniers jours" });
+    await expect.element(offer).toBeVisible();
+    expect(screen.router.state.location.search).toEqual({ q: "dupont" });
+
+    await offer.click();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ q: "dupont", since: "7j" });
+  });
+
+  it("offers no period when a failed read was bounded already", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
+        HttpResponse.json(
+          { statusCode: 502, problem: "environment_error", message: "The environment failed" },
+          { status: 502 },
+        ),
+      ),
+    );
+    const screen = await renderApp(`${page}?q=dupont&since=24h`);
+    await expect.element(screen.getByRole("button", { name: "Réessayer" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Chercher sur les 7 derniers jours" }))
+      .not.toBeInTheDocument();
+  });
+
   it("says what it cannot read, and still applies the rest", async () => {
     const screen = await renderApp(page);
 

@@ -8,7 +8,7 @@ import { writePasses } from "./edit-pass";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
 import { editRule, type RuleEdit } from "./edit-rules";
-import { constrainField, type FieldConstraintsEdit } from "./edit-schema";
+import { constrainedField, constrainField, type FieldConstraintsEdit } from "./edit-schema";
 import { editTable, type TableEdit } from "./edit-table";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
@@ -431,8 +431,11 @@ export function editFieldConstraints(
     (sum, change) => sum + change.insert.length - (change.to - change.from),
     0,
   );
+  // The field as it was before this edit: changed since it was read, as long as it says now.
+  const { node } = constrainedField(sourceOf(text), edit);
+  const before = node ? node.to - node.from : edit.code.length;
   const after = applyChanges(text, result.changes);
-  return { ...result, code: after.slice(edit.at, edit.at + edit.code.length + grown) };
+  return { ...result, code: after.slice(edit.at, edit.at + before + grown) };
 }
 
 /**

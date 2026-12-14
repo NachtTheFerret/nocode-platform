@@ -470,4 +470,52 @@ describe("writing the constraints of a field", () => {
       }),
     ).toEqual({ refused: "Ce champ n'est plus dans le code : il a changé depuis." });
   });
+
+  // Two bounds typed in a row: the second left with the field as it was before the first was
+  // written, and was refused (test of 2026-12-13, J24).
+  it("writes over a field changed since what a change changes, given what it was composed from (J24)", () => {
+    const text = eventText("  hours: z.number(),");
+    const [field] = fieldsOf(text);
+    if (!field) throw new Error("No field");
+    const composed = (now: string, from: FieldConstraints, constraints: FieldConstraints) =>
+      editFieldConstraints(EVENT, text.replace("z.number()", now), {
+        at: field.at.from,
+        code: field.code,
+        from,
+        constraints,
+      });
+    // The minimum landed first: the maximum is written beside it.
+    expect(composed("z.number().min(0.25)", {}, { max: { value: 12 } })).toMatchObject({
+      code: "z.number().min(0.25).max(12)",
+    });
+    // What the change takes off goes; what it leaves as it found it stays as the field says now.
+    expect(
+      composed(
+        "z.number().min(0.25).max(12)",
+        { min: { value: 1 }, max: { value: 12 } },
+        { max: { value: 12 } },
+      ),
+    ).toMatchObject({ code: "z.number().max(12)" });
+    // Changed again by the change itself: its own value wins.
+    expect(
+      composed("z.number().min(0.25)", { min: { value: 1 } }, { min: { value: 2 } }),
+    ).toMatchObject({ code: "z.number().min(2)" });
+
+    // The bounds of a list, one by one.
+    const list = eventText("  tags: z.array(z.string()),");
+    const [tags] = fieldsOf(list);
+    if (!tags) throw new Error("No field");
+    expect(
+      editFieldConstraints(
+        EVENT,
+        list.replace("z.array(z.string())", "z.array(z.string()).min(1)"),
+        {
+          at: tags.at.from,
+          code: tags.code,
+          from: {},
+          constraints: { items: { max: 5 } },
+        },
+      ),
+    ).toMatchObject({ code: "z.array(z.string()).min(1).max(5)" });
+  });
 });

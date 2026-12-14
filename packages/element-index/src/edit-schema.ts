@@ -53,10 +53,32 @@ export interface FieldConstraintsEdit {
   at: number;
   code: string;
   constraints: FieldConstraints;
+  /**
+   * The constraints `constraints` was composed from, as the field said them then. Given, a field
+   * whose zod changed since is still the one at `at` (an edit that landed before this one moved
+   * it there), and only what `constraints` changes from them is written over what it says now:
+   * two bounds typed in a row, the second composed before the first was written (J24).
+   */
+  from?: FieldConstraints;
 }
 
+/** The keys of the constraints a field has, as {@link constraintsOf} reads them. */
+type Constrained = Pick<
+  SchemaField,
+  | "min"
+  | "max"
+  | "int"
+  | "multipleOf"
+  | "format"
+  | "pattern"
+  | "items"
+  | "after"
+  | "before"
+  | "values"
+>;
+
 /** The constraints of a field as the reader read it: where the popover starts. */
-export function constraintsOf(field: SchemaField): FieldConstraints {
+export function constraintsOf(field: Constrained): FieldConstraints {
   const { min, max, int, multipleOf, format, pattern, items, after, before, values } = field;
   return {
     ...(min && { min }),
@@ -405,29 +427,77 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
   }
 }
 
+/**
+ * The zod of the field that starts at `at`: the one written `code`, or with no code the whole
+ * value of its property, whatever it says now. Undefined when none starts there.
+ */
+function zodAt(source: Source, at: number, code?: string) {
+  let node: SyntaxNode | null = source.top.resolveInner(at, 1);
+  while (node && node.from === at) {
+    const call = node.name === "CallExpression" && node.parent?.name === "Property";
+    if (call && (code === undefined || source.of(node) === code)) return node;
+    if (code !== undefined && node.name === "CallExpression" && source.of(node) === code) break;
+    node = node.parent;
+  }
+  return undefined;
+}
+
 /** The zod of the field at `at`, as the reader read it; refused when the code changed since. */
 export function fieldAt(source: Source, at: number, code: string) {
-  let node: SyntaxNode | null = source.top.resolveInner(at, 1);
-  while (
-    node &&
-    !(node.from === at && node.name === "CallExpression" && source.of(node) === code)
-  ) {
-    node = node.from === at ? node.parent : null;
-  }
-  return node && node.parent?.name === "Property" ? node : refuse(GONE);
+  return zodAt(source, at, code) ?? refuse(GONE);
+}
+
+/**
+ * The zod a constraints edit writes: the field as read, or once it changed since, the one at its
+ * place when the edit says what it was composed from (`from`). Undefined when it is gone.
+ */
+export function constrainedField(source: Source, { at, code, from }: FieldConstraintsEdit) {
+  const read = zodAt(source, at, code);
+  return { node: read ?? (from ? zodAt(source, at) : undefined), moved: !read };
+}
+
+/**
+ * What a change composed from `from` asks of a field that says `now`: each constraint it changes
+ * from `from`, the others as the field says them now; the bounds of a list one by one.
+ */
+function rebased(
+  from: FieldConstraints,
+  wanted: FieldConstraints,
+  now: FieldConstraints,
+): FieldConstraints {
+  const merge = <T extends object>(base: T, mine: T, theirs: T): Partial<T> => {
+    const result: Partial<T> = {};
+    const keys = new Set([...Object.keys(base), ...Object.keys(mine), ...Object.keys(theirs)]);
+    for (const key of keys as Set<keyof T>) {
+      const changed = JSON.stringify(base[key]) !== JSON.stringify(mine[key]);
+      const value = changed ? mine[key] : theirs[key];
+      if (value !== undefined) result[key] = value;
+    }
+    return result;
+  };
+  const merged = merge(from, wanted, now);
+  const list = merge(from.items ?? {}, wanted.items ?? {}, now.items ?? {});
+  if (Object.keys(list).length > 0) merged.items = list;
+  else delete merged.items;
+  return merged;
 }
 
 /**
  * Writes the constraints of a field of a zod schema (G3): the changes, in the writer; refused, in
  * French, when it cannot. `at` and `code` are the reader's.
  */
-export function constrainField(writer: Writer, { at, code, constraints }: FieldConstraintsEdit) {
+export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
   const { source } = writer;
-  const node = fieldAt(source, at, code);
+  const { node, moved } = constrainedField(source, edit);
+  if (!node) refuse(GONE);
   const read = readOf(node, source);
   const chain = chainOf(node, source);
   if (!read || !chain)
     refuse("Ce champ s'écrit en code : ses contraintes se changent dans la vue Code.");
+  const constraints =
+    moved && edit.from
+      ? rebased(edit.from, edit.constraints, constraintsOf(read))
+      : edit.constraints;
   if (chain.head === "optional") {
     refuse("Ce champ est écrit z.optional(…) : ses contraintes se changent dans la vue Code.");
   }

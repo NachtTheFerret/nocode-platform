@@ -637,6 +637,16 @@ describe("the menu of the explorer", () => {
     await expect.element(dialog.getByRole("textbox", { name: "Nom" })).toHaveFocus();
   });
 
+  // Offered in the package of the database, where they had no place (test of 2026-12-13, J41).
+  it("offers a new workflow, function or event only in the source of an application (J41)", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "src", ["packages", "db"]);
+    await expect.element(menu.getByRole("menuitem", { name: "Nouvelle table…" })).toBeVisible();
+    for (const name of ["Nouveau workflow…", "Nouvelle fonction…", "Nouvel événement…"]) {
+      await expect.element(menu.getByRole("menuitem", { name })).not.toBeInTheDocument();
+    }
+  });
+
   it("copies the path of a row, said in the live region", async () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     const screen = await renderApp(editor);

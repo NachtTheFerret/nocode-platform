@@ -311,11 +311,16 @@ export function StepDrawer({
                 {node.condition}
               </Row>
             )}
-          {node.kind === "for" && (
-            <Row term="Pour chaque élément de" mono>
-              {node.over}
-            </Row>
-          )}
+          {node.kind === "for" &&
+            (node.while === undefined ? (
+              <Row term="Pour chaque élément de" mono>
+                {node.over}
+              </Row>
+            ) : (
+              <Row term="Répéter tant que" mono>
+                {node.while}
+              </Row>
+            ))}
           {/* The way there beside where it is: one line, not a button alone under the list. */}
           <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

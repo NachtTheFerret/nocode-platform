@@ -864,7 +864,15 @@ function Piece({
             <>
               <IconSquare icon={Repeat} chosen={false} />
               <span className="truncate text-[11.5px] whitespace-nowrap text-muted-foreground">
-                Pour chaque élément de <CodeChip code={node.over} />
+                {node.while === undefined ? (
+                  <>
+                    Pour chaque élément de <CodeChip code={node.over} />
+                  </>
+                ) : (
+                  <>
+                    Répéter tant que <Sentence words={conditionInWords(node.while)} />
+                  </>
+                )}
               </span>
             </>
           }

@@ -28,6 +28,8 @@ const ROUTE = "apps/api/src/orders/workflows/route-order.workflow.ts";
 const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
 /** Steps that do several things (P11 C): a read and its check, code, an update, an emission. */
 const RESERVE = "apps/api/src/orders/workflows/reserve-stock.workflow.ts";
+/** A loop that repeats while a condition holds, a step's result assigned in it (J36). */
+const REMIND = "apps/api/src/orders/workflows/remind-order.workflow.ts";
 const files: Record<string, string> = {
   [RESERVE]: `import { Inject } from "@nestjs/common";
 import { type Db, orderItemsTable, ordersTable } from "@repo/db";
@@ -72,6 +74,24 @@ export class ReserveStockWorkflow {
   async notify(orderId: string) {
     const response = await httpRequest({ method: "POST", url: "https://mail.example/send" });
     return response.status;
+  }
+}
+`,
+  [REMIND]: `import { sleep, Step, Workflow } from "@repo/workflow";
+
+@Workflow({ slug: "remind-order", trigger: { type: "manual" } })
+export class RemindOrderWorkflow {
+  async run(input: { order_id: string }) {
+    let answer: unknown = null;
+    while (answer === null) {
+      answer = await this.remind(input.order_id);
+      await sleep("1d", { key: "pause" });
+    }
+  }
+
+  @Step()
+  async remind(orderId: string) {
+    return orderId;
   }
 }
 `,
@@ -387,6 +407,16 @@ describe("the organigramme of a workflow", () => {
     const step = organigram.getByRole("button", { name: /^reserve Étape de code/ });
     await expect.element(step.getByText(/^en cas d'échec, continuer avec null$/)).toBeVisible();
     expect(pills(step.element())).toEqual(["null"]);
+  });
+
+  it("draws a loop that repeats while a condition holds as a frame, its steps in it (J36)", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(REMIND);
+    const organigram = screen.getByRole("group", { name: "Organigramme de remind-order" });
+
+    await expect.element(organigram.getByText(/^Répéter tant que answer est vide$/)).toBeVisible();
+    await expect.element(organigram.getByRole("button", { name: /^remind / })).toBeVisible();
+    await expect.element(organigram.getByRole("button", { name: /^pause Dormir/ })).toBeVisible();
   });
 
   it("draws a workflow written as plain code: a try, a group, the event by its definition", async () => {

@@ -1,0 +1,104 @@
+import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
+import { parseCsv } from "#src/lib/csv";
+
+// Rows pasted to be added at once (gardening test of 2026-12-13, J11): a list of objects in JSON,
+// or rows copied from a spreadsheet or a CSV file, the names of the columns on the first line.
+
+/** The rows added at once at most, as the admin API takes them (revision 15). */
+export const MAX_BULK_ROWS = 100;
+
+/** The rows read from what was pasted, and the columns they give, in the order of the table. */
+export interface BulkRows {
+  rows: Record<string, unknown>[];
+  columns: string[];
+  /** Where they were read from: said under the field. */
+  format: "json" | "csv";
+}
+
+export type BulkReading = BulkRows | { error: string };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The rows of a list in JSON: each an object, or one object alone. */
+function fromJson(text: string): { rows: Record<string, unknown>[] } | { error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return { error: `Ce JSON ne se lit pas : ${(error as Error).message}` };
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const wrong = items.findIndex((item) => !isObject(item));
+  if (wrong >= 0) {
+    return {
+      error: `L'élément ${wrong + 1} n'est pas un objet : chaque ligne s'écrit { "colonne": valeur }.`,
+    };
+  }
+  return { rows: items as Record<string, unknown>[] };
+}
+
+/**
+ * The rows of a CSV or of cells copied from a spreadsheet (tabs): the first line names the
+ * columns; an empty cell gives no value, which leaves its column to its default.
+ */
+function fromCsv(text: string): { rows: Record<string, unknown>[] } | { error: string } {
+  const lines = parseCsv(text).filter((cells) => cells.some((cell) => cell.trim() !== ""));
+  const [names = [], ...cells] = lines;
+  const header = names.map((name) => name.trim());
+  const empty = header.findIndex((name) => name === "");
+  if (empty >= 0) return { error: `La colonne ${empty + 1} de la première ligne n'a pas de nom.` };
+  const twice = header.find((name, index) => header.indexOf(name) !== index);
+  if (twice !== undefined) return { error: `La colonne ${twice} revient deux fois.` };
+  const long = cells.findIndex((row) => row.length > header.length);
+  if (long >= 0) {
+    return {
+      error: `La ligne ${long + 1} a plus de valeurs (${cells[long]!.length}) que de colonnes (${header.length}).`,
+    };
+  }
+  return {
+    rows: cells.map((row) =>
+      Object.fromEntries(
+        row.flatMap((cell, index) => (cell === "" ? [] : [[header[index]!, cell] as const])),
+      ),
+    ),
+  };
+}
+
+/**
+ * The rows of what was pasted, for the table: JSON when it starts as a list or an object, a CSV or
+ * cells of a spreadsheet otherwise. Refused, with what to change: a column the table does not
+ * have, no row, more than 100. Undefined while nothing is pasted.
+ */
+export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkReading | undefined {
+  const trimmed = text.trim();
+  if (trimmed === "") return undefined;
+  const format = /^[[{]/.test(trimmed) ? "json" : "csv";
+  const read = format === "json" ? fromJson(trimmed) : fromCsv(text);
+  if ("error" in read) return read;
+  const { rows } = read;
+  if (rows.length === 0) {
+    return {
+      error:
+        format === "json" ? "La liste est vide." : "Aucune ligne sous celle des noms des colonnes.",
+    };
+  }
+  if (rows.length > MAX_BULK_ROWS) {
+    return {
+      error: `${MAX_BULK_ROWS} lignes au plus à la fois : ${rows.length} sont collées.`,
+    };
+  }
+  const known = new Set(table.columns.map((column) => column.name));
+  const used = new Set(rows.flatMap((row) => Object.keys(row)));
+  const unknown = [...used].filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    return {
+      error: `${unknown.length === 1 ? "Colonne inconnue" : "Colonnes inconnues"} de ${table.name} : ${unknown.join(", ")}.`,
+    };
+  }
+  return {
+    rows,
+    columns: table.columns.map((column) => column.name).filter((name) => used.has(name)),
+    format,
+  };
+}

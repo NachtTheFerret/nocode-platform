@@ -1031,3 +1031,164 @@ export class SaisirDesHeuresWorkflow implements WorkflowRun<Input> {
     });
   });
 });
+
+describe("rows read together, and rows deleted, as the writer writes them (test of 2026-12-13, J16)", () => {
+  const orders = { local: "ordersTable", from: "@repo/db" };
+  /** The text once `part` is added after the step `mark`, or why it was refused. */
+  const add = (part: NewPart, text = STOCK) => {
+    const result = editWorkflow(PATH, text, {
+      kind: "insert",
+      place: { after: atOf(text, "mark") },
+      part,
+    });
+    return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+  };
+  const added = (part: NewPart, text = STOCK) => {
+    const result = add(part, text);
+    if (typeof result !== "string") throw new Error(result.refused);
+    return result;
+  };
+  const LISTED = added({ kind: "step", name: "hours", does: "list", table: orders });
+  const DELETING = added({
+    kind: "step",
+    name: "removeOrders",
+    does: "delete",
+    table: orders,
+    key: "id",
+  });
+  const limit = (count: number | undefined) => (at: number) =>
+    ({ kind: "limit", at, limit: count }) as const;
+
+  it("adds a read of rows, kept under its name, a hundred at most", () => {
+    expect(LISTED).toContain(
+      '    await this.mark(order.id, "paid");\n    const hours = await this.hours();\n',
+    );
+    expect(LISTED).toContain(
+      "  @Step()\n  async hours() {\n    const rows = await this.db.select().from(ordersTable).limit(100);\n    return rows;\n  }\n}\n",
+    );
+    expect(databaseOf(LISTED, "hours")).toMatchObject({
+      operation: "list",
+      table: orders,
+      where: { conditions: [] },
+      limit: 100,
+    });
+  });
+
+  it("adds a delete in its transaction that deletes no row before its condition is changed", () => {
+    expect(DELETING).toContain("    await this.removeOrders();\n");
+    expect(DELETING).toContain(
+      "  @Step({ transactional: true })\n  async removeOrders() {\n    await this.db.delete(ordersTable).where(inArray(ordersTable.id, []));\n  }\n}\n",
+    );
+    expect(lineWith(DELETING, '"drizzle-orm"')).toBe('import { eq, inArray } from "drizzle-orm";');
+    expect(databaseOf(DELETING, "removeOrders")).toMatchObject({
+      operation: "delete",
+      where: {
+        conditions: [{ column: "id", operator: "inArray", value: { code: "[]" } }],
+      },
+    });
+    // Its condition changed, then the one before taken off.
+    const byId = applied(
+      "removeOrders",
+      where(0, { column: "id", operator: "eq", value: { reference: "order.id" } }),
+      DELETING,
+    );
+    expect(lineWith(byId, "delete(")).toBe(
+      "await this.db.delete(ordersTable).where(eq(ordersTable.id, order.id));",
+    );
+    expect(lineWith(byId, '"drizzle-orm"')).toBe('import { eq } from "drizzle-orm";');
+  });
+
+  it("refuses a delete with no column to start on, or one that is no name, its last condition, and a column written", () => {
+    expect(add({ kind: "step", name: "removeOrders", does: "delete", table: orders })).toEqual({
+      refused: "Une suppression commence par une condition sur une colonne de sa table.",
+    });
+    expect(
+      add({ kind: "step", name: "removeOrders", does: "delete", table: orders, key: "order id" }),
+    ).toEqual({ refused: "« order id » n'est pas le nom d'une colonne." });
+    expect(apply("removeOrders", where(0), DELETING)).toEqual({
+      refused:
+        "Une suppression garde au moins une condition : sans elle, elle supprimerait toutes les lignes de sa table.",
+    });
+    // Neither writes a column.
+    expect(apply("hours", column("status", { fixed: "paid" }), LISTED)).toEqual({
+      refused: "Une lecture n'écrit pas de colonne.",
+    });
+    expect(apply("removeOrders", column("status", { fixed: "paid" }), DELETING)).toEqual({
+      refused: "Une suppression n'écrit pas de colonne.",
+    });
+  });
+
+  it("changes how many rows a read of rows gives at most, all of them without a limit", () => {
+    const twenty = applied("hours", limit(20), LISTED);
+    expect(lineWith(twenty, "const rows =")).toBe(
+      "const rows = await this.db.select().from(ordersTable).limit(20);",
+    );
+    const all = applied("hours", limit(undefined), twenty);
+    expect(lineWith(all, "const rows =")).toBe(
+      "const rows = await this.db.select().from(ordersTable);",
+    );
+    expect(databaseOf(all, "hours")).toEqual(
+      expect.not.objectContaining({ limit: expect.anything() }),
+    );
+    // Given again, after its conditions.
+    const filtered = applied(
+      "hours",
+      where(0, { column: "status", operator: "eq", value: { fixed: "paid" } }),
+      all,
+    );
+    const fifty = applied("hours", limit(50), filtered);
+    expect(lineWith(fifty, "const rows =")).toBe(
+      'const rows = await this.db.select().from(ordersTable).where(eq(ordersTable.status, "paid")).limit(50);',
+    );
+    expect(databaseOf(fifty, "hours")).toMatchObject({ operation: "list", limit: 50 });
+  });
+
+  it("refuses a limit that is no whole number above 0, and one of a step that reads no rows", () => {
+    for (const count of [0, -3, 1.5, Number.NaN]) {
+      expect(apply("hours", limit(count), LISTED)).toEqual({
+        refused: "Le nombre de lignes est un entier, 1 au moins.",
+      });
+    }
+    expect(apply("order", limit(10))).toEqual({
+      refused: "Un nombre de lignes est celui d'une lecture de lignes.",
+    });
+  });
+
+  it("keeps the columns chosen of each row, and fails when no row comes back or none is deleted", () => {
+    // A column a line: on one, the line would be too long, as the formatter writes it.
+    const kept = applied(
+      "hours",
+      (at) => ({ kind: "kept", at, columns: ["id", "status"] }),
+      LISTED,
+    );
+    expect(kept).toContain(
+      "    const rows = await this.db.select({\n      id: ordersTable.id,\n      status: ordersTable.status,\n    }).from(ordersTable).limit(100);",
+    );
+    expect(databaseOf(kept, "hours")).toMatchObject({ operation: "list", kept: ["id", "status"] });
+    const none = applied("hours", noRow({ status: 404, message: "Aucune heure" }), LISTED);
+    expect(none).toContain(
+      '.limit(100);\n    if (rows.length === 0) {\n      throw new WorkflowError(404, "Aucune heure");\n    }\n    return rows;',
+    );
+    expect(databaseOf(none, "hours")?.noRow).toEqual({ status: 404, message: "Aucune heure" });
+    // A delete gives back the rows it deletes, to fail when there are none.
+    const deleted = applied("removeOrders", noRow({ status: 404 }), DELETING);
+    expect(deleted).toContain(
+      "    const rows = await this.db.delete(ordersTable).where(inArray(ordersTable.id, [])).returning();\n    if (rows.length === 0) {\n      throw new WorkflowError(404);\n    }\n",
+    );
+    expect(databaseOf(deleted, "removeOrders")).toMatchObject({
+      operation: "delete",
+      noRow: { status: 404 },
+    });
+  });
+
+  it("names another table in a read of rows and in a delete", () => {
+    const products = { local: "productsTable", from: "@repo/db" };
+    const table = (at: number) => ({ kind: "table", at, table: products }) as const;
+    expect(lineWith(applied("hours", table, LISTED), "const rows =")).toBe(
+      "const rows = await this.db.select().from(productsTable).limit(100);",
+    );
+    expect(lineWith(applied("removeOrders", table, DELETING), "delete(")).toBe(
+      "await this.db.delete(productsTable).where(inArray(productsTable.id, []));",
+    );
+  });
+});

@@ -95,11 +95,14 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
   }
 }
 
-type DatabaseStep = Extract<NewPart, { does: "read" | "insert" | "update" }>;
+type DatabaseStep = Extract<NewPart, { table: Imported }>;
 
 const isDatabaseStep = (part: NewPart): part is DatabaseStep =>
-  part.kind === "step" &&
-  (part.does === "read" || part.does === "insert" || part.does === "update");
+  part.kind === "step" && "table" in part;
+
+/** Whether a new step keeps what it gives under its name: a row, or rows. */
+const keepsWhatItGives = (part: NewPart) =>
+  part.kind === "step" && (part.does === "read" || part.does === "list");
 
 /** Where the workflows of an application take the database, as the generator imports it. */
 const WORKFLOWS_MODULE = "#src/workflows/workflows.module";
@@ -194,7 +197,13 @@ function checkPart(
           refuse(`« ${part.table.local} » n'est pas le nom d'une table.`);
         }
         // What a read gives is kept under its name, for the steps after it.
-        if (part.does === "read") checkVariable(writer, part.name, scope, run, imported);
+        if (keepsWhatItGives(part)) checkVariable(writer, part.name, scope, run, imported);
+        if (part.does === "delete") {
+          if (part.key === undefined) {
+            refuse("Une suppression commence par une condition sur une colonne de sa table.");
+          }
+          if (!IDENTIFIER.test(part.key)) refuse(`« ${part.key} » n'est pas le nom d'une colonne.`);
+        }
       }
       break;
     case "sleep":
@@ -241,7 +250,7 @@ function statementLines(part: NewPart, workflow: WorkflowIn): string[] {
     case "call":
       return [`await this.${fieldOf(workflow, part.function) ?? part.field}.${part.method}();`];
     case "step":
-      return part.does === "read"
+      return keepsWhatItGives(part)
         ? [`const ${part.name} = await this.${part.name}();`]
         : [`await this.${part.name}();`];
     case "sleep":
@@ -464,8 +473,22 @@ function addStepMethod(
         "return row ?? null;",
       );
       break;
+    // A hundred rows at most: the journal keeps what a step gives, and its drawer says so.
+    case "list":
+      lines = body(
+        `const rows = await ${db}.select().from(${part.table.local}).limit(100);`,
+        "return rows;",
+      );
+      break;
     case "insert":
       lines = body(`await ${db}.insert(${part.table.local}).values({});`);
+      break;
+    // A condition that holds no row, as an update starts with nothing to set: the step deletes no
+    // row before its drawer changes the condition, and a delete keeps one (edit-database.ts).
+    case "delete":
+      lines = body(
+        `await ${db}.delete(${part.table.local}).where(inArray(${part.table.local}.${part.key ?? "id"}, []));`,
+      );
       break;
     // No condition yet: its drawer says so. Drizzle refuses to set nothing, so it changes no row
     // before a column is given.
@@ -479,7 +502,9 @@ function addStepMethod(
   // land together, and a crash between them does not write it twice. The editor left it out, and
   // its own check then warned of the code it had just written (test of 2026-12-13).
   const decorator =
-    part.does === "insert" || part.does === "update" ? "@Step({ transactional: true })" : "@Step()";
+    part.does === "insert" || part.does === "update" || part.does === "delete"
+      ? "@Step({ transactional: true })"
+      : "@Step()";
   const written = [decorator, ...lines]
     .map((line) => `\n${line.startsWith(unit) ? inner + line.slice(unit.length) : member + line}`)
     .join("");

@@ -1701,16 +1701,17 @@ interface Adding {
 }
 
 /**
- * The conditions of a read or an update (« Où »): each a column of its table, a comparison and a
- * value, none for « est vide » and « n'est pas vide ». Those of a level are all joined by « et »
- * or all by « ou », as one `and(…)` or `or(…)` of Drizzle holds them; a group, in parentheses,
- * joins its own the other way. A new condition is given its column and its comparison, then its
- * value, and written then; so is a condition « est vide » given a comparison with a value. An
- * update keeps its last one: without it, it would change every row.
+ * The conditions of a read, an update or a delete (« Où »): each a column of its table, a
+ * comparison and a value, none for « est vide » and « n'est pas vide ». Those of a level are all
+ * joined by « et » or all by « ou », as one `and(…)` or `or(…)` of Drizzle holds them; a group, in
+ * parentheses, joins its own the other way. A new condition is given its column and its
+ * comparison, then its value, and written then; so is a condition « est vide » given a comparison
+ * with a value. An update and a delete keep their last one: without it, they would change or
+ * delete every row.
  */
 function WhereEditor({
   where,
-  update,
+  operation,
   columns,
   columnType,
   part,
@@ -1722,7 +1723,7 @@ function WhereEditor({
   onEdit,
 }: {
   where: NonNullable<DbOperation["where"]>;
-  update: boolean;
+  operation: DbOperation["operation"];
   columns: readonly string[];
   /** What a value of a column is, by its name, when the index reads it. */
   columnType?: ((column: string) => ValueType | undefined) | undefined;
@@ -1766,7 +1767,18 @@ function WhereEditor({
     (_, at) => items.slice(0, at + 1).filter((item) => "connective" in item).length,
   );
   // An update's only condition, or the only one of its only group, stays: the writer refuses it.
-  const lastOne = update && items.length === 1;
+  // So does a delete's.
+  const writes = operation === "update" || operation === "delete";
+  const lastOne = writes && items.length === 1;
+  const [first] = items;
+  // The condition a delete added from the menu starts with: « id est dans [] », which no row holds.
+  const holdsNoRow =
+    operation === "delete" &&
+    items.length === 1 &&
+    first !== undefined &&
+    !("connective" in first) &&
+    first.operator === "inArray" &&
+    first.value?.code.replaceAll(/\s/g, "") === "[]";
   useLayoutEffect(() => {
     if (!refocus.current || !addButton.current) return;
     refocus.current = false;
@@ -2057,17 +2069,27 @@ function WhereEditor({
         Où
       </h3>
       <p className="-mt-1 text-xs text-muted-foreground">
-        {update
-          ? "Les lignes qui remplissent ces conditions. Postgres les vérifie dans la requête : il départage deux écritures simultanées."
-          : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
+        {writes
+          ? `Les lignes qui remplissent ces conditions${operation === "delete" ? ", supprimées" : ""}. Postgres les vérifie dans la requête : il départage deux écritures simultanées.`
+          : operation === "list"
+            ? "Les lignes qui remplissent ces conditions ; sans condition, toutes."
+            : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
         {items.length > 1 &&
           " Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."}
       </p>
       {/* An update added from the menu starts so: it changes no row before a column is given. */}
-      {update && items.length === 0 && "conditions" in where && (
+      {writes && items.length === 0 && "conditions" in where && (
         <p className="flex items-start gap-1.5 text-xs text-status-waiting">
           <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-          Sans condition, elle change toutes les lignes de sa table : ajoutez-en une.
+          {operation === "delete"
+            ? "Sans condition, elle supprime toutes les lignes de sa table : ajoutez-en une."
+            : "Sans condition, elle change toutes les lignes de sa table : ajoutez-en une."}
+        </p>
+      )}
+      {holdsNoRow && first && !("connective" in first) && (
+        <p className="text-xs text-muted-foreground">
+          Elle ne supprime encore aucune ligne : aucune n'a {first.column} dans une liste vide.
+          Changez cette condition.
         </p>
       )}
       {"code" in where ? (
@@ -2155,9 +2177,9 @@ function WhereEditor({
 }
 
 /**
- * What a read or an update does when no row comes back: the run goes on, or fails with a status
- * and a message, as a Échouer does. Chosen, the failure starts with a status that says it: 404
- * for a row not found, 409 for a row an update could not change.
+ * What a read, an update or a delete does when no row comes back: the run goes on, or fails with
+ * a status and a message, as a Échouer does. Chosen, the failure starts with a status that says
+ * it: 404 for a row not found or none to delete, 409 for a row an update could not change.
  */
 function NoRowSettings({
   database,
@@ -2170,21 +2192,38 @@ function NoRowSettings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
-  const read = database.operation === "read";
-  const { noRow } = database;
+  const { noRow, operation } = database;
   // What the client of a route reads: the engine's own message is in English and says nothing of
   // the row (test of 2026-12-13, J20). Changed in « Message » below.
   const table = tableOfStep(database);
-  const message = read
-    ? `Aucune ligne de ${table} ne correspond.`
-    : `Aucune ligne de ${table} n'a été changée.`;
+  const { label, go, status, message } =
+    operation === "update"
+      ? {
+          label: "Si aucune ligne n'est changée",
+          go: "Continuer",
+          status: 409,
+          message: `Aucune ligne de ${table} n'a été changée.`,
+        }
+      : operation === "delete"
+        ? {
+            label: "Si aucune ligne n'est supprimée",
+            go: "Continuer",
+            status: 404,
+            message: `Aucune ligne de ${table} n'a été supprimée.`,
+          }
+        : {
+            label: "Si aucune ligne ne correspond",
+            go: operation === "list" ? "Continuer avec une liste vide" : "Continuer sans ligne",
+            status: 404,
+            message: `Aucune ligne de ${table} ne correspond.`,
+          };
   return (
     <div className="flex flex-col gap-4">
       <SettingChoice
-        label={read ? "Si aucune ligne ne correspond" : "Si aucune ligne n'est changée"}
+        label={label}
         value={noRow ? "fail" : "go"}
         options={[
-          { value: "go", label: read ? "Continuer sans ligne" : "Continuer" },
+          { value: "go", label: go },
           { value: "fail", label: "Échouer" },
         ]}
         disabled={disabled}
@@ -2192,7 +2231,7 @@ function NoRowSettings({
           onEdit({
             kind: "no-row",
             ...part,
-            fail: next === "fail" ? { status: read ? 404 : 409, message } : undefined,
+            fail: next === "fail" ? { status, message } : undefined,
           })
         }
       />
@@ -2228,6 +2267,7 @@ function NoRowSettings({
  * A read keeps one at least: « Aucun » unchecks them here only, until one is checked again.
  */
 function KeptFields({
+  many,
   kept,
   columns,
   types,
@@ -2236,6 +2276,8 @@ function KeptFields({
   disabled,
   onEdit,
 }: {
+  /** A read of rows: each of them has these columns. */
+  many: boolean;
   kept: DbOperation["kept"];
   /** The columns of its table, as the index knows them: none when it does not. */
   columns: readonly string[];
@@ -2364,7 +2406,7 @@ function KeptFields({
       <p id={`${id}-shape`} className="text-xs text-muted-foreground">
         {shape.length > 0 ? (
           <>
-            Une ligne :{" "}
+            {many ? "Chaque ligne" : "Une ligne"} :{" "}
             <code className="font-mono text-foreground">{`{ ${shape.join(", ")} }`}</code>
           </>
         ) : (
@@ -2462,7 +2504,7 @@ function DatabaseValues({
             <span className="font-mono text-sm">{table}</span>
           </>
         )}
-        {transaction && database.operation !== "read" && (
+        {transaction && database.operation !== "read" && database.operation !== "list" && (
           <p className="text-xs text-muted-foreground">
             En transaction : ses écritures et ses émissions partent ensemble.
           </p>
@@ -2471,7 +2513,7 @@ function DatabaseValues({
       {database.where && (
         <WhereEditor
           where={database.where}
-          update={database.operation === "update"}
+          operation={database.operation}
           columns={columns}
           columnType={columnType}
           part={part}
@@ -2510,12 +2552,26 @@ function DatabaseValues({
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "values", name, value })}
         />
       )}
+      {database.operation === "list" && (
+        <SettingField
+          label="Lignes au plus"
+          value={database.limit === undefined ? undefined : String(database.limit)}
+          placeholder="Toutes"
+          inputMode="numeric"
+          hint="Le journal du run garde les lignes que l'étape rend. Vide : toutes."
+          disabled={disabled || readOnly}
+          onCommit={(next) =>
+            onEdit({ kind: "limit", ...part, limit: next === "" ? undefined : integer(next) })
+          }
+        />
+      )}
       {!insert && (
         <NoRowSettings database={database} part={part} disabled={disabled} onEdit={onEdit} />
       )}
-      {database.operation === "read" && (
+      {(database.operation === "read" || database.operation === "list") && (
         <KeptFields
           key={part.at}
+          many={database.operation === "list"}
           kept={database.kept}
           columns={columns}
           types={types}

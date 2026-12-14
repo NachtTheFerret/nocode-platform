@@ -41,12 +41,27 @@ const CONNECTIVES = new Set<string>(["and", "or"]);
 /** The type of the database the generator injects: `private readonly db: Db`. */
 const DATABASE_TYPE = "Db";
 
-/** The calls of each operation, in their order: those marked optional may be left out. */
+/**
+ * The calls of each operation, in their order: those marked optional may be left out. A read and
+ * a read of rows have the same calls: what the statement keeps tells them apart.
+ */
 const CHAINS: Record<DbOperation["operation"], [string, "optional"?][]> = {
   read: [["select"], ["from"], ["where", "optional"], ["limit"]],
+  list: [
+    ["select"],
+    ["from"],
+    ["where", "optional"],
+    ["orderBy", "optional"],
+    ["limit", "optional"],
+  ],
   insert: [["insert"], ["values"], ["returning", "optional"]],
   update: [["update"], ["set"], ["where", "optional"], ["returning", "optional"]],
+  delete: [["delete"], ["where", "optional"], ["returning", "optional"]],
 };
+
+/** The call of a chain that names its table. */
+export const tableCall = (operation: DbOperation["operation"]) =>
+  operation === "read" || operation === "list" ? "from" : operation;
 
 /** The syntax of a database step: what the reader reads, and what the writer changes. */
 export interface DbSyntax {
@@ -96,14 +111,25 @@ function follows(calls: { name: string }[], chain: [string, "optional"?][]) {
   return at === calls.length;
 }
 
-/** Which operation a chain is, when its calls are those of one. */
-const operationOf = (calls: { name: string }[]) =>
-  (Object.keys(CHAINS) as DbOperation["operation"][]).find((operation) =>
+/** The operations a chain may be, those whose calls it has. */
+const operationsOf = (calls: { name: string }[]) =>
+  (Object.keys(CHAINS) as DbOperation["operation"][]).filter((operation) =>
     follows(calls, CHAINS[operation]),
   );
 
-/** Whether each call takes what the subset writes: one table, one object, `limit(1)`. */
-function argumentsFit(calls: Map<string, SyntaxNode>, source: Source) {
+/** A whole number above 0, as a read of rows takes it in `limit`. */
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/**
+ * Whether each call takes what the subset writes: one table, one object, `limit(1)` for a read
+ * of a row, a whole number above 0 for one of rows.
+ */
+function argumentsFit(
+  calls: Map<string, SyntaxNode>,
+  source: Source,
+  operation: DbOperation["operation"],
+) {
   const count = (name: string) => argumentsOf(calls.get(name) as SyntaxNode).length;
   for (const [name, call] of calls) {
     const args = argumentsOf(call);
@@ -113,12 +139,19 @@ function argumentsFit(calls: Map<string, SyntaxNode>, source: Source) {
       case "returning":
         if (count(name) > 1) return false;
         break;
-      case "limit":
-        if (args.length !== 1 || source.literal(args[0]) !== 1) return false;
+      case "limit": {
+        const count = args.length === 1 ? source.literal(args[0]) : undefined;
+        if (operation === "read" ? count !== 1 : !isCount(count)) return false;
+        break;
+      }
+      // Read as code: what the form does not write, kept as it is.
+      case "orderBy":
+        if (args.length === 0) return false;
         break;
       case "from":
       case "insert":
       case "update":
+      case "delete":
         if (args.length !== 1 || args[0]?.name !== "VariableName") return false;
         break;
       default:
@@ -248,21 +281,23 @@ export function dbQueryOf(
   const written = queryStatement(statement, source);
   if (!written?.query) return undefined;
   const chain = chainOf(written.query, source, klass);
-  const operation = chain ? operationOf(chain) : undefined;
-  if (!chain || !operation) return undefined;
+  if (!chain) return undefined;
   const calls = new Map(chain.map(({ name, call }) => [name, call]));
-  if (!argumentsFit(calls, source)) return undefined;
   const { binding } = written;
-  // What comes back: a read takes its first row; a write gives rows only with `returning`.
-  if (operation === "read" ? !binding?.first : binding && !calls.has("returning")) {
-    return undefined;
-  }
-  if (operation === "insert" && binding && !binding.first) return undefined;
+  // What comes back: a read takes its first row, a read of rows keeps them all under a name; a
+  // write gives rows only with `returning`, an insert its one row.
+  const operation = operationsOf(chain).find((candidate) => {
+    if (candidate === "read") return binding?.first === true;
+    if (candidate === "list") return binding !== undefined && !binding.first;
+    if (!binding) return true;
+    return calls.has("returning") && (candidate !== "insert" || binding.first);
+  });
+  if (!operation || !argumentsFit(calls, source, operation)) return undefined;
   const thrown = binding ? guardOf(next, binding, source) : undefined;
   // An insert's check that its row came back (the generator writes one) is not a failure of the
   // run: an insert always gives its row. A read or an update fails as the engine's failure only.
   if (thrown && operation !== "insert" && !isWorkflowError(thrown, source)) return undefined;
-  const table = argumentsOf(calls.get(operation === "read" ? "from" : operation) as SyntaxNode)[0];
+  const table = argumentsOf(calls.get(tableCall(operation)) as SyntaxNode)[0];
   if (!table) return undefined;
   return {
     operation,
@@ -461,6 +496,9 @@ export function dbOperationOf(
   const values = written ? argumentsOf(written)[0] : undefined;
   const select = calls.get("select");
   const selected = select ? argumentsOf(select)[0] : undefined;
+  const limit = calls.get("limit");
+  const count = operation === "list" && limit ? source.literal(argumentsOf(limit)[0]) : undefined;
+  const order = calls.get("orderBy");
   const [status, message] = thrown ? argumentsOf(thrown) : [];
   const code = source.literal(status);
   const text = source.string(message);
@@ -474,6 +512,16 @@ export function dbOperationOf(
     ...(values ? { values: fieldsOrCode(values, source) } : {}),
     ...(selected
       ? { kept: keptOf(selected, local, source) ?? { code: source.of(selected).trim() } }
+      : {}),
+    ...(isCount(count) ? { limit: count } : {}),
+    ...(order
+      ? {
+          order: {
+            code: argumentsOf(order)
+              .map((arg) => source.of(arg).trim())
+              .join(", "),
+          },
+        }
       : {}),
     ...(thrown
       ? {

@@ -159,10 +159,11 @@ export interface DbWhere {
 
 /**
  * What a step written as a method does in the database, when its body is one query in the form
- * the generator writes (plain Drizzle, ADR 0023): read one row, insert one, or update rows.
+ * the generator writes (plain Drizzle, ADR 0023): read one row, read rows (`list`), insert one,
+ * update rows, or delete them.
  */
 export interface DbOperation {
-  operation: "read" | "insert" | "update";
+  operation: "read" | "list" | "insert" | "update" | "delete";
   /** Where the query is (`this.db.select()…`): its values read the names of the method there. */
   at: Location;
   /** The table, as the file names it: `ordersTable`, imported from `@repo/db`. */
@@ -170,21 +171,26 @@ export interface DbOperation {
   /** Its name in the database, once the project names the table: `orders`. */
   tableName?: string;
   /**
-   * Read and update: what a row must hold, none without a `where` (`and`, then); its code when
+   * All but an insert: what a row must hold, none without a `where` (`and`, then); its code when
    * written otherwise (`sql`, `like`, parentheses in parentheses): the code view changes it.
    */
   where?: DbWhere | { code: string };
   /** Insert and update: the columns it writes, `.values({ … })` or `.set({ … })`. */
   values?: Fields;
   /**
-   * A read: the columns of the row it gives, each under its own name (`select({ id: t.id })`);
-   * none for all of them (`select()`). Its code when written otherwise (a column under another
-   * name, `sql`): the code view changes it.
+   * A read, of a row or of rows: the columns of each row it gives, each under its own name
+   * (`select({ id: t.id })`); none for all of them (`select()`). Its code when written otherwise
+   * (a column under another name, `sql`): the code view changes it.
    */
   kept?: string[] | { code: string };
+  /** A read of rows: how many it gives at most (`limit(100)`); none for all of them. */
+  limit?: number;
+  /** A read of rows: the order of its rows, as code (`desc(t.created_at)`); none for any. */
+  order?: { code: string };
   /**
-   * Read and update: the run fails when no row comes back, its status and its message as a
-   * failure has them (`if (!row) throw new WorkflowError(…)`, right after the query).
+   * All but an insert: the run fails when no row comes back (none read, changed or deleted), its
+   * status and its message as a failure has them (`if (!row) throw new WorkflowError(…)`, right
+   * after the query).
    */
   noRow?: { status?: number; message?: string; asCode?: AsCode };
 }

@@ -51,6 +51,13 @@ export type NewPart =
    */
   | { kind: "step"; name: string; does: "read" | "insert" | "update"; table: Imported }
   /**
+   * A step that reads rows of `table`, a hundred at most, kept in a variable of the step's name;
+   * or one that deletes rows (J16), starting with a condition on the column `key` that holds no
+   * row (`inArray(t.id, [])`): it deletes none before its drawer changes it.
+   */
+  | { kind: "step"; name: string; does: "list"; table: Imported }
+  | { kind: "step"; name: string; does: "delete"; table: Imported; key?: string }
+  /**
    * A call to a step of a function of the project (`await this.invoices.send();`, ADR 0023): the
    * function's class, the field of the workflow's class that holds it, and the step's method. A
    * field typed with that class is called when the class has one; `field` is injected by its
@@ -227,8 +234,8 @@ export type DatabaseEdit =
    * A condition of its `where`, by its place among them (in the group `group`, when given): set,
    * added after the last (`index` is their count), or taken off (`condition` undefined). A group
    * goes with its last condition; a new one (`group` is the count of the conditions) starts with
-   * its first, and holds them together the other way (`or` among `and`). An update keeps a
-   * condition: without one, it would change every row of its table.
+   * its first, and holds them together the other way (`or` among `and`). An update and a delete
+   * keep a condition: without one, they would change or delete every row of their table.
    */
   | ({
       kind: "where";
@@ -262,7 +269,9 @@ export type DatabaseEdit =
    * name: `select({ id: ordersTable.id })`; all of them (`select()`) when undefined. A read keeps
    * one at least.
    */
-  | ({ kind: "kept"; columns: readonly string[] | undefined } & PartAt);
+  | ({ kind: "kept"; columns: readonly string[] | undefined } & PartAt)
+  /** How many rows a read of rows gives at most (`limit(…)`, J16): all of them when undefined. */
+  | ({ kind: "limit"; limit: number | undefined } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
@@ -317,6 +326,7 @@ function make(writer: Writer, edit: Edit) {
     case "no-row":
     case "table":
     case "kept":
+    case "limit":
       editDatabase(writer, edit);
       break;
     case "workflow-name":

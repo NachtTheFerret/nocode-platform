@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 
@@ -42,7 +43,13 @@ export interface ActionRow {
   kind: StepAction["kind"] | "no-row";
 }
 
-const DATABASE_LABELS = { read: "Lire", insert: "Insérer", update: "Mettre à jour" } as const;
+const DATABASE_LABELS = {
+  read: "Lire",
+  list: "Lire des lignes",
+  insert: "Insérer",
+  update: "Mettre à jour",
+  delete: "Supprimer",
+} as const;
 
 /** The lines of a query's check: after the query, to the end of its action. */
 const checkLines = (action: Location, query: Location): Location => {
@@ -62,7 +69,9 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
               ? Plus
               : database.operation === "update"
                 ? Pencil
-                : Database,
+                : database.operation === "delete"
+                  ? Trash2
+                  : Database,
           label: DATABASE_LABELS[database.operation],
           detail: databaseDetail(database),
           mono: true,

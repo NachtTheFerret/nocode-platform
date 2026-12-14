@@ -331,10 +331,13 @@ ${body}
       );
     const query = "this.db.select().from(ordersTable).where(eq(ordersTable.id, orderId))";
     expect(read(`    const [row] = await ${query}.limit(1);\n    return row;`)).toBeDefined();
-    // Every row, two rows, or all the rows bound: no « Lire une ligne ».
+    // Every row given back, or the first of two: no « Lire une ligne ». All the rows kept under a
+    // name are « Lire des lignes » (J16), however few.
     expect(read(`    return ${query};`)).toBeUndefined();
     expect(read(`    const [row] = await ${query}.limit(2);\n    return row;`)).toBeUndefined();
-    expect(read(`    const rows = await ${query}.limit(1);\n    return rows;`)).toBeUndefined();
+    expect(read(`    const rows = await ${query}.limit(1);\n    return rows;`)?.operation).toBe(
+      "list",
+    );
     // Another statement, a return that calls, a failure that is not the engine's.
     expect(
       read(`    const [row] = await ${query}.limit(1);\n    console.log(row);\n    return row;`),
@@ -420,5 +423,117 @@ ${body}
       ]),
     ).toBeUndefined();
     expect(named([table("packages/other/src/tables/orders.table.ts")])).toBeUndefined();
+  });
+});
+
+describe("rows read together, and rows deleted (test of 2026-12-13, J16)", () => {
+  const table = { local: "ordersTable", from: "@repo/db" };
+  const byOrder = {
+    connective: "and",
+    conditions: [{ column: "id", operator: "eq", value: { kind: "reference", code: "orderId" } }],
+  };
+  /** What the reader reads of the step `hours`, its body `body`. */
+  const stepWith = (body: string, decorator = "@Step()") =>
+    databaseOf(
+      workflowWith(
+        `
+  ${decorator}
+  async hours(orderId: string) {
+${body}
+  }`,
+        "    await this.hours(input.order_id);",
+      ),
+      "hours",
+    );
+  const rowsOf = (query: string, after = "") =>
+    stepWith(`    const rows = await this.db${query};${after}\n    return rows;`);
+
+  it("reads the rows a step gives together, at most so many, with their conditions and their columns", () => {
+    expect(
+      rowsOf(".select().from(ordersTable).where(eq(ordersTable.id, orderId)).limit(100)"),
+    ).toEqual({ operation: "list", at: expect.any(Object), table, where: byOrder, limit: 100 });
+    // Every row of the table: no condition, no limit.
+    expect(rowsOf(".select().from(ordersTable)")).toEqual({
+      operation: "list",
+      at: expect.any(Object),
+      table,
+      where: { connective: "and", conditions: [] },
+    });
+    // One row at most is still rows, when the step keeps them all: a list of one.
+    expect(rowsOf(".select().from(ordersTable).limit(1)")).toMatchObject({
+      operation: "list",
+      limit: 1,
+    });
+    // The columns kept of each row, as a read keeps them.
+    expect(
+      rowsOf(".select({ id: ordersTable.id, status: ordersTable.status }).from(ordersTable)"),
+    ).toMatchObject({ operation: "list", kept: ["id", "status"] });
+    // An order, which the form does not write: kept as its code.
+    expect(
+      rowsOf(".select().from(ordersTable).orderBy(desc(ordersTable.created_at)).limit(20)"),
+    ).toMatchObject({
+      operation: "list",
+      order: { code: "desc(ordersTable.created_at)" },
+      limit: 20,
+    });
+    // The run fails when no row comes back, as a read fails.
+    expect(
+      rowsOf(
+        ".select().from(ordersTable).where(eq(ordersTable.id, orderId))",
+        '\n    if (rows.length === 0) {\n      throw new WorkflowError(404, "Aucune heure");\n    }',
+      ),
+    ).toMatchObject({ operation: "list", noRow: { status: 404, message: "Aucune heure" } });
+  });
+
+  it("reads as code rows it cannot say: a limit that is no whole number above 0, an order out of place", () => {
+    for (const query of [
+      ".select().from(ordersTable).limit(count)",
+      ".select().from(ordersTable).limit(0)",
+      ".select().from(ordersTable).limit(1.5)",
+      ".select().from(ordersTable).limit(10).where(eq(ordersTable.id, orderId))",
+      ".select().from(ordersTable).limit(10).orderBy(ordersTable.id)",
+    ]) {
+      expect(rowsOf(query)).toBeUndefined();
+    }
+    // Rows read and kept nowhere, or given back as the query itself: nothing for the steps after.
+    expect(stepWith("    await this.db.select().from(ordersTable);")).toBeUndefined();
+    expect(stepWith("    return this.db.select().from(ordersTable);")).toBeUndefined();
+  });
+
+  it("reads a delete, its conditions, and its failure when it deletes no row", () => {
+    const transactional = "@Step({ transactional: true })";
+    expect(
+      stepWith(
+        "    await this.db.delete(ordersTable).where(eq(ordersTable.id, orderId));",
+        transactional,
+      ),
+    ).toEqual({ operation: "delete", at: expect.any(Object), table, where: byOrder });
+    // The one a step added from the menu starts with: « id est dans [] », which deletes nothing.
+    expect(
+      stepWith("    await this.db.delete(ordersTable).where(inArray(ordersTable.id, []));"),
+    ).toMatchObject({
+      operation: "delete",
+      where: {
+        conditions: [
+          { column: "id", operator: "inArray", value: { kind: "expression", code: "[]" } },
+        ],
+      },
+    });
+    expect(stepWith("    await this.db.delete(ordersTable);")).toMatchObject({
+      operation: "delete",
+      where: { connective: "and", conditions: [] },
+    });
+    // It gives back the rows it deletes, to fail when there are none.
+    expect(
+      stepWith(
+        '    const rows = await this.db.delete(ordersTable).where(eq(ordersTable.id, orderId)).returning();\n    if (rows.length === 0) throw new WorkflowError(404, "Rien à supprimer");',
+        transactional,
+      ),
+    ).toMatchObject({ operation: "delete", noRow: { status: 404, message: "Rien à supprimer" } });
+    // Rows named that the query does not give back, a table that is no name: code.
+    expect(
+      stepWith("    const rows = await this.db.delete(ordersTable);\n    return rows;"),
+    ).toBeUndefined();
+    expect(stepWith("    await this.db.delete(tables.orders);")).toBeUndefined();
   });
 });

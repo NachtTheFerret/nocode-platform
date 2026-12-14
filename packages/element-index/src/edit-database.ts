@@ -8,6 +8,7 @@ import {
   DRIZZLE_MODULE,
   likeEscaped,
   NO_VALUE,
+  tableCall,
 } from "./database";
 import type { DatabaseEdit, DbConditionInput, ValueEdit } from "./edit";
 import {
@@ -58,10 +59,41 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
     case "kept":
       setKept(writer, edit);
       break;
+    case "limit":
+      setLimit(writer, edit);
+      break;
   }
 }
 
 const KEPT_BY_A_READ = "Les champs gardés sont ceux d'une lecture.";
+const LIMIT_OF_A_LIST = "Un nombre de lignes est celui d'une lecture de lignes.";
+
+/**
+ * How many rows a read of rows gives at most: `limit(20)`, changed where it is or added at the end
+ * of its chain; taken off for all of them.
+ */
+function setLimit(writer: Writer, edit: Extract<DatabaseEdit, { kind: "limit" }>) {
+  const { syntax } = databaseStep(writer, edit.at, edit.undo, LIMIT_OF_A_LIST);
+  if (syntax.operation !== "list") refuse(LIMIT_OF_A_LIST);
+  const { limit } = edit;
+  if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1)) {
+    refuse("Le nombre de lignes est un entier, 1 au moins.");
+  }
+  const call = syntax.calls.get("limit");
+  if (limit === undefined) {
+    if (!call) return;
+    // `limit` goes, from the end of the call before it: its line with it, in a chain.
+    const before = calleeOf(call)?.firstChild as SyntaxNode;
+    writer.change(before.to, call.to, "");
+    return;
+  }
+  if (call) {
+    const list = call.getChild("ArgList") as SyntaxNode;
+    writer.change(list.from, list.to, `(${limit})`);
+  } else {
+    writer.change(syntax.query.to, syntax.query.to, `.limit(${limit})`);
+  }
+}
 
 /**
  * The columns a read keeps, in its `select`: `select({ id: ordersTable.id })`, each under its own
@@ -71,7 +103,9 @@ const KEPT_BY_A_READ = "Les champs gardés sont ceux d'une lecture.";
 function setKept(writer: Writer, edit: Extract<DatabaseEdit, { kind: "kept" }>) {
   const { database, syntax } = databaseStep(writer, edit.at, edit.undo, KEPT_BY_A_READ);
   const list = syntax.calls.get("select")?.getChild("ArgList");
-  if (syntax.operation !== "read" || !list) refuse(KEPT_BY_A_READ);
+  if ((syntax.operation !== "read" && syntax.operation !== "list") || !list) {
+    refuse(KEPT_BY_A_READ);
+  }
   let written = "";
   if (edit.columns) {
     const columns = [...new Set(edit.columns)];
@@ -187,6 +221,8 @@ function conditionCode(condition: DbConditionInput, table: string, values: Value
 
 const LAST_OF_AN_UPDATE =
   "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.";
+const LAST_OF_A_DELETE =
+  "Une suppression garde au moins une condition : sans elle, elle supprimerait toutes les lignes de sa table.";
 const NOT_THERE = "Cette étape n'a pas cette condition.";
 
 /** Takes `nodes[index]` out of the arguments it is among, with the comma that joins it. */
@@ -208,7 +244,7 @@ function whereOf(writer: Writer, edit: { at: number; undo?: boolean | undefined 
     writer,
     edit.at,
     edit.undo,
-    "Une condition est celle d'une lecture ou d'une mise à jour.",
+    "Une condition est celle d'une lecture, d'une mise à jour ou d'une suppression.",
   );
   const { database, syntax } = step;
   if (syntax.operation === "insert") refuse("Une insertion n'a pas de condition.");
@@ -243,8 +279,10 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
   /** A new condition or group after the others, the first of the `where` or the second. */
   const add = (code: string, needed: string[]) => {
     if (!given) {
-      // The first: after the call before `where` in the chain (`from(…)`, `set(…)`).
-      const before = syntax.calls.get(syntax.operation === "read" ? "from" : "set") as SyntaxNode;
+      // The first: after the call before `where` in the chain (`from(…)`, `set(…)`, `delete(…)`).
+      const before = syntax.calls.get(
+        syntax.operation === "update" ? "set" : tableCall(syntax.operation),
+      ) as SyntaxNode;
       writer.change(before.to, before.to, `.where(${code})`);
       syncImports(writer, [], needed, DRIZZLE_MODULE);
     } else if (!top) {
@@ -263,6 +301,7 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
     if (!node || !given || !call) return refuse(NOT_THERE);
     if (count === 1) {
       if (syntax.operation === "update") refuse(LAST_OF_AN_UPDATE);
+      if (syntax.operation === "delete") refuse(LAST_OF_A_DELETE);
       // `where` goes, from the end of the call before it: its line with it, in a chain.
       const before = calleeOf(call)?.firstChild as SyntaxNode;
       writer.change(before.to, call.to, "");
@@ -350,7 +389,10 @@ export function setColumn(writer: Writer, edit: Extract<ValueEdit, { kind: "fiel
     edit.undo,
     "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
   );
-  if (syntax.operation === "read") refuse("Une lecture n'écrit pas de colonne.");
+  if (syntax.operation === "read" || syntax.operation === "list") {
+    refuse("Une lecture n'écrit pas de colonne.");
+  }
+  if (syntax.operation === "delete") refuse("Une suppression n'écrit pas de colonne.");
   const call = syntax.calls.get(syntax.operation === "insert" ? "values" : "set") as SyntaxNode;
   const object = argumentsOf(call)[0];
   if (!object || !fieldsOf(object, writer.source)) {
@@ -410,7 +452,7 @@ function setNoRow(writer: Writer, edit: Extract<DatabaseEdit, { kind: "no-row" }
     writer,
     edit.at,
     edit.undo,
-    "Un échec faute de ligne est celui d'une lecture ou d'une mise à jour.",
+    "Un échec faute de ligne est celui d'une lecture, d'une mise à jour ou d'une suppression.",
   );
   if (syntax.operation === "insert") {
     refuse("Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.");
@@ -423,9 +465,9 @@ function setNoRow(writer: Writer, edit: Extract<DatabaseEdit, { kind: "no-row" }
     if (!lines)
       refuse("Cet échec partage ses lignes avec d'autre code : retirez-le dans la vue Code.");
     removeLines(writer, lines.from, lines.to);
-    // The rows of an update nothing else reads: `const rows = await …` is `await …` again.
+    // The rows of a write nothing else reads: `const rows = await …` is `await …` again.
     const value = statement.getChild("AwaitExpression");
-    if (syntax.operation === "update" && binding && value) {
+    if ((syntax.operation === "update" || syntax.operation === "delete") && binding && value) {
       if (!reads(writer, body, binding.name, [guard, { from: statement.from, to: value.from }])) {
         writer.change(statement.from, value.from, "");
       }

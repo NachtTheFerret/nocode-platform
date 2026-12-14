@@ -1,20 +1,24 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { useListProjects } from "#src/api/generated/api";
+import { useGetRepository, useListProjects, useReadElementIndex } from "#src/api/generated/api";
+import type { ElementIndex } from "#src/api/generated/api.schemas";
+import { KIND_WORDS } from "#src/components/element-heading";
 import { LoadError, Loading } from "#src/components/load-state";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Kbd } from "#src/components/ui/kbd";
 import { menuItem } from "#src/components/ui/menu";
+import { startBranchOf } from "#src/lib/editor-branch";
 import {
   homeLink,
   isId,
   overviewLink,
   placeOf,
+  projectEditorLink,
   projectLink,
   runLink,
   runsLink,
@@ -71,9 +75,59 @@ const ACTIONS: Item[] = [
   },
 ];
 
+type Element = ElementIndex["elements"][number];
+
+/** How an element is known: its slug or its name, else the name it is declared as, else its file. */
+function nameOf(element: Element) {
+  const own =
+    element.kind === "workflow" || element.kind === "function" ? element.slug : element.name;
+  const name = own ?? element.declaredAs ?? element.path.slice(element.path.lastIndexOf("/") + 1);
+  return element.kind === "workflow" && element.version > 1 ? `${name} v${element.version}` : name;
+}
+
+/**
+ * The elements of the project of the page (ADR 0020, « Une seule palette »), read on the branch
+ * the editor shows, or opens on: each opens its file there. None outside a project, and none
+ * until the palette opens.
+ */
+function useProjectElements(open: boolean, project: { id: string; slug: string } | undefined) {
+  const navigate = useNavigate();
+  const asked = (useSearch({ strict: false }) as { branch?: string }).branch;
+  const projects = useListProjects();
+  const known = projects.data?.projects.find((item) => item.id === project?.id);
+  const repository = useGetRepository(project?.id ?? "", {
+    query: { enabled: open && project !== undefined && asked === undefined, staleTime: 30_000 },
+  });
+  const workspace = repository.data?.workspace;
+  const branch =
+    asked ??
+    (known && workspace && workspace.branches.length > 0
+      ? startBranchOf(known, workspace)
+      : undefined);
+  const index = useReadElementIndex(
+    project?.id ?? "",
+    { branch: branch ?? "" },
+    {
+      query: { enabled: open && project !== undefined && branch !== undefined, staleTime: 30_000 },
+    },
+  );
+  return useMemo<Item[]>(
+    () =>
+      project && branch !== undefined
+        ? (index.data?.elements ?? []).map((element) => ({
+            value: `element:${element.path}:${element.at.from}`,
+            label: nameOf(element),
+            hint: KIND_WORDS[element.kind],
+            run: () => navigate(projectEditorLink(project.slug, { branch, path: element.path })),
+          }))
+        : [],
+    [index.data, project, branch, navigate],
+  );
+}
+
 /**
  * Ctrl K: go anywhere by typing. Projects, environments and their pages, the settings, a few
- * actions; and a run id pasted, opened in the environment of the page. The whole screen of a
+ * actions; in a project, its elements; and a run id pasted, opened in the environment of the page. The whole screen of a
  * phone, where the keyboard of the screen takes half of it; a box high on the page from a tablet.
  */
 export function CommandPalette({
@@ -89,6 +143,12 @@ export function CommandPalette({
   const navigate = useNavigate();
   const projects = useListProjects();
   const here = useEnvironmentSlugs();
+  const slug = (useParams({ strict: false }) as { project?: string }).project;
+  const current = projects.data?.projects.find(
+    (project) => project.slug === slug || project.id === slug,
+  );
+  const elements = useProjectElements(open, current);
+  // Short enough for a phone of 320 px: the label of the field says it whole, elements included.
   const placeholder = here ? "Projet, action, id de run…" : "Projet, action…";
   const [query, setQuery] = useState("");
   // Closed in any way, it opens empty again: Ctrl K closes it from outside, where the dialog
@@ -164,10 +224,11 @@ export function CommandPalette({
             };
     return [
       ...(found ? [{ value: "Run", items: [found] }] : []),
+      ...(elements.length > 0 ? [{ value: "Éléments", items: elements }] : []),
       { value: "Aller à", items: places },
       { value: "Actions", items: ACTIONS },
     ];
-  }, [places, runId, here, navigate]);
+  }, [places, elements, runId, here, navigate]);
 
   return (
     <DialogShell
@@ -199,8 +260,10 @@ export function CommandPalette({
             <Autocomplete.Input
               aria-label={
                 here
-                  ? "Chercher un projet, un environnement, une action, ou coller l'id d'un run"
-                  : "Chercher un projet, un environnement ou une action"
+                  ? "Chercher un projet, un environnement, un élément, une action, ou coller l'id d'un run"
+                  : current
+                    ? "Chercher un projet, un environnement, un élément ou une action"
+                    : "Chercher un projet, un environnement ou une action"
               }
               placeholder={placeholder}
               className="peer h-11 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-transparent forced-colors:placeholder:text-[GrayText]"

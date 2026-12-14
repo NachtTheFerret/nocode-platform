@@ -621,6 +621,44 @@ describe("the editor of a project", () => {
     await expect.element(row("notes.md")).toBeVisible();
   });
 
+  it("finds the elements of the project in Ctrl K, and opens one's file (ADR 0020)", async () => {
+    const path = "apps/orders/ship.workflow.ts";
+    const [element] = readFile(
+      path,
+      '@Workflow({ slug: "ship-order", trigger: { type: "manual" } })\nexport class ShipWorkflow {}\n',
+    ).elements;
+    const branches: (string | null)[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", ({ request }) => {
+        branches.push(new URL(request.url).searchParams.get("branch"));
+        return HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          truncated: false,
+          problems: [],
+          elements: [element],
+        });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByRole("tree")).toBeVisible();
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+    const palette = screen.getByRole("dialog", { name: "Palette de commandes" });
+    await palette.getByRole("combobox").fill("ship");
+
+    const option = palette.getByText("ship-order", { exact: true });
+    await expect.element(option).toBeVisible();
+    await expect.element(palette.getByText("Workflow", { exact: true })).toBeVisible();
+    await option.click();
+
+    await expect.element(palette).not.toBeInTheDocument();
+    await expect.poll(() => screen.router.state.location.search).toMatchObject({ path });
+    // The branch the editor shows: the index of another would list other elements.
+    expect(branches.at(-1)).toBe(screen.router.state.location.search.branch ?? "main");
+  });
+
   it("says a binary file does not open, and downloads it", async () => {
     const screen = await renderApp(`${editor}?path=images.zip`);
     await expect

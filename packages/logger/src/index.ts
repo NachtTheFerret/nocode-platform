@@ -63,11 +63,16 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
     autoLogging: { ignore: (request) => request.url === "/health" },
     // A fault of the tool as an error, a refusal as a warning: pino-http logs them all at the level
     // of a request that went well. A read that went well is debug: the screens read again what
-    // they show, every second for some, and those lines were 95 % of the log.
+    // they show, every second for some, and those lines were 95 % of the log. A read that finds
+    // nothing (404) is an answer too: the console asks whether a draft, or a committed file, is
+    // there each time it opens one, and those warnings buried the true ones (J32). A route that
+    // does not exist answers 404 as well: debug too, which LOG_LEVEL=debug shows.
     customLogLevel: (request, response, error) => {
+      const read = request.method === "GET" || request.method === "HEAD";
       if (response.statusCode >= 500) return "error";
+      if (read && response.statusCode === 404) return "debug";
       if (response.statusCode >= 400 || error) return "warn";
-      return request.method === "GET" || request.method === "HEAD" ? "debug" : "info";
+      return read ? "debug" : "info";
     },
     // A refusal (a 4xx: a file that is not there, a branch that moved) is an answer, not a fault:
     // its message and its problem say it all, its stack says where the code threw it.

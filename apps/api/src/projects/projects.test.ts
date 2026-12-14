@@ -6239,6 +6239,30 @@ describe("the checks of a project", () => {
     });
   });
 
+  it("lists what a migration it committed may do to the rows there (test of 2026-12-14, J33)", async () => {
+    const { id } = await started();
+    const job = await executor.startMigrations(id, {
+      branch: "main",
+      message: "chore: migration de la base",
+      author: { name: "Outil no-code", email: "nocode@localhost" },
+    });
+    const path = "packages/db/migrations/20261214120000_reference/migration.sql";
+    const warnings = [
+      { kind: "not_null_without_default", path, table: "chantiers", column: "reference" },
+      { kind: "drop_table", path, table: "brouillons" },
+    ] as const;
+    const listed = vi
+      .spyOn(executor, "jobs")
+      .mockResolvedValueOnce({ jobs: [{ ...job, status: "passed", warnings: [...warnings] }] });
+    onTestFinished(() => listed.mockRestore());
+
+    const { body } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main", kind: "migrations" })
+      .expect(200);
+    expect(body.jobs[0]).toMatchObject({ id: job.id, warnings });
+  });
+
   it("refuses answers it would not pass on, a branch that is not there, and a protected one", async () => {
     const { id } = await started();
     const before = executor.migrations.length;

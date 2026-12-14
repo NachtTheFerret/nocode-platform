@@ -192,7 +192,9 @@ When you upgrade one of these libraries, update or remove its entry.
   generated hooks (`checkHealth` → `useCheckHealth`). After an API change, the web app picks
   it up through `turbo run generate`.
 - t3-env: build blocks as functions of `runtimeEnv` so tests can pass their own values.
-- MSW 3: `worker.start({ onUnhandledFrame })` replaces `onUnhandledRequest`.
+- MSW 3: `worker.start({ onUnhandledFrame })` replaces `onUnhandledRequest`. `worker.stop()`
+  waits until every request a handler holds is answered: never `delay("infinite")`, answer a
+  held request when the test ends (`onTestFinished`).
 
 <!-- feature:queue -->
 

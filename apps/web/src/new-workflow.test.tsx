@@ -318,6 +318,47 @@ describe("a new workflow", () => {
     );
   });
 
+  // A route of a resource (`/chantiers/:id/terminer`) was refused on Créer: its parameter had to be
+  // written by hand in the workflow and its controller (test of 2026-12-13, J34).
+  it("takes a parameter of its path as a field of its input, which its route reads in the path (J34)", async () => {
+    const screen = await renderApp(`${editor}?path=${CHECKOUT}`);
+    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Expédier");
+    const path = dialog.getByRole("textbox", { name: "Chemin" });
+    await expect
+      .element(path)
+      .toHaveAccessibleDescription(
+        "Un paramètre s'écrit :nom, entre deux / : /chantiers/:id/terminer.",
+      );
+    await path.fill("/orders/:orderId/lines/:line");
+    await expect
+      .element(path)
+      .toHaveAccessibleDescription(
+        ":orderId et :line deviennent des champs texte de l'entrée du workflow, que la route lit dans le chemin.",
+      );
+    await path.fill("/orders/:id/ship");
+    await expect
+      .element(path)
+      .toHaveAccessibleDescription(
+        ":id devient un champ texte de l'entrée du workflow, que la route lit dans le chemin.",
+      );
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "expedier.workflow.ts" }), SOON)
+      .toBeVisible();
+    const [workflow, , controller] = batches[0]!.map((draft) => draft.content);
+    expect(workflow).toContain("export const expedierInput = z.object({ id: z.string() });");
+    expect(workflow).toContain('route: { method: "POST", path: "/orders/:id/ship" },');
+    expect(controller).toContain("@Param({ schema: expedierInput.pick({ id: true }) })");
+    expect(controller).toContain("@Body({ schema: expedierInput.omit({ id: true }) })");
+    expect(controller).toContain(
+      "return this.workflows.run(ExpedierWorkflow, { ...body, ...params });",
+    );
+  });
+
   // From the home of the editor, it went in apps/api/src/ with no way to change it: the workflow
   // and its route out of the module of the folder meant (test of 2026-12-13, J27).
   it("goes in a folder of its application chosen in its window, provided by its module (J27)", async () => {

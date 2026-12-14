@@ -69,8 +69,19 @@ const NEST = "@nestjs/common";
 /** The methods whose input comes in the body; the others take it from the query. */
 const WITH_BODY = new Set<NewRouteMethod>(["POST", "PUT", "PATCH"]);
 
+/** A parameter of a path, as Nest and the engine write it: `:id`, alone between two `/`. */
+const PARAMETER = /^:[A-Za-z_]\w*$/;
+
 /** Whether a text is written as the engine wants a slug. */
 export const isSlug = (text: string) => SLUG.test(text);
+
+/** The parameters of a route's path, in their order: `/orders/:id/lines/:line` gives `id`, `line`. */
+export function pathParametersOf(path: string) {
+  return path
+    .split("/")
+    .filter((segment) => PARAMETER.test(segment))
+    .map((segment) => segment.slice(1));
+}
 
 /** The slug a name suggests: `Prévenir le transporteur` gives `prevenir-le-transporteur`. */
 export function slugOf(name: string) {
@@ -113,11 +124,15 @@ export function checkNewWorkflow(workflow: NewWorkflow): string | undefined {
       return `La méthode ${method} n'est pas une de ${NEW_ROUTE_METHODS.join(", ")}.`;
     }
     if (!path.startsWith("/")) return "Le chemin commence par / : /notify-carrier.";
-    if (path.includes(":")) {
-      // The input of a new workflow has no field: a parameter would reach nothing.
-      return "Un paramètre de chemin (:id) s'ajoute ensuite dans la vue Code, dans le workflow et dans son contrôleur.";
+    const segments = path.split("/");
+    if (segments.some((segment) => segment.includes(":") && !PARAMETER.test(segment))) {
+      return "Un paramètre de chemin s'écrit :nom, seul entre deux / : /chantiers/:id/terminer.";
     }
-    if (!/^\/[\w\-.~/]*$/.test(path)) {
+    const parameters = pathParametersOf(path);
+    const twice = parameters.find((name, at) => parameters.indexOf(name) !== at);
+    if (twice !== undefined) return `Le paramètre :${twice} est deux fois dans le chemin.`;
+    const plain = segments.filter((segment) => !PARAMETER.test(segment)).join("/");
+    if (!/^[\w\-.~/]*$/.test(plain)) {
       return "Le chemin ne prend que des lettres sans accent, des chiffres, des tirets, des points, ~ et /.";
     }
   } else if (
@@ -142,9 +157,11 @@ function workflowSource(workflow: NewWorkflow) {
       "",
       `import { Workflow, type WorkflowRun } from ${quoted(DECORATOR)};`,
     );
-    // Exported: the controller validates the request with it.
+    // Exported: the controller validates the request with it. A parameter of the path is a text
+    // field of it, as the path gives it: its type is changed in the fields of the input.
+    const fields = pathParametersOf(path).map((name) => `${name}: z.string()`);
     declarations.push(
-      `export const ${input} = z.object({});`,
+      `export const ${input} = z.object(${fields.length > 0 ? `{ ${fields.join(", ")} }` : "{}"});`,
       `type Input = z.output<typeof ${input}>;`,
     );
     settings.push(
@@ -270,8 +287,12 @@ function controllerSource(place: ControllerPlace, modulePath: string, workflow: 
 /** The decorators of `@nestjs/common` a route of `workflow` needs. */
 function nestNames(workflow: NewWorkflow) {
   if (workflow.trigger.type !== "http") return [];
-  const { method } = workflow.trigger;
-  return [method[0] + method.slice(1).toLowerCase(), WITH_BODY.has(method) ? "Body" : "Query"];
+  const { method, path } = workflow.trigger;
+  return [
+    method[0] + method.slice(1).toLowerCase(),
+    WITH_BODY.has(method) ? "Body" : "Query",
+    ...(pathParametersOf(path).length > 0 ? ["Param"] : []),
+  ];
 }
 
 /**
@@ -323,12 +344,33 @@ function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow):
   }
   const from = WITH_BODY.has(method) ? "Body" : "Query";
   const value = from === "Body" ? "body" : "query";
-  const route = [
-    `@${method[0]}${method.slice(1).toLowerCase()}(${quoted(path)})`,
-    `async ${handler}(@${from}({ schema: ${input} }) ${value}: z.output<typeof ${input}>) {`,
-    `${unit}return this.${field}.run(${className}, ${value});`,
-    "}",
-  ].map((line) => `${unit}${line}`);
+  const parameters = pathParametersOf(path);
+  const decorator = `@${method[0]}${method.slice(1).toLowerCase()}(${quoted(path)})`;
+  let route: string[];
+  if (parameters.length === 0) {
+    route = [
+      decorator,
+      `async ${handler}(@${from}({ schema: ${input} }) ${value}: z.output<typeof ${input}>) {`,
+      `${unit}return this.${field}.run(${className}, ${value});`,
+      "}",
+    ];
+  } else {
+    // The path gives its parameters, the body or the query the rest of the input: both are
+    // derived from the input, so a field added to it later reaches the route without a change.
+    const picked = `{ ${parameters.map((name) => `${name}: true`).join(", ")} }`;
+    const names = parameters.map((name) => quoted(name)).join(" | ");
+    const output = `z.output<typeof ${input}>`;
+    route = [
+      decorator,
+      `async ${handler}(`,
+      `${unit}@Param({ schema: ${input}.pick(${picked}) }) params: Pick<${output}, ${names}>,`,
+      `${unit}@${from}({ schema: ${input}.omit(${picked}) }) ${value}: Omit<${output}, ${names}>,`,
+      ") {",
+      `${unit}return this.${field}.run(${className}, { ...${value}, ...params });`,
+      "}",
+    ];
+  }
+  route = route.map((line) => `${unit}${line}`);
   // After the last member, a blank line between; in an empty class, after the constructor made.
   const close = body.lastChild!;
   const at = writer.text.slice(0, close.from).trimEnd().length;

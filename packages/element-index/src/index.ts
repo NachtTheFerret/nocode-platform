@@ -51,6 +51,7 @@ export {
   type NewTrigger,
   type NewWorkflow,
   namesOf,
+  pathParametersOf,
   slugOf,
   workflowPathOf,
   type WrittenFile,

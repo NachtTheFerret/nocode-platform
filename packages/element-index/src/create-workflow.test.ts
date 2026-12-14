@@ -197,6 +197,51 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
     );
   });
 
+  it("takes a parameter of its path as a field of its input, which its route reads in the path (J34)", () => {
+    const [workflow, , controller] = written(
+      notify({ type: "http", method: "POST", path: "/orders/:id/ship" }),
+      { path: ORDERS, text: ordersModule },
+      listed,
+    );
+    expect(workflow!.text).toContain(
+      "export const notifyCarrierInput = z.object({ id: z.string() });",
+    );
+    expect(workflow!.text).toContain('route: { method: "POST", path: "/orders/:id/ship" },');
+    expect(controller!.text).toContain(`  @Post("/orders/:id/ship")
+  async notifyCarrier(
+    @Param({ schema: notifyCarrierInput.pick({ id: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "id">,
+    @Body({ schema: notifyCarrierInput.omit({ id: true }) }) body: Omit<z.output<typeof notifyCarrierInput>, "id">,
+  ) {
+    return this.workflows.run(NotifyCarrierWorkflow, { ...body, ...params });
+  }`);
+    expect(controller!.text).toContain(
+      'import { Body, Controller, Inject, Param, Post } from "@nestjs/common";',
+    );
+    const read = readFile(workflow!.path, workflow!.text);
+    expect(read.problems).toEqual([]);
+    expect(read.elements[0]).toMatchObject({
+      trigger: { type: "http", method: "POST", path: "/orders/:id/ship" },
+    });
+  });
+
+  it("reads each parameter of the path of a GET, the rest of its input in the query (J34)", () => {
+    const [workflow, , controller] = written(
+      notify({ type: "http", method: "GET", path: "/orders/:orderId/lines/:line" }),
+      { path: ORDERS, text: ordersModule },
+      listed,
+    );
+    expect(workflow!.text).toContain(
+      "export const notifyCarrierInput = z.object({ orderId: z.string(), line: z.string() });",
+    );
+    expect(controller!.text).toContain(`  @Get("/orders/:orderId/lines/:line")
+  async notifyCarrier(
+    @Param({ schema: notifyCarrierInput.pick({ orderId: true, line: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
+    @Query({ schema: notifyCarrierInput.omit({ orderId: true, line: true }) }) query: Omit<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
+  ) {
+    return this.workflows.run(NotifyCarrierWorkflow, { ...query, ...params });
+  }`);
+  });
+
   it("makes the controller of a module that has none, and lists it before the providers", () => {
     const shipping = `import { Module } from "@nestjs/common";
 
@@ -512,8 +557,16 @@ describe("what a new workflow refuses", () => {
       "Le chemin commence par / : /notify-carrier.",
     );
     expect(check({ trigger: { type: "http", method: "POST", path: "/orders/:id" } })).toBe(
-      "Un paramètre de chemin (:id) s'ajoute ensuite dans la vue Code, dans le workflow et dans son contrôleur.",
+      undefined,
     );
+    for (const path of ["/orders/:", "/orders/a:id", "/orders/:id-x", "/orders/:1d"]) {
+      expect(check({ trigger: { type: "http", method: "POST", path } })).toBe(
+        "Un paramètre de chemin s'écrit :nom, seul entre deux / : /chantiers/:id/terminer.",
+      );
+    }
+    expect(
+      check({ trigger: { type: "http", method: "POST", path: "/orders/:id/lines/:id" } }),
+    ).toBe("Le paramètre :id est deux fois dans le chemin.");
     expect(check({ trigger: { type: "http", method: "POST", path: "/commandes payées" } })).toBe(
       "Le chemin ne prend que des lettres sans accent, des chiffres, des tirets, des points, ~ et /.",
     );

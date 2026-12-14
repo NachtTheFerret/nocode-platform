@@ -1,10 +1,16 @@
-import { keepVersion } from "@repo/element-index";
-import { useQueryClient } from "@tanstack/react-query";
+import { KEPT_VERSION, keepVersion } from "@repo/element-index";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CircleX, TriangleAlert } from "lucide-react";
+import { Archive, CircleX, Hourglass, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
-import { readRepositoryFile, useListDrafts, useReadElementIndex } from "#src/api/generated/api";
+import {
+  getListEnvironmentWorkflowsQueryOptions,
+  getReadEnvironmentHealthQueryOptions,
+  readRepositoryFile,
+  useListDrafts,
+  useReadElementIndex,
+} from "#src/api/generated/api";
 import type { ElementIndex, Project } from "#src/api/generated/api.schemas";
 import { KIND_WORDS, TriggerChip } from "#src/components/element-heading";
 import { QueryState } from "#src/components/load-state";
@@ -13,8 +19,10 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { textLink } from "#src/components/ui/text-link";
 import { announce } from "#src/lib/announce";
+import { upOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
+import { type Retiring, retiringOf } from "#src/lib/retiring";
 import { cn } from "#src/lib/utils";
 
 type Element = ElementIndex["elements"][number];
@@ -42,11 +50,14 @@ export function ElementIndexPanel({
   project,
   branch,
   readOnly = false,
+  onRetire,
 }: {
   project: Project;
   branch: string;
   /** A protected branch: what is wrong is said, nothing is written. */
   readOnly?: boolean;
+  /** « Retirer » a kept version: its file deleted, as a draft, with what declares it. */
+  onRetire?: (path: string) => void;
 }) {
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   return (
@@ -63,7 +74,15 @@ export function ElementIndexPanel({
             : undefined
         }
       >
-        {(data) => <IndexBody project={project} branch={branch} index={data} readOnly={readOnly} />}
+        {(data) => (
+          <IndexBody
+            project={project}
+            branch={branch}
+            index={data}
+            readOnly={readOnly}
+            onRetire={onRetire}
+          />
+        )}
       </QueryState>
     </section>
   );
@@ -74,23 +93,27 @@ function IndexBody({
   branch,
   index,
   readOnly,
+  onRetire,
 }: {
   project: Project;
   branch: string;
   index: ElementIndex;
   readOnly: boolean;
+  onRetire: ((path: string) => void) | undefined;
 }) {
   const link = (path: string) => projectEditorLink(project.slug, { branch, path });
+  const retiring = useRetiring(project, index).filter(
+    (entry) => entry.retiring.kind === "retirable" || entry.retiring.kind === "waiting",
+  );
   if (index.elements.length === 0 && index.problems.length === 0) {
     return <p className="text-sm text-muted-foreground">Aucun élément sur cette branche.</p>;
   }
+  const count = index.problems.length + retiring.length;
   return (
     <>
-      {index.problems.length > 0 && (
+      {count > 0 && (
         <div className="flex flex-col gap-1">
-          <h3 className="text-xs font-medium text-muted-foreground">
-            Problèmes · {index.problems.length}
-          </h3>
+          <h3 className="text-xs font-medium text-muted-foreground">Problèmes · {count}</h3>
           <ul className="flex flex-col gap-1 text-sm">
             {index.problems.map((problem) => (
               <li
@@ -129,6 +152,36 @@ function IndexBody({
                         )}
                       />
                     )}
+                </span>
+              </li>
+            ))}
+            {retiring.map(({ path, retiring: state }) => (
+              <li key={`retire:${path}`} className="flex gap-2">
+                {state.kind === "retirable" ? (
+                  <Archive
+                    aria-label="À retirer"
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  />
+                ) : (
+                  <Hourglass
+                    aria-label="En attente"
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  />
+                )}
+                <span className="flex flex-col items-start gap-1">
+                  <span>
+                    <Link {...link(path)} className={cn("font-mono text-xs", textLink)}>
+                      {fileOf(path)}
+                    </Link>{" "}
+                    {state.kind === "retirable"
+                      ? "peut être retiré : aucun run pas fini ne l'utilise, dans aucun environnement."
+                      : `pourra peut-être être retiré : ${state.kind === "waiting" ? state.environments.map((environment) => `${environment.name} ${environment.why}`).join(", ") : ""}.`}
+                  </span>
+                  {state.kind === "retirable" && !readOnly && onRetire && (
+                    <Button size="sm" variant="outline" onClick={() => onRetire(path)}>
+                      Retirer
+                    </Button>
+                  )}
                 </span>
               </li>
             ))}
@@ -303,4 +356,45 @@ function KeepVersion({
       )}
     </>
   );
+}
+
+/**
+ * The versions kept beside their workflow, `<slug>.v<N>.workflow.ts`, and whether each can be
+ * retired (ADR 0022): every environment of the project read for its unfinished runs on it. Nothing
+ * is read while the branch keeps none.
+ */
+function useRetiring(project: Project, index: ElementIndex) {
+  const kept = index.elements.flatMap((element) =>
+    element.kind === "workflow" && element.slug !== undefined && KEPT_VERSION.test(element.path)
+      ? [{ path: element.path, slug: element.slug, version: element.version }]
+      : [],
+  );
+  const enabled = kept.length > 0;
+  const healths = useQueries({
+    queries: project.environments.map((environment) =>
+      getReadEnvironmentHealthQueryOptions(project.id, environment.id, {
+        query: { enabled, retry: false, staleTime: 30_000 },
+      }),
+    ),
+  });
+  const workflows = useQueries({
+    queries: project.environments.map((environment, at) =>
+      getListEnvironmentWorkflowsQueryOptions(project.id, environment.id, {
+        query: {
+          enabled: enabled && upOf(healths[at]!) !== undefined,
+          retry: false,
+          staleTime: 30_000,
+        },
+      }),
+    ),
+  });
+  const readings = project.environments.map((environment, at) => ({
+    name: environment.name,
+    health: healths[at]!,
+    workflows: workflows[at]!,
+  }));
+  return kept.map((version): { path: string; retiring: Retiring } => ({
+    path: version.path,
+    retiring: retiringOf(version.slug, version.version, readings),
+  }));
 }

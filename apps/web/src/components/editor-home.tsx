@@ -314,6 +314,7 @@ export function EditorHome({
   onNewFunction,
   onNewEvent,
   onNewTable,
+  onRetire,
 }: {
   project: Project;
   workspace: { defaultBranch: string; branches: { name: string }[] };
@@ -331,6 +332,8 @@ export function EditorHome({
   onNewFunction: () => void;
   onNewEvent: () => void;
   onNewTable: () => void;
+  /** « Retirer » a version kept beside its workflow: its deletion asked, then a draft. */
+  onRetire?: (path: string) => void;
 }) {
   const opened = usePreference((preferences) => preferences.recentFiles[project.id]) ?? NO_FILES;
   const recent = useStillThere(project.id, branch, opened, drafts);
@@ -547,7 +550,12 @@ export function EditorHome({
           </div>
         </div>
 
-        <ElementIndexPanel project={project} branch={branch} readOnly={protectedBy !== undefined} />
+        <ElementIndexPanel
+          project={project}
+          branch={branch}
+          readOnly={protectedBy !== undefined}
+          onRetire={onRetire}
+        />
       </div>
     </div>
   );

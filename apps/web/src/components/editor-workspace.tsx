@@ -23,6 +23,7 @@ import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus, MigrationsStatus } from "#src/components/checks-status";
+import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer, type MoveOutcome } from "#src/components/file-explorer";
@@ -137,6 +138,8 @@ export function EditorWorkspace({
     () => new Set(["apps", ...(path ? foldersAbove(path) : [])]),
   );
   const [changes, setChanges] = useState(false);
+  /** A kept version of a workflow « Retirer » asks to delete (ADR 0022), kept while it closes. */
+  const [retiring, setRetiring] = useState<{ path: string; open: boolean }>();
   // The dialog of a new element open, if one is.
   const [creating, setCreating] = useState<
     "workflow" | "function" | "event" | "table" | "module"
@@ -565,9 +568,25 @@ export function EditorWorkspace({
             onNewFunction={() => createFromHome("function")}
             onNewEvent={() => createFromHome("event")}
             onNewTable={() => createFromHome("table")}
+            onRetire={(file) => setRetiring({ path: file, open: true })}
           />
         )}
       </section>
+      {retiring && (
+        <DeleteFileDialog
+          projectId={project.id}
+          path={retiring.path}
+          branch={branch}
+          kind={drafts.data?.drafts.find((draft) => draft.path === retiring.path)?.kind}
+          open={retiring.open}
+          onOpenChange={(open) => setRetiring({ ...retiring, open })}
+          onDelete={deleteFile}
+          onShow={(file, line) => {
+            setRetiring({ ...retiring, open: false });
+            onOpen(file, { line, character: 0 });
+          }}
+        />
+      )}
       {drafts.data && (
         <ChangesDialog
           project={project}

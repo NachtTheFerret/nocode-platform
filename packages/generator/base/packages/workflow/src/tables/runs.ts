@@ -16,6 +16,15 @@ import { wf } from "./schema";
 import { wfWorkflowVersions } from "./workflow-versions";
 import { wfWorkflows } from "./workflows";
 
+/** A step a retry started again, as it was before: its attempts, its times and its error. */
+export interface RetriedStep {
+  key: string;
+  attempts: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: { name: string | null; message: string | null } | null;
+}
+
 /** The executions. Postgres is their source of truth; BullMQ only wakes them. */
 export const wfRuns = wf.table(
   "runs",
@@ -62,6 +71,12 @@ export const wfRuns = wf.table(
     emissionsAfter: bigint({ mode: "number" }),
     createdAt: createdAt(),
     finishedAt: instant(),
+    /**
+     * Its retries, the oldest first: when each came, and the steps it started again as they were,
+     * since it deletes them to do them again. Empty for a run never retried, or retried before
+     * the column.
+     */
+    retries: jsonb().$type<{ at: string; steps: RetriedStep[] }[]>(),
   },
   (table) => [
     // Named by hand: the generated name is over the 63 characters of Postgres.

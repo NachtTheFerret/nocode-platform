@@ -73,6 +73,8 @@ export const ADMIN_FEATURES = [
   "rows.in",
   "rows.batch",
   "tables.onDelete",
+  // Revision 16: the retries of a run, with the steps each started again as they were.
+  "runs.retries",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -245,6 +247,28 @@ export const adminRunSchema = adminRunSummarySchema.extend({
     .nullish(),
   /** The clock of Postgres when it was read: what delays are counted against. */
   now: instant.optional(),
+  /**
+   * Revision 16: its retries, the oldest first, with the steps each started again as they were
+   * before (the engine deletes them to do them again).
+   */
+  retries: z
+    .array(
+      z.object({
+        at: z.iso.datetime({ offset: true }),
+        steps: z.array(
+          z.object({
+            key: z.string(),
+            attempts: z.int(),
+            startedAt: instant,
+            finishedAt: instant,
+            error: z
+              .object({ name: z.string().nullable(), message: z.string().nullable() })
+              .nullable(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
 });
 
 export const adminStepSchema = adminStepSummarySchema.extend({

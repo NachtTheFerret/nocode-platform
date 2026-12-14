@@ -396,6 +396,49 @@ describe("a retry of a failed run", () => {
     expect(await t.stepOf(runId, "charge")).toMatchObject({ status: "completed", attempts: 1 });
   });
 
+  // « Réessayer » deleted the step it started again: 6 attempts in all read as 3, and the error
+  // of the first failure was gone (test of 2026-12-13, J31).
+  it("keeps each step it starts again as it was: its attempts, its times and its error (J31)", async () => {
+    let fails = 2;
+    const workflow = testWorkflow("notify", async (ctx) =>
+      ctx.step(
+        "notify",
+        async () => {
+          if (fails > 0) {
+            fails -= 1;
+            throw new Error(`fetch failed ${fails}`);
+          }
+          return "sent";
+        },
+        { attempts: 1 },
+      ),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("failed");
+    await engine.actions.retry(runId);
+    expect(await engine.execute(runId)).toBe("failed");
+    await engine.actions.retry(runId);
+    expect(await engine.execute(runId)).toBe("completed");
+
+    const tried = (message: string) => ({
+      at: expect.any(String),
+      steps: [
+        {
+          key: "notify",
+          attempts: 1,
+          startedAt: expect.any(String),
+          finishedAt: expect.any(String),
+          error: { name: "Error", message },
+        },
+      ],
+    });
+    const { retries } = await t.runOf(runId);
+    expect(retries).toEqual([tried("fetch failed 1"), tried("fetch failed 0")]);
+    expect(Date.parse(retries![0]!.at)).toBeLessThan(Date.parse(retries![1]!.at));
+    expect(await t.stepOf(runId, "notify")).toMatchObject({ status: "completed", attempts: 1 });
+  });
+
   it("is refused once the run handled its failure: a catch, a finally or a compensation ran", async () => {
     const caught = testWorkflow("caught", (ctx) =>
       ctx.try("ship", {

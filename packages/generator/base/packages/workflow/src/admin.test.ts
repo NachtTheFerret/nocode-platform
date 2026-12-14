@@ -77,7 +77,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 15,
+      revision: 16,
       features: [
         "meta",
         "workflows.counts",
@@ -105,6 +105,7 @@ describe("the reads of the admin API", () => {
         "rows.in",
         "rows.batch",
         "tables.onDelete",
+        "runs.retries",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -115,7 +116,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([15, 26]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([16, 27]);
     // The commit the app runs, as it was told at its start.
     expect(
       (await adminOf(t.db, { app: { id: "shipping" }, commit: "4e1f0c2a9b" }).meta()).commit,
@@ -512,6 +513,44 @@ describe("the reads of the admin API", () => {
     });
     expect((await admin.step(id, "emit:order.paid#0"))?.role).toBe("emit");
     expect((await admin.step(id, "notify.emit:order.paid#0"))?.role).toBe("emit");
+  });
+
+  it("gives the retries of a run, each with the steps it started again as they were (J31)", async () => {
+    let fails = true;
+    const workflow = testWorkflow("charge", async (ctx) =>
+      ctx.step("charge", async () => {
+        if (fails) {
+          throw new Error("card declined");
+        }
+        return 1;
+      }),
+    );
+    const wf = await t.engine({ workflows: [workflow], roles: false });
+    const admin = createAdmin(t.db);
+    const id = await wf.trigger(workflow.slug, {});
+    await wf.execute(id);
+    const failed = await admin.run(id);
+    fails = false;
+    await wf.actions.retry(id);
+    await wf.execute(id);
+    const run = await admin.run(id);
+
+    expect(failed?.retries).toEqual([]);
+    expect(run?.retries).toEqual([
+      {
+        at: expect.any(Date),
+        steps: [
+          {
+            key: "charge",
+            attempts: 1,
+            startedAt: expect.any(Date),
+            finishedAt: expect.any(Date),
+            error: { name: "Error", message: "card declined" },
+          },
+        ],
+      },
+    ]);
+    expect(run?.steps).toEqual([expect.objectContaining({ key: "charge", status: "completed" })]);
   });
 
   it("gives the worker that holds a running run, and a compensation as one", async () => {

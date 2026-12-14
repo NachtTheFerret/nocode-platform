@@ -3812,6 +3812,48 @@ export class ChargeOrderWorkflow {
     await expect.element(choice, SOON).toHaveValue("invoices");
   });
 
+  // The arrows of the closed list changed only what it showed: the step kept its table until the
+  // list was left (test of 2026-12-13, J17).
+  it("writes a table reached with the arrows once they stop on it, the list still focused (J17)", async () => {
+    const table = (name: string) => ({
+      ...ORDERS,
+      path: `packages/db/src/tables/${name}.table.ts`,
+      declaredAs: `${name}Table`,
+      name,
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([...INDEXED, table("invoices"), ORDERS, table("payments")]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const choice = drawer.getByRole("combobox", { name: "Table" });
+    await choice.click();
+    await userEvent.keyboard("{Escape}");
+    // Up to invoices, then down past orders to payments: only where the arrows stop is written.
+    await userEvent.keyboard("{ArrowUp}{ArrowDown}{ArrowDown}");
+    await expect.element(choice).toHaveValue("payments");
+    expect(formatRequests).toBe(0);
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await this.db.update(paymentsTable).set({ status: "paid" }).where(eq(paymentsTable.id, orderId));',
+      );
+    expect(formats).toHaveLength(1);
+    await expect
+      .element(screen.getByRole("button", { name: /^mark Mettre à jour payments/ }), SOON)
+      .toBeVisible();
+    await expect.element(choice).toHaveFocus();
+    await expect.element(choice).toHaveValue("payments");
+
+    // Left once written: nothing more is written.
+    await userEvent.keyboard("{Tab}");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(formats).toHaveLength(1);
+  });
+
   it("writes the columns of an update, and makes it fail when it changes no row", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();

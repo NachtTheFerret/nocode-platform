@@ -1,6 +1,6 @@
 import type { Edit, OutlineNode } from "@repo/element-index";
 import { Minus, Plus } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { renamable } from "#src/components/organigram/outline-words";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -241,17 +241,40 @@ const BROWSING = new Set([
 ]);
 
 /**
+ * How long the keys rest on a choice of a closed select before it is written. The choices passed
+ * on the way are not written: each would be a change of the code (test of 2026-12-13, J17).
+ */
+export const RESTED_MS = 500;
+
+/**
  * The handlers of a select of the system whose choice is written: a pick in its list writes it
- * at once (`write` true); the keys that move the choice of the closed select only show it,
- * written on Entrée or when the select is left. A key that moves nothing changes nothing.
+ * at once (`write` true); the keys that move the choice of the closed select show it, written
+ * once they rest on it, on Entrée, or when the select is left, whichever comes first. A key that
+ * moves nothing changes nothing.
  */
 export function useSelectChoice(onPick: (value: string, write: boolean) => void) {
   const browsing = useRef(false);
+  // The choice the keys moved to, written once they rest on it; and what the rest wrote, which
+  // leaving the select does not write again.
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rested = useRef<string>(undefined);
+  // The rest ends after a render: it writes with the callback of the latest one.
+  const latest = useRef(onPick);
+  useLayoutEffect(() => {
+    latest.current = onPick;
+  });
+  useEffect(() => () => clearTimeout(resting.current), []);
+  const stopResting = () => {
+    clearTimeout(resting.current);
+    resting.current = undefined;
+    rested.current = undefined;
+  };
   return {
     onKeyDown: (event: React.KeyboardEvent<HTMLSelectElement>) => {
       if (event.key === "Enter") {
         event.preventDefault();
         browsing.current = false;
+        stopResting();
         onPick(event.currentTarget.value, true);
         return;
       }
@@ -273,19 +296,31 @@ export function useSelectChoice(onPick: (value: string, write: boolean) => void)
     onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
       const write = !browsing.current;
       browsing.current = false;
-      onPick(event.target.value, write);
+      const { value } = event.target;
+      stopResting();
+      onPick(value, write);
+      if (!write) {
+        resting.current = setTimeout(() => {
+          resting.current = undefined;
+          rested.current = value;
+          latest.current(value, true);
+        }, RESTED_MS);
+      }
     },
     onBlur: (event: React.FocusEvent<HTMLSelectElement>) => {
       browsing.current = false;
-      onPick(event.currentTarget.value, true);
+      const { value } = event.currentTarget;
+      const written = resting.current === undefined && rested.current === value;
+      stopResting();
+      if (!written) onPick(value, true);
     },
   };
 }
 
 /**
  * A choice in a list of the system, written in the code: picked in the list, it is written at
- * once; the arrow keys of the closed list only move it, written on Entrée or when the list is
- * left. It shows until the code reads it, and a value written outside the list shows as it is.
+ * once; the arrow keys of the closed list move it, written once they rest on it, on Entrée, or
+ * when the list is left. It shows until the code reads it, and a value written outside the list shows as it is.
  */
 export function ChoiceSelect({
   label,

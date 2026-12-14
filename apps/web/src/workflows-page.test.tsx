@@ -605,6 +605,114 @@ describe("the workflows of an environment", () => {
     await expect.element(table.getByText("Appel HTTP POST /orders")).toBeVisible();
   });
 
+  // Just after a deploy, the page said Dev had no workflow while its application still started, and
+  // found it only once reloaded (test of 2026-12-13, J18): Dev writes the commit it runs as it
+  // starts its applications, before they answer.
+  describe("while Dev deploys (J18)", () => {
+    const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
+    const withDev: Project = {
+      ...project,
+      environments: [
+        ...project.environments,
+        {
+          ...project.environments[0]!,
+          id: DEV,
+          slug: "dev",
+          name: "Dev",
+          branch: "dev",
+          deployedByTool: true,
+        },
+      ],
+    };
+    const commit = "b".repeat(40);
+    /** Dev as the executor says it from the start of its applications, then once they answer. */
+    const devState = (deployed: boolean): DevState => ({
+      branch: "dev",
+      head: commit,
+      commit,
+      deployedAt: "2026-11-15T09:00:20.000Z",
+      job: {
+        id: "0198f0b2-0000-7000-8000-0000000000e1",
+        kind: "dev",
+        branch: "dev",
+        commit,
+        status: deployed ? "passed" : "running",
+        createdAt: "2026-11-15T09:00:00.000Z",
+        startedAt: "2026-11-15T09:00:00.000Z",
+        endedAt: deployed ? "2026-11-15T09:00:30.000Z" : null,
+        steps: [],
+      },
+      applications: [
+        {
+          applicationId: MAIN_API,
+          name: "API principale",
+          slug: "api",
+          status: "running",
+          restarts: 0,
+          startedAt: "2026-11-15T09:00:20.000Z",
+          output: "",
+        },
+      ],
+    });
+    const noWorkflow: EnvironmentPlan = {
+      applications: [
+        { ...plan.applications[0]!, plan: { ...plan.applications[0]!.plan!, workflows: [] } },
+      ],
+    };
+
+    it("says its application starts, not that it has no workflow, and reads them once it is deployed", async () => {
+      let deployed = false;
+      worker.use(
+        getListProjectsMockHandler({ projects: [withDev] }),
+        http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+          HttpResponse.json(devState(deployed)),
+        ),
+        http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+          HttpResponse.json(deployed ? plan : noWorkflow),
+        ),
+        getListEnvironmentWorkflowsMockHandler({ workflows: [] }),
+      );
+      const screen = await renderApp("/projects/boutique/environments/dev/workflows");
+      await expect
+        .element(
+          screen.getByText(
+            "API principale démarre : ses workflows se liront dès qu'elle répondra.",
+          ),
+        )
+        .toBeVisible();
+      expect(screen.getByText(/^Aucun workflow dans Dev/).elements()).toEqual([]);
+
+      // The deploy ends on the commit it had written: the next read of Dev reads them again.
+      deployed = true;
+      await screen.queryClient.invalidateQueries({ queryKey: getReadDevQueryKey(withDev.id, DEV) });
+      const table = screen.getByRole("table", { name: "Workflows" });
+      await expect.element(table.getByText("Appel HTTP POST /orders")).toBeVisible();
+      expect(screen.getByText(/démarre :/).elements()).toEqual([]);
+    });
+
+    it("says its application starts where no API answers yet, not that none answers", async () => {
+      worker.use(
+        getListProjectsMockHandler({ projects: [withDev] }),
+        http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+          HttpResponse.json(devState(false)),
+        ),
+        getReadEnvironmentHealthMockHandler({
+          ...health,
+          environment: { state: "unread", message: "connect ECONNREFUSED 127.0.0.1:4100" },
+        }),
+      );
+      const screen = await renderApp("/projects/boutique/environments/dev/workflows");
+      await expect
+        .element(
+          screen.getByRole("status").filter({
+            hasText: "API principale démarre : ses workflows se liront dès qu'elle répondra.",
+          }),
+        )
+        .toBeVisible();
+      expect(screen.getByText(/Aucune API ne répond/).elements()).toEqual([]);
+    });
+  });
+
   it("keeps the caret where the words are typed", async () => {
     const screen = await renderApp(`${page}?q=sync`);
     const field = screen.getByRole("combobox", { name: "Chercher un workflow" });

@@ -153,3 +153,7 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - Révision 13. Un worker qui n'a pas le code d'un run dû le bloque si aucun processus en marche de `wf.instances` ne garde sa version. Sans aucun processus inscrit, le run reste dû : rien ne dit que la version manque.
   - Chaque signe de vie d'un processus remet en file les runs bloqués des versions que son code garde. Ils repartent donc au plus tard 10 s après le retour du code.
   - La console l'écrit « Bloqué · version absente » et propose « Annuler ». Restaurer le fichier depuis un commit viendra avec la version fixée au commit.
+- **14 décembre 2026 : l'état des versions.**
+  - Révision 14. À chaque signe de vie, l'état de chaque version suit les processus en marche : la courante `active`, une plus ancienne `draining` tant qu'un processus en marche garde son code, `retired` sinon. Si son code revient, elle redevient `draining`.
+  - L'API d'administration donne aussi les runs pas finis de chaque version. L'onglet Versions montre les deux.
+  - « Retirer », qui met la suppression du fichier gardé dans les Changements, viendra avec la version fixée au commit, qui crée ce fichier.

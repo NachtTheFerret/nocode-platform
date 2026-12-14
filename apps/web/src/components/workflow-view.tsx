@@ -710,6 +710,21 @@ function versionsOf(described: DescribedWorkflow | undefined, read: ReadWorkflow
   ].toSorted((a, b) => b - a);
 }
 
+/**
+ * The state of a version: the current one; an older one the project still keeps for its runs, or
+ * whose code no process alive has any more (revision 14). A version the database does not know
+ * yet has no state to say.
+ */
+function stateOf(number: number, current: number | undefined, status: string | undefined) {
+  if (number === current) {
+    return "courante";
+  }
+  if (status === undefined) {
+    return "—";
+  }
+  return status === "retired" ? "retirée" : "en vidage";
+}
+
 /** Its versions, the current one first: what started each, what each emitted and waited for. */
 function Versions({
   numbers,
@@ -721,7 +736,8 @@ function Versions({
   described: DescribedWorkflow | undefined;
   read: ReadWorkflow | undefined;
 }) {
-  const current = described?.version ?? read?.currentVersion;
+  // The database decides which version new runs take: the code of one app may be behind.
+  const current = read?.currentVersion ?? described?.version;
   return (
     // Wider than a phone: it scrolls, and the keyboard reaches it to scroll it.
     <div
@@ -735,6 +751,8 @@ function Versions({
         <thead className="border-b text-left text-xs text-muted-foreground">
           <tr>
             <th className="px-3 py-2 font-medium">Version</th>
+            <th className="px-3 py-2 font-medium">État</th>
+            <th className="px-3 py-2 font-medium">Runs pas finis</th>
             <th className="px-3 py-2 font-medium">Déclencheur</th>
             <th className="px-3 py-2 font-medium">Émet</th>
             <th className="px-3 py-2 font-medium">Attend</th>
@@ -747,11 +765,12 @@ function Versions({
             const kept = read?.versions.find((version) => version.version === number);
             return (
               <tr key={number} className="border-b last:border-0">
-                <td className="px-3 py-2 font-mono whitespace-nowrap">
-                  v{number}
-                  {number === current && (
-                    <span className="ml-2 font-sans text-xs text-muted-foreground">courante</span>
-                  )}
+                <td className="px-3 py-2 font-mono whitespace-nowrap">v{number}</td>
+                <td className="px-3 py-2 whitespace-nowrap">
+                  {stateOf(number, current, kept?.status)}
+                </td>
+                <td className="px-3 py-2 tabular-nums">
+                  {kept?.unfinished === undefined ? "—" : formatCount(kept.unfinished)}
                 </td>
                 <td className="px-3 py-2">{triggerText(told?.trigger ?? kept?.trigger)}</td>
                 <td className="px-3 py-2 font-mono text-xs">

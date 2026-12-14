@@ -22,6 +22,10 @@ const CLOCK = sql`clock_timestamp()`;
 export const keepsVersion = (description: SQL, slug: SQL, version: SQL) =>
   sql`${description} @> jsonb_build_object('workflows', jsonb_build_array(jsonb_build_object('slug', ${slug}::text, 'versions', jsonb_build_array(jsonb_build_object('version', ${version}::int)))))`;
 
+/** Whether a process of `wf.instances` was seen recently enough to be running. */
+export const alive = (seenAt: SQL) =>
+  sql`${seenAt} > ${CLOCK} - make_interval(secs => ${INSTANCE_RUNNING_MS / 1000})`;
+
 /** A process of an app, as it writes itself in `wf.instances`. */
 export interface InstanceRecord {
   id: string;
@@ -36,6 +40,11 @@ export interface InstanceRecord {
  * the blocked runs of the versions its code keeps, for the catch-up of their app; deletes the rows
  * of processes not seen for a day, which stopped without a word. The row comes first: a worker
  * that blocks a run afterwards sees it, one that blocked it before is undone here.
+ *
+ * Then it sets the state of every version, as the processes alive keep it: the current one
+ * `active`; an older one `draining` while a process alive keeps its code, for its runs under way,
+ * `retired` once none does. A version whose code comes back is `draining` again. Only what
+ * changes is written: every process does it, every 10 s.
  */
 export async function beatInstance(db: WorkflowDb, instance: InstanceRecord) {
   await db
@@ -50,6 +59,23 @@ export async function beatInstance(db: WorkflowDb, instance: InstanceRecord) {
     from wf.workflows w
     where w.id = r.workflow_id and r.status = 'blocked'
       and ${keepsVersion(sql`${JSON.stringify(instance.description ?? null)}::jsonb`, sql`w.slug`, sql`r.version`)}
+  `);
+  await db.execute(sql`
+    update wf.workflow_versions v set status = s.status
+    from (
+      select v2.workflow_id, v2.version,
+        case
+          when v2.version = w.current_version then 'active'
+          when exists (
+            select 1 from wf.instances i
+            where ${alive(sql`i.seen_at`)} and ${keepsVersion(sql`i.description`, sql`w.slug`, sql`v2.version`)}
+          ) then 'draining'
+          else 'retired'
+        end as status
+      from wf.workflow_versions v2
+      join wf.workflows w on w.id = v2.workflow_id
+    ) s
+    where v.workflow_id = s.workflow_id and v.version = s.version and v.status <> s.status
   `);
   await db
     .delete(wfInstances)

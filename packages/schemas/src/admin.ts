@@ -65,6 +65,9 @@ export const ADMIN_FEATURES = [
   "instances",
   // Revision 13: the status `blocked` of a run whose version no process alive keeps (ADR 0022).
   "runs.blocked",
+  // Revision 14: the state of each version as the processes alive keep it, and its runs not
+  // finished (ADR 0022).
+  "versions.unfinished",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -108,7 +111,14 @@ export const adminWorkflowsSchema = z.object({
       enabled: z.boolean(),
       currentVersion: z.int(),
       versions: z.array(
-        z.object({ version: z.int(), status: z.string(), trigger: z.string(), createdAt: instant }),
+        z.object({
+          version: z.int(),
+          status: z.string(),
+          trigger: z.string(),
+          createdAt: instant,
+          // Revision 14: its runs not finished, among those `counts` reads.
+          unfinished: z.int().optional(),
+        }),
       ),
       runs: z.partialRecord(runStatusSchema, z.int()),
       // Revision 1.

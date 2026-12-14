@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, Fragment, useCallback, useId, useMemo, useRef, useState } from "react";
 
 import {
   getListEnvironmentRowsQueryKey,
@@ -54,7 +54,7 @@ import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
 import { Switch } from "#src/components/ui/switch";
-import { writeFailure } from "#src/lib/data-writes";
+import { answerLost, writeFailure } from "#src/lib/data-writes";
 import { countOf } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink } from "#src/lib/links";
 import { failureOf, retryUnlessEnvironment } from "#src/lib/runs";
@@ -247,12 +247,35 @@ function filterReady(
 const TIME = /^(timestamp|date|time)/;
 
 /** The width a column starts at, by what its type writes. */
-function widthOf(type: string) {
+function typeWidth(type: string) {
   if (type === "uuid") return 300;
   if (TIME.test(type)) return 220;
   if (/^(integer|smallint|bigint|real|double|numeric|boolean)/.test(type)) return 110;
   if (/^jsonb?$/.test(type)) return 260;
   return 180;
+}
+
+/**
+ * The width a column starts at: what its type writes, and at least its name on one line beside
+ * the button of its menu (`taux_horaire` was cut at 110 px, gardening test of 2026-12-13). A
+ * character of the monospace font of 12 px is 7.2 px wide; the padding, the gap and the button
+ * take 64.
+ */
+function widthOf(column: AdminTablesTablesItemColumnsItem) {
+  return Math.min(
+    MAX_WIDTH,
+    Math.max(typeWidth(column.type), Math.ceil(column.name.length * 7.3) + 64),
+  );
+}
+
+/** A name of the code that breaks after its underscores, where it reads in words. */
+function breakable(name: string) {
+  return name.split(/(?<=_)/).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 }
 
 /** A value of a row as a cell writes it; null for a value the table does not have. */
@@ -574,7 +597,7 @@ function TableRows({
       table.columns.map((column) =>
         helper.accessor((row) => row[column.name], {
           id: column.name,
-          size: widthOf(column.type),
+          size: widthOf(column),
           meta: { label: column.name },
           cell: (info) => {
             const text = cellText(info.getValue());
@@ -642,8 +665,9 @@ function TableRows({
           ? await update.mutateAsync({ ...where, data: { key: keyOf(table, opened.row), values } })
           : await insert.mutateAsync({ ...where, data: { values } });
       setOpened({ mode: "row", row, side: opened?.side ?? "form" });
+      return row;
     } catch (error) {
-      throw new Error(writeFailure(error));
+      throw new Error(writeFailure(error, table));
     } finally {
       void reread();
     }
@@ -661,8 +685,11 @@ function TableRows({
       if (opened?.mode === "row" && gone.has(keyText(table, opened.row))) setOpened(undefined);
       setSaid(`${countOf(deleted, "ligne supprimée", "lignes supprimées")}.`);
     } catch (error) {
+      // A statement refused deleted nothing; only a request left without an answer may have.
       throw new Error(
-        `Rien n'est supprimé, sauf si la réponse s'est perdue : ${writeFailure(error)}`,
+        answerLost(error)
+          ? `Rien n'est supprimé, sauf si la réponse s'est perdue : ${writeFailure(error, table)}`
+          : `Rien n'est supprimé. ${writeFailure(error, table)}`,
       );
     } finally {
       void reread();
@@ -822,7 +849,9 @@ function TableRows({
                                   label={column.name}
                                   direction={ariaSort(sorted, order === "desc")}
                                   onClick={() => sortBy(column.name)}
-                                />
+                                >
+                                  {breakable(column.name)}
+                                </SortButton>
                               </span>
                               <ColumnMenu
                                 name={column.name}

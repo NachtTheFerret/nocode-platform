@@ -306,38 +306,36 @@ describe("« En faire un module »", () => {
     expect(drafts.get(module)?.content).toContain("invoice");
   });
 
-  it("says a folder that has its module is one already, and is not offered where it shows", async () => {
+  // A folder that is a module already was offered « En faire un module… » while it was closed,
+  // its module out of sight (test of 2026-12-13, J27).
+  it("does not offer a folder that has its module, open or closed, nor the source of an application (J27)", async () => {
     const screen = await renderApp(editor);
-    // Its module not in sight yet: the dialog finds it.
+    // Closed: the menu reads it.
     let menu = await menuOf(screen, ["api", "src"], "orders");
-    await menu.getByRole("menuitem", { name: ITEM }).click();
-    const dialog = screen.getByRole("dialog", { name: "En faire un module" });
-    await expect
-      .element(dialog.getByRole("alert"), SOON)
-      .toHaveTextContent("Ce dossier a déjà un module : orders.module.ts.");
-    await expect.element(dialog.getByRole("button", { name: "Créer le module" })).toBeDisabled();
-    await expect
-      .element(dialog.getByRole("list", { name: "Fichiers touchés" }))
-      .not.toBeInTheDocument();
-    await dialog.getByRole("button", { name: "Annuler" }).click();
-    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(menu.getByRole("menuitem", { name: "Nouveau dossier" })).toBeVisible();
+    await expect.element(menu.getByRole("menuitem", { name: ITEM }), SOON).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
 
-    // In sight, in the folder opened.
+    // Open, its module in sight.
     menu = await menuOf(screen, ["orders"], "orders");
+    await expect.element(menu.getByRole("menuitem", { name: "Nouveau dossier" })).toBeVisible();
+    await expect.element(menu.getByRole("menuitem", { name: ITEM })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    // The source of an application has its module too: not offered either.
+    menu = await menuOf(screen, [], "src");
+    await expect.element(menu.getByRole("menuitem", { name: "Nouveau dossier" })).toBeVisible();
+    await expect.element(menu.getByRole("menuitem", { name: ITEM })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    // Above it, with no module, it cannot be one: offered, greyed.
+    menu = await menuOf(screen, [], "api");
     await expect
       .element(menu.getByRole("menuitem", { name: ITEM }))
       .toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
     await expect.element(menu).not.toBeInTheDocument();
-    // Nor the source of an application, nor what is above it.
-    for (const name of ["src", "api"]) {
-      menu = await menuOf(screen, [], name);
-      await expect
-        .element(menu.getByRole("menuitem", { name: ITEM }))
-        .toHaveAttribute("aria-disabled", "true");
-      await userEvent.keyboard("{Escape}");
-      await expect.element(menu).not.toBeInTheDocument();
-    }
     expect(batches).toEqual([]);
   });
 

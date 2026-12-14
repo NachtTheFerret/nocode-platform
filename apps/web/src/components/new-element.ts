@@ -59,14 +59,57 @@ export async function readShown(projectId: string, branch: string, path: string)
 
 export type Shown = NonNullable<Awaited<ReturnType<typeof readShown>>>;
 
+/** The source of the application of `folder`: `apps/api/src`; undefined outside one. */
+export const sourceOf = (folder: string) => /^apps\/[^/]+\/src(?=\/|$)/.exec(folder)?.[0];
+
 /** `apps/api/src/orders` gives `apps/api/src` and the folders up to it, the nearest first. */
 function foldersUpToSource(folder: string) {
-  const root = /^apps\/[^/]+\/src(?=\/|$)/.exec(folder)?.[0];
+  const root = sourceOf(folder);
   if (root === undefined) return { root, folders: [] };
   const folders: string[] = [];
   for (let at = folder; at !== root; at = folderOf(at)) folders.push(at);
   folders.push(root);
   return { root, folders };
+}
+
+/**
+ * The folders a new element can be put in, from where its window opened: the source of the
+ * application of `folder`, the folders right under it, those only drafts make included, and
+ * `folder`, in the order of the tree. None outside an application. Opened from the home of the
+ * editor, the window was in the source with no way out of it (test of 2026-12-13, J27).
+ */
+export function useSourceFolders({
+  projectId,
+  branch,
+  folder,
+  drafts,
+  open,
+}: {
+  projectId: string;
+  branch: string;
+  folder: string;
+  drafts: Drafts;
+  open: boolean;
+}) {
+  const source = sourceOf(folder);
+  const tree = useQuery(
+    getReadRepositoryTreeQueryOptions(
+      projectId,
+      { branch, path: source ?? "" },
+      { query: { enabled: open && source !== undefined, staleTime: 30_000 } },
+    ),
+  );
+  if (source === undefined) return [];
+  const under = [
+    ...(tree.data?.entries ?? []).flatMap((entry) => (entry.type === "folder" ? [entry.path] : [])),
+    ...drafts.drafts.flatMap((draft) => {
+      if (draft.kind !== "added" || !draft.path.startsWith(`${source}/`)) return [];
+      const rest = draft.path.slice(source.length + 1);
+      const slash = rest.indexOf("/");
+      return slash === -1 ? [] : [`${source}/${rest.slice(0, slash)}`];
+    }),
+  ];
+  return [...new Set([source, folder, ...under])].toSorted();
 }
 
 /**

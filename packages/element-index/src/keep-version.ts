@@ -1,0 +1,149 @@
+import { compareVersions } from "./compare-versions";
+import type { WrittenFile } from "./create-workflow";
+import { syncImports } from "./edit-imports";
+import { addToModule, aliasOf, edited, moduleIn } from "./edit-module";
+import { Refusal } from "./edit-writer";
+import { readFile } from "./read-file";
+import type { IndexedWorkflow } from "./types";
+
+/** A kept version of a workflow: `ship-order.v1.workflow.ts`. Never versioned itself. */
+export const KEPT_VERSION = /\.v(\d+)\.workflow\.ts$/;
+
+/** What committing a breaking change to a durable workflow writes with it (ADR 0022, item 1). */
+export interface KeptVersion {
+  slug: string;
+  /** The number the old code keeps, and the one the new code takes. */
+  kept: number;
+  version: number;
+  /** Why it breaks the runs under way, in words: « étape label supprimée ». */
+  reasons: string[];
+  /** Where the old code goes: `ship-order.v1.workflow.ts`. */
+  keptPath: string;
+  /** The old code kept, the new code with its new number, and the module with both. */
+  files: WrittenFile[];
+}
+
+/** The workflow a file declares, alone in it. */
+function workflowIn(path: string, text: string): IndexedWorkflow | undefined {
+  const elements = readFile(path, text).elements;
+  const [element] = elements;
+  return elements.length === 1 && element?.kind === "workflow" ? element : undefined;
+}
+
+/** The new code, with the number of its version given in its decorator. */
+function withVersion(text: string, version: number) {
+  // One workflow in the file: its decorator is the only one.
+  const start = text.indexOf("@Workflow(");
+  if (start === -1) {
+    throw new Refusal("Le décorateur @Workflow est introuvable : changez la version à la main.");
+  }
+  // The decorator alone, up to its class: a `version` elsewhere in the file is not its own.
+  const classAt = text.slice(start).search(/\bclass\s/);
+  const stop = classAt === -1 ? text.length : start + classAt;
+  const head = text.slice(0, start);
+  const decorator = text.slice(start, stop);
+  const tail = text.slice(stop);
+  const written = /(\bversion\s*:\s*)\d+/;
+  if (written.test(decorator)) {
+    return head + decorator.replace(written, `$1${version}`) + tail;
+  }
+  // No number written: the slug comes first in what the tool writes, the version after it.
+  const slug = /^([ \t]*)(slug\s*:\s*(["'])[^"'\n]*\3\s*,)[ \t]*$/m;
+  if (slug.test(decorator)) {
+    return head + decorator.replace(slug, `$1$2\n$1version: ${version},`) + tail;
+  }
+  const inline = /(\bslug\s*:\s*(["'])[^"'\n]*\2\s*,)/;
+  if (!inline.test(decorator)) {
+    throw new Refusal(
+      "Le slug du workflow n'est pas écrit tel quel : changez la version à la main.",
+    );
+  }
+  return head + decorator.replace(inline, `$1 version: ${version},`) + tail;
+}
+
+/**
+ * Whether committing `after` over `before` raises the version of a durable workflow, and why:
+ * what the commit window says before it writes anything. None when the change is compatible,
+ * when the new code took a higher number already, or for a kept version, which never changes.
+ */
+export function versionRaise({
+  path,
+  before,
+  after,
+}: {
+  path: string;
+  before: string;
+  after: string;
+}): Omit<KeptVersion, "files"> | undefined {
+  if (KEPT_VERSION.test(path) || !path.endsWith(".workflow.ts")) return undefined;
+  const old = workflowIn(path, before);
+  const now = workflowIn(path, after);
+  if (!old || !now || now.version > old.version) return undefined;
+  const change = compareVersions(old, now);
+  if (!change.breaking) return undefined;
+  return {
+    slug: old.slug ?? now.slug ?? old.declaredAs ?? path,
+    kept: old.version,
+    version: old.version + 1,
+    reasons: change.reasons,
+    keptPath: path.replace(/\.workflow\.ts$/, `.v${old.version}.workflow.ts`),
+  };
+}
+
+/**
+ * For a breaking change to a durable workflow, what the commit writes with it: the old code
+ * kept beside it under its own number, in `<slug>.v<N>.workflow.ts` with its class renamed
+ * (`ShipOrderWorkflowV1`) and listed in the same module, and the new code one number up. None
+ * when the change is compatible, when the new code took a higher number already, or for a kept
+ * version, which never changes version.
+ */
+export function keepVersion({
+  path,
+  before,
+  after,
+  module,
+}: {
+  path: string;
+  before: string;
+  after: string;
+  /** The module that lists the workflow, as it will be committed. */
+  module: { path: string; text: string };
+}): KeptVersion | { refused: string } | undefined {
+  const raise = versionRaise({ path, before, after });
+  if (!raise) return undefined;
+  const old = workflowIn(path, before)!;
+  const className = old.declaredAs;
+  if (old.form !== "decorator" || !className) {
+    return {
+      refused: `${path} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
+    };
+  }
+  try {
+    const { kept, version, keptPath } = raise;
+    const keptClass = `${className}V${kept}`;
+    const keptAlias = aliasOf(keptPath);
+    if (keptAlias === undefined) {
+      return { refused: `${path} n'est pas dans une application.` };
+    }
+    // The class renamed wherever its file names it: its declaration, and its own references.
+    const keptText = before.replace(new RegExp(`\\b${className}\\b`, "g"), keptClass);
+    let [moduleText] = edited(module.path, module.text, (writer) => {
+      moduleIn(writer);
+      syncImports(writer, [], [keptClass], keptAlias);
+    });
+    [moduleText] = edited(module.path, moduleText, (writer) =>
+      addToModule(writer, moduleIn(writer), "providers", keptClass),
+    );
+    return {
+      ...raise,
+      files: [
+        { path: keptPath, text: keptText, added: true },
+        { path, text: withVersion(after, version), added: false },
+        { path: module.path, text: moduleText, added: false },
+      ],
+    };
+  } catch (error) {
+    if (error instanceof Refusal) return { refused: error.message };
+    throw error;
+  }
+}

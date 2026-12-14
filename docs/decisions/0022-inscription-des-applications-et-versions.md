@@ -157,3 +157,8 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - Révision 14. À chaque signe de vie, l'état de chaque version suit les processus en marche : la courante `active`, une plus ancienne `draining` tant qu'un processus en marche garde son code, `retired` sinon. Si son code revient, elle redevient `draining`.
   - L'API d'administration donne aussi les runs pas finis de chaque version. L'onglet Versions montre les deux.
   - « Retirer », qui met la suppression du fichier gardé dans les Changements, viendra avec la version fixée au commit, qui crée ce fichier.
+- **14 décembre 2026 : la version fixée au commit.**
+  - La comparaison suit les règles de la conception (section 3). Elle ne voit pas encore une valeur lue après une transaction qui ne la rendait pas.
+  - Au commit dans l'outil, la fenêtre annonce qu'un workflow passe en version N et pourquoi. Elle écrit l'ancien code dans `<slug>.v<N>.workflow.ts`, sa classe renommée et déclarée dans le module, monte le `version` du nouveau, puis commite le tout.
+  - Un workflow écrit avec `defineWorkflow` est refusé : sa classe ne peut pas être renommée.
+  - Viendront ensuite : l'erreur « changement cassant sans nouvelle version » pour le code écrit hors de l'outil, « Retirer » et la restauration depuis un commit.

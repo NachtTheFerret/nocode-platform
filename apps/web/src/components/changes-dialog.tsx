@@ -1,5 +1,6 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
+import { keepVersion, versionRaise } from "@repo/element-index";
 import { bytesOfBase64, commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
@@ -10,10 +11,12 @@ import {
   discardDraft,
   getReadDraftQueryOptions,
   getReadRepositoryFileQueryOptions,
+  useReadElementIndex,
 } from "#src/api/generated/api";
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
 import { LoadError } from "#src/components/load-state";
+import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -248,6 +251,74 @@ export function ChangesDialog({
     return made ? { state: "diff", ...made } : { state: "loading" };
   });
 
+  // The durable workflows whose change breaks their runs under way (ADR 0022): the commit keeps
+  // their old code beside them and raises their version, as said before it is made.
+  const raises = drafts.drafts.flatMap((draft, position) => {
+    const found = changes[position];
+    if (draft.kind !== "modified" || found?.state !== "diff" || !checked.includes(draft)) return [];
+    const raise = versionRaise({ path: draft.path, before: found.before, after: found.after });
+    return raise ? [{ ...raise, path: draft.path, before: found.before }] : [];
+  });
+  // The modules of the branch's workflows: where a kept version is listed.
+  const elementIndex = useReadElementIndex(
+    project.id,
+    { branch },
+    { query: { enabled: open && raises.length > 0, staleTime: 30_000 } },
+  );
+
+  /**
+   * Writes, as drafts, what each raise keeps: the old code, the new number, the module. Gives the
+   * paths to commit with them, or a failure that stops the commit.
+   */
+  const keepVersions = async (): Promise<{ paths: string[] } | { failure: string }> => {
+    const paths: string[] = [];
+    for (const raise of raises) {
+      const workflow = elementIndex.data?.elements.find(
+        (element) => element.kind === "workflow" && element.path === raise.path,
+      );
+      const modulePath = workflow?.kind === "workflow" ? workflow.modules?.[0] : undefined;
+      if (modulePath === undefined) {
+        return {
+          failure: elementIndex.data
+            ? `Aucun module ne déclare ${raise.path} : la version ${raise.kept} ne peut pas être gardée.`
+            : "Les modules du projet se lisent encore : réessayez dans un instant.",
+        };
+      }
+      const moduleSettled = await settledFile(project.id, branch, modulePath);
+      if ("failure" in moduleSettled) return moduleSettled;
+      const workflowSettled = await settledFile(project.id, branch, raise.path);
+      if ("failure" in workflowSettled) return workflowSettled;
+      const moduleNow = moduleSettled.shown;
+      const workflowNow = workflowSettled.shown;
+      if (!moduleNow || !workflowNow) {
+        return {
+          failure: `${moduleNow ? raise.path : modulePath} ne se lit plus : rien n'est commité.`,
+        };
+      }
+      const kept = keepVersion({
+        path: raise.path,
+        before: raise.before,
+        after: workflowNow.text,
+        module: { path: modulePath, text: moduleNow.text },
+      });
+      if (kept === undefined) continue;
+      if ("refused" in kept) return { failure: kept.refused };
+      await saveCreation({
+        projectId: project.id,
+        branch,
+        drafts,
+        files: kept.files,
+        read: new Map([
+          [modulePath, moduleNow],
+          [raise.path, workflowNow],
+        ]),
+        queryClient,
+      });
+      paths.push(...kept.files.map((file) => file.path));
+    }
+    return { paths };
+  };
+
   // Everything read of the repository may have changed: its branches, its files, its drafts.
   const refresh = () =>
     void queryClient.invalidateQueries({
@@ -285,7 +356,16 @@ export function ChangesDialog({
     setErrors({});
     setSending(true);
     try {
-      const done = await commitDrafts(project.id, parsed.data);
+      const keeping = await keepVersions();
+      if ("failure" in keeping) {
+        setFailure(keeping.failure);
+        refresh();
+        return;
+      }
+      const done = await commitDrafts(project.id, {
+        ...parsed.data,
+        paths: [...new Set([...parsed.data.paths, ...keeping.paths])],
+      });
       setPreferences({ author: parsed.data.author });
       announce(
         `${countOf(done.committed.length, "fichier commité", "fichiers commités")} sur ${branch} : ${done.commit.slice(0, 7)}${done.pushed ? ", poussé" : ""}.`,
@@ -484,6 +564,19 @@ export function ChangesDialog({
           <p role="alert" className="text-sm text-destructive">
             {errors.paths}
           </p>
+        )}
+        {raises.length > 0 && (
+          <ul aria-label="Nouvelles versions" className="flex flex-col gap-1 text-sm">
+            {raises.map((raise) => (
+              <li key={raise.path} className="rounded-lg bg-muted/60 px-3 py-2">
+                <span className="font-medium">{raise.slug}</span> passe en version {raise.version} :{" "}
+                {raise.reasons.join(", ")}. Un run garde jusqu'au bout le code avec lequel il a
+                démarré : l'ancien code reste dans{" "}
+                <code className="font-mono">{fileName(raise.keptPath)}</code> pour les runs en
+                cours.
+              </li>
+            ))}
+          </ul>
         )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">

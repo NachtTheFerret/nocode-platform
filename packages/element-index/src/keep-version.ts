@@ -4,7 +4,7 @@ import { syncImports } from "./edit-imports";
 import { addToModule, aliasOf, edited, moduleIn } from "./edit-module";
 import { Refusal } from "./edit-writer";
 import { readFile } from "./read-file";
-import type { IndexedWorkflow } from "./types";
+import type { IndexedWorkflow, Problem } from "./types";
 
 /** A kept version of a workflow: `ship-order.v1.workflow.ts`. Never versioned itself. */
 export const KEPT_VERSION = /\.v(\d+)\.workflow\.ts$/;
@@ -146,4 +146,36 @@ export function keepVersion({
     if (error instanceof Refusal) return { refused: error.message };
     throw error;
   }
+}
+
+/**
+ * The code of a version as a commit outside the tool left it (ADR 0022, item 2): an error when it
+ * breaks the runs of its version against the commit where that version started, the oldest of
+ * `history` before another version or the file's absence. `history` is the file at the commits
+ * that changed it, the newest first, its text null where it was deleted. The tool's own commits
+ * raise the version and never get here.
+ */
+export function breakingWithoutVersion(
+  path: string,
+  text: string,
+  history: readonly { commit: string; text: string | null }[],
+): Problem | undefined {
+  if (KEPT_VERSION.test(path) || !path.endsWith(".workflow.ts")) return undefined;
+  const now = workflowIn(path, text);
+  if (!now) return undefined;
+  let started: { commit: string; text: string } | undefined;
+  for (const entry of history) {
+    if (entry.text === null || workflowIn(path, entry.text)?.version !== now.version) break;
+    started = { commit: entry.commit, text: entry.text };
+  }
+  if (!started) return undefined;
+  const raise = versionRaise({ path, before: started.text, after: text });
+  if (!raise) return undefined;
+  return {
+    severity: "error",
+    code: "breaking-without-version",
+    message: `Changement cassant sans nouvelle version : ${raise.reasons.join(", ")} depuis le commit ${started.commit.slice(0, 7)}, où la version ${raise.kept} a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ${raise.keptPath.slice(raise.keptPath.lastIndexOf("/") + 1)} et passez à la version ${raise.version}.`,
+    path,
+    at: now.at,
+  };
 }

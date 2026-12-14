@@ -303,6 +303,59 @@ export class OrdersModule {}
     await api("get", `/v1/projects/${id}/index`).expect(400);
   });
 
+  it("says a breaking change committed without a new version, against where the version started (ADR 0022)", async () => {
+    const id = await newWorkspace();
+    const path = "apps/api/src/orders/ship-order.workflow.ts";
+    const workflow = (version: number, steps: string[]) => ({
+      path,
+      content: `import { step } from "@repo/workflow";
+@Workflow({ slug: "ship-order", version: ${version}, trigger: { type: "event", event: "order.paid" } })
+export class ShipOrderWorkflow {
+  async run() {
+${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n")}
+  }
+}
+`,
+    });
+    const module = {
+      path: "apps/api/src/orders/orders.module.ts",
+      content: `import { ShipOrderWorkflow } from "#src/orders/ship-order.workflow";
+@Module({ providers: [ShipOrderWorkflow] })
+export class OrdersModule {}
+`,
+    };
+    const codes = async () => {
+      const index = await api("get", `/v1/projects/${id}/index`)
+        .query({ branch: "main" })
+        .expect(200);
+      return index.body.problems as { code: string; message: string }[];
+    };
+    const first = await commit(id, null, [module, workflow(1, ["reserve", "label"])]).expect(201);
+    // A compatible change, then another commit: the version still starts at the first.
+    const grown = await commit(id, first.body.commit, [
+      workflow(1, ["reserve", "label", "notify"]),
+    ]).expect(201);
+    const readme = await commit(id, grown.body.commit, [
+      { path: "README.md", content: "# Projet\n" },
+    ]).expect(201);
+    expect(await codes()).toEqual([]);
+
+    const broken = await commit(id, readme.body.commit, [workflow(1, ["reserve"])]).expect(201);
+    expect(await codes()).toEqual([
+      {
+        severity: "error",
+        code: "breaking-without-version",
+        message: `Changement cassant sans nouvelle version : étape label supprimée depuis le commit ${first.body.commit.slice(0, 7)}, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.`,
+        path,
+        at: expect.objectContaining({ line: 2 }),
+      },
+    ]);
+
+    await commit(id, broken.body.commit, [workflow(2, ["reserve"])]).expect(201);
+    expect(await codes()).toEqual([]);
+    // Five commits and three indexes: seconds on a busy machine.
+  }, 20_000);
+
   it("refuses a commit made on a head that moved, and writes nothing", async () => {
     const id = await newWorkspace();
     const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);

@@ -162,3 +162,8 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - Au commit dans l'outil, la fenêtre annonce qu'un workflow passe en version N et pourquoi. Elle écrit l'ancien code dans `<slug>.v<N>.workflow.ts`, sa classe renommée et déclarée dans le module, monte le `version` du nouveau, puis commite le tout.
   - Un workflow écrit avec `defineWorkflow` est refusé : sa classe ne peut pas être renommée.
   - Viendront ensuite : l'erreur « changement cassant sans nouvelle version » pour le code écrit hors de l'outil, « Retirer » et la restauration depuis un commit.
+- **14 décembre 2026 : l'erreur pour le code écrit hors de l'outil.**
+  - L'index d'une branche compare chaque workflow au commit où sa version a commencé : le plus ancien, en remontant les premiers parents, où le fichier a le même `version`.
+  - Un changement cassant y est l'erreur « changement cassant sans nouvelle version », dans le panneau Problèmes, avec la raison et la version à créer.
+  - L'historique lu est borné : les 500 derniers commits qui touchent un workflow, et 50 par fichier. Au-delà, la comparaison part du plus ancien lu.
+  - « Créer la version N » dans l'éditeur vient ensuite.

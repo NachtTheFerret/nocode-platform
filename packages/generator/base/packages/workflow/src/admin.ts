@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 
 import { type Json, readable } from "./codec";
 import type { WorkflowDb } from "./context";
+import { readInstances } from "./instances";
 import {
   wfEventOccurrences,
   wfEvents,
@@ -32,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 11;
+export const ADMIN_REVISION = 12;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -66,6 +67,8 @@ export const ADMIN_FEATURES = [
   "actions",
   // Revision 11: the commit of the code that runs (`meta.commit`), as APP_COMMIT says it.
   "meta.commit",
+  // Revision 12: the processes of every app of the project, from wf.instances (`/admin/v1/instances`).
+  "instances",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -388,6 +391,15 @@ export function createAdmin(
      * after `after` (a `seq`), or the last ones. Each with what emitted it, a run or none (an
      * emission from outside the engine: a route of the app, or the test mode).
      */
+    /**
+     * Revision 12: the processes of every app of the project, each with the commit and the
+     * description of its code, and whether it still runs: seen within the last 30 s.
+     */
+    async instances() {
+      const [now, instances] = await Promise.all([clockOf(db), readInstances(db)]);
+      return { now, instances };
+    },
+
     async emissions({ after, limit = MAX_EMISSIONS }: { after?: number; limit?: number } = {}) {
       const rows = await db
         .select({

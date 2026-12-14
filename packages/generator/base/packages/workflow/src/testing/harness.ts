@@ -162,7 +162,7 @@ export function useHarness({ clockGoesBack = false }: HarnessOptions = {}) {
 
   beforeEach(async () => {
     await db.execute(
-      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf_robustness.effects, wf_robustness.clock restart identity cascade`,
+      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf.instances, wf_robustness.effects, wf_robustness.clock restart identity cascade`,
     );
     await redis.flushdb();
   });

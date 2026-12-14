@@ -1,17 +1,21 @@
 import {
+  type BeforeApplicationShutdown,
   Inject,
   Logger,
   Module,
+  type OnApplicationBootstrap,
   type OnApplicationShutdown,
   type OnModuleInit,
 } from "@nestjs/common";
 import * as schema from "@repo/db";
 import { createDb, type Db } from "@repo/db";
+import { createInstanceBeat } from "@repo/workflow";
 import { createAdmin } from "@repo/workflow/admin";
 
 import { AdminActionsController } from "#src/admin/actions.controller";
 import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
+import { describeApp } from "#src/admin/app-description";
 import { createData, tablesOf } from "#src/admin/data";
 import { AdminDataController, DATA } from "#src/admin/data.controller";
 import { branchOf, commitOf } from "#src/admin/local";
@@ -23,11 +27,17 @@ import {
   PROCESS_METRICS,
 } from "#src/admin/process.controller";
 import { AdminTestController, TestModeGuard } from "#src/admin/test.controller";
+import { DB } from "#src/database";
 import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { IDENTITY } from "#src/identity";
 import { INSTANCE } from "#src/instance";
+import { WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
 export const ADMIN_DB = Symbol("ADMIN_DB");
+/** The commit of the code that runs, read once at the start: none when unknown. */
+export const RUNNING_COMMIT = Symbol("RUNNING_COMMIT");
+/** The sign of life of this process in wf.instances, every 10 s (revision 12). */
+export const INSTANCE_BEAT = Symbol("INSTANCE_BEAT");
 /** The pool that writes the rows of the tables, or none where writing them is closed. */
 export const ADMIN_WRITE_DB = Symbol("ADMIN_WRITE_DB");
 
@@ -68,18 +78,39 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
         createDb(env.DATABASE_URL, new Logger("Postgres (admin)"), ADMIN_POOL),
     },
     {
+      provide: RUNNING_COMMIT,
+      inject: [ENV],
+      // As APP_COMMIT says it, set by whoever built or started the app; in development, the one
+      // checked out.
+      useFactory: async (env: ApiEnv) =>
+        env.APP_COMMIT ?? (env.NODE_ENV === "production" ? null : await commitOf(process.cwd())),
+    },
+    {
+      provide: INSTANCE_BEAT,
+      inject: [DB, WORKFLOW_CATALOG, RUNNING_COMMIT],
+      // Through the pool of the app: the pool of the admin API only reads.
+      useFactory: (db: Db, catalog: WorkflowCatalog, commit: string | null) =>
+        createInstanceBeat({
+          db,
+          instance: {
+            id: INSTANCE.id,
+            app: IDENTITY.id,
+            commit,
+            description: describeApp(IDENTITY, catalog),
+          },
+          logger: new Logger("Instances"),
+        }),
+    },
+    {
       provide: ADMIN,
-      inject: [ADMIN_DB, ENV],
+      inject: [ADMIN_DB, ENV, RUNNING_COMMIT],
       // In development, the branch the developer checked out: the console says what Local runs.
-      // The commit as APP_COMMIT says it, set by whoever built or started the app; in development,
-      // the one checked out. The test mode is open there, and where ADMIN_TEST_MODE opens it.
-      useFactory: async (db: Db, env: ApiEnv) =>
+      // The test mode is open there, and where ADMIN_TEST_MODE opens it.
+      useFactory: async (db: Db, env: ApiEnv, commit: string | null) =>
         createAdmin(db, {
           app: { id: IDENTITY.id },
           branch: env.NODE_ENV === "production" ? null : await branchOf(process.cwd()),
-          commit:
-            env.APP_COMMIT ??
-            (env.NODE_ENV === "production" ? null : await commitOf(process.cwd())),
+          commit,
           test: testModeOpen(env),
           instance: INSTANCE,
         }),
@@ -106,8 +137,11 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
     TestModeGuard,
   ],
 })
-export class AdminModule implements OnModuleInit, OnApplicationShutdown {
+export class AdminModule
+  implements OnModuleInit, OnApplicationBootstrap, BeforeApplicationShutdown, OnApplicationShutdown
+{
   constructor(
+    @Inject(INSTANCE_BEAT) private readonly beat: ReturnType<typeof createInstanceBeat>,
     @Inject(ADMIN_DB) private readonly db: Db,
     @Inject(ADMIN_WRITE_DB) private readonly writeDb: Db | null,
     @Inject(PROCESS_METRICS) private readonly metrics: Metrics,
@@ -116,6 +150,19 @@ export class AdminModule implements OnModuleInit, OnApplicationShutdown {
   /** The process sampled each minute; its requests are counted by configureApp. */
   onModuleInit() {
     this.metrics.start();
+  }
+
+  /**
+   * Once the app is up, the migrations run: the process says it is alive in wf.instances, so
+   * that any API of the project says it runs, with its commit and its versions.
+   */
+  onApplicationBootstrap() {
+    this.beat.start();
+  }
+
+  /** Its row goes before the connections close: its app no longer runs if it was the last. */
+  async beforeApplicationShutdown() {
+    await this.beat.stop();
   }
 
   async onApplicationShutdown() {

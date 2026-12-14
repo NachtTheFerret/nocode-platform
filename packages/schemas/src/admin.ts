@@ -60,6 +60,8 @@ export const ADMIN_FEATURES = [
   "actions",
   // Revision 11: the commit of the code that runs (ADR 0022).
   "meta.commit",
+  // Revision 12: the processes of every app of the project, from wf.instances (ADR 0022).
+  "instances",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -288,6 +290,27 @@ export const adminAppSchema = z.object({
   ),
   events: z.array(z.object({ name: z.string(), label: z.string().nullable() })),
 });
+
+/**
+ * Revision 12, `GET /admin/v1/instances`: the processes of every app of the project, each with its
+ * commit and what its code does (`GET /admin/v1/app` as it said it), and whether it still runs:
+ * seen within the last 30 s. A description this platform cannot read is kept as none.
+ */
+export const adminInstancesSchema = z.object({
+  now: instant,
+  instances: z.array(
+    z.object({
+      id: z.string(),
+      app: z.string(),
+      commit: z.string().nullable(),
+      description: adminAppSchema.nullable().catch(null),
+      startedAt: z.iso.datetime({ offset: true }),
+      seenAt: z.iso.datetime({ offset: true }),
+      running: z.boolean(),
+    }),
+  ),
+});
+export type AdminInstances = z.infer<typeof adminInstancesSchema>;
 
 export type AdminMeta = z.infer<typeof adminMetaSchema>;
 export type AdminApp = z.infer<typeof adminAppSchema>;

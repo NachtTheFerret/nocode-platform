@@ -324,6 +324,20 @@ export class EnvironmentReader {
           reading: { ...answered, state: "mismatch", message: error.message, claims: null },
         };
       }
+      // Revision 12: how many processes of this app run, as wf.instances says.
+      let instances: number | undefined;
+      if (meta.features.includes("instances")) {
+        try {
+          const listed = await this.admin.instances(target);
+          instances = listed.instances.filter(
+            (instance) => instance.app === item.slug && instance.running,
+          ).length;
+        } catch (error) {
+          if (!(error instanceof EnvironmentError)) {
+            throw error;
+          }
+        }
+      }
       let claims: ApplicationReading["claims"] | undefined;
       if (meta.features.includes("app")) {
         try {
@@ -340,7 +354,12 @@ export class EnvironmentReader {
         item,
         target,
         revision: meta.revision,
-        reading: { ...answered, state: "up", claims: claims ?? (await keptClaims(item)) },
+        reading: {
+          ...answered,
+          ...(instances === undefined ? {} : { instances }),
+          state: "up",
+          claims: claims ?? (await keptClaims(item)),
+        },
       };
     } catch (error) {
       const failed = failure(error);

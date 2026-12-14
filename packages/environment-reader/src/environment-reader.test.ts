@@ -235,6 +235,63 @@ describe("the health an environment reader gives", () => {
   });
 });
 
+describe("the processes an environment reader counts", () => {
+  it("counts the processes of an API that still run, from revision 12", async () => {
+    const at = "2026-12-14T10:00:00.000Z";
+    const row = (id: string, app: string, running: boolean) => ({
+      id,
+      app,
+      commit: null,
+      description: null,
+      startedAt: at,
+      seenAt: at,
+      running,
+    });
+    const { reader, asked } = environment({
+      transport: async (_target, url) => {
+        const path = url.pathname.replace(/^\/admin\/v1\//, "");
+        if (path === "meta") {
+          return Response.json({
+            ...meta,
+            revision: 12,
+            features: [...meta.features, "instances"],
+          });
+        }
+        if (path === "instances") {
+          return Response.json({
+            now: at,
+            instances: [
+              row("1", "api", true),
+              row("2", "api", true),
+              row("3", "api", false),
+              row("4", "worker", true),
+            ],
+          });
+        }
+        const body = answers[path];
+        return body === undefined
+          ? Response.json({ statusCode: 404 }, { status: 404 })
+          : Response.json(body);
+      },
+    });
+
+    // Its own app only, and those seen within the last 30 s.
+    expect((await reader.health(params)).applications[0]).toMatchObject({
+      state: "up",
+      instances: 2,
+    });
+    expect(asked).toContain("instances");
+  });
+
+  it("gives no count for an API before revision 12, and asks nothing", async () => {
+    const { reader, asked } = environment();
+    const [application] = (await reader.health(params)).applications;
+    expect(application).toMatchObject({ state: "up" });
+    expect(application).not.toHaveProperty("instances");
+    expect(asked).not.toContain("instances");
+  });
+});
+
 /** A workflow as a description gives it. */
 function workflow(slug: string): AdminApp["workflows"][number] {
   return {

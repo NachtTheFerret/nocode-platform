@@ -2,6 +2,7 @@
 // the database of the project, which its apps share.
 export * from "./event-occurrences";
 export * from "./events";
+export * from "./instances";
 export * from "./runs";
 export * from "./schema";
 export * from "./steps";

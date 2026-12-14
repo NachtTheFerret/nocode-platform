@@ -20,3 +20,13 @@ export {
 } from "./steps";
 export type { PayloadOf, StepInPlaceOptions, StepMethodOptions, StepOutput } from "./steps";
 export { type Breakpoint, MAX_BREAKPOINTS, TestTools } from "./test-tools";
+export {
+  beatInstance,
+  createInstanceBeat,
+  forgetInstance,
+  INSTANCE_BEAT_MS,
+  INSTANCE_FORGOTTEN_MS,
+  INSTANCE_RUNNING_MS,
+  type InstanceRecord,
+  readInstances,
+} from "./instances";

@@ -160,6 +160,32 @@ function workerOf(leaseOwner: string) {
   return leaseOwner.replace(/:[^:]*$/, "");
 }
 
+type TimedStep = Pick<AdminRun["steps"][number], "kind" | "wakeAt" | "finishedAt">;
+
+/**
+ * When a step ended, as its duration counts it. A sleep ends at its wake: a run held past it
+ * (paused, or taken late) went on later, but the sleep was as long as its code says (test of
+ * 2026-12-13, J28). Null for a step not finished.
+ */
+export function stepEnd(step: TimedStep) {
+  return step.kind === "sleep" &&
+    step.finishedAt &&
+    step.wakeAt &&
+    Date.parse(step.wakeAt) < Date.parse(step.finishedAt)
+    ? step.wakeAt
+    : step.finishedAt;
+}
+
+/** How long after the wake of a finished sleep its run went on: nothing under a second. */
+export function heldAfterWake(step: TimedStep) {
+  const end = stepEnd(step);
+  if (step.kind !== "sleep" || !end || !step.finishedAt) {
+    return undefined;
+  }
+  const held = Date.parse(step.finishedAt) - Date.parse(end);
+  return held >= 1000 ? held : undefined;
+}
+
 /**
  * Where a failed run failed and why: its last failed step, and that step's message or else the
  * run's. Either may be missing: a run can fail outside its steps, an error can have no message.

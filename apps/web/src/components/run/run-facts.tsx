@@ -76,7 +76,7 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
           <Instant value={run.finishedAt} />
         </Fact>
         <Fact label="Durée totale">
-          <span title="De sa création à sa fin, file, sommeils et attentes compris">
+          <span title="De sa création à sa fin, file, sommeils, attentes et pauses compris">
             {duration(run.createdAt, run.finishedAt, now)}
           </span>
         </Fact>

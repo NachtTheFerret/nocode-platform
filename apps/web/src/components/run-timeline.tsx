@@ -13,7 +13,7 @@ import { type Change, useChanges } from "#src/lib/changes";
 import { formatMs } from "#src/lib/format";
 import { usePhone } from "#src/lib/media";
 import { usePreference } from "#src/lib/preferences";
-import { NO_STEPS_YET, roleOf, STEP_ROLE, stepStatus } from "#src/lib/runs";
+import { NO_STEPS_YET, roleOf, STEP_ROLE, stepEnd, stepStatus } from "#src/lib/runs";
 import { absolute, duration, milliseconds } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -32,8 +32,9 @@ interface Segment {
 }
 
 function endOf(step: AdminRunStepsItem, now: number) {
-  if (step.finishedAt) {
-    return Date.parse(step.finishedAt);
+  const end = stepEnd(step);
+  if (end) {
+    return Date.parse(end);
   }
   if ((step.kind === "sleep" || step.kind === "wait") && step.wakeAt) {
     return Math.max(Date.parse(step.wakeAt), now);
@@ -594,7 +595,7 @@ function StepRow({
       ? `, ${kind === "sleep" ? "dort" : "attend"} jusqu'au ${absolute(step.wakeAt, timeZone)}`
       : "";
   const label = step.startedAt
-    ? `commencée le ${absolute(step.startedAt, timeZone, { milliseconds: true })}, ${duration(step.startedAt, step.finishedAt, now)}${step.finishedAt ? "" : " jusqu'à maintenant"}${until}`
+    ? `commencée le ${absolute(step.startedAt, timeZone, { milliseconds: true })}, ${duration(step.startedAt, stepEnd(step), now)}${step.finishedAt ? "" : " jusqu'à maintenant"}${until}`
     : "pas commencée";
   return (
     <div
@@ -642,7 +643,7 @@ function StepRow({
         {kind === "step" ? step.attempts : "—"}
       </span>
       <span role="cell" className="font-mono text-muted-foreground">
-        {duration(step.startedAt, step.finishedAt, now)}
+        {duration(step.startedAt, stepEnd(step), now)}
       </span>
       {/* `contain: layout`: the glide of a bar lays out this cell alone, without clipping the
           marker of now, which overflows it. */}

@@ -11,7 +11,14 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { formatCount, plural } from "#src/lib/format";
 import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import { isClientError, isFinal, NO_STEPS_YET, NO_SUCH_RUN, STALE_RUN } from "#src/lib/runs";
+import {
+  isClientError,
+  isFinal,
+  NO_STEPS_YET,
+  NO_SUCH_RUN,
+  STALE_RUN,
+  stepEnd,
+} from "#src/lib/runs";
 import { duration, useEngineNow } from "#src/lib/time";
 
 /** The steps the pane lists: the page of the run has them all. */
@@ -159,7 +166,7 @@ export function RunPeek({
                             </span>
                           )}
                           <span className="shrink-0 font-mono text-muted-foreground">
-                            {duration(step.startedAt, step.finishedAt, now)}
+                            {duration(step.startedAt, stepEnd(step), now)}
                           </span>
                         </Link>
                       </li>

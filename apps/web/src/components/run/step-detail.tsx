@@ -10,9 +10,17 @@ import { Loading, QueryState } from "#src/components/load-state";
 import { StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { TabList } from "#src/components/ui/page-tabs";
-import { plural } from "#src/lib/format";
+import { formatMs, plural } from "#src/lib/format";
 import { useStep } from "#src/lib/run-queries";
-import { isMoving, roleOf, STEP_ROLE, statusOf, stepStatus } from "#src/lib/runs";
+import {
+  heldAfterWake,
+  isMoving,
+  roleOf,
+  STEP_ROLE,
+  statusOf,
+  stepEnd,
+  stepStatus,
+} from "#src/lib/runs";
 import { duration } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -57,6 +65,7 @@ export function StepDetail({
   const [value, setValue] = useState<StepValue>();
   // The blocks of the step read before, while this one loads.
   const previous = step.isPlaceholderData;
+  const held = summary && heldAfterWake(summary);
   return (
     <section aria-labelledby="step" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -76,12 +85,19 @@ export function StepDetail({
         {summary && (
           <span className="text-xs text-muted-foreground max-md:basis-full">
             {STEP_ROLE[roleOf(summary)]} · {stepStatus(summary.status).label} ·{" "}
-            {duration(summary.startedAt, summary.finishedAt, now)}
+            {duration(summary.startedAt, stepEnd(summary), now)}
             {summary.kind === "step" &&
               ` · ${summary.attempts} ${plural(summary.attempts, "essai")}`}
           </span>
         )}
       </div>
+      {summary && held !== undefined && (
+        <p className="text-xs text-muted-foreground">
+          A dormi {duration(summary.startedAt, stepEnd(summary), now)} ; son run n'a continué que{" "}
+          {formatMs(held)} après son réveil : il était en pause, ou aucun worker ne l'a pris à
+          temps.
+        </p>
+      )}
       {summary && summary.attempts > 1 && summary.status === "completed" && (
         <p className="text-xs text-status-waiting">
           Réussie au {summary.attempts}ᵉ essai : le moteur ne garde pas les erreurs des essais

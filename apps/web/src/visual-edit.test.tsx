@@ -4895,6 +4895,30 @@ ${shape}
     await expect.poll(() => saves.at(-1), SOON).toContain("z.number().positive()");
   });
 
+  // Typed one after the other, the second bound left with the field as it was before the first
+  // was written, and was refused: « Ce champ n'est plus dans le code » (test of 2026-12-13, J24).
+  it("writes two bounds typed one after the other, the second over the first (J24)", async () => {
+    const { screen, fields } = await chargeWith("  hours: z.number(),");
+    await fields.getByRole("button", { name: "Contraintes de hours" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · hours" });
+    // The first still on its way when the second is typed.
+    const release = holdFormat();
+    await popover.getByRole("textbox", { name: "Minimum" }).fill("0,25");
+    await popover.getByRole("textbox", { name: "Maximum" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    await popover.getByRole("textbox", { name: "Maximum" }).fill("12");
+    await userEvent.keyboard("{Tab}");
+    release();
+    await expect.poll(() => formats.at(-1), SOON).toContain("hours: z.number().min(0.25).max(12),");
+    expect(formats).toHaveLength(2);
+    await expect
+      .element(popover.getByText("Dans le code : z.number().min(0.25).max(12)"), SOON)
+      .toBeVisible();
+    expect(
+      popover.getByText("Ce champ n'est plus dans le code : il a changé depuis.").query(),
+    ).toBeNull();
+  });
+
   it("writes the length, the format and the pattern of a text, and the elements of a list (G3)", async () => {
     const { screen, fields } = await chargeWith(`  note: z.string().optional(),
   tags: z.array(z.string()).min(1),`);

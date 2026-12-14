@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import {
+  constraintsOf,
   type IndexedTable,
   type IndexedWorkflow,
   kindOfPath,
@@ -457,9 +458,17 @@ export function FilePane({
   );
   // The pane shows the first workflow of its file: its edits name it by that place.
   const onWorkflowEdit: MakeWorkflowEdit = (edit) => visual.edit({ ...edit, workflow: 0 });
-  // The constraints of a field of its schema (G3), by where its zod is in the text it was read in.
+  // The constraints of a field of its schema (G3), by where its zod is in the text it was read in,
+  // with those they were composed from: a second bound typed before the first is read again is
+  // written over it, not refused (J24).
   const onConstrain: Constrain = (field, constraints) =>
-    visual.edit({ kind: "constraints", at: field.at.from, code: field.code, constraints });
+    visual.edit({
+      kind: "constraints",
+      at: field.at.from,
+      code: field.code,
+      from: constraintsOf(field),
+      constraints,
+    });
   // A field of that schema renamed, typed, made a list or optional, taken off, or added: to the
   // first event of the file, or to the input of its first workflow, those the pane shows.
   const onField: EditField = (edit) => visual.edit(edit);

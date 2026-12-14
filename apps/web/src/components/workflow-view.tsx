@@ -1,7 +1,7 @@
-import { type IndexedWorkflow, readFile } from "@repo/element-index";
+import { type IndexedWorkflow, type OutlineNode, readFile } from "@repo/element-index";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Ban, CodeXml, FlaskConical, Hourglass } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import {
   useGetRepository,
@@ -22,6 +22,7 @@ import type {
 import { type FluxRow, fluxGraph } from "#src/components/flux/graph";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
+import { Organigram } from "#src/components/organigram/organigram";
 import { Pile } from "#src/components/organigram/pile";
 import { PageHeading } from "#src/components/page-heading";
 import { RouteDoc, routeOf } from "#src/components/routes";
@@ -36,6 +37,7 @@ import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { Segmented } from "#src/components/ui/segmented";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, shortId } from "#src/lib/format";
@@ -49,6 +51,7 @@ import {
   versionsHelpLink,
   workflowLink,
 } from "#src/lib/links";
+import { usePhone } from "#src/lib/media";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
 import { testable } from "#src/lib/test-mode";
@@ -753,8 +756,9 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
 }
 
 /**
- * The steps of a workflow, as the branch of the environment has its code: its pile, read only,
- * each part opening the editor at its line (test of 2026-12-13, J19). What the environment runs
+ * The steps of a workflow, as the branch of the environment has its code, read only (ADR 0020):
+ * its organigramme, or its pile on a phone, where a chart is too wide; each part opens the editor
+ * at its line (test of 2026-12-13, J19). What the environment runs
  * may be a commit behind its branch, while it deploys: the heading names the branch. Nothing
  * where the project has no repository, or where the branch has not its file; a read that fails
  * says so.
@@ -769,6 +773,9 @@ function WorkflowSteps({
   slug: string;
 }) {
   const navigate = useNavigate();
+  const phone = usePhone();
+  const [view, setView] = useState<"organigram" | "pile">();
+  const shown = view ?? (phone ? "pile" : "organigram");
   const repository = useGetRepository(project.id, { query: { retry: false, staleTime: 60_000 } });
   const branch = repository.data?.workspace
     ? (environment.branch ?? repository.data.workspace.defaultBranch)
@@ -822,24 +829,46 @@ function WorkflowSteps({
     return <Loading>Lecture de ses étapes…</Loading>;
   }
   if (!workflow || path === undefined) return null;
+  const openAt = (node: OutlineNode) =>
+    void navigate(projectEditorLink(project.slug, { branch, path, line: node.at.line }));
   return (
-    <div className="flex flex-col gap-1">
-      <h3 className="text-sm font-medium">
-        Ses étapes{" "}
-        <span className="font-normal text-muted-foreground">
-          sur la branche <InlineCode>{branch}</InlineCode>
-        </span>
-      </h3>
-      <Pile
-        workflow={workflow}
-        text={content}
-        label={`Étapes de ${slug}`}
-        inPage
-        selected={undefined}
-        onSelect={(node) =>
-          void navigate(projectEditorLink(project.slug, { branch, path, line: node.at.line }))
-        }
-      />
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h3 className="text-sm font-medium">
+          Ses étapes{" "}
+          <span className="font-normal text-muted-foreground">
+            sur la branche <InlineCode>{branch}</InlineCode>
+          </span>
+        </h3>
+        <Segmented
+          className="ml-auto"
+          label="Vue des étapes"
+          size="sm"
+          value={shown}
+          options={[
+            { value: "organigram", label: "Organigramme" },
+            { value: "pile", label: "Pile" },
+          ]}
+          onChange={setView}
+        />
+      </div>
+      {/* « Ouvrir dans l'éditeur » is the main button of the page, at its top. */}
+      <p className="text-sm text-muted-foreground">Lecture seule : code déployé.</p>
+      {shown === "organigram" ? (
+        // As tall as a chart reads well in a page; it scrolls inside, as in the editor.
+        <div className="h-[28rem] overflow-hidden rounded-lg border">
+          <Organigram workflow={workflow} text={content} selected={undefined} onSelect={openAt} />
+        </div>
+      ) : (
+        <Pile
+          workflow={workflow}
+          text={content}
+          label={`Étapes de ${slug}`}
+          inPage
+          selected={undefined}
+          onSelect={openAt}
+        />
+      )}
     </div>
   );
 }

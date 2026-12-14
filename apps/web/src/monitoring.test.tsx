@@ -1,5 +1,5 @@
 import "./styles.css";
-import { delay, HttpResponse, http } from "msw";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
@@ -477,8 +477,15 @@ describe("the monitoring of an environment", () => {
   });
 
   it("says the check is on its way, not that no API answers, while it has not answered", async () => {
+    const late = Promise.withResolvers<void>();
+    // Answered once the test ends, not never (`delay("infinite")`): the worker stops at the end of
+    // the file only when every request it holds has its response.
+    onTestFinished(() => late.resolve());
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/health", () => delay("infinite")),
+      http.get("*/projects/:projectId/environments/:environmentId/health", async ({ params }) => {
+        await late.promise;
+        return HttpResponse.json(healths[params.environmentId as string]!);
+      }),
     );
     const screen = await renderApp(pageOf("local"));
 

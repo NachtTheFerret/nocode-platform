@@ -568,6 +568,81 @@ describe("the test mode of the editor", () => {
     await expect.element(screen.getByText("HTTP 201")).toBeVisible();
   });
 
+  // `:id` had no field: it was replaced by hand in the path, and sent as it was the API answered
+  // 400 « id: Invalid UUID », with no word of the path (test of 2026-12-13, J34).
+  it("asks each parameter of the path in a field of its own, and sends it in the path (J34)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    served = {
+      ...app,
+      workflows: [
+        ...app.workflows,
+        {
+          slug: "ship-parcel",
+          name: "Expédier un colis",
+          version: 1,
+          inRequest: false,
+          versions: [
+            {
+              version: 1,
+              trigger: { type: "http", method: "POST", path: "/orders/:id/parcels/:parcel" },
+              emits: [],
+              waits: [],
+            },
+          ],
+        },
+      ],
+    };
+    worker.use(
+      http.get("http://localhost:3000/docs-json", () =>
+        HttpResponse.json({
+          openapi: "3.1.0",
+          paths: {
+            "/orders/{id}/parcels/{parcel}": {
+              post: {
+                operationId: "shipParcel",
+                parameters: [
+                  {
+                    name: "id",
+                    in: "path",
+                    required: true,
+                    schema: { type: "string", format: "uuid" },
+                  },
+                  { name: "parcel", in: "path", required: true, schema: { type: "string" } },
+                ],
+                responses: { "201": { description: "Créée" } },
+              },
+            },
+          },
+        }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await screen.getByLabelText("Workflow").selectOptions("ship-parcel");
+    const id = screen.getByLabelText(":id");
+    await expect
+      .element(id)
+      .toHaveAccessibleDescription("Va dans le chemin à la place de :id (uuid).");
+    await expect
+      .element(screen.getByLabelText(":parcel"))
+      .toHaveAccessibleDescription("Va dans le chemin à la place de :parcel (texte).");
+
+    // Empty, it is asked, and nothing is sent.
+    await screen.getByRole("button", { name: "Envoyer la requête" }).click();
+    await expect.element(id).toHaveAttribute("aria-invalid", "true");
+    await expect
+      .element(screen.getByText("Donnez une valeur : elle va dans le chemin à la place de :id."))
+      .toBeVisible();
+    await expect.element(screen.getByLabelText(":parcel")).toHaveAttribute("aria-invalid", "true");
+    expect(asked.find((call) => call.path === "request")).toBeUndefined();
+
+    await id.fill("0198f0b2-0000-7000-8000-000000000001");
+    await screen.getByLabelText(":parcel").fill("A 1/2");
+    await screen.getByRole("button", { name: "Envoyer la requête" }).click();
+    await expect
+      .poll(() => (asked.find((call) => call.path === "request")?.body as { path?: string })?.path)
+      .toBe("/orders/0198f0b2-0000-7000-8000-000000000001/parcels/A%201%2F2");
+  });
+
   it("moves a sleeping run on in time", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);

@@ -296,6 +296,17 @@ function workflowFrom(
         at: node.at,
       });
     });
+    // Allowed, with a warning (conception, section 4.7): nothing is durable in the request.
+    walkOutline(outline, (node) => {
+      if (node.kind !== "step" || node.undo.length === 0) return;
+      problems.push({
+        severity: "warning",
+        code: "undo-in-http",
+        message: `Un workflow HTTP s'exécute sans durabilité : si son processus s'arrête pendant qu'il défait ${node.key}, ce qui restait à défaire est perdu.`,
+        path,
+        at: node.at,
+      });
+    });
   }
   // The writer's test (`setEvent` refuses without it): the input is the schema of the event, and a
   // class's run takes it typed on that schema; `defineWorkflow` types its run on its input itself.

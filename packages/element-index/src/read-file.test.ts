@@ -276,6 +276,25 @@ export class CreateOrderWorkflow {}`,
     );
   });
 
+  it("warns of a step that can be undone in an HTTP workflow, where an undo is not durable", () => {
+    const path = "apps/api/src/orders/ship-order.workflow.ts";
+    const http = SHIP_ORDER.replace(
+      'trigger: { type: "event", event: orderCreatedEvent.name }',
+      'trigger: { type: "http" }, route: { method: "POST", path: "/ship" }',
+    );
+
+    const warned = readFile(path, http).problems.filter(({ code }) => code === "undo-in-http");
+
+    // The step label, which cancel_label undoes: allowed, said once.
+    expect(warned).toMatchObject([
+      { severity: "warning", message: expect.stringContaining("pendant qu'il défait label") },
+    ]);
+    expect(http.split("\n")[warned[0]!.at!.line - 1]).toContain("label");
+    expect(readFile(path, SHIP_ORDER).problems.map(({ code }) => code)).not.toContain(
+      "undo-in-http",
+    );
+  });
+
   it("says what it cannot read, and a file whose suffix promises an element it does not declare", () => {
     const read = readFile(
       "apps/api/src/orders/odd.workflow.ts",

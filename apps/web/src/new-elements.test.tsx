@@ -4,7 +4,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
@@ -140,7 +140,8 @@ const index: ElementIndex = {
       at,
       declaredAs: "ordersTable",
       name: "orders",
-      columns: [],
+      // Its key: what a relation of a new table points at.
+      columns: [{ name: "id", type: "uuid", at, filled: true }],
     },
     // An event of another application.
     {
@@ -612,6 +613,118 @@ describe("a new table", () => {
     await expect
       .element(dialog.getByRole("note").getByText("tables/commandes_ete.table.ts", { exact: true }))
       .toBeVisible();
+  });
+
+  // Gardening test of 2026-12-14: every column came out required with no word of it (J2), a
+  // number a doublePrecision even for an amount (J4), and a relation, a list of choices or a day
+  // had to be written in code (J1).
+  it("makes a column optional, gives a yes or no and a list a default, writes a decimal, a day, a list and a relation", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvelle table…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("chantiers");
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    const add = async (name: string, type: string) => {
+      await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+      await userEvent.keyboard(name);
+      await columns
+        .getByRole("combobox", { name: `Type de la colonne ${name}` })
+        .selectOptions(type);
+    };
+
+    await add("commande_id", "relation");
+    await columns
+      .getByRole("combobox", { name: "Vers la table pour commande_id" })
+      .selectOptions("orders");
+    await expect.element(columns.getByText("par sa clé id")).toBeVisible();
+
+    await add("statut", "liste de choix");
+    const values = columns.getByRole("group", { name: "Valeurs de statut" });
+    const value = values.getByRole("textbox", { name: "Ajouter une valeur à statut" });
+    for (const typed of ["prévu", "en cours", "terminé"]) {
+      await value.fill(typed);
+      // In the form of the dialog: Entrée adds the value, it does not create the table.
+      await userEvent.keyboard("{Enter}");
+    }
+    await value.fill("prévu");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(values.getByText("La liste a déjà cette valeur.")).toBeVisible();
+    await values.getByRole("button", { name: "Retirer terminé" }).click();
+    await expect.element(values.getByRole("listitem")).toHaveLength(2);
+    await columns.getByRole("combobox", { name: "Par défaut pour statut" }).selectOptions("prévu");
+
+    await add("debut", "date");
+    await expect.element(columns.getByText("Un jour, sans heure.")).toBeVisible();
+    await add("montant", "décimal");
+    await expect
+      .element(columns.getByText("Exact, deux chiffres après la virgule : pour des montants."))
+      .toBeVisible();
+    await add("surface", "nombre approché");
+    await expect
+      .element(
+        columns.getByText(
+          "Approché : 0,1 + 0,2 n'y fait pas 0,3. Pour un montant, prenez « décimal ».",
+        ),
+      )
+      .toBeVisible();
+    await columns.getByRole("checkbox", { name: "Facultatif : surface" }).click();
+    await add("urgent", "booléen");
+    // Every row says it is required until it is said optional.
+    await expect
+      .element(columns.getByRole("checkbox", { name: "Facultatif : urgent" }))
+      .not.toBeChecked();
+    await columns.getByRole("combobox", { name: "Par défaut pour urgent" }).selectOptions("Non");
+    expect(batches).toEqual([]);
+    await page.screenshot({ path: ".vitest/shot-table-1.png" });
+    await dialog.getByRole("textbox", { name: "Nom" }).click();
+    await page.screenshot({ path: ".vitest/shot-table-0.png" });
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "chantiers.table.ts" }), SOON)
+      .toBeVisible();
+    const table = batches[0]![0]!.content;
+    expect(table).toContain('import { ordersTable } from "./orders.table";');
+    expect(table).toContain(
+      'export const chantiersStatutEnum = pgEnum("chantiers_statut", ["prévu", "en cours"]);',
+    );
+    for (const column of [
+      "commande_id: uuid().notNull().references(() => ordersTable.id),",
+      'statut: chantiersStatutEnum().notNull().default("prévu"),',
+      "debut: date().notNull(),",
+      "montant: numeric({ precision: 12, scale: 2 }).notNull(),",
+      "surface: doublePrecision(),",
+      "urgent: boolean().notNull().default(false),",
+    ]) {
+      expect(table).toContain(column);
+    }
+  });
+
+  it("says a relation that points nowhere and a list with no value, and creates nothing", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvelle table…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("chantiers");
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    await userEvent.keyboard("commande_id");
+    await columns
+      .getByRole("combobox", { name: "Type de la colonne commande_id" })
+      .selectOptions("relation");
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("La relation commande_id ne dit pas vers quelle table.");
+
+    await columns
+      .getByRole("combobox", { name: "Type de la colonne commande_id" })
+      .selectOptions("liste de choix");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("La liste de choix commande_id n'a aucune valeur.");
+    expect(batches).toEqual([]);
   });
 
   it("is refused in a project with no schema for drizzle-kit", async () => {

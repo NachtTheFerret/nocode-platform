@@ -167,13 +167,42 @@ const fallbacks = [
   ),
 ];
 
+/**
+ * Long enough for any stop, short of the 30 s of a hook. The service worker of MSW answers
+ * `stop()` only once every request it holds has its response: a handler that never answers
+ * (`delay("infinite")`) holds it for ever, and the file would end on a hook that timed out, with
+ * nothing to say why (while the page of the last test, still there, polls the proxy of Vite).
+ */
+const STOP_MS = 10_000;
+
+async function stopWithin(worker: ReturnType<typeof setupWorker>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new Error(
+            `MSW did not stop within ${ms / 1000} s: a handler holds a request it never answers. ` +
+              'Answer it when the test ends (onTestFinished), not with delay("infinite").',
+          ),
+        ),
+      ms,
+    );
+  });
+  try {
+    await Promise.race([worker.stop(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function mockApi(...handlers: Parameters<typeof setupWorker>) {
   const worker = setupWorker(modules, ...handlers, ...fallbacks);
   // What a test adds goes before the handlers of the file, after the modules.
   const use = worker.use.bind(worker);
   worker.use = (...more) => use(modules, ...more);
   beforeAll(() => worker.start({ quiet: true, onUnhandledFrame: "error" }));
-  afterAll(() => worker.stop());
+  afterAll(() => stopWithin(worker, STOP_MS));
   afterEach(() => worker.resetHandlers());
   return worker;
 }

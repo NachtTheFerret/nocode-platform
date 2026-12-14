@@ -16,6 +16,7 @@ import {
   editsByPath,
   isIdentifier,
   locationsOf,
+  positionIn,
   type TextEdit,
   textAt,
   withEdits,
@@ -272,6 +273,34 @@ export function useCodeCommands({
     });
   };
 
+  /**
+   * Renames the name at an offset of the file, and the code that reads it, from a view that is not
+   * the code (the form of a table): why it did not, which that view says, or nothing. `name` is the
+   * name that view read there: a text changed since is not renamed by a guess.
+   */
+  const renameAt = async (offset: number, name: string, next: string) => {
+    if (readOnly !== undefined) return `Rien ne se renomme : ${readOnly}.`;
+    const handle = editor.current;
+    if (!handle) return "Le code du fichier n'est pas encore lu : réessayez dans un instant.";
+    if (server !== "ready") {
+      return server === "none"
+        ? "TypeScript ne lit pas ce fichier : rien ne s'y renomme."
+        : "TypeScript n'est pas prêt : réessayez dans un instant.";
+    }
+    setNotice(undefined);
+    const text = handle.text();
+    const position = positionIn(text, offset);
+    const answer = await handle.ask<PrepareRename | null>("textDocument/prepareRename", {
+      position,
+    });
+    const range =
+      answer && "start" in answer ? answer : answer && "range" in answer ? answer.range : undefined;
+    if (!range || textAt(text, range) !== name) {
+      return `TypeScript ne renomme pas ${name} ici : relisez le fichier dans la vue Code.`;
+    }
+    return renameTo(handle, position, name, next);
+  };
+
   const format = async () => {
     const handle = editor.current;
     if (!handle) return;
@@ -319,6 +348,7 @@ export function useCodeCommands({
     notice,
     clearNotice: () => setNotice(undefined),
     say: (said: string) => setNotice(said),
+    renameAt,
     references,
     closeReferences: () => setReferences(undefined),
     open,

@@ -5,6 +5,7 @@ import {
   isIdentifier,
   locationsOf,
   offsetIn,
+  positionIn,
   pathOfUri,
   textAt,
   withEdits,
@@ -98,6 +99,14 @@ describe("text and positions", () => {
     expect(offsetIn(text, { line: 0, character: 99 })).toBe(12);
     expect(offsetIn(text, { line: 9, character: 0 })).toBe(text.length);
     expect(textAt(text, range(1, 6, 8))).toBe("bb");
+  });
+
+  // The form of a table renames a column by where its name is in the text (J3).
+  it("gives the position of an offset, the way back of offsetIn", () => {
+    expect(positionIn(text, 19)).toEqual({ line: 1, character: 6 });
+    expect(positionIn(text, 0)).toEqual({ line: 0, character: 0 });
+    expect(positionIn(text, 13)).toEqual({ line: 1, character: 0 });
+    expect(offsetIn(text, positionIn(text, 25))).toBe(25);
   });
 
   it("makes every edit about the text as it was, whatever their order", () => {

@@ -53,6 +53,8 @@ export const preferencesSchema = z.object({
   editorView: z.enum(["organigram", "pile", "code"]).catch("pile"),
   /** The view an event file opens in (V3-evenement-table): its form by default. */
   eventView: z.enum(["form", "code"]).catch("form"),
+  /** The view a table file opens in (gardening test of 2026-12-14, J3): its form by default. */
+  tableView: z.enum(["form", "code"]).catch("form"),
   /** A CSV file opens as a table of its rows, or as its source (V3-fichier-ordinaire). */
   csvView: z.enum(["table", "source"]).catch("table"),
   /**

@@ -1,0 +1,430 @@
+// The form of a table in the editor (gardening test of 2026-12-14, J3): its columns with their type
+// in words, whether a row may leave them empty and what they take by default; a column made
+// optional or required, taken off, added with the row of « Nouvelle table », or renamed by
+// TypeScript with the code that reads it. Its code is a switch away. TypeScript is a fake that
+// renames the words of the texts it knows.
+import "./styles.css";
+import { HttpResponse, http, ws } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
+import { ROOT } from "#src/lib/language-server";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
+import { linkedRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const SHA = "a".repeat(40);
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+};
+const SOON = { timeout: 5000 };
+
+const CHANTIERS = "packages/db/src/tables/chantiers.table.ts";
+const CLIENTS = "packages/db/src/tables/clients.table.ts";
+/** Code that reads a column of chantiers. */
+const REPORT = "apps/api/src/chantiers/report.ts";
+
+const files: Record<string, string> = {
+  [CHANTIERS]: `import { sql } from "drizzle-orm";
+import { boolean, pgEnum, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+
+import { clientsTable } from "./clients.table";
+
+export const chantiersStatutEnum = pgEnum("chantiers_statut", ["prévu", "fait"]);
+
+export const chantiersTable = snakeCase.table("chantiers", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  nom: text().notNull(),
+  adresse: text(),
+  urgent: boolean().notNull().default(false),
+  statut: chantiersStatutEnum().notNull().default("prévu"),
+  client_id: uuid().references(() => clientsTable.id),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+`,
+  [CLIENTS]: `import { sql } from "drizzle-orm";
+import { snakeCase, text, uuid } from "drizzle-orm/pg-core";
+
+export const clientsTable = snakeCase.table("clients", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  nom: text().notNull(),
+});
+`,
+  [REPORT]: `import { chantiersTable } from "@repo/db";
+
+export const label = (chantier: typeof chantiersTable.$inferSelect) => chantier.nom;
+`,
+};
+
+const at = (line: number) => ({ from: line * 10, to: line * 10 + 5, line, endLine: line });
+const index: ElementIndex = {
+  branch: "main",
+  head: HEAD,
+  truncated: false,
+  problems: [],
+  elements: [
+    {
+      kind: "table",
+      path: CLIENTS,
+      at: at(4),
+      declaredAs: "clientsTable",
+      name: "clients",
+      columns: [{ name: "id", type: "uuid", at: at(5), filled: true }],
+    },
+    {
+      kind: "table",
+      path: CHANTIERS,
+      at: at(8),
+      declaredAs: "chantiersTable",
+      name: "chantiers",
+      columns: [{ name: "id", type: "uuid", at: at(9), filled: true }],
+    },
+  ],
+};
+
+type Position = { line: number; character: number };
+type Range = { start: Position; end: Position };
+type Message = { id?: number; method?: string; params?: Record<string, unknown> };
+
+/** The places of a word, whole, in a text. */
+function occurrences(text: string, word: string): Range[] {
+  return text.split("\n").flatMap((line, number) =>
+    [...line.matchAll(new RegExp(`\\b${word}\\b`, "g"))].map((match) => ({
+      start: { line: number, character: match.index },
+      end: { line: number, character: match.index + word.length },
+    })),
+  );
+}
+
+/** The word at a position of a text, and its range. */
+function wordAt(text: string, { line, character }: Position) {
+  const row = text.split("\n")[line] ?? "";
+  for (const match of row.matchAll(/\w+/g)) {
+    if (match.index <= character && character <= match.index + match[0].length) {
+      return {
+        word: match[0],
+        range: {
+          start: { line, character: match.index },
+          end: { line, character: match.index + match[0].length },
+        },
+      };
+    }
+  }
+  return undefined;
+}
+
+const opened = new Map<string, string>();
+const textOf = (path: string) => opened.get(path) ?? drafts.get(path) ?? files[path] ?? "";
+const uriOf = (path: string) => `${ROOT}${path}`;
+/** TypeScript still starting: it does not answer `initialize`. */
+let starting = false;
+/** The positions TypeScript was asked to rename at. */
+const asked: Position[] = [];
+
+/** TypeScript renames `nom` of chantiers in its file and in the code that reads it. */
+const lsp = ws.link("ws://*/api/projects/:projectId/repository/lsp");
+const server = lsp.addEventListener("connection", ({ client }) => {
+  client.addEventListener("message", (event) => {
+    const message = JSON.parse(typeof event.data === "string" ? event.data : "{}") as Message;
+    const answer = (result: unknown) =>
+      client.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    const params = message.params as {
+      textDocument?: { uri: string; text?: string };
+      position?: Position;
+      contentChanges?: { text: string }[];
+      newName?: string;
+    };
+    const path = params?.textDocument?.uri.slice(ROOT.length) ?? "";
+    const word = params?.position && wordAt(textOf(path), params.position);
+    switch (message.method) {
+      case "initialize":
+        if (!starting) answer({ capabilities: { renameProvider: true } });
+        break;
+      case "textDocument/didOpen":
+        opened.set(path, params.textDocument!.text!);
+        break;
+      case "textDocument/didChange":
+        opened.set(path, params.contentChanges!.at(-1)!.text);
+        break;
+      case "textDocument/didClose":
+        opened.delete(path);
+        break;
+      case "textDocument/prepareRename":
+        asked.push(params.position!);
+        answer(word?.word === "nom" ? word.range : null);
+        break;
+      case "textDocument/rename":
+        answer(
+          word?.word === "nom"
+            ? {
+                changes: Object.fromEntries(
+                  [CHANTIERS, REPORT].map((file) => [
+                    uriOf(file),
+                    occurrences(textOf(file), "nom").map((range) => ({
+                      range,
+                      newText: params.newName,
+                    })),
+                  ]),
+                ),
+              }
+            : null,
+        );
+        break;
+      default:
+        if (message.id !== undefined) answer(null);
+    }
+  });
+});
+
+/** The drafts the fake API keeps, and the texts the formatter was given after each edit. */
+const drafts = new Map<string, string>();
+const formats: string[] = [];
+
+beforeEach(() => {
+  opened.clear();
+  drafts.clear();
+  formats.length = 0;
+  asked.length = 0;
+  starting = false;
+});
+
+const draftBody = (path: string, content: string) => ({
+  branch: "main",
+  path,
+  content,
+  base: HEAD,
+  baseSha: SHA,
+  updatedAt: "2026-12-14T10:00:00.000Z",
+});
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  server,
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({ branch: "main", head: HEAD, drafts: [] }),
+  ),
+  http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = drafts.get(path);
+    return content === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json(draftBody(path, content));
+  }),
+  http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+    const body = (await request.json()) as { path: string; content: string };
+    drafts.set(body.path, body.content);
+    return HttpResponse.json(draftBody(body.path, body.content));
+  }),
+  http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
+    drafts.delete(new URL(request.url).searchParams.get("path")!);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    const body = (await request.json()) as { content: string };
+    formats.push(body.content);
+    return HttpResponse.json({ content: body.content });
+  }),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) =>
+    HttpResponse.json({
+      branch: "main",
+      path: new URL(request.url).searchParams.get("path") ?? "",
+      entries: [],
+    }),
+  ),
+  http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = files[path]!;
+    return HttpResponse.json({
+      branch: "main",
+      path,
+      sha: SHA,
+      commit: HEAD,
+      size: content.length,
+      encoding: "utf-8",
+      content,
+    });
+  }),
+);
+
+const editor = `/projects/boutique/editor?path=${encodeURIComponent(CHANTIERS)}`;
+
+/** Each row of the columns: its name, its type, whether it is optional, what it takes by default. */
+const rowsOf = (table: Element) =>
+  [...table.querySelectorAll("tbody tr")].map((row) => {
+    const [type, optional, fill] = [...row.querySelectorAll("td")];
+    return [
+      row.querySelector<HTMLInputElement>("th input")?.value,
+      type?.textContent,
+      optional?.querySelector<HTMLInputElement>("input")?.checked,
+      fill?.textContent,
+    ];
+  });
+
+describe("the form of a table", () => {
+  it("opens on its columns: their type in words, whether they are optional, their default", async () => {
+    const screen = await renderApp(editor);
+    const view = screen.getByRole("group", { name: "Vue de la table" });
+    await expect
+      .element(view.getByRole("button", { name: "Formulaire" }), SOON)
+      .toHaveAttribute("aria-pressed", "true");
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await expect.element(columns, SOON).toBeVisible();
+    expect(rowsOf(columns.element())).toEqual([
+      ["id", "uuid", false, "faite par la base"],
+      ["nom", "texte", false, ""],
+      ["adresse", "texte", true, ""],
+      ["urgent", "booléen", false, "Non"],
+      ["statut", "liste de choixprévu, fait", false, "prévu"],
+      ["client_id", "relation vers clients", true, ""],
+      ["created_at", "date et heure", false, "l'heure de l'écriture"],
+    ]);
+    // The key stays to the code: its name and « Facultatif » do not change, it is not taken off.
+    await expect
+      .element(columns.getByRole("textbox", { name: "Nom de la colonne id" }))
+      .toBeDisabled();
+    await expect.element(columns.getByRole("checkbox", { name: "Facultatif : id" })).toBeDisabled();
+    expect(columns.getByRole("button", { name: "Retirer la colonne id" }).query()).toBeNull();
+    await expect
+      .element(
+        screen.getByText("Renommer une colonne renomme aussi le code qui la lit.", {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
+  });
+
+  it("makes a column optional or required, and takes one off", async () => {
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("checkbox", { name: "Facultatif : nom" }).click(SOON);
+    await expect.poll(() => formats.at(-1), SOON).toContain("  nom: text(),\n");
+    await expect
+      .element(columns.getByRole("checkbox", { name: "Facultatif : nom" }), SOON)
+      .toBeChecked();
+
+    await columns.getByRole("checkbox", { name: "Facultatif : adresse" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("  adresse: text().notNull(),\n");
+
+    await columns.getByRole("button", { name: "Retirer la colonne urgent" }).click();
+    await expect.poll(() => formats.at(-1), SOON).not.toContain("urgent");
+    // `boolean` goes from the imports with its last column.
+    expect(formats.at(-1)).toContain(
+      'import { pgEnum, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";',
+    );
+    await expect
+      .poll(() => rowsOf(columns.element()).map(([name]) => name), SOON)
+      .toEqual(["id", "nom", "adresse", "statut", "client_id", "created_at"]);
+  });
+
+  it("adds a column with the row of « Nouvelle table », before the date, and says what it refuses", async () => {
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Ajouter une colonne" }).click(SOON);
+    const added = screen.getByRole("form", { name: "Nouvelle colonne" });
+    const name = added.getByRole("textbox", { name: "Nom de la colonne 8" });
+    await expect.element(name).toHaveFocus();
+
+    // A name the table has: said, nothing written, the row kept.
+    await name.fill("nom");
+    await added.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("La table a déjà sa colonne nom.");
+    expect(formats).toEqual([]);
+
+    // A relation points at the tables of the other files only.
+    await name.fill("montant");
+    const type = added.getByRole("combobox", { name: "Type de la colonne montant" });
+    await type.selectOptions("relation");
+    const target = added.getByRole("combobox", { name: "Vers la table pour montant" });
+    expect(
+      [...target.element().querySelectorAll("option")].map((option) => option.textContent),
+    ).toEqual(["Choisir une table", "clients"]);
+
+    await type.selectOptions("décimal");
+    await added.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("  montant: numeric({ precision: 12, scale: 2 }).notNull(),\n  created_at:");
+    expect(formats.at(-1)).toContain("import { boolean, numeric, pgEnum,");
+    // The row goes once written; the column is in the table.
+    await expect.element(added).not.toBeInTheDocument();
+    await expect
+      .poll(() =>
+        rowsOf(screen.getByRole("table", { name: "Colonnes de chantiers" }).element()).at(-2),
+      )
+      .toEqual(["montant", "décimal", false, ""]);
+  });
+
+  it("renames a column and the code that reads it through TypeScript, at its name", async () => {
+    // TypeScript says it is ready in the Code view: the form asks it once it is.
+    setPreferences({ tableView: "code" });
+    const screen = await renderApp(editor, { keepPreferences: true });
+    await expect.element(screen.getByText("TypeScript prêt"), SOON).toBeVisible();
+    await screen
+      .getByRole("group", { name: "Vue de la table" })
+      .getByRole("button", { name: "Formulaire" })
+      .click();
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("textbox", { name: "Nom de la colonne nom" }).fill("intitule");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(screen.getByText("nom devient intitule : 2 occurrences dans 2 fichiers."), SOON)
+      .toBeVisible();
+    // Asked at the name of the column of chantiers, line 10, not at the one of clients.
+    expect(asked[0]).toEqual({ line: 9, character: 2 });
+    expect(drafts.get(REPORT)).toContain("chantier.intitule;");
+    await expect.poll(() => drafts.get(CHANTIERS), SOON).toContain("  intitule: text().notNull(),");
+    await expect
+      .element(columns.getByRole("textbox", { name: "Nom de la colonne intitule" }), SOON)
+      .toBeVisible();
+  });
+
+  it("says why a column is not renamed while TypeScript starts, and puts its name back", async () => {
+    starting = true;
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    const name = columns.getByRole("textbox", { name: "Nom de la colonne nom" });
+    await name.fill("intitule");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("alert"), SOON)
+      .toHaveTextContent("TypeScript n'est pas prêt : réessayez dans un instant.");
+    await expect.element(name).toHaveValue("nom");
+    expect(drafts.size).toBe(0);
+    // Échap puts back what is typed, and writes nothing.
+    await name.fill("autre");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(name).toHaveValue("nom");
+  });
+
+  it("shows its code from the switch, a choice that stays, and when it is opened at a place", async () => {
+    const screen = await renderApp(editor);
+    const view = screen.getByRole("group", { name: "Vue de la table" });
+    await view.getByRole("button", { name: "Code" }).click(SOON);
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent, SOON)
+      .toContain('snakeCase.table("chantiers"');
+    expect(screen.getByRole("table", { name: "Colonnes de chantiers" }).query()).toBeNull();
+    expect(getPreferences().tableView).toBe("code");
+    await screen.unmount();
+
+    const again = await renderApp(`${editor}&line=10&column=3`);
+    await expect
+      .element(
+        again.getByRole("group", { name: "Vue de la table" }).getByRole("button", { name: "Code" }),
+        SOON,
+      )
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+      .toContain("nom: text().notNull(),");
+  });
+});

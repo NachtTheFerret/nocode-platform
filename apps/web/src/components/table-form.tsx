@@ -1,0 +1,341 @@
+import type { IndexedTable, TableColumn, TableEdit, TableReference } from "@repo/element-index";
+import { isSqlName } from "@repo/element-index";
+import { Plus, X } from "lucide-react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+
+import { FormError } from "#src/components/form";
+import {
+  type ColumnRow,
+  ColumnRowFields,
+  columnOfRow,
+  emptyColumnRow,
+} from "#src/components/table-columns";
+import { Button } from "#src/components/ui/button";
+import { IconButton } from "#src/components/ui/icon-button";
+import { Input } from "#src/components/ui/input";
+
+// The form of a table (gardening test of 2026-12-14, J3): its columns, each renamed, made optional
+// or required, or taken off, and one added with the row of « Nouvelle table », written in its file.
+// A rename goes through TypeScript, which renames the code that reads the column too; the migration
+// is written at the commit, as for any change of the tables.
+
+/** What the form writes; read only without. */
+export interface TableFormEdits {
+  edit: (edit: TableEdit) => Promise<string | undefined>;
+  /** Renames a column, and the code that reads it: why not, or nothing. */
+  rename: (column: TableColumn, name: string) => Promise<string | undefined>;
+}
+
+/** The functions of Drizzle by what « Nouvelle table » calls them. */
+const TYPE_WORDS: Record<string, string> = {
+  text: "texte",
+  varchar: "texte",
+  char: "texte",
+  integer: "entier",
+  smallint: "entier",
+  bigint: "entier",
+  serial: "entier",
+  numeric: "décimal",
+  doublePrecision: "nombre approché",
+  real: "nombre approché",
+  boolean: "booléen",
+  uuid: "uuid",
+  date: "date",
+  timestamp: "date et heure",
+  time: "heure",
+  jsonb: "JSON",
+  json: "JSON",
+};
+
+/** The type of a column in words: a relation by the table it points at, a list as such. */
+function typeOf(column: TableColumn, tables: readonly TableReference[]) {
+  if (column.references) {
+    const variable = column.references.table;
+    const target = tables.find((table) => table.declaredAs === variable);
+    return `relation vers ${target?.name ?? variable}`;
+  }
+  const words = column.values ? "liste de choix" : (TYPE_WORDS[column.type] ?? column.type);
+  return column.array ? `tableau de ${words}` : words;
+}
+
+/** A string literal's value: `"prévu"` is prévu. */
+function stringOf(code: string) {
+  if (!code.startsWith('"')) return undefined;
+  try {
+    const value: unknown = JSON.parse(code);
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a row takes when it gives none: in words, a value as it reads, or code as written. */
+function defaultOf(column: TableColumn): { said: string; code?: boolean } | undefined {
+  const given = column.default;
+  if (given !== undefined) {
+    if (given.startsWith("sql`")) return { said: "faite par la base" };
+    if (given === "true") return { said: "Oui" };
+    if (given === "false") return { said: "Non" };
+    const text = stringOf(given);
+    return text === undefined ? { said: given, code: true } : { said: text };
+  }
+  if (column.defaultNow) return { said: "l'heure de l'écriture" };
+  return column.filled ? { said: "remplie par la base" } : undefined;
+}
+
+/**
+ * Where the name of a column is in the text, its definition starting at `definition`: `nom: text()`,
+ * `"nom": text()`. None when something else stands between them, a comment say.
+ */
+export function keyOffset(text: string, name: string, definition: number) {
+  const escaped = name.replaceAll(/[$.*+?^()[\]{}|]/g, "\\$&");
+  const match = new RegExp(`(["']?)${escaped}\\1\\s*:\\s*$`).exec(text.slice(0, definition));
+  return match ? match.index + (match[1]?.length ?? 0) : undefined;
+}
+
+export function TableForm({
+  table,
+  place,
+  tables,
+  edits,
+  locked = false,
+}: {
+  table: IndexedTable;
+  /** Its place among the tables of its file, from 0: where a column is added. */
+  place: number;
+  /** The tables a relation can point at. */
+  tables: readonly TableReference[];
+  edits?: TableFormEdits | undefined;
+  /** Nothing is written now: the file is read only, or a merge is on its way. */
+  locked?: boolean;
+}) {
+  const titleId = useId();
+  const [error, setError] = useState<string>();
+  const [adding, setAdding] = useState<ColumnRow>();
+  const [sending, setSending] = useState(false);
+  const added = useRef<HTMLFormElement>(null);
+  const opened = adding !== undefined;
+  useEffect(() => {
+    if (opened) added.current?.querySelector<HTMLInputElement>("[data-column-name]")?.focus();
+  }, [opened]);
+  const disabled = !edits || locked || sending;
+
+  /** Writes a change, its refusal said under the columns. */
+  const write = async (made: () => Promise<string | undefined>) => {
+    setSending(true);
+    setError(undefined);
+    try {
+      const refused = await made();
+      setError(refused);
+      return refused;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const add = async (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    if (!edits || !adding) return;
+    const refused = await write(() =>
+      edits.edit({ kind: "column-add", table: place, column: columnOfRow(adding, tables) }),
+    );
+    if (refused === undefined) setAdding(undefined);
+  };
+
+  const head = "px-3 py-2 font-medium whitespace-nowrap";
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="flex flex-col gap-3 rounded-xl border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={titleId} className="font-mono text-sm font-semibold">
+          {table.name ?? table.declaredAs ?? "table"}
+        </h2>
+        {table.declaredAs && (
+          <p className="text-xs text-muted-foreground">
+            Lue dans le code par <code className="font-mono">{table.declaredAs}</code>
+          </p>
+        )}
+      </div>
+      <div className="overflow-x-auto rounded-lg border">
+        <table aria-label={`Colonnes de ${table.name ?? "la table"}`} className="w-full text-sm">
+          <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+            <tr>
+              {/* The names read whole: the widest part of the row. */}
+              <th scope="col" className={`${head} w-2/5`}>
+                Colonne
+              </th>
+              <th scope="col" className={head}>
+                Type
+              </th>
+              <th scope="col" className={head}>
+                Facultatif
+              </th>
+              <th scope="col" className={head}>
+                Par défaut
+              </th>
+              <th scope="col" className="px-1">
+                <span className="sr-only">Retirer</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {table.columns.map((column) => (
+              <ColumnLine
+                key={`${column.at.from}:${column.name}`}
+                column={column}
+                type={typeOf(column, tables)}
+                disabled={disabled}
+                onRename={(name) => write(() => edits!.rename(column, name))}
+                onOptional={(optional) =>
+                  write(() =>
+                    edits!.edit({ kind: "column-optional", at: column.at.from, optional }),
+                  )
+                }
+                onRemove={() =>
+                  write(() => edits!.edit({ kind: "column-remove", at: column.at.from }))
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {adding ? (
+        <form
+          ref={added}
+          noValidate
+          aria-label="Nouvelle colonne"
+          onSubmit={(formEvent) => void add(formEvent)}
+          className="flex flex-col gap-2 rounded-lg border p-3"
+        >
+          <ColumnRowFields
+            row={adding}
+            said={adding.name.trim() || "nouvelle"}
+            place={table.columns.length + 1}
+            tables={tables}
+            onChange={(change) => setAdding({ ...adding, ...change })}
+            onRemove={() => setAdding(undefined)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(undefined)}>
+              Annuler
+            </Button>
+            <Button type="submit" size="sm" disabled={disabled}>
+              Ajouter
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          disabled={disabled}
+          onClick={() => setAdding(emptyColumnRow(1))}
+        >
+          <Plus aria-hidden /> Ajouter une colonne
+        </Button>
+      )}
+      <FormError message={error} />
+    </section>
+  );
+}
+
+/** A column of the table: its name written when the field is left or on Entrée, Échap undoing it. */
+function ColumnLine({
+  column,
+  type,
+  disabled,
+  onRename,
+  onOptional,
+  onRemove,
+}: {
+  column: TableColumn;
+  type: string;
+  disabled: boolean;
+  onRename: (name: string) => Promise<string | undefined>;
+  onOptional: (optional: boolean) => Promise<string | undefined>;
+  onRemove: () => Promise<string | undefined>;
+}) {
+  const [name, setName] = useState(column.name);
+  const [wasName, setWasName] = useState(column.name);
+  if (column.name !== wasName) {
+    setWasName(column.name);
+    setName(column.name);
+  }
+  const key = column.primaryKey === true;
+  const keyNote = "La clé de la table se change dans la vue Code.";
+
+  const rename = async () => {
+    const next = name.trim();
+    if (next === column.name) return;
+    // A name a column cannot take goes back at once: the field said nothing was written.
+    if (!isSqlName(next)) {
+      setName(column.name);
+      return;
+    }
+    if ((await onRename(next)) !== undefined) setName(column.name);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.currentTarget.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      setName(column.name);
+    }
+  };
+  const fill = defaultOf(column);
+  return (
+    <tr className="border-t">
+      <th scope="row" className="px-2 py-1 text-left font-normal">
+        <Input
+          variant="inline"
+          value={name}
+          className="w-full min-w-32 font-mono"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={`Nom de la colonne ${column.name}`}
+          disabled={disabled || key}
+          title={key ? keyNote : undefined}
+          onChange={(changed) => setName(changed.target.value)}
+          onBlur={() => void rename()}
+          onKeyDown={onKeyDown}
+        />
+      </th>
+      <td className="px-3 py-1 whitespace-nowrap">
+        {type}
+        {column.values && (
+          <span className="block text-xs text-muted-foreground">{column.values.join(", ")}</span>
+        )}
+      </td>
+      <td className="px-3 py-1">
+        <input
+          type="checkbox"
+          aria-label={`Facultatif : ${column.name}`}
+          title={key ? keyNote : undefined}
+          checked={!column.notNull && !key}
+          disabled={disabled || key}
+          onChange={(changed) => void onOptional(changed.target.checked)}
+          className="size-4 accent-primary"
+        />
+      </td>
+      <td className="px-3 py-1 text-xs text-muted-foreground">
+        {fill && <span className={fill.code ? "font-mono" : undefined}>{fill.said}</span>}
+      </td>
+      <td className="px-1 py-1">
+        {!key && (
+          <IconButton
+            type="button"
+            label={`Retirer la colonne ${column.name}`}
+            disabled={disabled}
+            onClick={() => void onRemove()}
+          >
+            <X aria-hidden />
+          </IconButton>
+        )}
+      </td>
+    </tr>
+  );
+}

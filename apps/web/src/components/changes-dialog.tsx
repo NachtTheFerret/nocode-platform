@@ -3,6 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { keepVersion, versionRaise } from "@repo/element-index";
 import { bytesOfBase64, commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 
@@ -22,6 +23,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { textLink } from "#src/components/ui/text-link";
 import { announce } from "#src/lib/announce";
 import { styleOf } from "#src/lib/code-tokens";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
@@ -30,6 +32,7 @@ import { fieldErrors } from "#src/lib/field-errors";
 import { fileName, folderOf, languageOf } from "#src/lib/files";
 import { countOf, sizeOf } from "#src/lib/format";
 import type { Token } from "#src/lib/highlight-code";
+import { versionsHelpLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { useHighlighter } from "#src/lib/use-highlighter";
 import { cn } from "#src/lib/utils";
@@ -566,17 +569,25 @@ export function ChangesDialog({
           </p>
         )}
         {raises.length > 0 && (
-          <ul aria-label="Nouvelles versions" className="flex flex-col gap-1 text-sm">
-            {raises.map((raise) => (
-              <li key={raise.path} className="rounded-lg bg-muted/60 px-3 py-2">
-                <span className="font-medium">{raise.slug}</span> passe en version {raise.version} :{" "}
-                {raise.reasons.join(", ")}. Un run garde jusqu'au bout le code avec lequel il a
-                démarré : l'ancien code reste dans{" "}
-                <code className="font-mono">{fileName(raise.keptPath)}</code> pour les runs en
-                cours.
-              </li>
-            ))}
-          </ul>
+          <div className="flex flex-col gap-1 text-sm">
+            <ul aria-label="Nouvelles versions" className="flex flex-col gap-1">
+              {raises.map((raise) => (
+                <li key={raise.path} className="rounded-lg bg-muted/60 px-3 py-2">
+                  <span className="font-medium">{raise.slug}</span> passe en version {raise.version}{" "}
+                  : {raise.reasons.join(", ")}. Un run garde jusqu'au bout le code avec lequel il a
+                  démarré : l'ancien code reste dans{" "}
+                  <code className="font-mono">{fileName(raise.keptPath)}</code> pour les runs en
+                  cours.
+                </li>
+              ))}
+            </ul>
+            <p>
+              {/* In a tab of its own: the dialog and what it is about to commit stay. */}
+              <Link {...versionsHelpLink()} target="_blank" className={textLink}>
+                Comment marchent les versions
+              </Link>
+            </p>
+          </div>
         )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">

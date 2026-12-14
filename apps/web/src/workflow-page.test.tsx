@@ -261,6 +261,9 @@ describe("the page of a workflow", () => {
       ["Étape label supprimée, étape notify supprimée", expect.stringMatching(/^abc1234 · /)],
       ["Première version", expect.stringMatching(/^9f8e7d6 · /)],
     ]);
+    await expect
+      .element(screen.getByRole("link", { name: "Comment marchent les versions" }))
+      .toHaveAttribute("href", "/help/versions");
     // The branch the environment deploys: Local names none, so the default branch.
     expect(Object.fromEntries(asked!)).toEqual({ branch: "main", slug: "ship-order" });
   });

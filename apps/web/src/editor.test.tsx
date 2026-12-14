@@ -1815,6 +1815,10 @@ export class OrdersModule {}
       .toHaveTextContent(
         "ship-order passe en version 2 : étape label supprimée. Un run garde jusqu'au bout le code avec lequel il a démarré : l'ancien code reste dans ship-order.v1.workflow.ts pour les runs en cours.",
       );
+    // How the versions work, in a tab of its own: the dialog stays.
+    await expect
+      .element(dialog.getByRole("link", { name: "Comment marchent les versions" }))
+      .toHaveAttribute("target", "_blank");
 
     await dialog.getByRole("textbox", { name: "Message du commit" }).fill("feat: sans étiquette");
     await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");

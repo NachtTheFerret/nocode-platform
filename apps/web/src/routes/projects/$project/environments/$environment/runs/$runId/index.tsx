@@ -22,6 +22,7 @@ import {
 import { PageHeading } from "#src/components/page-heading";
 import { RunTimeline } from "#src/components/run-timeline";
 import { Diagnosis } from "#src/components/run/diagnosis";
+import { OldVersion } from "#src/components/run/old-version";
 import { RestoreVersion } from "#src/components/run/restore-version";
 import {
   ActionsUnavailable,
@@ -227,6 +228,7 @@ function RunView({
           {operator.dialog}
           <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />
+          <OldVersion place={ids} run={data} />
           <Diagnosis run={data} />
           {data.status === "blocked" && (
             <RestoreVersion

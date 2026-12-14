@@ -339,6 +339,48 @@ describe("a new event", () => {
     );
   });
 
+  // A payload took six types, an input others: no day, no list of choices (test of 2026-12-13,
+  // J15).
+  it("writes a day and a list of choices in its payload, from the one list of types (J15)", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvel événement…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("order.shipped");
+    const payload = dialog.getByRole("group", { name: "Charge utile" });
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await userEvent.keyboard("jour");
+    await payload.getByRole("combobox", { name: "Type du champ jour" }).selectOptions("date");
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    // The focus on the name of the new field, not on a value of the list above.
+    await expect
+      .element(payload.getByRole("textbox", { name: "Nom du champ 2 de la charge utile" }))
+      .toHaveFocus();
+    await userEvent.keyboard("statut");
+    await payload
+      .getByRole("combobox", { name: "Type du champ statut" })
+      .selectOptions("liste de choix");
+    // No value yet: it says so, as for a column.
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("La liste de choix statut n'a aucune valeur.");
+    // Its values typed one by one, as a column's: Entrée adds one, it creates nothing.
+    const value = payload.getByRole("textbox", { name: "Ajouter une valeur à statut" });
+    await value.fill("prévu");
+    await userEvent.keyboard("{Enter}");
+    await value.fill("fait");
+    await userEvent.keyboard("{Enter}");
+    expect(batches).toEqual([]);
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "order-shipped.event.ts" }), SOON)
+      .toBeVisible();
+    expect(batches[0]![0]!.content).toContain(
+      'z.object({ jour: z.iso.date(), statut: z.enum(["prévu", "fait"]) })',
+    );
+  });
+
   it("says what stops it, and creates nothing", async () => {
     const screen = await renderApp(editor);
     await fromMenu(screen, "Nouvel événement…");
@@ -434,7 +476,17 @@ describe("a new event, from its label", () => {
           .element()
           .querySelectorAll("option"),
       ].map((option) => option.text),
-    ).toEqual(["texte", "entier", "nombre", "booléen", "uuid", "date et heure"]);
+    ).toEqual([
+      "texte",
+      "entier",
+      "nombre",
+      "booléen",
+      "uuid",
+      "date",
+      "date et heure",
+      "liste de choix",
+      "objet",
+    ]);
 
     // A message that comes leaves the dialog where it was: it is anchored at the top.
     const top = () => dialog.element().getBoundingClientRect().top;
@@ -689,7 +741,7 @@ describe("a new table", () => {
     await expect
       .element(columns.getByText("Exact, deux chiffres après la virgule : pour des montants."))
       .toBeVisible();
-    await add("surface", "nombre approché");
+    await add("surface", "nombre");
     await expect
       .element(
         columns.getByText(

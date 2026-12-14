@@ -18,14 +18,21 @@ import { calleeOf } from "./workflow";
 const WORKFLOWS = "#src/workflows/workflows.module";
 const ENGINE = "@repo/workflow";
 
-/** The types a field of a new event's payload takes, each with the zod that writes it. */
+/**
+ * The types a field of a new event's payload takes, in the order of the one list of types, each
+ * with the zod that writes it: those of an input, a list of choices with its values (test of
+ * 2026-12-13, J15).
+ */
 export const NEW_FIELD_TYPES = {
   string: "z.string()",
   int: "z.int()",
   number: "z.number()",
   boolean: "z.boolean()",
   uuid: "z.uuid()",
+  date: "z.iso.date()",
   datetime: "z.iso.datetime()",
+  enum: "z.enum([])",
+  object: "z.object({})",
 } as const;
 export type NewFieldType = keyof typeof NEW_FIELD_TYPES;
 
@@ -36,7 +43,8 @@ export interface NewEvent {
   name: string;
   /** What the console shows of it, written when given: « Commande expédiée ». */
   description?: string;
-  fields: { name: string; type: NewFieldType }[];
+  /** Its fields; a list of choices with its values, in their order. */
+  fields: { name: string; type: NewFieldType; values?: string[] }[];
 }
 
 export interface NewFunction {
@@ -244,6 +252,23 @@ export function checkNewEvent(event: NewEvent): string | undefined {
     if (!Object.hasOwn(NEW_FIELD_TYPES, field.type)) {
       return `Le type ${field.type} n'est pas un de ${Object.keys(NEW_FIELD_TYPES).join(", ")}.`;
     }
+    if (field.type === "enum") {
+      const refused = checkValues(field.name, field.values);
+      if (refused) return refused;
+    }
+  }
+  return undefined;
+}
+
+/** Why the values of a list of choices cannot be written, or nothing: one at least, each once. */
+function checkValues(name: string, given: readonly string[] | undefined) {
+  const values = given ?? [];
+  if (values.length === 0) return `La liste de choix ${name} n'a aucune valeur.`;
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (value.trim() === "") return `La liste de choix ${name} a une valeur vide.`;
+    if (seen.has(value)) return `La liste de choix ${name} a deux fois la valeur ${value}.`;
+    seen.add(value);
   }
   return undefined;
 }
@@ -324,7 +349,14 @@ export function checkNewColumn(column: NewColumn): string | undefined {
 
 /** The text of a new event: its name and the schema of its payload. */
 function eventSource(event: NewEvent) {
-  const fields = event.fields.map((field) => `${field.name}: ${NEW_FIELD_TYPES[field.type]}`);
+  const fields = event.fields.map(
+    (field) =>
+      `${field.name}: ${
+        field.type === "enum"
+          ? `z.enum([${(field.values ?? []).map(quoted).join(", ")}])`
+          : NEW_FIELD_TYPES[field.type]
+      }`,
+  );
   const shape = fields.length === 0 ? "{}" : `{ ${fields.join(", ")} }`;
   const description = event.description?.trim();
   const options = description ? `, { description: ${quoted(description)} }` : "";

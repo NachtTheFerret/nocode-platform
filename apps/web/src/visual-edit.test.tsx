@@ -4862,13 +4862,14 @@ const chargeInput = z
         "Retirer",
       ]);
     expect(rows()).toEqual([
-      ["order_id", "texte", "non", "non", ["uuid"]],
-      ["amount_cents", "nombre", "non", "non", ["> 0", "≤ 500", "entier"]],
+      // An uuid and an integer said by their type, as a column says them (J15).
+      ["order_id", "uuid", "non", "non", []],
+      ["amount_cents", "entier", "non", "non", ["> 0", "≤ 500"]],
       ["note", "texte", "non", "oui", ["3–80 car."]],
       ["lines", "objet", "oui", "non", ["2 éléments min."]],
       // The fields of its objects, under its path.
       ["lines[].sku", "texte", "non", "non", ["motif"]],
-      ["lines[].quantity", "nombre", "non", "non", ["≥ 1", "entier"]],
+      ["lines[].quantity", "entier", "non", "non", ["≥ 1"]],
       ["priority", "liste · 3 valeurs", "non", "non", []],
       // A day is a date to the table, as its menu writes one (J14).
       ["day", "date", "non", "non", ["code : isWorkday"]],
@@ -5335,6 +5336,41 @@ ${shape}
     expect([...(row?.querySelectorAll("li") ?? [])].map((chip) => chip.textContent)).toEqual([]);
   });
 
+  // A column, an input and a new event's payload had three lists of types: an uuid was a
+  // column's, not an input's, though `chantier_id` is one (test of 2026-12-13, J15).
+  it("offers the types of the one list, and says an uuid or an integer by its type, not a chip (J15)", async () => {
+    const { fields } = await chargeWith(`  chantier_id: z.string(),
+  heures: z.number().int().min(1),`);
+    const type = fields.getByRole("combobox", { name: "Type de chantier_id" });
+    expect(
+      [...(type.element() as HTMLSelectElement).options].map((option) => option.textContent),
+    ).toEqual([
+      "texte",
+      "entier",
+      "nombre",
+      "booléen",
+      "uuid",
+      "date",
+      "date et heure",
+      "liste de choix",
+      "objet",
+    ]);
+    // A whole number is an integer: its type says it, its bounds stay chips.
+    await expect
+      .element(fields.getByRole("combobox", { name: "Type de heures" }))
+      .toHaveValue("int");
+    const chips = () =>
+      [...fields.element().querySelectorAll("tbody tr")].map((row) =>
+        [...row.querySelectorAll("li")].map((chip) => chip.textContent),
+      );
+    expect(chips()).toEqual([[], ["≥ 1"]]);
+
+    await type.selectOptions("uuid");
+    await expect.poll(() => formats.at(-1), SOON).toContain("chantier_id: z.uuid(),");
+    await expect.element(type, SOON).toHaveValue("uuid");
+    expect(chips()).toEqual([[], ["≥ 1"]]);
+  });
+
   it("adds a field named to be typed over, and makes a list of values of its first value (G3)", async () => {
     const { screen, fields } = await chargeWith("  amount: z.int(),");
     await screen.getByRole("button", { name: "Ajouter un champ" }).click();
@@ -5348,7 +5384,7 @@ ${shape}
     // A list of values is written with its first value, asked first.
     const written = formats.length;
     const type = fields.getByRole("combobox", { name: "Type de status" });
-    await type.selectOptions("liste de valeurs");
+    await type.selectOptions("liste de choix");
     const first = fields.getByRole("textbox", { name: "Première valeur de status" });
     await expect.element(first).toHaveFocus();
     expect(formats).toHaveLength(written);
@@ -5361,9 +5397,9 @@ ${shape}
 
     // Asked and let go: nothing is written, and the type is the field's again.
     const amount = fields.getByRole("combobox", { name: "Type de amount" });
-    await amount.selectOptions("liste de valeurs");
+    await amount.selectOptions("liste de choix");
     await fields.getByRole("button", { name: "Annuler la liste" }).click();
-    await expect.element(amount).toHaveValue("number");
+    await expect.element(amount).toHaveValue("int");
     expect(formats.at(-1)).toContain("amount: z.int(),");
   });
 
@@ -5435,8 +5471,8 @@ ${shape}
         [...row.querySelectorAll("li")].map((chip) => chip.textContent),
       ]);
     await expect.poll(rows, SOON).toEqual([
-      ["order_id", "texte", "non", "non", ["uuid"]],
-      ["amount", "nombre", "non", "non", ["> 0", "entier"]],
+      ["order_id", "uuid", "non", "non", []],
+      ["amount", "entier", "non", "non", ["> 0"]],
     ]);
     // Read only here: they change in the event's file.
     await expect

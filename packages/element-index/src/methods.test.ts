@@ -17,7 +17,8 @@ import { Workflow } from "#src/workflows/workflow.decorator";
 
 @Workflow({
   slug: "checkout",
-  trigger: { type: "http" },
+  // Durable: it sleeps and waits, which an HTTP workflow may not.
+  trigger: { type: "manual" },
   input: checkoutInput,
   emits: ["order.placed"],
   waits: ["order.delivered"],

@@ -4482,9 +4482,10 @@ return orderRow;`);
     const field = menu.getByRole("combobox", { name: "Filtrer les éléments" });
     const offered = () => menu.getByRole("option").elements().map(label);
 
-    // By a part of its name: what sends it, what waits for it.
+    // By a part of its name: what sends it. Charge-order is an HTTP workflow, which runs in the
+    // request: it waits for no event, so « Attendre order.shipped » is not offered here.
     await field.fill("shipped");
-    expect(offered()).toEqual(["Émettre order.shipped", "Attendre order.shipped"]);
+    expect(offered()).toEqual(["Émettre order.shipped"]);
     const emit = menu.getByRole("region", { name: "Aperçu : Émettre order.shipped" });
     expect(codeIn(emit)).toBe("await emit(orderShippedEvent, {});");
     // The event is in its name: no list to choose another.

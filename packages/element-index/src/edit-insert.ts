@@ -188,6 +188,15 @@ function checkPart(
   const { scope, run, at } = where;
   const imported = importsFor(part).map(([name]) => name);
   const siblings = (key: string) => checkSiblings(workflow, key, [prefixAt(workflow, at)]);
+  // A workflow HTTP runs in the request (conception, section 4): the reader refuses a pause there
+  // (`wait-in-http`), so the writer does not add one.
+  if ((part.kind === "sleep" || part.kind === "wait") && workflow.indexed.trigger.type === "http") {
+    refuse(
+      part.kind === "sleep"
+        ? "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause. Faites-la dans un workflow déclenché par un événement."
+        : "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement. Attendez-le dans un workflow déclenché par un événement.",
+    );
+  }
   switch (part.kind) {
     case "step":
       if (workflow.body) checkMethodName(writer, workflow, part.name);

@@ -764,6 +764,31 @@ describe("adding a part", () => {
     );
   });
 
+  it("adds no pause and no wait to an HTTP workflow, which runs in the request", () => {
+    const http = SHIP_ORDER.replace(
+      'trigger: { type: "manual" }',
+      'trigger: { type: "http" }, route: { method: "POST", path: "/ship" }',
+    );
+    expect(http).not.toBe(SHIP_ORDER);
+    const sleep = { kind: "sleep", key: "settle", duration: "5s" } as const;
+    const wait = {
+      kind: "wait",
+      key: "paid",
+      event: { local: "orderDeliveredEvent", from: "#src/orders/events/order-delivered.event" },
+    } as const;
+
+    expect(refused(http, { kind: "insert", place: { first: "run" }, part: sleep })).toMatch(
+      /^Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause/,
+    );
+    expect(refused(http, { kind: "insert", place: { first: "run" }, part: wait })).toMatch(
+      /^Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement/,
+    );
+    // Durable, it may.
+    expect(refused(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part: sleep })).toBe(
+      undefined,
+    );
+  });
+
   it("adds a condition, a try and a loop that the plan shows as such, empty", () => {
     const parts = [
       { kind: "if", condition: "input.express" },

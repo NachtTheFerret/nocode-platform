@@ -12,6 +12,7 @@ import { rememberPlace } from "#src/lib/test-mode";
 
 /** The runs that need someone to look at them, first. */
 const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
+  { status: "blocked", label: (n) => `${formatCount(n)} ${plural(n, "bloqué")}` },
   { status: "running", label: (n) => `${formatCount(n)} en cours` },
   { status: "waiting", label: (n) => `${formatCount(n)} en attente d'un événement` },
   { status: "sleeping", label: (n) => `${formatCount(n)} en sommeil` },

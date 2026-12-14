@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { diagnosis, retryUnlessEnvironment, roleOf } from "#src/lib/runs";
+import { diagnosis, retryUnlessEnvironment, roleOf, runStatus } from "#src/lib/runs";
 import { run } from "#src/test-fixtures";
 
 const now = Date.parse("2026-11-10T12:00:00.000Z");
@@ -210,6 +210,14 @@ describe("diagnosis", () => {
       tone: "warning",
       text: "En pause : il reprend quand on le relance.",
     });
+  });
+
+  it("says a blocked run waits for the code of its version, and how it ends (ADR 0022)", () => {
+    expect(diagnosis({ ...run, status: "blocked", version: 3 }, now)).toEqual({
+      tone: "danger",
+      text: "Bloqué : la version 3 de ce workflow n'est dans le code d'aucune instance en marche. Il repart seul quand une instance qui la garde démarre ; sinon, annulez-le.",
+    });
+    expect(runStatus("blocked")).toEqual({ label: "Bloqué · version absente", tone: "danger" });
   });
 
   it("says a cancelled run, with its message when it has one", () => {

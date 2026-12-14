@@ -14,6 +14,7 @@ export const RUN_STATUSES = [
   "sleeping",
   "waiting",
   "paused",
+  "blocked",
   "completed",
   "failed",
   "cancelled",
@@ -62,6 +63,8 @@ export const ADMIN_FEATURES = [
   "meta.commit",
   // Revision 12: the processes of every app of the project, from wf.instances (ADR 0022).
   "instances",
+  // Revision 13: the status `blocked` of a run whose version no process alive keeps (ADR 0022).
+  "runs.blocked",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 

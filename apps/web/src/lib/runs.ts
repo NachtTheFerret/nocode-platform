@@ -29,6 +29,7 @@ export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
   sleeping: { label: "En sommeil", tone: "neutral" },
   waiting: { label: "Attend un événement", tone: "warning" },
   paused: { label: "En pause", tone: "warning" },
+  blocked: { label: "Bloqué · version absente", tone: "danger" },
   completed: { label: "Terminé", tone: "success" },
   failed: { label: "Échoué", tone: "danger" },
   cancelled: { label: "Annulé", tone: "neutral" },
@@ -229,6 +230,11 @@ export function diagnosis(
       };
     case "paused":
       return { tone: "warning", text: "En pause : il reprend quand on le relance." };
+    case "blocked":
+      return {
+        tone: "danger",
+        text: `Bloqué : la version ${run.version} de ce workflow n'est dans le code d'aucune instance en marche. Il repart seul quand une instance qui la garde démarre ; sinon, annulez-le.`,
+      };
     case "failed": {
       const { step: failed, message: said = "sans message", cause } = failureIn(run);
       // Drizzle names the statement, which says nothing of why: what Postgres said is enough (J37).

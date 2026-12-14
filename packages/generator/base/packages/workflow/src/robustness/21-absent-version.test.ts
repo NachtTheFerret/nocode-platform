@@ -1,0 +1,115 @@
+import { sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { createAdmin } from "../admin";
+import { beatInstance } from "../instances";
+import { defineWorkflow } from "../registry";
+import { useHarness, waitUntil } from "../testing/harness";
+
+const t = useHarness();
+
+const version = (number: number) =>
+  defineWorkflow({
+    slug: "rolled",
+    version: number,
+    trigger: { type: "cron" },
+    input: z.unknown(),
+    run: async () => number,
+  });
+
+/** A process of the app that says it is alive, with the versions of `rolled` its code keeps. */
+async function processWith(id: number, versions: number[]) {
+  await beatInstance(t.db, {
+    id: `0190a3c0-0000-7000-8000-00000000000${id}`,
+    app: "api",
+    commit: null,
+    description: {
+      workflows: [{ slug: "rolled", versions: versions.map((number) => ({ version: number })) }],
+    },
+  });
+}
+
+/** A connection to Valkey that is up: the catch-up sends its wake-ups through it. */
+async function connected() {
+  const connection = t.redis.duplicate();
+  await waitUntil("Valkey", async () => connection.status === "ready");
+  return connection;
+}
+
+/** A run of version 1, then an engine whose code no longer has it, as after a deploy. */
+async function runOfAbsentVersion() {
+  const former = await t.engine({
+    workflows: [version(1)],
+    connection: await connected(),
+    roles: false,
+  });
+  const runId = await former.trigger("rolled", {});
+  const current = await t.engine({ workflows: [version(2)], roles: false });
+  return { former, current, runId };
+}
+
+describe("a run whose version is in the code of no process", () => {
+  it("is blocked, then starts again by itself when a process with its version is alive", async () => {
+    const { former, current, runId } = await runOfAbsentVersion();
+    await processWith(1, [2]);
+
+    expect(await current.execute(runId)).toBe("not-claimed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "blocked", version: 1 });
+    // Blocked, it is no longer due: the catch-up leaves it.
+    expect(await former.catchUpOnce()).toBe(0);
+    // The admin API counts it among the runs not finished.
+    const workflows = await createAdmin(t.db, { app: { id: "api" } }).workflows({
+      counts: "active",
+    });
+    expect(workflows.find((workflow) => workflow.slug === "rolled")?.runs).toEqual({ blocked: 1 });
+
+    // The code comes back: a process that keeps version 1 says it is alive.
+    await processWith(2, [1, 2]);
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+    expect(await former.catchUpOnce()).toBe(1);
+    expect(await former.execute(runId)).toBe("completed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "completed", output: 1 });
+  });
+
+  it("stays due when a running process keeps its version: that one will run it", async () => {
+    const { current, runId } = await runOfAbsentVersion();
+    await processWith(1, [2]);
+    await processWith(2, [1]);
+
+    expect(await current.execute(runId)).toBe("not-claimed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+  });
+
+  it("stays due when no process writes itself: nothing says the version is absent", async () => {
+    const { current, runId } = await runOfAbsentVersion();
+
+    expect(await current.execute(runId)).toBe("not-claimed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+  });
+
+  it("is blocked when the only process with its version was seen more than 30 s ago", async () => {
+    const { current, runId } = await runOfAbsentVersion();
+    await processWith(1, [2]);
+    await processWith(2, [1]);
+    await t.db.execute(
+      sql`update wf.instances set seen_at = clock_timestamp() - interval '31 seconds'
+          where id = '0190a3c0-0000-7000-8000-000000000002'`,
+    );
+
+    expect(await current.execute(runId)).toBe("not-claimed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "blocked" });
+  });
+
+  it("can be cancelled while blocked", async () => {
+    const { current, runId } = await runOfAbsentVersion();
+    await processWith(1, [2]);
+    await current.execute(runId);
+
+    await current.actions.cancel(runId);
+    expect(await t.runOf(runId)).toMatchObject({ status: "cancelled" });
+    // Cancelled, the code that comes back leaves it so.
+    await processWith(2, [1]);
+    expect(await t.runOf(runId)).toMatchObject({ status: "cancelled" });
+  });
+});

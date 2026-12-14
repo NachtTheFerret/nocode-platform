@@ -33,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 12;
+export const ADMIN_REVISION = 13;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -69,6 +69,8 @@ export const ADMIN_FEATURES = [
   "meta.commit",
   // Revision 12: the processes of every app of the project, from wf.instances (`/admin/v1/instances`).
   "instances",
+  // Revision 13: the status `blocked` of a run whose version no process alive keeps.
+  "runs.blocked",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -490,7 +492,8 @@ export function createAdmin(
               .select({ workflowId: wfRuns.workflowId, status: wfRuns.status, runs: count() })
               .from(wfRuns)
               .groupBy(wfRuns.workflowId, wfRuns.status)
-          : // Two branches, each on its partial index of wf.runs: the due runs, the running ones.
+          : // Three branches, each on its partial index of wf.runs: the due runs, the running ones,
+            // the blocked ones.
             db
               .execute<{ workflowId: string; status: RunStatus; runs: number }>(sql`
                 select workflow_id as "workflowId", status, count(*)::int as runs
@@ -499,6 +502,10 @@ export function createAdmin(
                 union all
                 select workflow_id, status, count(*)::int
                 from wf.runs where status = 'running'
+                group by workflow_id, status
+                union all
+                select workflow_id, status, count(*)::int
+                from wf.runs where status = 'blocked'
                 group by workflow_id, status
               `)
               .then(({ rows }) => rows),

@@ -77,7 +77,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 12,
+      revision: 13,
       features: [
         "meta",
         "workflows.counts",
@@ -100,6 +100,7 @@ describe("the reads of the admin API", () => {
         "actions",
         "meta.commit",
         "instances",
+        "runs.blocked",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -110,7 +111,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([12, 21]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([13, 22]);
     // The commit the app runs, as it was told at its start.
     expect(
       (await adminOf(t.db, { app: { id: "shipping" }, commit: "4e1f0c2a9b" }).meta()).commit,

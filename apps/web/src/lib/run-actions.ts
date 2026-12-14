@@ -84,6 +84,8 @@ export function actionsOf(status: string): RunAction[] {
       return ["pause", "cancel"];
     case "paused":
       return ["resume", "cancel"];
+    case "blocked":
+      return ["cancel"];
     case "failed":
       return ["retry", "relaunch"];
     case "completed":

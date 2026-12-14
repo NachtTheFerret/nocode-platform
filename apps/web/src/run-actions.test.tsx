@@ -361,6 +361,10 @@ describe("the rules of the actions", () => {
     expect(actionsOf("cancelled")).toEqual(["relaunch"]);
   });
 
+  it("offers to cancel a blocked run, which nothing else moves (ADR 0022)", () => {
+    expect(actionsOf("blocked")).toEqual(["cancel"]);
+  });
+
   it("asks the name of a protected environment for any action, elsewhere before what stops", () => {
     expect(confirmationOf("resume", { protected: true })).toBe("named");
     expect(confirmationOf("cancel", { protected: false })).toBe("simple");

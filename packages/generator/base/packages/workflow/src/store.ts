@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { Json } from "./codec";
 import type { WorkflowDb } from "./context";
+import { INSTANCE_RUNNING_MS, keepsVersion } from "./instances";
 import type { EventDefinition, WorkflowDefinition } from "./registry";
 import {
   wfEventOccurrences,
@@ -30,7 +31,18 @@ export const EMISSIONS_CHANNEL = "wf_emissions";
 const CLOCK = sql`clock_timestamp()`;
 
 /** The statuses of a run that is not over. */
-const UNFINISHED_STATUSES = ["pending", "running", "sleeping", "waiting", "paused"] as const;
+const UNFINISHED_STATUSES = [
+  "pending",
+  "running",
+  "sleeping",
+  "waiting",
+  "paused",
+  "blocked",
+] as const;
+
+/** Whether a process of `wf.instances` was seen recently enough to be running. */
+const alive = (seenAt: SQL) =>
+  sql`${seenAt} > ${CLOCK} - make_interval(secs => ${INSTANCE_RUNNING_MS / 1000})`;
 
 /**
  * The steps a retry of a failed run starts again: those that failed with no `catch` or `finally`
@@ -349,6 +361,29 @@ export class Store {
       .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
       .where(eq(wfRuns.id, runId));
     return row;
+  }
+
+  /**
+   * Blocks a run due, or whose lease has expired, when processes write themselves in
+   * `wf.instances` and none of those alive keeps the code of its version: no worker would ever
+   * take it. With no process written, nothing says the version is absent, and it stays due. Gives
+   * whether it was blocked.
+   */
+  async block(runId: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      update wf.runs r set status = 'blocked', lease_owner = null, lease_until = null
+      from wf.workflows w
+      where r.id = ${runId} and w.id = r.workflow_id
+        and ((r.status in ('pending', 'sleeping', 'waiting') and r.wake_at <= ${CLOCK})
+          or (r.status = 'running' and r.lease_until <= ${CLOCK}))
+        and exists (select 1 from wf.instances i where ${alive(sql`i.seen_at`)})
+        and not exists (
+          select 1 from wf.instances i
+          where ${alive(sql`i.seen_at`)} and ${keepsVersion(sql`i.description`, sql`w.slug`, sql`r.version`)}
+        )
+      returning r.id
+    `);
+    return rows.length > 0;
   }
 
   /**
@@ -875,7 +910,7 @@ export class Store {
       join wf.runs r on r.id = s.run_id
       where o.id = ${occurrenceId}
         and s.kind = 'wait' and s.status = 'pending'
-        and r.status in ('running', 'waiting')
+        and r.status in ('running', 'waiting', 'blocked')
         and ${answersWait(
           cameSinceStart({ emissionsAfter: sql`r.emissions_after`, createdAt: sql`r.created_at` }),
           sql`s.wake_at`,

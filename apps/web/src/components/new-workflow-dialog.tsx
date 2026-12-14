@@ -7,6 +7,7 @@ import {
   NEW_ROUTE_METHODS,
   type NewRouteMethod,
   type NewWorkflow,
+  pathParametersOf,
   slugOf,
   workflowPathOf,
 } from "@repo/element-index";
@@ -36,6 +37,19 @@ import { fileName, folderOf } from "#src/lib/files";
 // « Nouveau workflow » (mockup V3-nouvel-element, lot 8 of the big test): its file in a folder of
 // an application, its class in the providers of the nearest module, and, for a request, its route
 // in the controller of that module, made when it has none. Saved as drafts, all or none.
+
+/** What the parameters of a path become, or how one is written while it has none (J34). */
+function parametersSaid(parameters: string[]) {
+  if (parameters.length === 0) {
+    return "Un paramètre s'écrit :nom, entre deux / : /chantiers/:id/terminer.";
+  }
+  const named = parameters.map((name) => `:${name}`);
+  const list =
+    named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} et ${named.at(-1)}`;
+  return named.length === 1
+    ? `${list} devient un champ texte de l'entrée du workflow, que la route lit dans le chemin.`
+    : `${list} deviennent des champs texte de l'entrée du workflow, que la route lit dans le chemin.`;
+}
 
 export function NewWorkflowDialog({
   projectId,
@@ -344,8 +358,12 @@ export function NewWorkflowDialog({
                 className="font-mono"
                 autoComplete="off"
                 spellCheck={false}
+                aria-describedby={`${ids.path}-hint`}
                 onChange={(changed) => setTypedPath(changed.target.value)}
               />
+              <FieldDescription id={`${ids.path}-hint`}>
+                {parametersSaid(pathParametersOf(routePath))}
+              </FieldDescription>
             </Field>
           </div>
         ) : (

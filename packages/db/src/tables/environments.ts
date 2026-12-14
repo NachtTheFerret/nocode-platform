@@ -40,6 +40,19 @@ export const environmentsTable = snakeCase.table(
      * per project at most.
      */
     readByBrowser: boolean().notNull().default(false),
+    /**
+     * The ADMIN_API_KEY its APIs share (ADR 0022), sealed with ENVIRONMENT_KEYS_SECRET for this
+     * environment and the addresses of `keyUrls`: it goes to those addresses only, and a copy of
+     * the database gives no key. None for Local, whose key stays in the browser.
+     */
+    adminKey: text(),
+    /** When its key was given or replaced. */
+    keySetAt: timestamp({ withTimezone: true }),
+    /**
+     * The addresses its key may go to, sealed with it: those of its APIs when the key was given,
+     * or when one left. A new address needs the key again.
+     */
+    keyUrls: text().array().notNull().default([]),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

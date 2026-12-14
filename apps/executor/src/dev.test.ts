@@ -476,6 +476,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       "    environment: process.env.NODE_ENV,\n" +
       "    writes: process.env.ADMIN_DATA_WRITES,\n" +
       "    test: process.env.ADMIN_TEST_MODE,\n" +
+      "    commit: process.env.APP_COMMIT,\n" +
       "  }));\n" +
       "}).listen(Number(process.env.PORT));\n",
     ...(migrate === undefined ? {} : { "apps/api/src/migrate.js": migrate }),
@@ -595,6 +596,8 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         environment: "production",
         writes: "on",
         test: "on",
+        // The commit it runs, that its admin API says.
+        commit: head,
       });
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
       expect(dev).toMatchObject({ branch: "dev", commit: head, deployedAt: expect.any(String) });

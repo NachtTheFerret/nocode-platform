@@ -232,7 +232,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 10,
+      revision: 11,
       features: [
         "meta",
         "workflows.counts",
@@ -253,11 +253,17 @@ describe("the admin API", () => {
         "logs",
         "meta.instance",
         "actions",
+        "meta.commit",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
       app: { id: IDENTITY.id },
       branch: expect.toSatisfy((value: unknown) => value === null || typeof value === "string"),
+      // In development, the commit checked out, or none outside a repository.
+      commit: expect.toSatisfy(
+        (value: unknown) =>
+          value === null || (typeof value === "string" && /^[0-9a-f]{40}$/.test(value)),
+      ),
       // Outside production: the test mode is open.
       test: true,
       // This process, as its telemetry names it.

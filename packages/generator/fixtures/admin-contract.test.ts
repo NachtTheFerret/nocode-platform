@@ -311,7 +311,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(10);
+    expect(meta.revision).toBe(11);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -320,6 +320,8 @@ describe("the admin API, as the platform reads it", () => {
     expect(meta.test).toBe(true);
     expect(meta.startedAt).toEqual(expect.any(String));
     expect(meta.instance).toEqual({ id: expect.any(String) });
+    // Read with git where the project is in a repository with a commit: none otherwise.
+    expect(meta.commit === null || /^[0-9a-f]{40}$/.test(meta.commit ?? "")).toBe(true);
     expect(engine.overdue.workflows).toEqual(expect.any(Array));
     const probe = active.workflows.find((workflow) => workflow.slug === "contract-probe");
     // Its failing step is skipped: the run did not fail.

@@ -7,6 +7,39 @@ import { dirname, join, resolve } from "node:path";
  * None when it is not in a repository, or not on a branch (a commit checked out).
  */
 export async function branchOf(folder: string): Promise<string | null> {
+  const head = await headOf(folder);
+  return head === null ? null : (/^ref: refs\/heads\/(.+)$/.exec(head.head)?.[1] ?? null);
+}
+
+/**
+ * The commit checked out where `folder` is, or one of its parents: what Local runs, read from the
+ * files of git as it left them. None outside a repository, or on a branch with no commit yet.
+ */
+export async function commitOf(folder: string): Promise<string | null> {
+  const found = await headOf(folder);
+  if (found === null) return null;
+  const ref = /^ref: (refs\/.+)$/.exec(found.head)?.[1];
+  if (ref === undefined) return /^[0-9a-f]{40,64}$/.test(found.head) ? found.head : null;
+  // The branches of a worktree are those of the repository: in its common git folder.
+  const common = await readFile(join(found.gitDir, "commondir"), "utf8").then(
+    (text) => resolve(found.gitDir, text.trim()),
+    () => found.gitDir,
+  );
+  try {
+    return (await readFile(join(common, ref), "utf8")).trim();
+  } catch {
+    // Packed by git gc: a line `<commit> <ref>` of packed-refs.
+    const packed = await readFile(join(common, "packed-refs"), "utf8").catch(() => "");
+    for (const line of packed.split("\n")) {
+      const [commit, name] = line.trim().split(" ");
+      if (name === ref && commit !== undefined && /^[0-9a-f]{40,64}$/.test(commit)) return commit;
+    }
+    return null;
+  }
+}
+
+/** The git folder above `folder` and what its HEAD says, or none outside a repository. */
+async function headOf(folder: string): Promise<{ gitDir: string; head: string } | null> {
   let current = resolve(folder);
   for (;;) {
     const dotGit = join(current, ".git");
@@ -16,8 +49,7 @@ export async function branchOf(folder: string): Promise<string | null> {
       const gitDir = found.isFile()
         ? resolve(current, (await readFile(dotGit, "utf8")).replace(/^gitdir:\s*/, "").trim())
         : dotGit;
-      const head = (await readFile(join(gitDir, "HEAD"), "utf8")).trim();
-      return /^ref: refs\/heads\/(.+)$/.exec(head)?.[1] ?? null;
+      return { gitDir, head: (await readFile(join(gitDir, "HEAD"), "utf8")).trim() };
     } catch {
       const parent = dirname(current);
       if (parent === current) return null;

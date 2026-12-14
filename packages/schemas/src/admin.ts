@@ -58,6 +58,8 @@ export const ADMIN_FEATURES = [
   // Revision 10: the actions on the runs and the workflows (ADR 0028): cancel, pause, resume,
   // retry and relaunch a run, cut a workflow and let it go on again.
   "actions",
+  // Revision 11: the commit of the code that runs (ADR 0022).
+  "meta.commit",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -85,6 +87,8 @@ export const adminMetaSchema = z.object({
    * a load balancer, each instance measures and logs its own.
    */
   instance: z.object({ id: z.string() }).optional(),
+  /** Revision 11: the commit of the code that runs; null when the app was not told it. */
+  commit: z.string().nullable().optional(),
 });
 
 /** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */

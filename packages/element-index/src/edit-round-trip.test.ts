@@ -258,6 +258,21 @@ const NOWHERE = { from: 0, to: 0, line: 0, endLine: 0 };
 const SETTLE: NewPart = { kind: "sleep", key: "settle", duration: "5s" };
 
 /** The sleep the round trip adds, with the full key the engine gives it there. */
+/** What an HTTP workflow, which runs in the request, answers a pause or a wait. */
+const IN_THE_REQUEST = /^Un workflow HTTP s'exécute dans la requête/;
+
+/** A pause added to an HTTP workflow: refused, for where it goes or else for being a pause. */
+function refusedInHttp(refused: string | undefined, where: string) {
+  expect(refused, where).toBeDefined();
+  if (
+    !/Rien ne s'exécute après|autre Si|n'a pas de bloc|est une expression|dans une autre expression/.test(
+      refused!,
+    )
+  ) {
+    expect(refused, where).toMatch(IN_THE_REQUEST);
+  }
+}
+
 const settle = (fullKey: string): OutlineNode => ({
   kind: "sleep",
   key: "settle",
@@ -753,6 +768,10 @@ describe.each([
             part: SETTLE,
           });
           const where = `${file.path} after ${part.kind}@${part.at.line}`;
+          if (workflow.trigger.type === "http") {
+            refusedInHttp(result.refused, where);
+            continue;
+          }
           if (result.refused !== undefined) {
             expect(result.refused, where).toMatch(
               /dans une autre expression|est une expression|Rien ne s'exécute après/,
@@ -791,6 +810,10 @@ describe.each([
               part: SETTLE,
             });
             const where = `${file.path} first in ${part.kind}@${part.at.line} ${branch}`;
+            if (workflow.trigger.type === "http") {
+              refusedInHttp(result.refused, where);
+              continue;
+            }
             if (result.refused !== undefined) {
               expect(result.refused, where).toMatch(/n'a pas de bloc|est une expression|autre Si/);
               continue;
@@ -821,6 +844,10 @@ describe.each([
       for (const place of [{ first: "run" }, { last: "run" }] as const) {
         const result = await apply(file, { kind: "insert", place, part: SETTLE });
         const where = `${file.path} ${JSON.stringify(place)}`;
+        if (workflow.trigger.type === "http") {
+          expect(result.refused, where).toMatch(IN_THE_REQUEST);
+          continue;
+        }
         expect(result.refused, where).toBeUndefined();
         expect(result.raw, where).toBe(result.text);
         const outline = (workflowsOf(file.path, result.text as string)[0] as IndexedWorkflow)
@@ -913,6 +940,10 @@ describe.each([
             part,
           });
           const where = `${file.path} ${part.kind} after ${"key" in anchor ? anchor.key : ""}`;
+          if (part.kind === "wait" && workflow.trigger.type === "http") {
+            expect(result.refused, where).toMatch(IN_THE_REQUEST);
+            continue;
+          }
           if (result.refused !== undefined) {
             expect(result.refused, where).toMatch(/dans une autre expression/);
             continue;

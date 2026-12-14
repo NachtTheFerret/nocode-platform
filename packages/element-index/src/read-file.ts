@@ -281,6 +281,22 @@ function workflowFrom(
     (key) => nodes[key]?.name === "Property",
   );
   const trigger = triggerOf(settings, source, imports);
+  // A workflow HTTP runs in the request (conception, section 4): a pause there would hold it.
+  if (trigger.type === "http") {
+    walkOutline(outline, (node) => {
+      if (node.kind !== "sleep" && node.kind !== "wait") return;
+      problems.push({
+        severity: "error",
+        code: "wait-in-http",
+        message:
+          node.kind === "sleep"
+            ? "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause (sleep). Faites-la dans un workflow déclenché par un événement."
+            : "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement (waitFor). Attendez-le dans un workflow déclenché par un événement.",
+        path,
+        at: node.at,
+      });
+    });
+  }
   // The writer's test (`setEvent` refuses without it): the input is the schema of the event, and a
   // class's run takes it typed on that schema; `defineWorkflow` types its run on its input itself.
   const input = trigger.type === "event" ? startingEvent(source, found.object)?.input : undefined;

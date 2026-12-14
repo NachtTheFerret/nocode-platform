@@ -249,6 +249,33 @@ export class CreateOrderWorkflow {}`,
     });
   });
 
+  it("refuses a pause and a wait in an HTTP workflow, which runs in the request", () => {
+    const path = "apps/api/src/orders/ship-order.workflow.ts";
+    const http = SHIP_ORDER.replace(
+      'trigger: { type: "event", event: orderCreatedEvent.name }',
+      'trigger: { type: "http" }, route: { method: "POST", path: "/ship" }',
+    );
+    expect(http).not.toBe(SHIP_ORDER);
+
+    const refused = readFile(path, http).problems.filter(({ code }) => code === "wait-in-http");
+    const lines = http.split("\n");
+
+    // Each one where it is written: the editor marks the line.
+    expect(
+      refused
+        .map(({ message }) => message.match(/\((\w+)\)/)?.[1] ?? "")
+        .toSorted((a, b) => a.localeCompare(b)),
+    ).toEqual(["sleep", "waitFor"]);
+    for (const problem of refused) {
+      expect(problem.severity).toBe("error");
+      expect(lines[problem.at!.line - 1]).toMatch(/sleep\(|waitFor\(/);
+    }
+    // Durable, the same workflow may wait.
+    expect(readFile(path, SHIP_ORDER).problems.map(({ code }) => code)).not.toContain(
+      "wait-in-http",
+    );
+  });
+
   it("says what it cannot read, and a file whose suffix promises an element it does not declare", () => {
     const read = readFile(
       "apps/api/src/orders/odd.workflow.ts",

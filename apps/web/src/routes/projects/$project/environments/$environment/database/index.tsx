@@ -254,11 +254,13 @@ function DatabasePage() {
   }
 
   const tab: DatabaseTab = search.tab ?? "data";
-  const tables = (content: (tables: AdminTablesTablesItem[], writes: boolean) => ReactNode) => (
+  const tables = (
+    content: (tables: AdminTablesTablesItem[], writes: boolean, revision: number) => ReactNode,
+  ) => (
     <ThroughAnApi health={health} environment={environment}>
       {(up) => (
         <WithTables ids={place} revision={up.revision}>
-          {content}
+          {(described, writes) => content(described, writes, up.revision)}
         </WithTables>
       )}
     </ThroughAnApi>
@@ -283,9 +285,10 @@ function DatabasePage() {
             {
               value: "data",
               label: "Données",
-              content: tables((described, writes) => (
+              content: tables((described, writes, revision) => (
                 <DataView
                   ids={place}
+                  revision={revision}
                   project={project.slug}
                   branch={environment.branch ?? undefined}
                   environment={environment.name}

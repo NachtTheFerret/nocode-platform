@@ -262,8 +262,15 @@ export class Store {
         .values({ slug: workflow.slug, name: workflow.name, currentVersion: workflow.version })
         .onConflictDoUpdate({
           target: wfWorkflows.slug,
-          // Versions come in ascending order: the last written, the highest, gets new runs.
-          set: { name: workflow.name, currentVersion: workflow.version, updatedAt: CLOCK },
+          // Only ever up: an instance of former code that starts late in a rolling
+          // deploy does not give the new runs back to an older version. Versions come in
+          // ascending order, so the highest of the code is written last; the HTTP version of a
+          // workflow that was durable is its highest too.
+          set: {
+            name: workflow.name,
+            currentVersion: sql`greatest(${wfWorkflows.currentVersion}, excluded.current_version)`,
+            updatedAt: CLOCK,
+          },
         })
         .returning({ id: wfWorkflows.id }),
     );

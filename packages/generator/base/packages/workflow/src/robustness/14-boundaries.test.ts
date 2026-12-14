@@ -560,6 +560,30 @@ describe("the catalog", () => {
     expect(await t.runOf(oldRunId)).toMatchObject({ version: 1, output: 1 });
   });
 
+  it("keeps the current version when an instance with older code starts after a newer one", async () => {
+    const version = (number: number) =>
+      defineWorkflow({
+        slug: "rolled",
+        version: number,
+        trigger: { type: "event", event: "signal" },
+        input: z.unknown(),
+        run: async () => number,
+      });
+    const newer = await t.engine({
+      workflows: [version(2), version(1)],
+      events: [signal],
+      roles: false,
+    });
+    // An instance of the former code, starting late in a rolling deploy.
+    await t.engine({ workflows: [version(1)], events: [signal], roles: false });
+
+    const [workflow] = await t.db.select().from(wfWorkflows).where(eq(wfWorkflows.slug, "rolled"));
+    expect(workflow?.currentVersion).toBe(2);
+    await newer.emit("signal", {});
+    await newer.dispatchOnce();
+    expect((await t.allRuns()).map((run) => run.version)).toEqual([2]);
+  });
+
   it("creates no run for a workflow turned off, and refuses to trigger it", async () => {
     const subscriber = testWorkflow("subscriber", async () => "done", {
       type: "event",

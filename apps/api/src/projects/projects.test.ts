@@ -5044,6 +5044,54 @@ describe("the drafts of a project", () => {
     ]);
   });
 
+  // « Nouveau dossier » holds a folder with an empty `.gitkeep`, which went into the commit with
+  // the files added to that folder since (test of 2026-12-13, J41).
+  it("leaves out the empty .gitkeep of a folder the commit adds a file to, and gives up its draft (J41)", async () => {
+    const { id, head } = await started();
+    const paths = [
+      "billing/.gitkeep",
+      "billing/pdf/.gitkeep",
+      "billing/pdf/invoice.ts",
+      "empty/.gitkeep",
+      "kept/.gitkeep",
+      "kept/notes.md",
+    ];
+    const contents: Record<string, string> = {
+      "billing/pdf/invoice.ts": "export {};\n",
+      // Written by hand, with a text: the project's own.
+      "kept/.gitkeep": "# Ce dossier reste.\n",
+      "kept/notes.md": "Notes\n",
+    };
+    for (const path of paths) {
+      await save(id, { path, content: contents[path] ?? "", base: head, baseSha: null }).expect(
+        200,
+      );
+    }
+
+    const { body } = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "feat: la facturation", author, paths })
+      .expect(201);
+    const committed = [
+      "billing/pdf/invoice.ts",
+      "empty/.gitkeep",
+      "kept/.gitkeep",
+      "kept/notes.md",
+    ];
+    expect(body.committed).toEqual(committed);
+    expect(
+      executor.commits
+        .at(-1)!
+        .changes.map((change) => change.path)
+        .toSorted(),
+    ).toEqual(committed);
+    const left = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(left.body.drafts).toEqual([]);
+  });
+
   it("refuses a draft the branch went past, merges it, and commits once its conflicts are settled", async () => {
     const { id, head } = await started();
     const readme = await read(id, "README.md");

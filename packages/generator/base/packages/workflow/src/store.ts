@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { Json } from "./codec";
 import type { WorkflowDb } from "./context";
-import { INSTANCE_RUNNING_MS, keepsVersion } from "./instances";
+import { alive, keepsVersion } from "./instances";
 import type { EventDefinition, WorkflowDefinition } from "./registry";
 import {
   wfEventOccurrences,
@@ -39,10 +39,6 @@ const UNFINISHED_STATUSES = [
   "paused",
   "blocked",
 ] as const;
-
-/** Whether a process of `wf.instances` was seen recently enough to be running. */
-const alive = (seenAt: SQL) =>
-  sql`${seenAt} > ${CLOCK} - make_interval(secs => ${INSTANCE_RUNNING_MS / 1000})`;
 
 /**
  * The steps a retry of a failed run starts again: those that failed with no `catch` or `finally`

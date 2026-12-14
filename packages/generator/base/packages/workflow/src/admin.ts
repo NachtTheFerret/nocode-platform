@@ -33,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 13;
+export const ADMIN_REVISION = 14;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -71,6 +71,9 @@ export const ADMIN_FEATURES = [
   "instances",
   // Revision 13: the status `blocked` of a run whose version no process alive keeps.
   "runs.blocked",
+  // Revision 14: the state of each version (active, draining, retired) as the processes alive keep
+  // it, and its runs not finished (`workflows[].versions[].unfinished`).
+  "versions.unfinished",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -489,24 +492,34 @@ export function createAdmin(
           .orderBy(asc(wfWorkflowVersions.version)),
         counts === "all"
           ? db
-              .select({ workflowId: wfRuns.workflowId, status: wfRuns.status, runs: count() })
+              .select({
+                workflowId: wfRuns.workflowId,
+                version: wfRuns.version,
+                status: wfRuns.status,
+                runs: count(),
+              })
               .from(wfRuns)
-              .groupBy(wfRuns.workflowId, wfRuns.status)
+              .groupBy(wfRuns.workflowId, wfRuns.version, wfRuns.status)
           : // Three branches, each on its partial index of wf.runs: the due runs, the running ones,
             // the blocked ones.
             db
-              .execute<{ workflowId: string; status: RunStatus; runs: number }>(sql`
-                select workflow_id as "workflowId", status, count(*)::int as runs
+              .execute<{
+                workflowId: string;
+                version: number;
+                status: RunStatus;
+                runs: number;
+              }>(sql`
+                select workflow_id as "workflowId", version, status, count(*)::int as runs
                 from wf.runs where status in ('pending', 'sleeping', 'waiting')
-                group by workflow_id, status
+                group by workflow_id, version, status
                 union all
-                select workflow_id, status, count(*)::int
+                select workflow_id, version, status, count(*)::int
                 from wf.runs where status = 'running'
-                group by workflow_id, status
+                group by workflow_id, version, status
                 union all
-                select workflow_id, status, count(*)::int
+                select workflow_id, version, status, count(*)::int
                 from wf.runs where status = 'blocked'
-                group by workflow_id, status
+                group by workflow_id, version, status
               `)
               .then(({ rows }) => rows),
       ]);
@@ -518,11 +531,20 @@ export function createAdmin(
         enabled: workflow.enabled,
         currentVersion: workflow.current_version,
         versions: (versionsOf.get(workflow.id) ?? []).map(
-          ({ workflowId: _workflow, ...version }) => version,
+          ({ workflowId: _workflow, ...version }) => ({
+            ...version,
+            /** Its runs not finished, among those `counts` reads: retiring it waits for none. */
+            unfinished: (countsOf.get(workflow.id) ?? [])
+              .filter(
+                (row) => row.version === version.version && outcomeOf(row.status) === "unfinished",
+              )
+              .reduce((sum, row) => sum + row.runs, 0),
+          }),
         ),
-        runs: Object.fromEntries(
-          (countsOf.get(workflow.id) ?? []).map((row) => [row.status, row.runs]),
-        ) as Partial<Record<RunStatus, number>>,
+        runs: (countsOf.get(workflow.id) ?? []).reduce<Partial<Record<RunStatus, number>>>(
+          (runs, row) => ({ ...runs, [row.status]: (runs[row.status] ?? 0) + row.runs }),
+          {},
+        ),
         /** Which runs `runs` counts. */
         counts,
         recent: {

@@ -172,6 +172,38 @@ describe("the page of a workflow", () => {
     expect(asked?.get("limit")).toBe("10");
   });
 
+  it("says the state of each version and its runs not finished, from revision 14 (ADR 0022)", async () => {
+    const ship = workflows.workflows.find((workflow) => workflow.slug === "ship-order")!;
+    worker.use(
+      getListEnvironmentWorkflowsMockHandler({
+        ...workflows,
+        workflows: [
+          {
+            ...ship,
+            currentVersion: 3,
+            versions: [
+              { version: 1, status: "retired", trigger: "event", createdAt: null, unfinished: 0 },
+              { version: 2, status: "draining", trigger: "event", createdAt: null, unfinished: 2 },
+              { version: 3, status: "active", trigger: "event", createdAt: null, unfinished: 1 },
+            ],
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order?tab=versions`);
+
+    const table = screen.getByRole("region", { name: "Ses versions" });
+    await expect.element(table.getByRole("cell", { name: "v3" })).toBeVisible();
+    const rows = [...table.element().querySelectorAll("tbody tr")].map((row) =>
+      [...row.querySelectorAll("td")].slice(0, 3).map((cell) => cell.textContent),
+    );
+    expect(rows).toEqual([
+      ["v3", "courante", "1"],
+      ["v2", "en vidage", "2"],
+      ["v1", "retirée", "0"],
+    ]);
+  });
+
   it("opens the workflow in the editor from its main button, on the branch of the environment", async () => {
     worker.use(
       getListProjectsMockHandler({

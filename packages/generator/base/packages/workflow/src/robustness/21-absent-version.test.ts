@@ -49,6 +49,50 @@ async function runOfAbsentVersion() {
   return { former, current, runId };
 }
 
+describe("the state of each version, as the processes alive keep it", () => {
+  /** The state of each version of `rolled`, by number. */
+  async function states() {
+    const { rows } = await t.db.execute<{ version: number; status: string }>(
+      sql`select version, status from wf.workflow_versions order by version`,
+    );
+    return Object.fromEntries(rows.map((row) => [row.version, row.status]));
+  }
+
+  it("is draining while a process keeps an older version, retired once none does, draining again when it comes back", async () => {
+    await t.engine({ workflows: [version(2), version(1)], roles: false });
+    await processWith(1, [1, 2]);
+    expect(await states()).toEqual({ 1: "draining", 2: "active" });
+
+    // The process now runs code without version 1.
+    await processWith(1, [2]);
+    expect(await states()).toEqual({ 1: "retired", 2: "active" });
+
+    // Another process with it starts.
+    await processWith(2, [1, 2]);
+    expect(await states()).toEqual({ 1: "draining", 2: "active" });
+  });
+
+  it("counts the runs not finished of each version, which retiring it waits for", async () => {
+    const { current, runId } = await runOfAbsentVersion();
+    await current.trigger("rolled", {});
+    await processWith(1, [1, 2]);
+    await t.db.execute(sql`update wf.runs set status = 'completed' where id <> ${runId}`);
+    await current.trigger("rolled", {});
+
+    for (const counts of ["all", "active"] as const) {
+      const workflows = await createAdmin(t.db, { app: { id: "api" } }).workflows({ counts });
+      expect(
+        workflows
+          .find((workflow) => workflow.slug === "rolled")
+          ?.versions.map(({ version: number, status, unfinished }) => [number, status, unfinished]),
+      ).toEqual([
+        [1, "draining", 1],
+        [2, "active", 1],
+      ]);
+    }
+  });
+});
+
 describe("a run whose version is in the code of no process", () => {
   it("is blocked, then starts again by itself when a process with its version is alive", async () => {
     const { former, current, runId } = await runOfAbsentVersion();

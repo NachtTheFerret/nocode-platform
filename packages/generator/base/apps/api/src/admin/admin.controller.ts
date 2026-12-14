@@ -133,7 +133,13 @@ const workflowSchema = z.object({
   enabled: z.boolean(),
   currentVersion: z.int(),
   versions: z.array(
-    z.object({ version: z.int(), status: z.string(), trigger: z.string(), createdAt: instant }),
+    z.object({
+      version: z.int(),
+      status: z.string(),
+      trigger: z.string(),
+      createdAt: instant,
+      unfinished: z.int(),
+    }),
   ),
   runs: z.partialRecord(runStatus, z.int()),
   counts: z.enum(WORKFLOW_COUNTS),

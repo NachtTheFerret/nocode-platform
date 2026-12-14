@@ -3,9 +3,11 @@ export { type Constant, constantsOf, type ImportedName, importedNames } from "./
 export {
   checkNewEvent,
   checkNewFunction,
+  checkNewColumn,
   checkNewTable,
   createEvent,
   createFunction,
+  columnCode,
   createTable,
   eventPathOf,
   eventVariableOf,
@@ -13,6 +15,7 @@ export {
   functionClassOf,
   functionPathOf,
   isEventName,
+  isSqlName,
   NEW_COLUMN_TYPES,
   NEW_FIELD_TYPES,
   type NewColumn,
@@ -75,6 +78,7 @@ export {
 export { blockCode, methodCode } from "./edit-code";
 export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
+export type { TableEdit } from "./edit-table";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
 export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";

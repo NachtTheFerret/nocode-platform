@@ -285,9 +285,14 @@ export function createEngine(options: EngineOptions): Engine {
     },
   };
 
-  async function trigger(slug: string, input: unknown, idempotencyKey?: string) {
+  async function trigger(
+    slug: string,
+    input: unknown,
+    idempotencyKey?: string,
+    relaunchOf?: string,
+  ) {
     registry.latest(slug).input.parse(input);
-    const wakeUp = await store.createRun(slug, encode(input), idempotencyKey);
+    const wakeUp = await store.createRun(slug, encode(input), idempotencyKey, relaunchOf);
     await faults?.at({ point: "before-enqueue", runId: wakeUp.runId });
     await wake([wakeUp]);
     return wakeUp.runId;
@@ -390,7 +395,8 @@ export function createEngine(options: EngineOptions): Engine {
           `${slug} now runs in the requests of its route: call the route`,
         );
       }
-      return trigger(slug, decode(await store.inputOf(runId)));
+      // The new run keeps the one it relaunches: each run says the other (J38).
+      return trigger(slug, decode(await store.inputOf(runId)), undefined, runId);
     },
 
     async setEnabled(slug, enabled) {

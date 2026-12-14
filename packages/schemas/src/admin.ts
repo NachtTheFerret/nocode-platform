@@ -75,6 +75,8 @@ export const ADMIN_FEATURES = [
   "tables.onDelete",
   // Revision 16: the retries of a run, with the steps each started again as they were.
   "runs.retries",
+  // Revision 17: the run a run relaunches, and the runs that relaunch it.
+  "runs.relaunch",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -268,6 +270,12 @@ export const adminRunSchema = adminRunSummarySchema.extend({
         ),
       }),
     )
+    .optional(),
+  /** Revision 17: the run « Relancer avec la même entrée » made it from, if it did. */
+  relaunchOf: z.uuid().nullish(),
+  /** Revision 17: the runs made from it the same way, the oldest first (100 at most). */
+  relaunches: z
+    .array(z.object({ id: z.uuid(), status: runStatusSchema, createdAt: instant }))
     .optional(),
 });
 

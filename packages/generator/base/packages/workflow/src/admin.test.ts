@@ -77,7 +77,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 16,
+      revision: 17,
       features: [
         "meta",
         "workflows.counts",
@@ -106,6 +106,7 @@ describe("the reads of the admin API", () => {
         "rows.batch",
         "tables.onDelete",
         "runs.retries",
+        "runs.relaunch",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -116,7 +117,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([16, 27]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([17, 28]);
     // The commit the app runs, as it was told at its start.
     expect(
       (await adminOf(t.db, { app: { id: "shipping" }, commit: "4e1f0c2a9b" }).meta()).commit,
@@ -551,6 +552,31 @@ describe("the reads of the admin API", () => {
       },
     ]);
     expect(run?.steps).toEqual([expect.objectContaining({ key: "charge", status: "completed" })]);
+  });
+
+  it("gives the run a run relaunches, and the runs that relaunch it (J38)", async () => {
+    const workflow = testWorkflow("echo", (ctx, input) => ctx.step("echo", async () => input));
+    const wf = await t.engine({ workflows: [workflow], roles: false });
+    const admin = createAdmin(t.db);
+    const first = await wf.trigger(workflow.slug, { order: 7 });
+    await wf.execute(first);
+    const second = await wf.actions.relaunch(first);
+    await wf.execute(second);
+    const third = await wf.actions.relaunch(first);
+
+    const origin = await admin.run(first);
+    expect(origin?.relaunchOf).toBeNull();
+    // The clock of Postgres in Docker may step back: the order is not asked of it here.
+    expect(origin?.relaunches).toHaveLength(2);
+    expect(origin?.relaunches).toEqual(
+      expect.arrayContaining([
+        { id: second, status: "completed", createdAt: expect.any(Date) },
+        { id: third, status: "pending", createdAt: expect.any(Date) },
+      ]),
+    );
+    const relaunched = await admin.run(second);
+    expect(relaunched?.relaunchOf).toBe(first);
+    expect(relaunched?.relaunches).toEqual([]);
   });
 
   it("gives the worker that holds a running run, and a compensation as one", async () => {

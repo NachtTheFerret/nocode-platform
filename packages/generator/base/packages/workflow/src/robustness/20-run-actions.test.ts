@@ -536,6 +536,22 @@ describe("a relaunch with the same input", () => {
     expect((await t.runOf(first)).status).toBe("completed");
   });
 
+  // The new run said « Déclenché par : un appel », nothing tied it to the first (test of
+  // 2026-12-13, J38).
+  it("keeps the run it relaunches, and a run started otherwise relaunches none (J38)", async () => {
+    const workflow = testWorkflow("echo", (ctx, input) => ctx.step("echo", async () => input));
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const first = await engine.trigger(workflow.slug, { order: 7 });
+    await engine.execute(first);
+
+    const second = await engine.actions.relaunch(first);
+    const third = await engine.actions.relaunch(second);
+
+    expect((await t.runOf(first)).relaunchOf).toBeNull();
+    expect((await t.runOf(second)).relaunchOf).toBe(first);
+    expect((await t.runOf(third)).relaunchOf).toBe(second);
+  });
+
   it("is refused while the workflow is cut", async () => {
     const workflow = testWorkflow("echo", (ctx) => ctx.step("echo", async () => 1));
     const engine = await t.engine({ workflows: [workflow], roles: false });

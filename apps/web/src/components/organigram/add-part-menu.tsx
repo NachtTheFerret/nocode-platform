@@ -89,6 +89,8 @@ export interface KnownFunctionStep extends Imported {
 type Kind =
   | "read"
   | "list"
+  | "count"
+  | "sum"
   | "insert"
   | "update"
   | "delete"
@@ -106,7 +108,15 @@ type Kind =
   | "fail";
 
 /** The kinds that read or write a row of a table: the menu asks which. */
-const DATABASE: ReadonlySet<Kind> = new Set(["read", "list", "insert", "update", "delete"]);
+const DATABASE: ReadonlySet<Kind> = new Set([
+  "read",
+  "list",
+  "count",
+  "sum",
+  "insert",
+  "update",
+  "delete",
+]);
 
 interface Item {
   kind: Kind;
@@ -179,7 +189,21 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
         label: "Lire des lignes",
         icon: Database,
         does: "Lit les lignes d'une table qui remplissent ses conditions, cent au plus. Elles sont gardées ensemble sous le nom de l'étape : une liste, à parcourir avec « Pour chaque ».",
-        when: "pour les heures d'un chantier, les commandes d'un client.",
+        when: "pour les tâches d'un chantier, les commandes d'un client.",
+      },
+      {
+        kind: "count",
+        label: "Compter des lignes",
+        icon: Database,
+        does: "Compte les lignes d'une table qui remplissent ses conditions. Le nombre est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
+        when: "pour savoir combien de commandes attendent, si un client en a déjà passé une.",
+      },
+      {
+        kind: "sum",
+        label: "Additionner une colonne",
+        icon: Database,
+        does: "Fait le total d'une colonne de nombres sur les lignes d'une table qui remplissent ses conditions. Il est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
+        when: "pour les heures d'un chantier, le montant des commandes d'un client.",
       },
       {
         kind: "insert",
@@ -342,6 +366,18 @@ function partOf(
       return typeof row === "string"
         ? row
         : { kind: "step", name: "rows", does: "list", table: row };
+    case "count":
+      return typeof row === "string"
+        ? row
+        : { kind: "step", name: "rowCount", does: "count", table: row };
+    // Its first column of numbers; a table with none has nothing to add up.
+    case "sum": {
+      if (typeof row === "string") return row;
+      const column = table?.numbers?.[0];
+      return column === undefined
+        ? `La table ${table?.name ?? ""} n'a pas de colonne de nombres à additionner.`
+        : { kind: "step", name: "total", does: "sum", table: row, column };
+    }
     // Its first condition, on the key of the table as the generator names it, holds no row.
     case "delete":
       return typeof row === "string"
@@ -464,7 +500,23 @@ export interface CreateHere {
  * writer refuses there (a step in a method, …) it would refuse whatever the table or the event.
  */
 const SOME_EVENT: KnownEvent = { name: "", local: "newEvent", from: "#src/new.event", fields: [] };
-const SOME_TABLE: KnownTable = { name: "", local: "newTable", from: "@repo/db", columns: [] };
+// With a column of numbers: what a total needs of the table to come.
+const SOME_TABLE: KnownTable = {
+  name: "",
+  local: "newTable",
+  from: "@repo/db",
+  columns: [],
+  numbers: ["amount"],
+};
+
+/**
+ * The table an item takes: the one chosen, or for a total the first that has a column of numbers
+ * when the one chosen has none, so that a total stays in the menu. The choice stays for the others.
+ */
+const tableFor = (kind: Kind, tables: readonly KnownTable[], chosen: KnownTable | undefined) =>
+  kind === "sum" && !chosen?.numbers?.length
+    ? (tables.find((known) => known.numbers?.length) ?? chosen)
+    : chosen;
 const SOME_STEP: KnownFunctionStep = {
   slug: "new-function",
   method: "run",
@@ -647,7 +699,10 @@ function Preview({
                   id={`${id}-table`}
                   label="Table"
                   value={table.name}
-                  options={tables.map((known) => known.name)}
+                  options={(item.kind === "sum"
+                    ? tables.filter((known) => known.numbers?.length)
+                    : tables
+                  ).map((known) => known.name)}
                   onChange={onTable}
                   create={another("table")}
                 />
@@ -801,7 +856,13 @@ export function AddPartMenu({
     const all = new Map<string, Offer>();
     for (const group of catalogue) {
       for (const item of group.items) {
-        const part = partOf(item.kind, event, table, item.workflow ?? workflow, item.step ?? step);
+        const part = partOf(
+          item.kind,
+          event,
+          tableFor(item.kind, tables, table),
+          item.workflow ?? workflow,
+          item.step ?? step,
+        );
         if (typeof part !== "string") {
           all.set(idOf(item), preview(part));
           continue;
@@ -817,7 +878,7 @@ export function AddPartMenu({
       }
     }
     return all;
-  }, [catalogue, preview, event, table, workflow, step, creates]);
+  }, [catalogue, preview, event, tables, table, workflow, step, creates]);
 
   // The items that go here, those the field finds.
   const words = folded(query.trim());
@@ -900,7 +961,7 @@ export function AddPartMenu({
     const part = partOf(
       item.kind,
       need === "event" ? (made as KnownEvent) : event,
-      need === "table" ? (made as KnownTable) : table,
+      need === "table" ? (made as KnownTable) : tableFor(item.kind, tables, table),
       item.workflow ?? workflow,
       need === "function" ? (made as KnownFunctionStep) : step,
     );
@@ -1106,7 +1167,7 @@ export function AddPartMenu({
                 event={event}
                 onEvent={setEventName}
                 tables={tables}
-                table={table}
+                table={tableFor(current.kind, tables, table)}
                 onTable={setTableName}
                 workflows={workflows}
                 workflow={workflow}

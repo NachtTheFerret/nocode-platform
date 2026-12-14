@@ -89,7 +89,7 @@ import type { KnownTable, ValuesContext } from "#src/components/organigram/part-
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
-import { columnValueType } from "#src/components/organigram/value-types";
+import { columnValueType, summable } from "#src/components/organigram/value-types";
 import {
   showsSource,
   WorkflowDocumentation,
@@ -715,7 +715,8 @@ export function FilePane({
           if (from === undefined) return [];
           const name = element.name ?? element.declaredAs;
           const columns = element.columns.map((column) => column.name);
-          return [{ name, local: element.declaredAs, from, columns, path: element.path }];
+          const numbers = element.columns.filter(summable).map((column) => column.name);
+          return [{ name, local: element.declaredAs, from, columns, numbers, path: element.path }];
         })
         .toSorted((a, b) => a.name.localeCompare(b.name)),
     [index.data, appSource],

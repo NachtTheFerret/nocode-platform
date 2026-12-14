@@ -109,6 +109,8 @@ export interface KnownTable {
   local: string;
   from: string;
   columns: readonly string[];
+  /** Those that hold a number, which a total adds up (J16); none known when undefined. */
+  numbers?: readonly string[];
   /** The file that declares it: what the add menu creates is found by it. */
   path?: string;
 }
@@ -2073,7 +2075,11 @@ function WhereEditor({
           ? `Les lignes qui remplissent ces conditions${operation === "delete" ? ", supprimées" : ""}. Postgres les vérifie dans la requête : il départage deux écritures simultanées.`
           : operation === "list"
             ? "Les lignes qui remplissent ces conditions ; sans condition, toutes."
-            : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
+            : operation === "count"
+              ? "Les lignes comptées remplissent ces conditions ; sans condition, toutes."
+              : operation === "sum"
+                ? "Les lignes additionnées remplissent ces conditions ; sans condition, toutes."
+                : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
         {items.length > 1 &&
           " Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."}
       </p>
@@ -2460,6 +2466,9 @@ function DatabaseValues({
   onEdit: MakeEdit;
 }) {
   const insert = database.operation === "insert";
+  const writes = insert || database.operation === "update" || database.operation === "delete";
+  // A count or a total gives a number, whatever the rows: no row to keep, no failure for want of one.
+  const aggregate = database.operation === "count" || database.operation === "sum";
   const table = tableOfStep(database);
   const written =
     database.values && "fields" in database.values
@@ -2504,12 +2513,24 @@ function DatabaseValues({
             <span className="font-mono text-sm">{table}</span>
           </>
         )}
-        {transaction && database.operation !== "read" && database.operation !== "list" && (
+        {transaction && writes && (
           <p className="text-xs text-muted-foreground">
             En transaction : ses écritures et ses émissions partent ensemble.
           </p>
         )}
       </div>
+      {database.operation === "sum" && (
+        // The columns of numbers of its table; one written otherwise shows as the code names it.
+        <ChoiceSelect
+          label="Colonne additionnée"
+          value={database.summed}
+          options={tables?.find((known) => known.local === database.table.local)?.numbers ?? []}
+          disabled={disabled || readOnly}
+          className="w-48"
+          tone={() => "font-mono"}
+          onChoose={(column) => onEdit({ kind: "summed", ...part, column })}
+        />
+      )}
       {database.where && (
         <WhereEditor
           where={database.where}
@@ -2565,8 +2586,15 @@ function DatabaseValues({
           }
         />
       )}
-      {!insert && (
+      {!insert && !aggregate && (
         <NoRowSettings database={database} part={part} disabled={disabled} onEdit={onEdit} />
+      )}
+      {aggregate && (
+        <p className="text-xs text-muted-foreground">
+          {database.operation === "count"
+            ? "Elle rend leur nombre : 0 quand aucune ligne ne remplit ses conditions."
+            : "Elle rend le total de la colonne : 0 quand aucune ligne ne remplit ses conditions."}
+        </p>
       )}
       {(database.operation === "read" || database.operation === "list") && (
         <KeptFields

@@ -32,6 +32,10 @@ export function importsFor(part: NewPart): [string, string][] {
         ...("table" in part ? [[part.table.local, part.table.from] as [string, string]] : []),
         // The condition a delete starts with, which holds no row.
         ...(part.does === "delete" ? [["inArray", DRIZZLE_MODULE] as [string, string]] : []),
+        // What a count or a total asks of its rows.
+        ...(part.does === "count" || part.does === "sum"
+          ? [[part.does, DRIZZLE_MODULE] as [string, string]]
+          : []),
         ["Step", ENGINE_MODULE],
       ];
     case "sleep":

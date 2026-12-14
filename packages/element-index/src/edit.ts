@@ -58,6 +58,12 @@ export type NewPart =
   | { kind: "step"; name: string; does: "list"; table: Imported }
   | { kind: "step"; name: string; does: "delete"; table: Imported; key?: string }
   /**
+   * A step that counts the rows of `table`, or adds up its `column` (J16), as a number kept in a
+   * variable of the step's name: 0 when no row is there. Its drawer gives the conditions.
+   */
+  | { kind: "step"; name: string; does: "count"; table: Imported }
+  | { kind: "step"; name: string; does: "sum"; table: Imported; column: string }
+  /**
    * A call to a step of a function of the project (`await this.invoices.send();`, ADR 0023): the
    * function's class, the field of the workflow's class that holds it, and the step's method. A
    * field typed with that class is called when the class has one; `field` is injected by its
@@ -271,7 +277,9 @@ export type DatabaseEdit =
    */
   | ({ kind: "kept"; columns: readonly string[] | undefined } & PartAt)
   /** How many rows a read of rows gives at most (`limit(…)`, J16): all of them when undefined. */
-  | ({ kind: "limit"; limit: number | undefined } & PartAt);
+  | ({ kind: "limit"; limit: number | undefined } & PartAt)
+  /** The column a total adds up (`sum(t.quantity)`, J16). */
+  | ({ kind: "summed"; column: string } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
@@ -327,6 +335,7 @@ function make(writer: Writer, edit: Edit) {
     case "table":
     case "kept":
     case "limit":
+    case "summed":
       editDatabase(writer, edit);
       break;
     case "workflow-name":

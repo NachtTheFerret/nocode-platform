@@ -43,7 +43,8 @@ const DATABASE_TYPE = "Db";
 
 /**
  * The calls of each operation, in their order: those marked optional may be left out. A read and
- * a read of rows have the same calls: what the statement keeps tells them apart.
+ * a read of rows have the same calls: what the statement keeps tells them apart. A count and a
+ * total read one row with no `limit`: what their `select` asks tells them apart.
  */
 const CHAINS: Record<DbOperation["operation"], [string, "optional"?][]> = {
   read: [["select"], ["from"], ["where", "optional"], ["limit"]],
@@ -54,6 +55,8 @@ const CHAINS: Record<DbOperation["operation"], [string, "optional"?][]> = {
     ["orderBy", "optional"],
     ["limit", "optional"],
   ],
+  count: [["select"], ["from"], ["where", "optional"]],
+  sum: [["select"], ["from"], ["where", "optional"]],
   insert: [["insert"], ["values"], ["returning", "optional"]],
   update: [["update"], ["set"], ["where", "optional"], ["returning", "optional"]],
   delete: [["delete"], ["where", "optional"], ["returning", "optional"]],
@@ -61,7 +64,11 @@ const CHAINS: Record<DbOperation["operation"], [string, "optional"?][]> = {
 
 /** The call of a chain that names its table. */
 export const tableCall = (operation: DbOperation["operation"]) =>
-  operation === "read" || operation === "list" ? "from" : operation;
+  operation === "insert" || operation === "update" || operation === "delete" ? operation : "from";
+
+/** Whether an operation gives one number: a count of rows, or a total of a column. */
+export const isAggregate = (operation: DbOperation["operation"]) =>
+  operation === "count" || operation === "sum";
 
 /** The syntax of a database step: what the reader reads, and what the writer changes. */
 export interface DbSyntax {
@@ -161,6 +168,64 @@ function argumentsFit(
   return true;
 }
 
+/** `count(…)` or `sum(…)` of Drizzle, as the file imports it. */
+function drizzleCall(
+  node: SyntaxNode | undefined,
+  name: string,
+  source: Source,
+  imports: Record<string, string>,
+) {
+  const callee = node?.name === "CallExpression" ? calleeOf(node) : undefined;
+  return (
+    callee?.name === "VariableName" &&
+    source.of(callee) === name &&
+    imports[name] === DRIZZLE_MODULE
+  );
+}
+
+/**
+ * What `select({ count: count() })` or `select({ total: sum(t.total_cents).mapWith(Number) })`
+ * asks, under any name: the rows counted, or a column of the table added up. Drizzle gives a total
+ * as a text, which keeps the digits of a `numeric`: the form writes it as a number, and reads that
+ * only, as the steps after it would compare it.
+ */
+function aggregateOf(
+  select: SyntaxNode | undefined,
+  table: SyntaxNode | undefined,
+  source: Source,
+  imports: Record<string, string>,
+): { operation: "count" } | { operation: "sum"; column: string } | undefined {
+  const [object, ...more] = select ? argumentsOf(select) : [];
+  const [property, ...others] =
+    object?.name === "ObjectExpression" ? object.getChildren("Property") : [];
+  if (!property || !table || more.length > 0 || others.length > 0) return undefined;
+  const entry = source.entry(property);
+  const value = entry?.colon ? entry.value : undefined;
+  if (!value) return undefined;
+  if (drizzleCall(value, "count", source, imports)) {
+    return argumentsOf(value).length === 0 ? { operation: "count" } : undefined;
+  }
+  const callee = value.name === "CallExpression" ? calleeOf(value) : undefined;
+  const summed = callee?.name === "MemberExpression" ? callee.firstChild : null;
+  const [number, ...rest] = argumentsOf(value);
+  if (
+    callee?.lastChild?.name !== "PropertyName" ||
+    source.of(callee.lastChild) !== "mapWith" ||
+    number?.name !== "VariableName" ||
+    source.of(number) !== "Number" ||
+    rest.length > 0 ||
+    !summed ||
+    !drizzleCall(summed, "sum", source, imports)
+  ) {
+    return undefined;
+  }
+  const [column, ...beyond] = argumentsOf(summed);
+  const path = source.path(column);
+  return path?.length === 2 && path[0] === source.of(table) && beyond.length === 0
+    ? { operation: "sum", column: path[1] as string }
+    : undefined;
+}
+
 /**
  * The statement of a query: `await q;`, or `const [row] = await q;` (`const rows = await q;`).
  * Undefined for any other: `let`, a type, several names, no `await`.
@@ -258,7 +323,7 @@ export function dbSyntaxOf(
 ): DbSyntax | undefined {
   const [statement, ...after] = statementsOf(body);
   if (!statement) return undefined;
-  const syntax = dbQueryOf(statement, after[0], source, klass);
+  const syntax = dbQueryOf(statement, after[0], source, klass, imports);
   if (!syntax) return undefined;
   // After the query and its check: its emissions, then what it returns.
   const tail = syntax.guard ? after.slice(1) : after;
@@ -277,6 +342,7 @@ export function dbQueryOf(
   next: SyntaxNode | undefined,
   source: Source,
   klass: ClassInfo,
+  imports: Record<string, string>,
 ): DbSyntax | undefined {
   const written = queryStatement(statement, source);
   if (!written?.query) return undefined;
@@ -284,16 +350,22 @@ export function dbQueryOf(
   if (!chain) return undefined;
   const calls = new Map(chain.map(({ name, call }) => [name, call]));
   const { binding } = written;
-  // What comes back: a read takes its first row, a read of rows keeps them all under a name; a
-  // write gives rows only with `returning`, an insert its one row.
+  const from = calls.get("from");
+  const aggregate = aggregateOf(calls.get("select"), from && argumentsOf(from)[0], source, imports);
+  // What comes back: a read takes its first row, a read of rows keeps them all under a name, a
+  // count or a total the one row of its number; a write gives rows only with `returning`, an
+  // insert its one row.
   const operation = operationsOf(chain).find((candidate) => {
     if (candidate === "read") return binding?.first === true;
+    if (isAggregate(candidate))
+      return binding?.first === true && aggregate?.operation === candidate;
     if (candidate === "list") return binding !== undefined && !binding.first;
     if (!binding) return true;
     return calls.has("returning") && (candidate !== "insert" || binding.first);
   });
   if (!operation || !argumentsFit(calls, source, operation)) return undefined;
-  const thrown = binding ? guardOf(next, binding, source) : undefined;
+  // A count or a total always has its row: a check of it is code.
+  const thrown = binding && !isAggregate(operation) ? guardOf(next, binding, source) : undefined;
   // An insert's check that its row came back (the generator writes one) is not a failure of the
   // run: an insert always gives its row. A read or an update fails as the engine's failure only.
   if (thrown && operation !== "insert" && !isWorkflowError(thrown, source)) return undefined;
@@ -499,6 +571,8 @@ export function dbOperationOf(
   const limit = calls.get("limit");
   const count = operation === "list" && limit ? source.literal(argumentsOf(limit)[0]) : undefined;
   const order = calls.get("orderBy");
+  const aggregate =
+    operation === "sum" ? aggregateOf(select, syntax.table, source, imports) : undefined;
   const [status, message] = thrown ? argumentsOf(thrown) : [];
   const code = source.literal(status);
   const text = source.string(message);
@@ -510,9 +584,10 @@ export function dbOperationOf(
       ? {}
       : { where: whereOf(where ? argumentsOf(where)[0] : undefined, local, source, imports) }),
     ...(values ? { values: fieldsOrCode(values, source) } : {}),
-    ...(selected
+    ...(selected && !isAggregate(operation)
       ? { kept: keptOf(selected, local, source) ?? { code: source.of(selected).trim() } }
       : {}),
+    ...(aggregate?.operation === "sum" ? { summed: aggregate.column } : {}),
     ...(isCount(count) ? { limit: count } : {}),
     ...(order
       ? {

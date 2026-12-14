@@ -1192,3 +1192,106 @@ describe("rows read together, and rows deleted, as the writer writes them (test 
     );
   });
 });
+
+describe("rows counted, and a column totalled, as the writer writes them (test of 2026-12-13, J16)", () => {
+  const orders = { local: "ordersTable", from: "@repo/db" };
+  const add = (part: NewPart, text = STOCK) => {
+    const result = editWorkflow(PATH, text, {
+      kind: "insert",
+      place: { after: atOf(text, "mark") },
+      part,
+    });
+    return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+  };
+  const added = (part: NewPart, text = STOCK) => {
+    const result = add(part, text);
+    if (typeof result !== "string") throw new Error(result.refused);
+    return result;
+  };
+  const COUNTED = added({ kind: "step", name: "countRows", does: "count", table: orders });
+  const TOTALLED = added({
+    kind: "step",
+    name: "total",
+    does: "sum",
+    table: orders,
+    column: "total_cents",
+  });
+  const summed = (column: string) => (at: number) => ({ kind: "summed", at, column }) as const;
+
+  it("adds a count of rows, kept under its name, 0 when no row is there", () => {
+    expect(COUNTED).toContain(
+      '    await this.mark(order.id, "paid");\n    const countRows = await this.countRows();\n',
+    );
+    expect(COUNTED).toContain(
+      "  @Step()\n  async countRows() {\n    const [row] = await this.db.select({ count: count() }).from(ordersTable);\n    return row?.count ?? 0;\n  }\n}\n",
+    );
+    expect(lineWith(COUNTED, '"drizzle-orm"')).toBe('import { count, eq } from "drizzle-orm";');
+    expect(databaseOf(COUNTED, "countRows")).toMatchObject({
+      operation: "count",
+      table: orders,
+      where: { conditions: [] },
+    });
+  });
+
+  it("adds a total of a column, as a number, 0 when no row is there", () => {
+    expect(TOTALLED).toContain("    const total = await this.total();\n");
+    expect(TOTALLED).toContain(
+      "  @Step()\n  async total() {\n    const [row] = await this.db\n      .select({ total: sum(ordersTable.total_cents).mapWith(Number) })\n      .from(ordersTable);\n    return row?.total ?? 0;\n  }\n}\n",
+    );
+    expect(lineWith(TOTALLED, '"drizzle-orm"')).toBe('import { eq, sum } from "drizzle-orm";');
+    expect(databaseOf(TOTALLED, "total")).toMatchObject({
+      operation: "sum",
+      summed: "total_cents",
+    });
+  });
+
+  it("gives a count or a total its conditions, another column to total, and another table", () => {
+    const paid = applied(
+      "countRows",
+      where(0, { column: "status", operator: "eq", value: { fixed: "paid" } }),
+      COUNTED,
+    );
+    expect(lineWith(paid, "const [row] =")).toBe(
+      'const [row] = await this.db.select({ count: count() }).from(ordersTable).where(eq(ordersTable.status, "paid"));',
+    );
+    expect(databaseOf(paid, "countRows")).toMatchObject({
+      operation: "count",
+      where: { conditions: [{ column: "status", operator: "eq" }] },
+    });
+    const other = applied("total", summed("quantity"), TOTALLED);
+    expect(other).toContain(".select({ total: sum(ordersTable.quantity).mapWith(Number) })");
+    expect(databaseOf(other, "total")).toMatchObject({ operation: "sum", summed: "quantity" });
+    const products = applied(
+      "total",
+      (at) => ({ kind: "table", at, table: { local: "productsTable", from: "@repo/db" } }),
+      other,
+    );
+    expect(products).toContain(".select({ total: sum(productsTable.quantity).mapWith(Number) })");
+  });
+
+  it("refuses a total with no column or one that is no name, a column to total of a count, and what a count does not do", () => {
+    expect(add({ kind: "step", name: "total", does: "sum", table: orders, column: "" })).toEqual({
+      refused: "Un total additionne une colonne de sa table.",
+    });
+    expect(
+      add({ kind: "step", name: "total", does: "sum", table: orders, column: "total cents" }),
+    ).toEqual({ refused: "« total cents » n'est pas le nom d'une colonne." });
+    expect(apply("total", summed("total cents"), TOTALLED)).toEqual({
+      refused: "« total cents » n'est pas le nom d'une colonne.",
+    });
+    expect(apply("countRows", summed("total_cents"), COUNTED)).toEqual({
+      refused: "Une colonne additionnée est celle d'un total.",
+    });
+    // A count or a total always gives a number: no failure for want of a row, no column written,
+    // no columns kept, no limit.
+    expect(apply("countRows", noRow({ status: 404 }), COUNTED)).toEqual({
+      refused: "Un compte ou un total rend toujours un nombre : il n'échoue pas faute de ligne.",
+    });
+    expect(apply("total", column("status", { fixed: "paid" }), TOTALLED)).toEqual({
+      refused: "Un compte ou un total n'écrit pas de colonne.",
+    });
+    expect(apply("total", (at) => ({ kind: "kept", at, columns: ["id"] }), TOTALLED)).toEqual({
+      refused: "Les champs gardés sont ceux d'une lecture.",
+    });
+  });
+});

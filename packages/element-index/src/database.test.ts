@@ -13,7 +13,7 @@ const PATH = "apps/api/src/orders/workflows/stock.workflow.ts";
 const workflowWith = (methods: string, calls: string) => `import { Inject } from "@nestjs/common";
 import { type Db, ordersTable, productsTable } from "@repo/db";
 import { emit, Step, WorkflowError } from "@repo/workflow";
-import { and, eq, gte, ilike, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, gte, ilike, inArray, isNotNull, isNull, like, lt, ne, or, sql, sum } from "drizzle-orm";
 
 import { orderPaidEvent } from "#src/orders/events/order-paid.event";
 import { Workflow } from "#src/workflows/workflow.decorator";
@@ -535,5 +535,80 @@ ${body}
       stepWith("    const rows = await this.db.delete(ordersTable);\n    return rows;"),
     ).toBeUndefined();
     expect(stepWith("    await this.db.delete(tables.orders);")).toBeUndefined();
+  });
+});
+
+describe("rows counted, and a column totalled (test of 2026-12-13, J16)", () => {
+  const table = { local: "ordersTable", from: "@repo/db" };
+  const stepWith = (body: string) =>
+    databaseOf(
+      workflowWith(
+        `
+  @Step()
+  async total(orderId: string) {
+${body}
+  }`,
+        "    await this.total(input.order_id);",
+      ),
+      "total",
+    );
+  const aggregate = (select: string, where = "", value = "total") =>
+    stepWith(
+      `    const [row] = await this.db.select({ ${select} }).from(ordersTable)${where};\n    return row?.${value} ?? 0;`,
+    );
+
+  it("reads a count of rows and a total of a column, with their conditions", () => {
+    expect(aggregate("count: count()", "", "count")).toEqual({
+      operation: "count",
+      at: expect.any(Object),
+      table,
+      where: { connective: "and", conditions: [] },
+    });
+    expect(
+      aggregate(
+        "total: sum(ordersTable.total_cents).mapWith(Number)",
+        '.where(eq(ordersTable.status, "paid"))',
+      ),
+    ).toEqual({
+      operation: "sum",
+      at: expect.any(Object),
+      table,
+      summed: "total_cents",
+      where: {
+        connective: "and",
+        conditions: [
+          {
+            column: "status",
+            operator: "eq",
+            value: { kind: "fixed", code: '"paid"', fixed: "paid" },
+          },
+        ],
+      },
+    });
+  });
+
+  it("reads as code a count or a total it cannot say", () => {
+    for (const select of [
+      // A total as Drizzle gives it, a text: the form writes a number.
+      "total: sum(ordersTable.total_cents)",
+      "total: sum(ordersTable.total_cents).mapWith(String)",
+      "total: sum(productsTable.stock).mapWith(Number)",
+      "total: avg(ordersTable.total_cents).mapWith(Number)",
+      "count: count(ordersTable.id)",
+      "count: count(), total: sum(ordersTable.total_cents).mapWith(Number)",
+    ]) {
+      expect(aggregate(select)).toBeUndefined();
+    }
+    // Rows kept all together, or a limit: no count.
+    expect(
+      stepWith(
+        "    const rows = await this.db.select({ count: count() }).from(ordersTable);\n    return rows;",
+      ),
+    ).toMatchObject({ operation: "list", kept: { code: "{ count: count() }" } });
+    expect(
+      stepWith(
+        "    const [row] = await this.db.select({ count: count() }).from(ordersTable).limit(1);\n    return row;",
+      ),
+    ).toMatchObject({ operation: "read", kept: { code: "{ count: count() }" } });
   });
 });

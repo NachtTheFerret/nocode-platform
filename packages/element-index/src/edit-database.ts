@@ -6,6 +6,7 @@ import {
   type DbSyntax,
   dbSyntaxOf,
   DRIZZLE_MODULE,
+  isAggregate,
   likeEscaped,
   NO_VALUE,
   tableCall,
@@ -62,11 +63,31 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
     case "limit":
       setLimit(writer, edit);
       break;
+    case "summed":
+      setSummed(writer, edit);
+      break;
   }
 }
 
 const KEPT_BY_A_READ = "Les champs gardés sont ceux d'une lecture.";
 const LIMIT_OF_A_LIST = "Un nombre de lignes est celui d'une lecture de lignes.";
+const SUMMED_BY_A_TOTAL = "Une colonne additionnée est celle d'un total.";
+
+/** The column a total adds up, inside its `select`: `sum(ordersTable.quantity)`. */
+function setSummed(writer: Writer, edit: Extract<DatabaseEdit, { kind: "summed" }>) {
+  const { syntax } = databaseStep(writer, edit.at, edit.undo, SUMMED_BY_A_TOTAL);
+  if (syntax.operation !== "sum") refuse(SUMMED_BY_A_TOTAL);
+  const { column } = edit;
+  if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
+  // The reader read it so (aggregateOf): `{ total: sum(t.c).mapWith(Number) }`.
+  const select = syntax.calls.get("select") as SyntaxNode;
+  const property = argumentsOf(select)[0]?.getChild("Property");
+  const value = property ? writer.source.entry(property)?.value : undefined;
+  const summed = value ? calleeOf(value)?.firstChild : undefined;
+  const name = summed ? argumentsOf(summed)[0]?.lastChild : undefined;
+  if (name?.name !== "PropertyName") refuse(SUMMED_BY_A_TOTAL);
+  writer.change(name.from, name.to, column);
+}
 
 /**
  * How many rows a read of rows gives at most: `limit(20)`, changed where it is or added at the end
@@ -393,6 +414,7 @@ export function setColumn(writer: Writer, edit: Extract<ValueEdit, { kind: "fiel
     refuse("Une lecture n'écrit pas de colonne.");
   }
   if (syntax.operation === "delete") refuse("Une suppression n'écrit pas de colonne.");
+  if (isAggregate(syntax.operation)) refuse("Un compte ou un total n'écrit pas de colonne.");
   const call = syntax.calls.get(syntax.operation === "insert" ? "values" : "set") as SyntaxNode;
   const object = argumentsOf(call)[0];
   if (!object || !fieldsOf(object, writer.source)) {
@@ -456,6 +478,9 @@ function setNoRow(writer: Writer, edit: Extract<DatabaseEdit, { kind: "no-row" }
   );
   if (syntax.operation === "insert") {
     refuse("Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.");
+  }
+  if (isAggregate(syntax.operation)) {
+    refuse("Un compte ou un total rend toujours un nombre : il n'échoue pas faute de ligne.");
   }
   const { fail } = edit;
   const { guard, binding, statement } = syntax;

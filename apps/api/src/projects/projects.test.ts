@@ -4953,6 +4953,45 @@ describe("the drafts of a project", () => {
       .expect(404);
   });
 
+  it("says which tab typed the last save of a draft, and none once something else wrote it (ADR 0019)", async () => {
+    const { id, head } = await started();
+    const file = await read(id, "README.md");
+    const typed = (content: string, savedBy?: string) =>
+      save(id, { path: "README.md", content, base: head, baseSha: file.sha, savedBy });
+    const summary = async () => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch: "main" })
+        .expect(200);
+      return body.drafts[0];
+    };
+
+    expect((await typed("# Un\n", "tab-a").expect(200)).body.savedBy).toBe("tab-a");
+    expect(await summary()).toMatchObject({ path: "README.md", savedBy: "tab-a" });
+    // Another tab typed in it since: the last save is its.
+    await typed("# Deux\n", "tab-b").expect(200);
+    expect(await summary()).toMatchObject({ savedBy: "tab-b" });
+    const { body: opened } = await api()
+      .get(`/projects/${id}/repository/drafts/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    expect(opened.savedBy).toBe("tab-b");
+    // A save that names no tab, as before the soft lock.
+    await typed("# Trois\n").expect(200);
+    expect(await summary()).toMatchObject({ savedBy: null });
+
+    await typed("# Quatre\n", "tab-a").expect(200);
+    // A merge is no one typing.
+    await api()
+      .post(`/projects/${id}/repository/drafts/merge`)
+      .send({ branch: "main", path: "README.md" })
+      .expect(200);
+    expect(await summary()).toMatchObject({ savedBy: null });
+
+    await typed("# Cinq\n", "x".repeat(65)).expect(400);
+    await typed("# Cinq\n", "").expect(400);
+  });
+
   // Two tabs on one file: the second wrote over the first, which never knew (test of 2026-12-13).
   it("refuses a text typed over a draft saved since, and makes again a draft gone since", async () => {
     const { id, head } = await started();

@@ -282,6 +282,9 @@ const previousDraftSchema = datetime.nullable().optional();
  * A draft saved as it is typed: its text, or its bytes in base64 (null: the file is deleted), and
  * where it started.
  */
+/** A tab of the console, as it names itself to the drafts it saves. */
+export const draftEditorSchema = z.string().min(1).max(64);
+
 export const saveDraftSchema = z
   .object({
     branch: branchNameSchema,
@@ -293,6 +296,11 @@ export const saveDraftSchema = z
     /** The file's blob at `base`; null for a new file. */
     baseSha: objectIdSchema.nullable(),
     previous: previousDraftSchema,
+    /**
+     * The tab it is typed in, an id the console makes for each one: another tab that opens the
+     * file is told it is being edited elsewhere (ADR 0019).
+     */
+    savedBy: draftEditorSchema.optional(),
   })
   .superRefine((draft, context) => {
     if (draft.content === null) return;
@@ -436,6 +444,8 @@ export const draftSummarySchema = z.object({
   base: z.string(),
   baseSha: z.string().nullable(),
   updatedAt: datetime,
+  /** The tab whose typing saved it last; null when something else wrote it. */
+  savedBy: z.string().nullable(),
   /** The branch changed the file since the draft started: merge it before committing. */
   stale: z.boolean(),
   /** It still holds the markers of a conflict a merge left. */
@@ -458,6 +468,8 @@ export const draftSchema = z.object({
   base: z.string(),
   baseSha: z.string().nullable(),
   updatedAt: datetime,
+  /** The tab whose typing saved it last; null when something else wrote it. */
+  savedBy: z.string().nullable(),
 });
 
 /**

@@ -45,6 +45,7 @@ const draftOf = (row: Row): Draft => ({
   base: row.base,
   baseSha: row.baseSha,
   updatedAt: row.updatedAt.toISOString(),
+  savedBy: row.savedBy,
 });
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -148,6 +149,7 @@ export class DraftsService {
         base: row.base,
         baseSha: row.baseSha,
         updatedAt: row.updatedAt.toISOString(),
+        savedBy: row.savedBy,
         stale: (current.get(row.path) ?? null) !== row.baseSha,
         conflicted: row.encoding === "utf-8" && (row.content?.includes(CONFLICT_MARKER) ?? false),
       })),
@@ -247,12 +249,12 @@ export class DraftsService {
   async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
-    const { previous, ...draft } = body;
+    const { previous, savedBy = null, ...draft } = body;
     return this.db.transaction(async (tx) => {
       await this.refuseChanged(tx, projectId, draft.branch, draft.path, previous);
       const [row] = await tx
         .insert(draftsTable)
-        .values({ projectId, ...draft })
+        .values({ projectId, ...draft, savedBy })
         .onConflictDoUpdate({
           target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
           set: {
@@ -260,6 +262,7 @@ export class DraftsService {
             encoding: draft.encoding,
             base: draft.base,
             baseSha: draft.baseSha,
+            savedBy,
             updatedAt: sql`now()`,
           },
         })
@@ -312,6 +315,7 @@ export class DraftsService {
                   encoding: "utf-8",
                   base: draft.base,
                   baseSha: draft.baseSha,
+                  savedBy: null,
                   updatedAt: sql`now()`,
                 },
               })
@@ -432,7 +436,14 @@ export class DraftsService {
       } else if (toRow) {
         const [row] = await tx
           .update(draftsTable)
-          .set({ content, encoding, base: status.head, baseSha: toSha, updatedAt: sql`now()` })
+          .set({
+            content,
+            encoding,
+            base: status.head,
+            baseSha: toSha,
+            savedBy: null,
+            updatedAt: sql`now()`,
+          })
           .where(this.where(projectId, branch, to))
           .returning();
         moved = draftOf(row!);
@@ -539,6 +550,7 @@ export class DraftsService {
       encoding: "utf-8" as const,
       base: head,
       baseSha: sha,
+      savedBy: null,
       updatedAt: sql`now()`,
     };
     const [row] = await tx
@@ -577,6 +589,7 @@ export class DraftsService {
         encoding: "utf-8" as const,
         base: rewrite.base,
         baseSha: rewrite.baseSha,
+        savedBy: null,
         updatedAt: sql`now()`,
       };
       const [row] = await tx
@@ -710,7 +723,7 @@ export class DraftsService {
     }
     const [updated] = await this.db
       .update(draftsTable)
-      .set({ content, base: head, baseSha: sha, updatedAt: sql`now()` })
+      .set({ content, base: head, baseSha: sha, savedBy: null, updatedAt: sql`now()` })
       .where(this.unchanged(row))
       .returning();
     if (!updated) {

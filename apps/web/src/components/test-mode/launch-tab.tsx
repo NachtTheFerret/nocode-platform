@@ -1,3 +1,4 @@
+import { pathParametersOf } from "@repo/element-index";
 import { type ReactNode, useId, useState } from "react";
 
 import {
@@ -15,7 +16,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { countOf } from "#src/lib/format";
-import { exampleOf, type JsonSchema } from "#src/lib/json-schema";
+import { exampleOf, type JsonSchema, typeOf } from "#src/lib/json-schema";
 import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
 
@@ -215,6 +216,53 @@ function JsonLaunch({
   );
 }
 
+/** A parameter of the path of a route, typed in a field of its own (J34). */
+function PathParameter({
+  name,
+  schema,
+  value,
+  onChange,
+  missing,
+}: {
+  name: string;
+  /** Its schema in the OpenAPI document of the route, when it has one. */
+  schema: JsonSchema | undefined;
+  value: string;
+  onChange: (value: string) => void;
+  /** A send was asked while it is empty. */
+  missing: boolean;
+}) {
+  const id = useId();
+  return (
+    <Field data-invalid={missing}>
+      <FieldLabel htmlFor={id} className="font-mono">
+        :{name}
+      </FieldLabel>
+      <Input
+        id={id}
+        value={value}
+        spellCheck={false}
+        autoComplete="off"
+        className="font-mono"
+        aria-invalid={missing}
+        aria-describedby={`${id}-description`}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <FieldDescription id={`${id}-description`}>
+        Va dans le chemin à la place de :{name}
+        {schema ? ` (${typeOf(schema)})` : ""}.
+      </FieldDescription>
+      {missing && (
+        <FieldError
+          errors={[
+            { message: `Donnez une valeur : elle va dans le chemin à la place de :${name}.` },
+          ]}
+        />
+      )}
+    </Field>
+  );
+}
+
 /** Sends a request to the route of the workflow, through the admin API of its app. */
 function RequestLaunch({
   tested,
@@ -240,6 +288,20 @@ function RequestLaunch({
   );
   const [path, setPath] = useState(workflow.trigger.path ?? "/");
   const route = routeOf(routes.data?.routes, triggerMethod, workflow.trigger.path ?? "");
+  // A parameter of the path, a field of its own: typed in the path by hand, sent as it was, it
+  // was refused with no word of the path (test of 2026-12-13, J34). Its values are kept by name,
+  // so a path changed keeps those it still has.
+  const parameters = pathParametersOf(path);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [askedValues, setAskedValues] = useState(false);
+  const empty = parameters.filter((name) => (values[name] ?? "") === "");
+  const sentPath = path
+    .split("/")
+    .map((segment) => {
+      const [name] = pathParametersOf(segment);
+      return name === undefined ? segment : encodeURIComponent(values[name] ?? "");
+    })
+    .join("/");
   const example = route?.body?.schema ? exampleOf(route.body.schema as JsonSchema) : undefined;
   // Typed, the body stays; until then, the example of the route as it comes.
   const [typed, setTyped] = useState<string>();
@@ -250,12 +312,16 @@ function RequestLaunch({
   const withBody = method !== "GET" && method !== "DELETE";
   const send = () => {
     if (withBody && !json.ok) return;
+    if (empty.length > 0) {
+      setAskedValues(true);
+      return;
+    }
     void request.run(workflow.api, async () => {
       setAnswer(undefined);
       setAnswer(
         await sendTestRequest(tested.projectId, tested.environmentId, workflow.api.applicationId, {
           method,
-          path,
+          path: sentPath,
           ...(withBody && json.ok && json.value !== undefined ? { body: json.value } : {}),
         }),
       );
@@ -303,6 +369,24 @@ function RequestLaunch({
           />
         </Field>
       </div>
+      {parameters.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-2">
+          {parameters.map((name) => (
+            <PathParameter
+              key={name}
+              name={name}
+              schema={
+                route?.parameters.find(
+                  (parameter) => parameter.in === "path" && parameter.name === name,
+                )?.schema as JsonSchema | undefined
+              }
+              value={values[name] ?? ""}
+              onChange={(value) => setValues((before) => ({ ...before, [name]: value }))}
+              missing={askedValues && empty.includes(name)}
+            />
+          ))}
+        </div>
+      )}
       {withBody && (
         <JsonField
           label="Corps (JSON)"

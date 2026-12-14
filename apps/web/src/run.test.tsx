@@ -503,6 +503,41 @@ describe("the page of a run", () => {
       .toBeVisible();
   });
 
+  // A relaunch said « Déclenché par : un appel », and the run it came from said nothing of it
+  // (test of 2026-12-13, J38).
+  it("says the run a relaunch comes from, and the runs that relaunch it, each a link (J38)", async () => {
+    const origin = "01a271a3-0000-7000-8000-000000000001";
+    const later = "02b382b4-0000-7000-8000-000000000002";
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        trigger: null,
+        relaunchOf: origin,
+        relaunches: [{ id: later, status: "completed", createdAt: "2026-11-10T10:05:00.000Z" }],
+      }),
+    );
+    const screen = await renderApp(page);
+    const fact = (label: string) =>
+      screen.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
+
+    await expect.poll(() => fact("Déclenché par")).toBe("relance de 01a271a3…0001");
+    expect(fact("Relances")).toBe("02b382b4…0002 · Terminé");
+    await screen.getByRole("link", { name: "02b382b4…0002" }).click();
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe(`/projects/boutique/environments/local/runs/${later}`);
+  });
+
+  it("says a run no relaunch came from as before, and none relaunching it (J38)", async () => {
+    worker.use(getReadEnvironmentRunMockHandler({ ...run, relaunchOf: null, relaunches: [] }));
+    const screen = await renderApp(page);
+    const fact = (label: string) =>
+      screen.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
+
+    await expect.poll(() => fact("Déclenché par")).toBe("order.created");
+    expect(fact("Relances")).toBe("aucune");
+  });
+
   it("keeps the folds of the raw answer while a run that waits is read again", async () => {
     let reads = 0;
     worker.use(

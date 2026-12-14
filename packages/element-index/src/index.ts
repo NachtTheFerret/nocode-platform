@@ -80,6 +80,7 @@ export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
 export type { TableEdit } from "./edit-table";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
+export { compareVersions, type VersionChange } from "./compare-versions";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
 export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";

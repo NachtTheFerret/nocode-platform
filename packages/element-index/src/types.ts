@@ -543,6 +543,16 @@ export interface TableColumn {
   array?: true;
   required?: true;
   filled?: true;
+  /** `.notNull()` written on it: a row cannot leave it empty (J3, its form). */
+  notNull?: true;
+  /** `.primaryKey()` written on it. */
+  primaryKey?: true;
+  /** The code given to `.default(…)`, as written: `"prévu"`, `false`. */
+  default?: string;
+  /** `.defaultNow()` written on it. */
+  defaultNow?: true;
+  /** What `.references(() => clientsTable.id)` points at: the variable of the table, its column. */
+  references?: { table: string; column: string };
 }
 
 export type IndexedElement = IndexedWorkflow | IndexedFunction | IndexedEvent | IndexedTable;

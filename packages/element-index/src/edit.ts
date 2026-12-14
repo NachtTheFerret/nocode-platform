@@ -9,6 +9,7 @@ import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
 import { editRule, type RuleEdit } from "./edit-rules";
 import { constrainField, type FieldConstraintsEdit } from "./edit-schema";
+import { editTable, type TableEdit } from "./edit-table";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
@@ -131,6 +132,8 @@ export type Edit =
   | FieldEdit
   /** A rule in code of a field, or of a schema on all its fields: its check, its message. */
   | RuleEdit
+  /** A column of a table added, made optional or required, or taken off (J3). */
+  | TableEdit
   | ValueEdit
   | DatabaseEdit
   | WorkflowEdit;
@@ -340,6 +343,11 @@ function make(writer: Writer, edit: Edit) {
     case "rule-message":
     case "rule-remove":
       editRule(writer, edit);
+      break;
+    case "column-add":
+    case "column-optional":
+    case "column-remove":
+      editTable(writer, edit);
       break;
     default:
       editSetting(writer, edit);

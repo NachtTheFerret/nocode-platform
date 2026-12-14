@@ -322,18 +322,63 @@ export const ordersTable = snakeCase.table("orders", {
     expect(
       table?.kind === "table" && table.columns.map(({ at: _at, ...column }) => column),
     ).toEqual([
-      { name: "state", type: "text", values: ["new", "sent"], required: true },
+      { name: "state", type: "text", values: ["new", "sent"], required: true, notNull: true },
       // After its name too.
       { name: "priority", type: "varchar", values: ["low", "high"] },
       // A pgEnum of its file gives its values.
-      { name: "status", type: "orderStatus", values: ["pending", "paid"], required: true },
+      {
+        name: "status",
+        type: "orderStatus",
+        values: ["pending", "paid"],
+        required: true,
+        notNull: true,
+      },
       // A list in a constant is code: no values read.
       { name: "kind", type: "text" },
       { name: "shipped_on", type: "date", mode: "date" },
       { name: "paid_at", type: "timestamp", mode: "string" },
-      { name: "paid", type: "boolean", required: true },
+      { name: "paid", type: "boolean", required: true, notNull: true },
       // A list of them: what a value of it is not.
       { name: "tags", type: "text", values: ["gift", "fragile"], array: true },
+    ]);
+  });
+
+  // Its form shows whether a row may leave a column empty, its key, its default and the table it
+  // points at (gardening test of 2026-12-14, J3).
+  it("reads whether a column is not null, the key, its default and the column it points at", () => {
+    const [table] = readFile(
+      "packages/db/src/tables/sites.table.ts",
+      `export const sitesTable = snakeCase.table("sites", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  client_id: uuid()
+    .notNull()
+    .references(() => clientsTable.id, { onDelete: "cascade" }),
+  parent_id: uuid().references((): AnyPgColumn => sitesTable.id),
+  urgent: boolean().notNull().default(false),
+  note: text().default("aucune"),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});`,
+    ).elements;
+
+    expect(
+      table?.kind === "table" &&
+        table.columns.map(
+          ({ name, notNull, primaryKey, default: given, defaultNow, references }) => ({
+            name,
+            ...(notNull ? { notNull } : {}),
+            ...(primaryKey ? { primaryKey } : {}),
+            ...(given === undefined ? {} : { default: given }),
+            ...(defaultNow ? { defaultNow } : {}),
+            ...(references ? { references } : {}),
+          }),
+        ),
+    ).toEqual([
+      { name: "id", primaryKey: true, default: "sql`uuidv7()`" },
+      { name: "client_id", notNull: true, references: { table: "clientsTable", column: "id" } },
+      { name: "parent_id", references: { table: "sitesTable", column: "id" } },
+      { name: "urgent", notNull: true, default: "false" },
+      { name: "note", default: '"aucune"' },
+      { name: "created_at", notNull: true, defaultNow: true },
     ]);
   });
 

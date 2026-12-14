@@ -546,12 +546,18 @@ function columnOf(
   let call: SyntaxNode | null = null;
   let array = false;
   const methods = new Set<string>();
+  // What its methods are given: `.default(…)`, `.references(…)`.
+  const given = new Map<string, SyntaxNode | undefined>();
   while (head && (head.name === "CallExpression" || head.name === "MemberExpression")) {
     if (head.name === "CallExpression") call = head;
     else if (head.lastChild?.name === "PropertyName") {
       const method = source.of(head.lastChild);
       if (method === "array") array = true;
       methods.add(method);
+      // The call just above calls this method: Lezer gives a new node at each read.
+      if (call && call.firstChild?.from === head.from && call.firstChild.to === head.to) {
+        given.set(method, argumentsOf(call)[0]);
+      }
     }
     head = head.firstChild;
   }
@@ -564,6 +570,8 @@ function columnOf(
   const mode = source.string(options.get("mode"));
   const filled = SERIALS.has(type) || [...methods].some((method) => FILLS.has(method));
   const required = !filled && (methods.has("notNull") || methods.has("primaryKey"));
+  const fallback = given.get("default");
+  const references = referenceOf(given.get("references"), source);
   return {
     type,
     ...(values === undefined ? {} : { values }),
@@ -571,7 +579,19 @@ function columnOf(
     ...(array ? { array: true as const } : {}),
     ...(required ? { required: true as const } : {}),
     ...(filled ? { filled: true as const } : {}),
+    ...(methods.has("notNull") ? { notNull: true as const } : {}),
+    ...(methods.has("primaryKey") ? { primaryKey: true as const } : {}),
+    ...(fallback ? { default: source.of(fallback) } : {}),
+    ...(methods.has("defaultNow") ? { defaultNow: true as const } : {}),
+    ...(references ? { references } : {}),
   };
+}
+
+/** The column a reference points at: `() => clientsTable.id`, with a return type or not. */
+function referenceOf(node: SyntaxNode | undefined, source: Source) {
+  if (node?.name !== "ArrowFunction") return undefined;
+  const path = source.path(node.lastChild);
+  return path?.length === 2 ? { table: path[0]!, column: path[1]! } : undefined;
 }
 
 /** The `pgEnum`s of a file by their name: `pgEnum("order_status", ["paid", "sent"])`. */

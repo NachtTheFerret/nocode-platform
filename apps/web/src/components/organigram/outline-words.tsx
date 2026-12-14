@@ -327,7 +327,14 @@ export function describe(node: OutlineNode): {
         : { icon: Split, type: "Si", title: key, detail: `Si ${sentence}` };
     }
     case "for":
-      return { icon: Repeat, type: "Pour chaque", title: "Pour chaque", detail: node.over };
+      return node.while === undefined
+        ? { icon: Repeat, type: "Pour chaque", title: "Pour chaque", detail: node.over }
+        : {
+            icon: Repeat,
+            type: "Répéter",
+            title: "Répéter",
+            detail: `tant que ${plain(conditionInWords(node.while))}`,
+          };
     case "fail":
       return {
         icon: OctagonX,

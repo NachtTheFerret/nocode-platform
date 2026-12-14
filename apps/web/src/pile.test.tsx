@@ -30,6 +30,8 @@ const HOLD = "apps/api/src/orders/workflows/hold-order.workflow.ts";
 const LIMITS = "apps/api/src/orders/limits.ts";
 /** Steps that do several things (P11 C): a read and its check, code, an update, an emission. */
 const RESERVE = "apps/api/src/orders/workflows/reserve-stock.workflow.ts";
+/** Loops that repeat while a condition holds, a group in one (J36). */
+const BILL = "apps/api/src/factures/workflows/facturer.workflow.ts";
 const files: Record<string, string> = {
   [RESERVE]: `import { Inject } from "@nestjs/common";
 import { type Db, orderItemsTable, ordersTable } from "@repo/db";
@@ -123,6 +125,35 @@ export class SettleOrderWorkflow {
   @Step({ onFailure: { action: "skip", value: null } })
   async reserve(item: string) {
     return { item };
+  }
+}
+`,
+  [BILL]: `import { group, sleep, Step, waitFor, Workflow } from "@repo/workflow";
+
+const RELANCES = 2;
+
+@Workflow({ slug: "facturer", trigger: { type: "manual" } })
+export class FacturerWorkflow {
+  async run(input: { chantier_id: string }) {
+    let validation: unknown = null;
+    try {
+      for (let tour = 1; validation === null && tour <= RELANCES; tour++) {
+        validation = await group(\`relance[\${tour}]\`, async () => {
+          await this.relancer(input.chantier_id);
+          return waitFor("facture.validee", { key: "validee", timeout: "2m" });
+        });
+      }
+      while (validation === null) {
+        await sleep("1m", { key: "pause" });
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  @Step()
+  async relancer(id: string) {
+    return id;
   }
 }
 `,
@@ -508,6 +539,41 @@ describe("the pile of a workflow", () => {
     });
     await expect.element(step).toBeVisible();
     expect(pills(step)).toEqual(["null"]);
+  });
+
+  // The reminders of « Facturer un chantier » were one block of code, and « Essayer » said « 1
+  // étape » (test of 2026-12-13, J36).
+  it("shows the steps of a loop that repeats while a condition holds, under its condition (J36)", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(BILL);
+    const pile = screen.getByRole("list", { name: "Pile de facturer" });
+
+    await expect.element(pile.getByRole("button", { name: /^Essayer 3 étapes$/ })).toBeVisible();
+    const reminders = pile.getByRole("button", {
+      name: /^Répéter tant que validation est vide et tour ≤ RELANCES = 2$/,
+    });
+    await expect.element(reminders).toBeVisible();
+    await expect
+      .element(pile.getByRole("button", { name: /^relance\[\*\] Groupe 2 étapes$/ }))
+      .toBeVisible();
+    await expect.element(pile.getByRole("button", { name: /^relancer / })).toBeVisible();
+    await expect.element(pile.getByRole("button", { name: /^validee / })).toBeVisible();
+    await expect
+      .element(pile.getByRole("button", { name: /^Répéter tant que validation est vide$/ }))
+      .toBeVisible();
+    await expect.element(pile.getByRole("button", { name: /^pause / })).toBeVisible();
+    // On its words, not its pills: a click on a pill goes to the constant it names.
+    (reminders.element() as HTMLElement).click();
+    const drawer = screen.getByRole("complementary", { name: "Répéter · Répéter" });
+    await expect.element(drawer.getByText("Répéter tant que")).toBeVisible();
+    await expect
+      .element(drawer.getByText("validation === null && tour <= RELANCES", { exact: true }))
+      .toBeVisible();
+    // No block of code stands for a loop any more: the one left declares `validation`.
+    await expect.element(pile.getByRole("button", { name: /^Code.*let validation/ })).toBeVisible();
+    await expect
+      .element(pile.getByRole("button", { name: /^Code.*(for|while) \(/ }))
+      .not.toBeInTheDocument();
   });
 
   it("is the view a workflow opens in when none was chosen, each view named beside its icon", async () => {

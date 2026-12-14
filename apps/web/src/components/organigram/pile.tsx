@@ -238,9 +238,14 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
       );
     }
     case "for":
-      return (
+      // A loop over a list says what it goes over; one that repeats, its condition (J36).
+      return node.while === undefined ? (
         <Detail>
           élément de <CodeChip code={node.over} />
+        </Detail>
+      ) : (
+        <Detail>
+          tant que <Sentence words={conditionInWords(node.while)} />
         </Detail>
       );
     case "rollback":

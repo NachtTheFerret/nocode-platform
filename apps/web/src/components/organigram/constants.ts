@@ -37,8 +37,10 @@ function bareNamesIn(outline: readonly OutlineNode[]) {
   walkOutline([...outline], (node) => {
     if (node.kind === "if") {
       for (const piece of conditionInWords(node.condition)) if (piece.code) add(piece.text);
-    } else if (node.kind === "for") add(node.over);
-    else if (node.kind === "return") add(node.value);
+    } else if (node.kind === "for") {
+      if (node.while === undefined) add(node.over);
+      else for (const piece of conditionInWords(node.while)) if (piece.code) add(piece.text);
+    } else if (node.kind === "return") add(node.value);
     else if (node.kind === "step") add(node.skipWith);
   });
   return names;

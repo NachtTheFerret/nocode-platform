@@ -17,6 +17,7 @@ import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { Separator } from "#src/components/ui/separator";
 import type { CodeTarget } from "#src/components/use-code-commands";
+import { startBranchOf } from "#src/lib/editor-branch";
 import { fileName } from "#src/lib/files";
 import { projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
@@ -197,10 +198,7 @@ function RepositoryGate({
     );
   }
   const has = (name: string) => workspace.branches.some((known) => known.name === name);
-  // The work is done on Local's branch, `dev` (ADR 0020): Production protects the default
-  // branch, where nothing is written. A repository without it opens on its default branch.
-  const local = project.environments.find((environment) => environment.readByBrowser)?.branch;
-  const start = local != null && has(local) ? local : workspace.defaultBranch;
+  const start = startBranchOf(project, workspace);
   const shown = branch ?? start;
   if (!has(shown)) {
     // The way out stays in the test mode, as the page was.

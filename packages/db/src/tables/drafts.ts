@@ -26,6 +26,12 @@ export const draftsTable = snakeCase.table(
     base: text().notNull(),
     /** The blob of the file at `base`; null: a new file. */
     baseSha: text(),
+    /**
+     * Who typed its last save: an id each tab of the console makes for itself, for another one to
+     * know the file is being edited elsewhere (the soft lock of ADR 0019). Null when it was written
+     * by anything else (a merge, a move, a new element) or before the column.
+     */
+    savedBy: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

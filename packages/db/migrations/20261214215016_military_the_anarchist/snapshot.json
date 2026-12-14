@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c5eea74e-da8c-48d0-b905-d7759e6d21eb",
+  "prevIds": [
+    "f27c9400-d2c0-4915-ba9c-3ecd8b48c081"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "drafts",
+        "saved_by"
+      ],
+      "writes": [
+        "s|col|public.drafts.saved_by",
+        "n|col|public.drafts.saved_by",
+        "e|col|public.drafts.saved_by"
+      ],
+      "reads": [
+        "n|tbl|public.drafts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "drafts",
+        "name": "saved_by",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

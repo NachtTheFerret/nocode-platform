@@ -63,6 +63,7 @@ import type { RepositoryTree } from "#src/api/generated/api.schemas";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import type { DeletionPlan } from "#src/components/deletion-plan";
 import { MoveFileDialog } from "#src/components/move-file-dialog";
+import { sourceOf } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -648,6 +649,10 @@ export function FileExplorer({
   const [menuOn, setMenuOn] = useState<TreeEntry>();
   const menuFolder =
     menuOn === undefined ? "" : menuOn.type === "folder" ? menuOn.path : folderOf(menuOn.path);
+  // A workflow, a function or an event lives in the source of an application: offered in the
+  // package of the database, it had no place there (test of 2026-12-13, J41). A table goes in
+  // that package from anywhere.
+  const inSource = sourceOf(menuFolder) !== undefined;
   // A file to delete, once « Supprimer » asked, with its draft as it was then: kept while its
   // dialog closes, when the draft deleted or given up would change what the dialog says.
   const [deleting, setDeleting] = useState<{
@@ -1069,33 +1074,37 @@ export function FileExplorer({
                 return true;
               }}
             >
-              <MenuItem
-                icon={<Workflow aria-hidden />}
-                label="Nouveau workflow…"
-                disabled={readOnly || !onNewWorkflow}
-                onClick={() => {
-                  opened.current = "dialog";
-                  onNewWorkflow?.(menuFolder);
-                }}
-              />
-              <MenuItem
-                icon={<SquareFunction aria-hidden />}
-                label="Nouvelle fonction…"
-                disabled={readOnly || !onNewFunction}
-                onClick={() => {
-                  opened.current = "dialog";
-                  onNewFunction?.(menuFolder);
-                }}
-              />
-              <MenuItem
-                icon={<Zap aria-hidden />}
-                label="Nouvel événement…"
-                disabled={readOnly || !onNewEvent}
-                onClick={() => {
-                  opened.current = "dialog";
-                  onNewEvent?.(menuFolder);
-                }}
-              />
+              {inSource && (
+                <>
+                  <MenuItem
+                    icon={<Workflow aria-hidden />}
+                    label="Nouveau workflow…"
+                    disabled={readOnly || !onNewWorkflow}
+                    onClick={() => {
+                      opened.current = "dialog";
+                      onNewWorkflow?.(menuFolder);
+                    }}
+                  />
+                  <MenuItem
+                    icon={<SquareFunction aria-hidden />}
+                    label="Nouvelle fonction…"
+                    disabled={readOnly || !onNewFunction}
+                    onClick={() => {
+                      opened.current = "dialog";
+                      onNewFunction?.(menuFolder);
+                    }}
+                  />
+                  <MenuItem
+                    icon={<Zap aria-hidden />}
+                    label="Nouvel événement…"
+                    disabled={readOnly || !onNewEvent}
+                    onClick={() => {
+                      opened.current = "dialog";
+                      onNewEvent?.(menuFolder);
+                    }}
+                  />
+                </>
+              )}
               <MenuItem
                 icon={<Table aria-hidden />}
                 label="Nouvelle table…"

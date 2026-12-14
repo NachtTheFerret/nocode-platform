@@ -703,12 +703,12 @@ describe("the projects of the platform and their environments", () => {
     }: { url?: string; key?: string; name?: string } = {},
   ) => ({
     name,
+    key,
     deployments: [
       {
         application: apis.get(projectId) ?? "0198f0b2-0000-7000-8000-000000000001",
         deployed: true,
         url,
-        key,
       },
     ],
   });
@@ -1955,8 +1955,9 @@ describe("the projects of the platform and their environments", () => {
         },
         {
           name: "Staging",
+          key: KEY,
           deployments: [
-            { application: "api", deployed: true, url: `${adminUrl}/admin/v1`, key: KEY },
+            { application: "api", deployed: true, url: `${adminUrl}/admin/v1` },
             { application: "site", deployed: true, url: "http://localhost:5173" },
           ],
         },
@@ -2024,9 +2025,10 @@ describe("the projects of the platform and their environments", () => {
         { name: "Boutique", applications: [apiApp("api"), apiApp("shipping", "Expéditions")] },
         {
           name: "Staging",
+          key: KEY,
           deployments: [
-            { application: "api", deployed: true, url: adminUrl, key: KEY },
-            { application: "shipping", deployed: true, url: elsewhereUrl, key: KEY },
+            { application: "api", deployed: true, url: adminUrl },
+            { application: "shipping", deployed: true, url: elsewhereUrl },
           ],
         },
       );
@@ -2101,8 +2103,9 @@ describe("the projects of the platform and their environments", () => {
         .send({
           name: "Production",
           slug: "prod",
+          key: KEY,
           deployments: [
-            { application: main, deployed: true, url: adminUrl, key: KEY },
+            { application: main, deployed: true, url: adminUrl },
             { application: site, deployed: false },
           ],
         })
@@ -2122,16 +2125,6 @@ describe("the projects of the platform and their environments", () => {
           ],
         })
         .expect(400);
-      await api()
-        .put(staging)
-        .send({
-          name: "Staging",
-          deployments: [
-            { application: main, deployed: false },
-            { application: site, deployed: true, url: "http://localhost:5173", key: KEY },
-          ],
-        })
-        .expect(400);
 
       expect(body).toMatchObject({
         slug: "production",
@@ -2142,7 +2135,6 @@ describe("the projects of the platform and their environments", () => {
     });
 
     it("shares one key between the APIs of an environment, sealed for their addresses (ADR 0022)", async () => {
-      const OTHER = "another-key-of-the-admin-api-entirely";
       const created = await projectWith(
         { name: "Boutique", applications: [apiApp("api"), apiApp("billing")] },
         {
@@ -2171,19 +2163,6 @@ describe("the projects of the platform and their environments", () => {
         saved.keySetAt!.toISOString(),
         saved.keySetAt!.toISOString(),
       ]);
-
-      // Two different keys: refused, the APIs of an environment share one.
-      const refused = await api()
-        .put(path)
-        .send({
-          name: "Staging",
-          deployments: [
-            { application: main, deployed: true, url: adminUrl, key: KEY },
-            { application: billing, deployed: true, url: elsewhereUrl, key: OTHER },
-          ],
-        })
-        .expect(400);
-      expect(JSON.stringify(refused.body)).toContain("share one key");
 
       // An API that leaves: the key, kept, goes to the address left only, with no key asked.
       await api()
@@ -2291,8 +2270,9 @@ describe("the projects of the platform and their environments", () => {
         { name: "Boutique", applications: [apiApp("api"), webApp("site")] },
         {
           name: "Staging",
+          key: KEY,
           deployments: [
-            { application: "api", deployed: true, url: adminUrl, key: KEY },
+            { application: "api", deployed: true, url: adminUrl },
             { application: "site", deployed: true, url: "http://localhost:5173" },
           ],
         },
@@ -2327,8 +2307,9 @@ describe("the projects of the platform and their environments", () => {
         .put(path)
         .send({
           name: "Staging",
+          key: KEY,
           deployments: [
-            { application: main, deployed: true, url: elsewhereUrl, key: KEY },
+            { application: main, deployed: true, url: elsewhereUrl },
             { application: site, deployed: false },
           ],
         })
@@ -2394,7 +2375,8 @@ describe("the projects of the platform and their environments", () => {
         { name: "Boutique", applications: [apiApp("api")] },
         {
           name: "Staging",
-          deployments: [{ application: "api", deployed: true, url: adminUrl, key: KEY }],
+          key: KEY,
+          deployments: [{ application: "api", deployed: true, url: adminUrl }],
         },
       );
       const stored = {
@@ -2468,11 +2450,11 @@ describe("the projects of the platform and their environments", () => {
         .send({
           name: "Staging",
           protected: false,
-          deployments: applications.map(({ slug, type = "api", url }) => ({
+          key: KEY,
+          deployments: applications.map(({ slug, url }) => ({
             application: idOf(slug),
             deployed: true,
             url,
-            ...(type === "api" ? { key: KEY } : {}),
           })),
         })
         .expect(200);
@@ -3313,7 +3295,8 @@ describe("the addresses of environments the platform connects to", () => {
       .put(`/projects/${project.id}/environments/${environment.id}`)
       .send({
         name: "Staging",
-        deployments: [{ application: project.applications[0].id, deployed: true, url, key: KEY }],
+        key: KEY,
+        deployments: [{ application: project.applications[0].id, deployed: true, url }],
       })
       .expect(200);
     const base = `/projects/${project.id}/environments/${environment.id}`;
@@ -4356,12 +4339,12 @@ export const parcelsTable = snakeCase.table("parcels", {
         id,
         {
           name: "Staging",
+          key: KEY,
           deployments: [
             {
               application: shop!.id,
               deployed: true,
               url: "https://shop.example.com",
-              key: KEY,
             },
           ],
         },
@@ -7082,8 +7065,9 @@ describe("the Dev of a project", () => {
       .send({
         name: "Dev",
         deployedByTool: false,
+        key: KEY,
         deployments: [
-          { application: applications[0]!.id, deployed: true, url: "http://dev.test", key: KEY },
+          { application: applications[0]!.id, deployed: true, url: "http://dev.test" },
           { application: applications[1]!.id, deployed: false },
         ],
       })
@@ -7157,12 +7141,12 @@ describe("the Dev of a project", () => {
       id,
       {
         name: "Staging",
+        key: KEY,
         deployments: [
           {
             application: applications[0]!.id,
             deployed: true,
             url: "http://staging.test",
-            key: KEY,
           },
           { application: applications[1]!.id, deployed: false },
         ],
@@ -7188,12 +7172,12 @@ describe("the Dev of a project", () => {
       id,
       {
         name: "Staging",
+        key: KEY,
         deployments: [
           {
             application: applications[0]!.id,
             deployed: true,
             url: "http://staging.test",
-            key: KEY,
           },
           { application: applications[1]!.id, deployed: false },
         ],
@@ -7496,8 +7480,7 @@ describe("Local, read by the browser", () => {
   it("refuses a key, and stays Local whatever the form says", async () => {
     const { id, applications, local: made } = await project();
     const path = `/projects/${id}/environments/${made.id}`;
-    const withKey = local(applications);
-    withKey.deployments[0] = { ...withKey.deployments[0]!, key: KEY } as never;
+    const withKey = { ...local(applications), key: KEY };
 
     await api().put(path).send(withKey).expect(400);
     const { body } = await api()
@@ -7659,8 +7642,9 @@ describe("the test mode of an environment, relayed by the platform", () => {
         .put(`/projects/${projectId}/environments/${environments[slug!]}`)
         .send({
           name,
+          key: DEV_KEY,
           deployments: [
-            { application: applicationId, deployed: true, url: devUrl, key: DEV_KEY },
+            { application: applicationId, deployed: true, url: devUrl },
             { application: siteId, deployed: false },
           ],
         })
@@ -8047,8 +8031,9 @@ describe("the actions of the operator on the runs, relayed by the platform", () 
       .put(`/projects/${projectId}/environments/${environments.production}`)
       .send({
         name: "Production",
+        key: KEY,
         deployments: [
-          { application: applicationId, deployed: true, url, key: KEY },
+          { application: applicationId, deployed: true, url },
           { application: siteId, deployed: false },
         ],
       })

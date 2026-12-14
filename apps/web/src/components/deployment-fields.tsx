@@ -19,19 +19,23 @@ import { cn } from "#src/lib/utils";
 export interface DeploymentDraft {
   deployed: boolean;
   url: string;
+}
+
+export const emptyDeployment = (): DeploymentDraft => ({ deployed: true, url: "" });
+
+/** The key the APIs of an environment share (ADR 0022), as typed in its form. */
+export interface KeyDraft {
   key: string;
   /** The viewer asked to replace the key the tool keeps: the field of a new one shows. */
   replacing: boolean;
 }
 
-export const emptyDeployment = (): DeploymentDraft => ({
-  deployed: true,
-  url: "",
-  key: "",
-  replacing: false,
-});
+export const emptyKey = (): KeyDraft => ({ key: "", replacing: false });
 
-/** What an environment deploys of an application, as saved: its address, when its key was sealed. */
+/**
+ * What an environment deploys of an application, as saved: its address, and when the key of the
+ * environment was given, for an address it goes to.
+ */
 export interface KeptDeployment {
   url: string;
   keySetAt: string | null;
@@ -51,77 +55,64 @@ function savedUrl(url: string) {
 }
 
 /**
- * The key a deployment of an API goes with: the one typed, the one the tool keeps (at its own
- * address only, unless the viewer replaces it), or none yet; a web app takes none.
+ * The key a deployment of an API goes with: the one typed for the environment, the one the tool
+ * keeps (to the addresses it was given for only, unless the viewer replaces it), or none yet; a
+ * web app takes none.
  */
 function keyOf(
   application: DeploymentApplication,
   draft: DeploymentDraft,
   kept: KeptDeployment | undefined,
+  key: KeyDraft,
 ): "none" | "typed" | "kept" | "missing" {
   if (application.type === "web") {
     return "none";
   }
-  if (draft.key.trim() !== "") {
+  if (key.key.trim() !== "") {
     return "typed";
   }
-  return keepsKey(draft, kept) && !draft.replacing ? "kept" : "missing";
+  return keepsKey(draft, kept) && !key.replacing ? "kept" : "missing";
 }
 
-/** The tool keeps a key for the address typed: the one it was sealed for. */
+/** The tool keeps the key for the address typed: one it was sealed for. */
 function keepsKey(draft: DeploymentDraft, kept: KeptDeployment | undefined) {
   return kept?.keySetAt != null && savedUrl(draft.url) === kept.url;
 }
 
-/** A key is kept, but for another address than the one typed: a new address needs it again. */
-function movedKey(draft: DeploymentDraft, kept: KeptDeployment | undefined) {
-  return kept?.keySetAt != null && draft.url.trim() !== "" && !keepsKey(draft, kept);
-}
-
 /**
- * Why a deployment of an API needs a key typed, said by its field before the server says it; none
- * when it is not deployed, has one, or is a web app.
+ * Why the environment needs its key typed, for a deployment of an API, said by the field of the
+ * key before the server says it; none when the API is not deployed, has a key, or is a web app.
  */
 export function missingKey(
   application: DeploymentApplication,
   draft: DeploymentDraft,
   kept: KeptDeployment | undefined,
+  key: KeyDraft,
+  /** The environment has a key: one that does not go to this address. */
+  sealed: boolean,
 ) {
-  if (!draft.deployed || keyOf(application, draft, kept) !== "missing") {
+  if (!draft.deployed || keyOf(application, draft, kept, key) !== "missing") {
     return undefined;
   }
-  return movedKey(draft, kept)
+  return sealed && !key.replacing
     ? "Une nouvelle adresse demande la clé à nouveau"
-    : "La clé ADMIN_API_KEY du .env de l'API";
+    : "La clé ADMIN_API_KEY du .env des API";
 }
 
 /**
  * What a form sends of a deployment, the application named by `reference` (its id, or its
- * identifier in a new project): its address, and the key typed only, never an empty one. Read by
- * the browser (Local), it sends none: the browser keeps it.
+ * identifier in a new project): its address. The key goes with the environment.
  */
-export function deploymentInput(
-  reference: string,
-  application: DeploymentApplication,
-  draft: DeploymentDraft,
-  { kept, browser = false }: { kept?: KeptDeployment | undefined; browser?: boolean } = {},
-) {
+export function deploymentInput(reference: string, draft: DeploymentDraft) {
   if (!draft.deployed) {
     return { application: reference, deployed: false as const };
   }
-  return {
-    application: reference,
-    deployed: true as const,
-    url: draft.url,
-    ...(!browser && keyOf(application, draft, kept) === "typed" ? { key: draft.key } : {}),
-  };
+  return { application: reference, deployed: true as const, url: draft.url };
 }
 
 /** Whether a change of a deployment makes its test stale: what it tested changed. */
 export function retests(before: DeploymentDraft, after: DeploymentDraft) {
-  return (
-    after.url !== before.url || after.key !== before.key || after.replacing !== before.replacing
-  );
+  return after.url !== before.url;
 }
 
 /**
@@ -213,16 +204,102 @@ const day = (iso: string) =>
   new Intl.DateTimeFormat("fr-FR", { dateStyle: "short" }).format(new Date(iso));
 
 /**
+ * The key the APIs of an environment share (ADR 0022), in its form: the one the tool keeps, said
+ * without being shown, or the field of a new one. A new address of an API needs it again: the kept
+ * key goes only to the addresses it was given for.
+ */
+export function EnvironmentKeyField({
+  value,
+  onChange,
+  sealedAt,
+  moved,
+  error,
+}: {
+  value: KeyDraft;
+  onChange: (value: KeyDraft) => void;
+  /** When the key the tool keeps was given; null while it keeps none. */
+  sealedAt: string | null;
+  /** An API is at an address the kept key does not go to: it is asked again. */
+  moved: boolean;
+  error: string | undefined;
+}) {
+  const id = useId();
+  if (sealedAt !== null && !value.replacing && !moved) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium">Clé d'administration</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-sm">
+            Clé enregistrée
+            <span className="text-muted-foreground">
+              {" "}
+              · scellée le {day(sealedAt)} : elle ne se lit plus
+            </span>
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Remplacer la clé de l'environnement"
+            onClick={() => onChange({ replacing: true, key: "" })}
+          >
+            Remplacer
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Field data-invalid={error !== undefined}>
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel htmlFor={`${id}-key`}>Clé d'administration</FieldLabel>
+        {sealedAt !== null && value.replacing && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label="Annuler : garder la clé enregistrée"
+            onClick={() => onChange({ replacing: false, key: "" })}
+          >
+            Annuler
+          </Button>
+        )}
+      </div>
+      <Input
+        id={`${id}-key`}
+        type="password"
+        value={value.key}
+        autoComplete="off"
+        aria-invalid={error !== undefined}
+        aria-describedby={`${id}-key-description${error === undefined ? "" : ` ${id}-key-error`}`}
+        onChange={(event) => onChange({ ...value, key: event.target.value })}
+      />
+      <FieldDescription id={`${id}-key-description`}>
+        {moved && !value.replacing ? (
+          "Une nouvelle adresse demande la clé à nouveau : la clé enregistrée ne va qu'aux adresses pour lesquelles elle a été donnée."
+        ) : (
+          <>
+            <InlineCode>ADMIN_API_KEY</InlineCode> du <InlineCode>.env</InlineCode> des API, la même
+            pour toutes : l'outil la scelle et ne la montre plus.
+          </>
+        )}
+      </FieldDescription>
+      {error !== undefined && <FieldError id={`${id}-key-error`} errors={[{ message: error }]} />}
+    </Field>
+  );
+}
+
+/**
  * An application in an environment, in a form: whether the environment deploys it, at which
- * address, with which key for an API (the one the tool keeps, at its own address, or a new one),
- * and a test of that address before it is saved. Its anchor is the identifier of the application.
+ * address, and a test of that address before it is saved, with the key of the environment for an
+ * API. Its anchor is the identifier of the application.
  */
 export function DeploymentFields({
   application,
   environmentName,
   value,
   onChange,
-  kept,
+  keyMissing = false,
   test,
   onTest,
   errors,
@@ -233,12 +310,12 @@ export function DeploymentFields({
   environmentName: string;
   value: DeploymentDraft;
   onChange: (value: DeploymentDraft) => void;
-  /** What the environment deploys of it, as saved; none while it deploys none of it. */
-  kept?: KeptDeployment | undefined;
+  /** An API whose test waits for the key of the environment, typed or kept for its address. */
+  keyMissing?: boolean;
   test: TestState | undefined;
   onTest: () => void;
-  /** What the form refused, by field: `url`, `key`. */
-  errors: Partial<Record<"url" | "key", string>>;
+  /** What the form refused, by field: `url`. */
+  errors: Partial<Record<"url", string>>;
   /**
    * Read by the browser (Local, ADR 0020): an address on this machine, and no key, which stays in
    * the browser; the server of the tool cannot reach it to test it.
@@ -250,9 +327,6 @@ export function DeploymentFields({
   const id = useId();
   const Icon = application.type === "web" ? AppWindow : Server;
   const where = environmentName.trim() || "cet environnement";
-  const key = keyOf(application, value, kept);
-  const sealed = keepsKey(value, kept);
-  const moved = movedKey(value, kept);
   const testing = test?.status === "testing";
   const done = test?.status === "done" ? test : undefined;
   return (
@@ -319,70 +393,6 @@ export function DeploymentFields({
                 <FieldError id={`${id}-url-error`} errors={[{ message: errors.url }]} />
               )}
             </Field>
-            {!browser &&
-              application.type === "api" &&
-              (sealed && !value.replacing ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-sm font-medium">Clé d'administration</span>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <p className="text-sm">
-                      Clé enregistrée
-                      <span className="text-muted-foreground">
-                        {" "}
-                        · scellée le {day(kept!.keySetAt!)} : elle ne se lit plus
-                      </span>
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Remplacer la clé ${ofName(application.name)}`}
-                      onClick={() => onChange({ ...value, replacing: true, key: "" })}
-                    >
-                      Remplacer
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <Field data-invalid={errors.key !== undefined}>
-                  <div className="flex items-center justify-between gap-2">
-                    <FieldLabel htmlFor={`${id}-key`}>Clé d'administration</FieldLabel>
-                    {sealed && value.replacing && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        aria-label={`Annuler : garder la clé enregistrée ${ofName(application.name)}`}
-                        onClick={() => onChange({ ...value, replacing: false, key: "" })}
-                      >
-                        Annuler
-                      </Button>
-                    )}
-                  </div>
-                  <Input
-                    id={`${id}-key`}
-                    type="password"
-                    value={value.key}
-                    autoComplete="off"
-                    aria-invalid={errors.key !== undefined}
-                    aria-describedby={`${id}-key-description${errors.key === undefined ? "" : ` ${id}-key-error`}`}
-                    onChange={(event) => onChange({ ...value, key: event.target.value })}
-                  />
-                  <FieldDescription id={`${id}-key-description`}>
-                    {moved ? (
-                      "Une nouvelle adresse demande la clé à nouveau : la clé enregistrée ne va qu'à la sienne."
-                    ) : (
-                      <>
-                        <InlineCode>ADMIN_API_KEY</InlineCode> du <InlineCode>.env</InlineCode> de
-                        l'API : l'outil la scelle et ne la montre plus.
-                      </>
-                    )}
-                  </FieldDescription>
-                  {errors.key !== undefined && (
-                    <FieldError id={`${id}-key-error`} errors={[{ message: errors.key }]} />
-                  )}
-                </Field>
-              ))}
           </div>
           {!browser && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -391,7 +401,7 @@ export function DeploymentFields({
                 variant="outline"
                 size="sm"
                 aria-label={`Tester la connexion ${ofName(application.name)}`}
-                disabled={testing || value.url.trim() === "" || key === "missing"}
+                disabled={testing || value.url.trim() === "" || keyMissing}
                 onClick={onTest}
               >
                 Tester la connexion
@@ -409,9 +419,11 @@ export function DeploymentFields({
               >
                 {testing
                   ? "Test en cours…"
-                  : done === undefined
-                    ? ""
-                    : resultText(done.result, application.slug)}
+                  : done !== undefined
+                    ? resultText(done.result, application.slug)
+                    : keyMissing && value.url.trim() !== ""
+                      ? "La clé de l'environnement d'abord"
+                      : ""}
               </p>
               {done !== undefined && (
                 <span className="text-xs text-muted-foreground">
@@ -430,18 +442,29 @@ export function DeploymentFields({
   );
 }
 
+/** Whether the test of a deployment waits for the key of the environment. */
+export function waitsForKey(
+  application: DeploymentApplication,
+  draft: DeploymentDraft,
+  kept: KeptDeployment | undefined,
+  key: KeyDraft,
+) {
+  return keyOf(application, draft, kept, key) === "missing";
+}
+
 /** What a test of a deployment sends: the key typed, or the kept one by where it is kept. */
 export function testBody(
   application: DeploymentApplication,
   draft: DeploymentDraft,
   kept: KeptDeployment | undefined,
+  keyDraft: KeyDraft,
   stored?: { projectId: string; environmentId: string },
 ): TestConnectionBody {
-  const key = keyOf(application, draft, kept);
+  const key = keyOf(application, draft, kept, keyDraft);
   return {
     type: application.type,
     url: draft.url,
-    ...(key === "typed" ? { key: draft.key.trim() } : {}),
+    ...(key === "typed" ? { key: keyDraft.key.trim() } : {}),
     ...(key === "kept" && stored && application.id
       ? { stored: { ...stored, applicationId: application.id } }
       : {}),

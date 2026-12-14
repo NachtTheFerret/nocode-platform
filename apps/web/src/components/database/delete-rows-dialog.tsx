@@ -2,9 +2,12 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
+import { type Pointing, pointingSaid, refuses } from "#src/components/database/pointing-rows";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { plural } from "#src/lib/format";
+import { cn } from "#src/lib/utils";
 
 /**
  * The red of a destructive button on a dialog, a little lighter in the dark theme, as the other
@@ -17,25 +20,32 @@ const NAMED = 5;
 
 /**
  * « Supprimer N lignes » of a table, asked once: the rows go from the base of the environment, and
- * nothing brings them back. Each is named by its key, the first few.
+ * nothing brings them back. Each is named by its key, the first few. The rows of other tables
+ * that point at them are counted, and what the deletion does to them is said (J10).
  */
 export function DeleteRowsDialog({
   table,
   environment,
   keys,
+  pointing,
   open,
   onOpenChange,
   onDelete,
+  onShow,
 }: {
   table: string;
   /** The name of the environment, whose base loses them. */
   environment: string;
   /** The keys of the rows, as said to a person. */
   keys: readonly string[];
+  /** The rows that point at them, per key; undefined while they are counted. */
+  pointing: readonly Pointing[] | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Settles once they are deleted, or rejects with what to say. */
   onDelete: () => Promise<void>;
+  /** Shows the rows that point at the one deleted, in their table. */
+  onShow: (pointing: Pointing) => void;
 }) {
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -86,6 +96,28 @@ export function DeleteRowsDialog({
             </li>
           )}
         </ul>
+        {pointing === undefined ? (
+          <p className="text-muted-foreground">
+            Recherche des lignes qui renvoient à {count === 1 ? "celle-ci" : "celles-ci"}…
+          </p>
+        ) : (
+          pointing.map((item) => (
+            <p
+              key={`${item.table}:${item.columns.join(",")}`}
+              className={cn(refuses(item) && "text-destructive")}
+            >
+              {pointingSaid(item, count)}
+              {item.value !== undefined && (
+                <>
+                  {" "}
+                  <button type="button" className={sentenceLink} onClick={() => onShow(item)}>
+                    Voir {item.count === 1 ? "cette ligne" : "ces lignes"}
+                  </button>
+                </>
+              )}
+            </p>
+          ))
+        )}
         <p>
           {count === 1 ? "Elle est supprimée" : "Elles sont supprimées"} de la base de {environment}
           . Cela ne s'annule pas.

@@ -1,17 +1,24 @@
+import { keepVersion } from "@repo/element-index";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CircleX, TriangleAlert } from "lucide-react";
+import { useState } from "react";
 
-import { useReadElementIndex } from "#src/api/generated/api";
+import { readRepositoryFile, useListDrafts, useReadElementIndex } from "#src/api/generated/api";
 import type { ElementIndex, Project } from "#src/api/generated/api.schemas";
 import { KIND_WORDS, TriggerChip } from "#src/components/element-heading";
 import { QueryState } from "#src/components/load-state";
+import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { Button } from "#src/components/ui/button";
 import { textLink } from "#src/components/ui/text-link";
+import { announce } from "#src/lib/announce";
 import { countOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 type Element = ElementIndex["elements"][number];
+type Problem = ElementIndex["problems"][number];
 
 const ORDER = ["workflow", "event", "table", "function"] as const;
 const PLURALS = {
@@ -31,7 +38,16 @@ const fileOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
  * The elements of a branch, as the execution server reads its code (ADR 0020), and what is wrong
  * with them: on the editor's home, each one a link to its file.
  */
-export function ElementIndexPanel({ project, branch }: { project: Project; branch: string }) {
+export function ElementIndexPanel({
+  project,
+  branch,
+  readOnly = false,
+}: {
+  project: Project;
+  branch: string;
+  /** A protected branch: what is wrong is said, nothing is written. */
+  readOnly?: boolean;
+}) {
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   return (
     <section aria-labelledby="elements-title" className="flex flex-col gap-3">
@@ -47,7 +63,7 @@ export function ElementIndexPanel({ project, branch }: { project: Project; branc
             : undefined
         }
       >
-        {(data) => <IndexBody project={project} branch={branch} index={data} />}
+        {(data) => <IndexBody project={project} branch={branch} index={data} readOnly={readOnly} />}
       </QueryState>
     </section>
   );
@@ -57,10 +73,12 @@ function IndexBody({
   project,
   branch,
   index,
+  readOnly,
 }: {
   project: Project;
   branch: string;
   index: ElementIndex;
+  readOnly: boolean;
 }) {
   const link = (path: string) => projectEditorLink(project.slug, { branch, path });
   if (index.elements.length === 0 && index.problems.length === 0) {
@@ -90,12 +108,27 @@ function IndexBody({
                     className="mt-0.5 size-4 shrink-0 text-status-waiting"
                   />
                 )}
-                <span>
-                  {problem.message}{" "}
-                  <Link {...link(problem.path)} className={cn("font-mono text-xs", textLink)}>
-                    {fileOf(problem.path)}
-                    {problem.at ? `:${problem.at.line}` : ""}
-                  </Link>
+                <span className="flex flex-col items-start gap-1">
+                  <span>
+                    {problem.message}{" "}
+                    <Link {...link(problem.path)} className={cn("font-mono text-xs", textLink)}>
+                      {fileOf(problem.path)}
+                      {problem.at ? `:${problem.at.line}` : ""}
+                    </Link>
+                  </span>
+                  {problem.code === "breaking-without-version" &&
+                    problem.since !== undefined &&
+                    !readOnly && (
+                      <KeepVersion
+                        project={project}
+                        branch={branch}
+                        problem={problem}
+                        since={problem.since}
+                        workflow={index.elements.find(
+                          (element) => element.kind === "workflow" && element.path === problem.path,
+                        )}
+                      />
+                    )}
                 </span>
               </li>
             ))}
@@ -147,6 +180,126 @@ function IndexBody({
           {countOf(index.elements.length, "élément lu", "éléments lus")} : les autres fichiers sont
           trop nombreux ou trop gros pour l'index.
         </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * « Créer la version N » (ADR 0022): the code the version started with kept beside the workflow,
+ * its class renamed and listed in the module, and the workflow one version up, as drafts the
+ * user commits from Changements.
+ */
+function KeepVersion({
+  project,
+  branch,
+  problem,
+  since,
+  workflow,
+}: {
+  project: Project;
+  branch: string;
+  problem: Problem;
+  /** The commit where the version started. */
+  since: string;
+  workflow: Element | undefined;
+}) {
+  const queryClient = useQueryClient();
+  const drafts = useListDrafts(project.id, { branch });
+  const [sending, setSending] = useState(false);
+  const [said, setSaid] = useState<{ text: string; failed: boolean }>();
+  const version = workflow?.kind === "workflow" ? workflow.version + 1 : undefined;
+  const modulePath = workflow?.kind === "workflow" ? workflow.modules?.[0] : undefined;
+
+  const keep = async () => {
+    if (!drafts.data) return;
+    setSaid(undefined);
+    if (modulePath === undefined) {
+      setSaid({
+        text: `Aucun module ne déclare ${fileOf(problem.path)} : déclarez-le, puis réessayez.`,
+        failed: true,
+      });
+      return;
+    }
+    setSending(true);
+    try {
+      const path = problem.path;
+      // After what the panes of these files save is saved: a save landing after would write over.
+      const [started, workflowSettled, moduleSettled] = await Promise.all([
+        readRepositoryFile(project.id, { branch, path, commit: since }),
+        settledFile(project.id, branch, path),
+        settledFile(project.id, branch, modulePath),
+      ]);
+      for (const settled of [workflowSettled, moduleSettled]) {
+        if ("failure" in settled) {
+          setSaid({ text: settled.failure, failed: true });
+          return;
+        }
+      }
+      const workflowNow = "shown" in workflowSettled ? workflowSettled.shown : null;
+      const moduleNow = "shown" in moduleSettled ? moduleSettled.shown : null;
+      if (!workflowNow || !moduleNow || started.content === null) {
+        setSaid({
+          text: `${!moduleNow ? modulePath : path} ne se lit pas : rien n'est créé.`,
+          failed: true,
+        });
+        return;
+      }
+      const kept = keepVersion({
+        path,
+        before: started.content,
+        after: workflowNow.text,
+        module: { path: modulePath, text: moduleNow.text },
+      });
+      if (kept === undefined) {
+        setSaid({
+          text: "Votre brouillon de ce workflow ne casse plus sa version : rien à garder.",
+          failed: false,
+        });
+        return;
+      }
+      if ("refused" in kept) {
+        setSaid({ text: kept.refused, failed: true });
+        return;
+      }
+      await saveCreation({
+        projectId: project.id,
+        branch,
+        drafts: drafts.data,
+        files: kept.files,
+        read: new Map([
+          [path, workflowNow],
+          [modulePath, moduleNow],
+        ]),
+        queryClient,
+      });
+      const text = `Version ${kept.version} créée en brouillon : l'ancien code est gardé dans ${fileOf(kept.keptPath)}. Commitez-la depuis Changements.`;
+      setSaid({ text, failed: false });
+      announce(text);
+    } catch (error) {
+      setSaid({ text: `Rien n'est créé : ${repositoryRefusal(error)}`, failed: true });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={sending || !drafts.data || version === undefined}
+        onClick={() => void keep()}
+      >
+        {sending ? "Création…" : `Créer la version ${version ?? ""}`.trimEnd()}
+      </Button>
+      {said !== undefined && (
+        <span
+          role={said.failed ? "alert" : "status"}
+          className={cn("text-xs", said.failed && "text-destructive")}
+        >
+          {said.text}
+        </span>
       )}
     </>
   );

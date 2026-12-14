@@ -90,6 +90,14 @@ const readSchema = z.object({
   path: z.string().max(1024).default(""),
 });
 
+/** A file of a branch, or of a commit given (the code a version started with, ADR 0022). */
+const fileSchema = readSchema.extend({
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
+});
+
 const indexSchema = z.object({ branch: z.string().min(1).max(200) });
 
 const changeSchema = z.object({
@@ -264,9 +272,9 @@ export class WorkspacesController {
   @Get("file")
   readFile(
     @Param("projectId") projectId: string,
-    @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
+    @Query({ schema: fileSchema }) query: z.output<typeof fileSchema>,
   ) {
-    return this.workspaces.file(projectId, query.branch, query.path);
+    return this.workspaces.file(projectId, query.branch, query.path, query.commit);
   }
 
   /** The bytes of a file, in base64, for the console to show an image or download a file. */

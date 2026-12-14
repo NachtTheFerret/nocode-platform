@@ -405,9 +405,9 @@ export class RepositoryService {
     return this.executor.tree(projectId, branch, path);
   }
 
-  async file(projectId: string, branch: string, path: string) {
+  async file(projectId: string, branch: string, path: string, commit?: string) {
     await this.existing(projectId);
-    return this.executor.file(projectId, branch, path);
+    return this.executor.file(projectId, branch, path, commit);
   }
 
   /** The bytes of a file of a branch, and its blob: an image to show, a file to download. */

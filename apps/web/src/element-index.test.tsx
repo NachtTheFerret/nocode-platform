@@ -104,7 +104,7 @@ let index: ElementIndex | "failed" = {
 /** The index as the branch has it, whatever a test made of it. */
 const indexed = index;
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/drafts", () =>
@@ -291,5 +291,128 @@ describe("a table opened by its name", () => {
     await expect
       .element(screen.getByRole("link", { name: "Ouvrir l'éditeur" }))
       .toHaveAttribute("href", "/projects/boutique/editor?branch=main");
+  });
+});
+
+describe("a breaking change committed without a new version", () => {
+  it("keeps the code the version started with, as drafts, from « Créer la version 2 » (ADR 0022)", async () => {
+    const path = "apps/api/src/orders/pack-order.workflow.ts";
+    const modulePath = "apps/api/src/orders/orders.module.ts";
+    const since = "5".repeat(40);
+    const workflow = (steps: string[]) => `import { step, Workflow } from "@repo/workflow";
+
+@Workflow({
+  slug: "pack-order",
+  version: 1,
+  trigger: { type: "event", event: "order.paid" },
+})
+export class PackOrderWorkflow {
+  async run() {
+${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n")}
+  }
+}
+`;
+    const atCommit: Record<string, string> = { [path]: workflow(["reserve", "label"]) };
+    const head: Record<string, string> = {
+      [path]: workflow(["reserve"]),
+      [modulePath]: `import { Module } from "@nestjs/common";
+
+import { PackOrderWorkflow } from "#src/orders/pack-order.workflow";
+
+@Module({ providers: [PackOrderWorkflow] })
+export class OrdersModule {}
+`,
+    };
+    const message =
+      "Changement cassant sans nouvelle version : étape label supprimée depuis le commit 5555555, où la version 1 a commencé.";
+    index = {
+      ...indexed,
+      elements: [
+        ...indexed.elements,
+        {
+          kind: "workflow",
+          path,
+          at: at(3),
+          declaredAs: "PackOrderWorkflow",
+          slug: "pack-order",
+          version: 1,
+          trigger: { type: "event", event: "order.paid" },
+          emits: [],
+          waits: [],
+          modules: [modulePath],
+        },
+      ],
+      problems: [
+        { severity: "error", code: "breaking-without-version", message, path, at: at(3), since },
+      ],
+    };
+    const saved: { path: string; content: string }[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+      ),
+      http.get("*/projects/:projectId/repository/file", ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        const asked = query.get("path")!;
+        const content = (query.get("commit") === since ? atCommit : head)[asked];
+        return content === undefined
+          ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+          : HttpResponse.json({
+              branch: "main",
+              path: asked,
+              sha: "a".repeat(40),
+              commit: query.get("commit") ?? HEAD,
+              size: content.length,
+              encoding: "utf-8",
+              content,
+            });
+      }),
+      http.post("*/projects/:projectId/repository/format", async ({ request }) =>
+        HttpResponse.json({ content: ((await request.json()) as { content: string }).content }),
+      ),
+      http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+        const body = (await request.json()) as { drafts: { path: string; content: string }[] };
+        saved.push(...body.drafts);
+        return HttpResponse.json({
+          drafts: body.drafts.map((draft) => ({
+            branch: "main",
+            path: draft.path,
+            content: draft.content,
+            encoding: "utf-8",
+            base: HEAD,
+            baseSha: null,
+            updatedAt: "2026-12-14T10:00:00.000Z",
+          })),
+        });
+      }),
+    );
+    const screen = await renderApp(editor);
+    const elements = screen.getByRole("region", { name: "Éléments" });
+    await expect
+      .element(elements.getByText(/^Changement cassant sans nouvelle version/))
+      .toBeVisible();
+
+    await elements.getByRole("button", { name: "Créer la version 2" }).click();
+
+    await expect
+      .element(elements.getByRole("status"))
+      .toHaveTextContent(
+        "Version 2 créée en brouillon : l'ancien code est gardé dans pack-order.v1.workflow.ts. Commitez-la depuis Changements.",
+      );
+    const written = new Map(saved.map((draft) => [draft.path, draft.content]));
+    expect([...written.keys()].toSorted()).toEqual([
+      modulePath,
+      "apps/api/src/orders/pack-order.v1.workflow.ts",
+      path,
+    ]);
+    // The code the version started with, not the head's.
+    expect(written.get("apps/api/src/orders/pack-order.v1.workflow.ts")).toBe(
+      workflow(["reserve", "label"]).replaceAll("PackOrderWorkflow", "PackOrderWorkflowV1"),
+    );
+    expect(written.get(path)).toContain("  version: 2,");
+    expect(written.get(modulePath)).toContain(
+      "providers: [PackOrderWorkflow, PackOrderWorkflowV1]",
+    );
+    index = indexed;
   });
 });

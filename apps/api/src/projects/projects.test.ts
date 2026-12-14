@@ -3577,6 +3577,27 @@ describe("the repository of a project", () => {
       .get(`/projects/${id}/repository/file`)
       .query({ branch: "main", path: "nope.ts" })
       .expect(404);
+
+    // As one of its commits had it: the code a version of a workflow started with (ADR 0022).
+    const started = executor.workspaces.get(id)!.branches.get("main")!;
+    await executor.commit(id, {
+      branch: "main",
+      parent: started,
+      message: "chore: later",
+      token: TOKEN,
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [{ path: "pnpm-workspace.yaml", content: "packages: []\n" }],
+    });
+    const before = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "pnpm-workspace.yaml", commit: started })
+      .expect(200);
+    expect(before.body).toMatchObject({ commit: started, content: file.body.content });
+    const invalid = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "pnpm-workspace.yaml", commit: "HEAD~1" })
+      .expect(400);
+    expect(JSON.stringify(invalid.body)).toContain("Un identifiant de commit");
   });
 
   it("serves the bytes of a file: an image to show, any other file to save", async () => {

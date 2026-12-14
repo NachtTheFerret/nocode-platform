@@ -121,6 +121,7 @@ import {
   LANGUAGE_NAMES,
   languageOf,
   lineEndings,
+  migrationNote,
   readOnlyReason,
 } from "#src/lib/files";
 import { handOffFocus } from "#src/lib/focus";
@@ -1604,6 +1605,7 @@ export function FilePane({
     <>
       {header}
       {readOnly !== undefined && <Notice info>{`Lecture seule : ${readOnly}.`}</Notice>}
+      {migrationNote(path) !== undefined && <Notice info>{migrationNote(path)}</Notice>}
       {why !== undefined && <Notice>{`Brouillon non enregistré : ${why}`}</Notice>}
       {(savedElsewhere || refusedElsewhere) && readOnly === undefined && (
         <Notice key="elsewhere">

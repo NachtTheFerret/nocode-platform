@@ -1,5 +1,6 @@
 import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
+import { pgSQL } from "@codemirror/legacy-modes/mode/sql";
 
 // The files that are not code and that no Lezer grammar reads: an environment file, a Dockerfile.
 // CodeMirror reads them a line at a time, as stream languages. Loaded with the editor only.
@@ -48,3 +49,6 @@ export const envLanguage = StreamLanguage.define(env);
 
 /** A Dockerfile: its instructions are keywords, then strings, numbers and comments. */
 export const dockerfileLanguage = StreamLanguage.define(dockerFile);
+
+/** A migration of the project (`migration.sql`): PostgreSQL, as drizzle-kit writes it. */
+export const sqlLanguage = StreamLanguage.define(pgSQL);

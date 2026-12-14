@@ -11,6 +11,7 @@ export type FileLanguage =
   | "markdown"
   | "env"
   | "dockerfile"
+  | "sql"
   | "csv"
   | "text";
 
@@ -31,6 +32,7 @@ const LANGUAGES = new Map<string, FileLanguage>([
   ["md", "markdown"],
   ["markdown", "markdown"],
   ["csv", "csv"],
+  ["sql", "sql"],
 ]);
 
 /**
@@ -62,6 +64,7 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
   markdown: "Markdown",
   env: "Variables d'environnement",
   dockerfile: "Dockerfile",
+  sql: "SQL",
   csv: "CSV",
   text: "Texte",
 };
@@ -73,6 +76,20 @@ const WRITTEN_BY = new Map([["pnpm-lock.yaml", "ce fichier est écrit par pnpm"]
 export function readOnlyReason(path: string, type: "file" | "symlink" = "file") {
   if (type === "symlink") return "c'est un lien symbolique";
   return WRITTEN_BY.get(fileName(path));
+}
+
+/** A migration as drizzle-kit writes it: a folder of its own in a `migrations` folder. */
+const MIGRATION = /(^|\/)migrations\/[^/]+\/migration\.sql$/;
+
+/**
+ * What the editor says above a migration: drizzle-kit wrote it, each deploy applies it, and once an
+ * environment applied it, a change reaches none of them. It opened as plain text without a word,
+ * and a migration that failed had to be rewritten by hand (test of 2026-12-14, J33).
+ */
+export function migrationNote(path: string) {
+  return MIGRATION.test(path)
+    ? "Migration écrite par drizzle-kit au commit qui a changé les tables, et appliquée à chaque déploiement. Corrigez-la tant qu'aucun environnement ne l'a appliquée (une migration en échec ne l'est pas) ; ensuite, ne la modifiez plus : écrivez-en une nouvelle."
+    : undefined;
 }
 
 /**

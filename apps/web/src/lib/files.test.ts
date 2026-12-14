@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isSecondary, languageOf, readOnlyReason } from "#src/lib/files";
+import { isSecondary, languageOf, migrationNote, readOnlyReason } from "#src/lib/files";
 
 describe("the files of a repository", () => {
   it("read in the language of their extension, plain text for the others", () => {
@@ -27,6 +27,22 @@ describe("the files of a repository", () => {
     expect(languageOf(".envrc")).toBe("text");
     expect(languageOf("environment.ts")).toBe("typescript");
     expect(languageOf("Dockerfiles.txt")).toBe("text");
+  });
+
+  it("read a migration as SQL, and say above it what a migration is (test of 2026-12-14, J33)", () => {
+    const migration = "packages/db/migrations/20261214000000_reference/migration.sql";
+    expect(languageOf(migration)).toBe("sql");
+    expect(languageOf("scripts/seed.SQL")).toBe("sql");
+    expect(migrationNote(migration)).toMatch(/^Migration écrite par drizzle-kit/);
+    expect(
+      migrationNote("apps/api/dist/migrations/20261214000000_reference/migration.sql"),
+    ).toMatch(/^Migration écrite par drizzle-kit/);
+    // Its snapshot, another SQL file, a file named so elsewhere: no word.
+    expect(migrationNote("packages/db/migrations/20261214000000_reference/snapshot.json")).toBe(
+      undefined,
+    );
+    expect(migrationNote("scripts/seed.sql")).toBeUndefined();
+    expect(migrationNote("docs/migration.sql")).toBeUndefined();
   });
 
   it("read a CSV as CSV, its table beside its source (V3-fichier-ordinaire)", () => {

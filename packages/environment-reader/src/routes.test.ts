@@ -45,12 +45,17 @@ const propertiesOf = (schema: unknown) =>
 const BOUND = 4_000_000;
 
 describe("the routes of an API, from its OpenAPI", () => {
-  it("gives each route, by path then method, without those of the admin API", () => {
-    expect(routesOf(OPENAPI).map((route) => `${route.method} ${route.path}`)).toEqual([
+  it("gives each route, by path then method, those of the admin API marked as the system's (ADR 0022)", () => {
+    const routes = routesOf(OPENAPI);
+    expect(routes.map((route) => `${route.method} ${route.path}`)).toEqual([
+      "GET /admin/v1/meta",
       "GET /orders",
       "POST /orders",
       "GET /orders/{id}",
     ]);
+    expect(routes.map((route) => route.system)).toEqual([true, false, false, false]);
+    // Its tag says what it is, not a module of the project.
+    expect(routes[0]?.module).toBeNull();
   });
 
   it("gives what a route takes and gives, its references replaced by what they name", () => {
@@ -124,6 +129,7 @@ describe("the routes of an API, from its OpenAPI", () => {
         path: "/x",
         operationId: null,
         module: null,
+        system: false,
         summary: null,
         description: null,
         parameters: [],
@@ -204,6 +210,7 @@ describe("the routes of an OpenAPI whose schemas are named many times", () => {
       path: "/r9",
       operationId: null,
       module: null,
+      system: false,
       summary: null,
       description: null,
       parameters: [{ name: "filter", in: "query", required: false, description: null, schema: {} }],

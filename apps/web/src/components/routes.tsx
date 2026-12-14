@@ -339,16 +339,12 @@ export function RoutesSection({
           <StaleNotice query={routes}>
             Les routes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
           </StaleNotice>
-          {routes.data.routes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Elle ne sert aucune route.</p>
-          ) : (
-            <RouteList
-              routes={routes.data.routes}
-              base={base}
-              workflowOf={workflowOf}
-              place={place}
-            />
-          )}
+          <RouteList
+            routes={routes.data.routes}
+            base={base}
+            workflowOf={workflowOf}
+            place={place}
+          />
         </>
       ) : routes.isError ? (
         problemOf(routes.error) === "outdated" ? (
@@ -366,7 +362,11 @@ export function RoutesSection({
   );
 }
 
-/** Routes by the module their workflow is filed in, the root first: each opens on its doc. */
+/**
+ * The routes of the project by the module their workflow is filed in, the root first, then those
+ * of the admin API every generated API serves, apart and marked « système » (ADR 0022): each opens
+ * on its doc.
+ */
 function RouteList({
   routes,
   base,
@@ -378,49 +378,83 @@ function RouteList({
   workflowOf: (route: Route) => string | undefined;
   place: EnvironmentPlace;
 }) {
+  const own = routes.filter((route) => !route.system);
+  const system = routes.filter((route) => route.system);
+  const items = (filed: Route[], label?: string) => (
+    <RouteItems routes={filed} label={label} base={base} workflowOf={workflowOf} place={place} />
+  );
   return (
     <div className="flex flex-col gap-4">
-      {filedBy(routes, (route) => route.module).map(({ key: module, items: filed }, _, all) => (
+      {own.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          {system.length === 0
+            ? "Elle ne sert aucune route."
+            : "Elle ne sert aucune route du projet."}
+        </p>
+      )}
+      {filedBy(own, (route) => route.module).map(({ key: module, items: filed }, _, all) => (
         <div key={module ?? ""} className="flex flex-col gap-1.5">
-          {(all.length > 1 || module !== null) && (
+          {(all.length > 1 || module !== null || system.length > 0) && (
             <h3 className="font-mono text-xs text-muted-foreground">{module ?? "racine"}</h3>
           )}
-          <ul className="flex flex-col divide-y rounded-xl border">
-            {filed.map((route) => (
-              <li key={`${route.method} ${route.path}`}>
-                <details className="group">
-                  <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-                    <ChevronRight
-                      aria-hidden
-                      className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
-                    />
-                    <MethodBadge method={route.method} />
-                    <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
-                      {route.path}
-                    </span>
-                    {route.summary && (
-                      <span
-                        className="ml-auto truncate text-xs text-muted-foreground"
-                        title={route.summary}
-                      >
-                        {route.summary}
-                      </span>
-                    )}
-                  </summary>
-                  <div className="border-t px-3 py-3">
-                    <RouteDoc
-                      route={route}
-                      base={base}
-                      workflow={workflowOf(route)}
-                      place={place}
-                    />
-                  </div>
-                </details>
-              </li>
-            ))}
-          </ul>
+          {items(filed)}
         </div>
       ))}
+      {system.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <h3 className="font-mono text-xs text-muted-foreground">système</h3>
+          <p className="text-xs text-muted-foreground">
+            L'API d'administration que sert toute API générée : l'outil l'appelle avec la clé de
+            l'environnement.
+          </p>
+          {items(system, "Routes système")}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** A list of routes, each opening on how to call it. */
+function RouteItems({
+  routes,
+  label,
+  base,
+  workflowOf,
+  place,
+}: {
+  routes: Route[];
+  label?: string | undefined;
+  base: string;
+  workflowOf: (route: Route) => string | undefined;
+  place: EnvironmentPlace;
+}) {
+  return (
+    <ul aria-label={label} className="flex flex-col divide-y rounded-xl border">
+      {routes.map((route) => (
+        <li key={`${route.method} ${route.path}`}>
+          <details className="group">
+            <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
+              />
+              <MethodBadge method={route.method} />
+              <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">{route.path}</span>
+              {route.summary && (
+                <span
+                  className="ml-auto truncate text-xs text-muted-foreground"
+                  title={route.summary}
+                >
+                  {route.summary}
+                </span>
+              )}
+            </summary>
+            <div className="border-t px-3 py-3">
+              <RouteDoc route={route} base={base} workflow={workflowOf(route)} place={place} />
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -161,7 +161,7 @@ const rank = (method: string) => METHODS.indexOf(method.toLowerCase() as (typeof
 /**
  * The routes of the API as its OpenAPI document gives them: what each takes (parameters, body)
  * and gives (responses), its summary and its documentation. The routes of the admin API (tagged
- * `admin`) are the platform's, not the project's: left out. The schemas of all the routes share
+ * `admin`) are listed too, marked `system` (ADR 0022): the console shows them apart. The schemas of all the routes share
  * the `MAX_NODES` of the reading: past them, a route keeps what it is, its schemas empty.
  */
 export function routesOf(document: OpenApiDocument): ApplicationRoute[] {
@@ -175,9 +175,7 @@ export function routesOf(document: OpenApiDocument): ApplicationRoute[] {
         continue;
       }
       const tags = Array.isArray(operation.tags) ? operation.tags : [];
-      if (tags.includes("admin")) {
-        continue;
-      }
+      const system = tags.includes("admin");
       // Those of the operation take the place of those of the path, by name and place; only the
       // schemas of those kept are read.
       const parameters = new Map<string, UnreadParameter>();
@@ -196,6 +194,7 @@ export function routesOf(document: OpenApiDocument): ApplicationRoute[] {
         operationId: text(operation.operationId),
         // The generated controller of a module is tagged with its path.
         module: text(tags.find((tag) => typeof tag === "string" && tag !== "admin")),
+        system,
         summary: text(operation.summary),
         description: text(operation.description),
         parameters: [...parameters.values()].map((parameter) => ({

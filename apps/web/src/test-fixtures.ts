@@ -185,6 +185,7 @@ export const apiRoutes: ApplicationRoutes = {
       path: "/health",
       operationId: "checkHealth",
       module: null,
+      system: false,
       summary: null,
       description: null,
       parameters: [],
@@ -196,6 +197,7 @@ export const apiRoutes: ApplicationRoutes = {
       path: "/orders/{id}/pay",
       operationId: "payOrder",
       module: "orders",
+      system: false,
       summary: "Payer une commande",
       description: "Encaisse le **paiement** de la commande.",
       parameters: [

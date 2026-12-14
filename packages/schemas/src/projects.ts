@@ -651,6 +651,11 @@ export const applicationRouteSchema = z.object({
   operationId: z.string().nullable(),
   /** The module of the definition its workflow is filed in; none at the root. */
   module: z.string().nullable(),
+  /**
+   * A route of the admin API every generated API serves (ADR 0022), not one of the project:
+   * listed, marked « système ».
+   */
+  system: z.boolean(),
   /** Its label, in a line. */
   summary: z.string().nullable(),
   /** Its documentation, in Markdown. */

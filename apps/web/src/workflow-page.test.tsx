@@ -361,12 +361,36 @@ export class ShipOrderWorkflow {
         ),
       );
 
-    it("lists its steps as the branch of the environment has them, each opening the editor at its line", async () => {
+    it("shows its organigramme as the branch of the environment has it, read only, each step opening the editor at its line (ADR 0020)", async () => {
       branches.length = 0;
       serve(withLocal({}));
       const screen = await renderApp(`${local}/workflows/ship-order`);
 
       const does = screen.getByRole("region", { name: "Ce qu'il fait" });
+      const chart = does.getByRole("group", { name: "Organigramme de ship-order" });
+      await expect.element(chart.getByRole("button", { name: /^label/ })).toBeVisible();
+      await expect.element(does.getByText("Lecture seule : code déployé.")).toBeVisible();
+      // Read only: no « + » to add a part.
+      expect(chart.getByRole("button", { name: /^Ajouter une partie/ }).elements()).toEqual([]);
+
+      await chart.getByRole("button", { name: /^notify/ }).click();
+      await expect
+        .poll(() => screen.router.state.location.pathname)
+        .toBe("/projects/boutique/editor");
+      expect(screen.router.state.location.search).toEqual({
+        branch: "main",
+        path: SHIP_ORDER,
+        line: 9,
+      });
+    });
+
+    it("lists its steps as a pile when asked, each opening the editor at its line", async () => {
+      branches.length = 0;
+      serve(withLocal({}));
+      const screen = await renderApp(`${local}/workflows/ship-order`);
+
+      const does = screen.getByRole("region", { name: "Ce qu'il fait" });
+      await does.getByRole("button", { name: "Pile", exact: true }).click();
       const steps = does.getByRole("list", { name: "Étapes de ship-order" });
       await expect.element(steps.getByRole("button", { name: /^label/ })).toBeVisible();
       await expect.element(steps.getByRole("button", { name: /^notify/ })).toBeVisible();

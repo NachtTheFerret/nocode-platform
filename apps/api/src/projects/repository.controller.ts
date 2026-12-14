@@ -45,6 +45,7 @@ import {
   repositoryPathQuerySchema,
   repositoryRawQuerySchema,
   repositorySchema,
+  repositoryFilesSchema,
   repositoryTreeSchema,
   versionHistoryQuerySchema,
   versionHistorySchema,
@@ -227,6 +228,18 @@ export class RepositoryController {
     query: z.output<typeof repositoryPathQuerySchema>,
   ) {
     return this.repositories.tree(projectId, query.branch, query.path);
+  }
+
+  /** The paths of every file of a branch, never under node_modules: what Ctrl K finds. */
+  @Get("files")
+  @OnTheRepository()
+  @SerializeOptions({ schema: repositoryFilesSchema })
+  @ApiOkResponse({ standardSchema: repositoryFilesSchema.meta({ id: "RepositoryFiles" }) })
+  readRepositoryFiles(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
+  ) {
+    return this.repositories.fileList(projectId, query.branch);
   }
 
   @Get("index")

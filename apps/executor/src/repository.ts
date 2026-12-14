@@ -238,6 +238,28 @@ export class Repository {
   }
 
   /**
+   * The paths of every file of a branch, links included, never under `node_modules`: what the
+   * palette of the console finds a file by (ADR 0020). At most `limit`, by path.
+   */
+  async files(branch: string, limit: number) {
+    const head = await this.requireHead(branch);
+    const { stdout } = await this.git(["ls-tree", "-r", "-z", head], {
+      maxOutput: 64 * 1024 * 1024,
+    });
+    const paths = stdout
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((record) => {
+        const tab = record.indexOf("\t");
+        const kind = record.slice(0, tab).split(/\s+/)[1];
+        const path = record.slice(tab + 1);
+        return kind === "blob" && !path.includes("node_modules/") ? [path] : [];
+      });
+    return { head, paths: paths.slice(0, limit), truncated: paths.length > limit };
+  }
+
+  /**
    * The element files of a branch, known by their suffix (`.workflow.ts`…), and its NestJS modules,
    * as text: what the element index reads.
    */

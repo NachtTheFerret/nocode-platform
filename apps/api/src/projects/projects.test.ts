@@ -3352,6 +3352,25 @@ describe("the repository of a project", () => {
     expect(executor.calls).toEqual([]);
   });
 
+  it("lists every file of a branch for the palette, and answers 404 for a project without a repository", async () => {
+    const id = await newProject();
+    await api().get(`/projects/${id}/repository/files`).query({ branch: "main" }).expect(404);
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", defaultBranch: "dev" })
+      .expect(201);
+
+    const { body } = await api()
+      .get(`/projects/${id}/repository/files`)
+      .query({ branch: "dev" })
+      .expect(200);
+
+    expect(body).toMatchObject({ branch: "dev", truncated: false });
+    expect(body.paths).toContain("package.json");
+    expect(body.paths).toEqual(body.paths.toSorted());
+    await api().get(`/projects/${id}/repository/files`).query({ branch: "" }).expect(400);
+  });
+
   it("starts from scratch: the platform commits the monorepo of the first API", async () => {
     const id = await newProject();
     const { body } = await api()

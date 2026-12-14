@@ -405,6 +405,11 @@ export class RepositoryService {
     return this.executor.tree(projectId, branch, path);
   }
 
+  async fileList(projectId: string, branch: string) {
+    await this.existing(projectId);
+    return this.executor.fileList(projectId, branch);
+  }
+
   async file(projectId: string, branch: string, path: string, commit?: string) {
     await this.existing(projectId);
     return this.executor.file(projectId, branch, path, commit);

@@ -268,6 +268,14 @@ export class WorkspacesController {
     return this.workspaces.tree(projectId, query.branch, query.path);
   }
 
+  @Get("files")
+  readFiles(
+    @Param("projectId") projectId: string,
+    @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
+  ) {
+    return this.workspaces.files(projectId, query.branch);
+  }
+
   @Get("index")
   readIndex(
     @Param("projectId") projectId: string,

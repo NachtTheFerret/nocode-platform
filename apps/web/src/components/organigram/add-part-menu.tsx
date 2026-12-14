@@ -126,6 +126,10 @@ interface Item {
   workflow?: KnownWorkflow;
   /** The step it calls, for an item of « Fonctions du projet ». */
   step?: KnownFunctionStep;
+  /** The event it sends or waits for, for an item found by the event's name. */
+  event?: KnownEvent;
+  /** The table it reads or writes, for an item found by the table's name. */
+  table?: KnownTable;
   label: string;
   icon: LucideIcon;
   does: string;
@@ -167,6 +171,23 @@ const calling = (step: KnownFunctionStep): Item => ({
 
 /** Which an item is in the menu. */
 const idOf = (item: Item) => item.id ?? item.kind;
+
+/**
+ * The name of an item found by the name of its event or its table: the field finds an event or a
+ * table by its name, not only by what is done with it (« heures » finds « Émettre heures.saisies »,
+ * test of 2026-12-13, J25).
+ */
+const NAMED: Partial<Record<Kind, (name: string) => string>> = {
+  emit: (name) => `Émettre ${name}`,
+  wait: (name) => `Attendre ${name}`,
+  read: (name) => `Lire une ligne de ${name}`,
+  list: (name) => `Lire des lignes de ${name}`,
+  count: (name) => `Compter des lignes de ${name}`,
+  sum: (name) => `Additionner une colonne de ${name}`,
+  insert: (name) => `Insérer une ligne dans ${name}`,
+  update: (name) => `Mettre à jour ${name}`,
+  delete: (name) => `Supprimer des lignes de ${name}`,
+};
 
 /**
  * What the menu offers, in the groups of P7: each kind the writer adds, and after « Appels » the
@@ -684,7 +705,7 @@ function Preview({
             </div>
           ) : (
             <>
-              {(item.kind === "wait" || item.kind === "emit") && event && (
+              {(item.kind === "wait" || item.kind === "emit") && !item.event && event && (
                 <Choice
                   id={`${id}-event`}
                   label="Événement"
@@ -694,7 +715,7 @@ function Preview({
                   create={another("event")}
                 />
               )}
-              {DATABASE.has(item.kind) && table && (
+              {DATABASE.has(item.kind) && !item.table && table && (
                 <Choice
                   id={`${id}-table`}
                   label="Table"
@@ -880,24 +901,60 @@ export function AddPartMenu({
     return all;
   }, [catalogue, preview, event, tables, table, workflow, step, creates]);
 
-  // The items that go here, those the field finds.
+  // With words in the field, an item per event or table whose name they find, on it, after its
+  // kind: found by the name, or by the kind's words and the name when the kind alone is not (one
+  // looking for « Émettre » gets the kind, its event chosen in its preview). Only those found are
+  // written to preview, and only those that go here.
   const words = folded(query.trim());
+  const named = useMemo(() => {
+    const items = new Map<string, Item[]>();
+    const offers = new Map<string, Offer>();
+    if (words === "") return { items, offers };
+    for (const group of catalogue) {
+      for (const item of group.items) {
+        const label = NAMED[item.kind];
+        if (!label) continue;
+        const kindFound = folded(`${item.label} ${item.does}`).includes(words);
+        const found: Item[] = [];
+        const ones: Item[] =
+          needOf(item.kind) === "event"
+            ? events.map((known) => ({ ...item, event: known, label: label(known.name) }))
+            : tables.map((known) => ({ ...item, table: known, label: label(known.name) }));
+        for (const one of ones) {
+          const name = one.event?.name ?? one.table?.name ?? "";
+          if (!folded(name).includes(words) && (kindFound || !folded(one.label).includes(words)))
+            continue;
+          const part = partOf(item.kind, one.event ?? event, one.table ?? table, workflow, step);
+          const offer = typeof part === "string" ? undefined : preview(part);
+          if (!offer || "refused" in offer) continue;
+          const id = `${item.kind}:${name}`;
+          offers.set(id, offer);
+          found.push({ ...one, id });
+        }
+        if (found.length > 0) items.set(idOf(item), found);
+      }
+    }
+    return { items, offers };
+  }, [words, catalogue, events, tables, event, table, workflow, step, preview]);
+  const offerOf = (item: Item) => previews.get(idOf(item)) ?? named.offers.get(idOf(item));
+
+  // The items that go here, those the field finds.
   const groups = catalogue
     .map((group) => ({
       label: group.label,
-      items: group.items.filter((item) => {
+      items: group.items.flatMap((item) => {
         const found = previews.get(idOf(item));
-        return (
+        const kept =
           found !== undefined &&
           !("refused" in found) &&
-          (words === "" || folded(`${item.label} ${item.does}`).includes(words))
-        );
+          (words === "" || folded(`${item.label} ${item.does}`).includes(words));
+        return [...(kept ? [item] : []), ...(named.items.get(idOf(item)) ?? [])];
       }),
     }))
     .filter((group) => group.items.length > 0);
   const shown = groups.flatMap((group) => group.items);
   const current = shown.find((item) => idOf(item) === active) ?? shown[0];
-  const currentPreview = current && previews.get(idOf(current));
+  const currentPreview = current && offerOf(current);
   const optionId = (item: Item) => `${id}-${idOf(item)}`;
 
   /** Opens the dialog that creates what `item` needs: the menu closes meanwhile. */
@@ -914,7 +971,7 @@ export function AddPartMenu({
   };
 
   const add = async (item: Item | undefined) => {
-    const found = item && previews.get(idOf(item));
+    const found = item && offerOf(item);
     if (!found || "refused" in found || busy || waiting) return;
     if ("needs" in found) {
       startCreating(found.needs, item);
@@ -1122,7 +1179,7 @@ export function AddPartMenu({
                   </div>
                   {group.items.map((item) => {
                     const chosen = item === current;
-                    const needs = previews.get(idOf(item));
+                    const needs = offerOf(item);
                     return (
                       // A press on an option adds it; the field keeps the focus, and the keys.
                       <div

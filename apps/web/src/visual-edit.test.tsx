@@ -4458,6 +4458,66 @@ return orderRow;`);
       .toBeVisible();
   });
 
+  // « heures » found nothing, though « Émettre » offered heures.saisies: one had to know to look
+  // for « Émettre » (test of 2026-12-13, J25).
+  it("finds an event or a table by its name, each part on it, and adds it (J25)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            path: "packages/db/src/tables/invoices.table.ts",
+            declaredAs: "invoicesTable",
+            name: "invoices",
+          },
+          ORDERS,
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    const field = menu.getByRole("combobox", { name: "Filtrer les éléments" });
+    const offered = () => menu.getByRole("option").elements().map(label);
+
+    // By a part of its name: what sends it, what waits for it.
+    await field.fill("shipped");
+    expect(offered()).toEqual(["Émettre order.shipped", "Attendre order.shipped"]);
+    const emit = menu.getByRole("region", { name: "Aperçu : Émettre order.shipped" });
+    expect(codeIn(emit)).toBe("await emit(orderShippedEvent, {});");
+    // The event is in its name: no list to choose another.
+    expect(emit.getByRole("combobox", { name: "Événement" }).query()).toBeNull();
+    // By the words of a kind and a name: those of that kind only.
+    await field.fill("emettre order");
+    expect(offered()).toEqual(["Émettre order.paid", "Émettre order.shipped"]);
+    // The words of a kind alone: the kind, its event chosen in its preview.
+    await field.fill("emettre");
+    expect(offered()).toContain("Émettre");
+    expect(offered()).not.toContain("Émettre order.paid");
+
+    // A table: each step on it, but a total, which has no number column to add up there.
+    await field.fill("invoices");
+    expect(offered()).toEqual([
+      "Lire une ligne de invoices",
+      "Lire des lignes de invoices",
+      "Compter des lignes de invoices",
+      "Insérer une ligne dans invoices",
+      "Mettre à jour invoices",
+      "Supprimer des lignes de invoices",
+    ]);
+    const read = menu.getByRole("region", { name: "Aperçu : Lire une ligne de invoices" });
+    expect(read.getByRole("combobox", { name: "Table" }).query()).toBeNull();
+    expect(codeIn(read)).toContain(".from(invoicesTable).limit(1);");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("const [row] = await this.db.select().from(invoicesTable).limit(1);");
+    expect(formats).toHaveLength(1);
+  });
+
   it("adds an update that changes nothing yet, and says it would change every row with no condition", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();

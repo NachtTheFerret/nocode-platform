@@ -5,8 +5,8 @@ import type { MigrationHint, MigrationQuestion } from "#src/migration-hints";
 /**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
  * checks. A deploy of Dev: the same folder and install, the build, the database and Valkey of
- * the project, then the start of its applications. The migrations: the same folder and install,
- * drizzle-kit, then a commit of what it wrote.
+ * the project, its migrations, then the start of its applications. The migrations: the same folder
+ * and install, drizzle-kit, then a commit of what it wrote.
  */
 export type StepName =
   | "checkout"
@@ -14,6 +14,7 @@ export type StepName =
   | "checks"
   | "build"
   | "database"
+  | "migrate"
   | "start"
   | "generate"
   | "commit";
@@ -22,7 +23,7 @@ export type JobKind = "checks" | "dev" | "migrations";
 
 const STEPS: Record<JobKind, StepName[]> = {
   checks: ["checkout", "install", "checks"],
-  dev: ["checkout", "install", "build", "database", "start"],
+  dev: ["checkout", "install", "build", "database", "migrate", "start"],
   migrations: ["checkout", "install", "generate", "commit"],
 };
 

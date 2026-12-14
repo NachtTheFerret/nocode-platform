@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -988,6 +988,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         });
         return { exitCode: 0, output: `Postgres: database ${name}\nValkey: user ${name}\n` };
       },
+      // Before the version running stops: a migration that fails leaves it running.
+      migrate:
+        built.apps.length === 0
+          ? async () => ({ exitCode: 0, output: "No application to migrate\n" })
+          : (live) => this.migrateDev(projectId, folder, built, live),
       start: async () => {
         await this.stopDevApps(projectId);
         // The configuration as it is now, of which only where it runs changes: a deploy asked
@@ -1012,6 +1017,63 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         return this.waitForDev(projectId, running);
       },
     });
+  }
+
+  /**
+   * Applies the migrations of a project's Dev with the `dist/migrate.js` of the first application
+   * built that has one (generated APIs since 2026-12-14; they share the migrations of @repo/db),
+   * as the project's user, before the version running stops. The step shows what Postgres said,
+   * and a migration that fails stops nothing: the application used to migrate as it started, and
+   * stopped at each start without a word, Dev down (test of 2026-12-14, J33). Without one, the
+   * applications still migrate as they start.
+   */
+  private async migrateDev(projectId: string, folder: string, config: DevConfig, live?: Live) {
+    let app: DevConfig["apps"][number] | undefined;
+    for (const candidate of config.apps) {
+      try {
+        await access(join(folder, "apps", candidate.id, "dist", "migrate.js"));
+        app = candidate;
+        break;
+      } catch {
+        // Built without it: an older project, or not an API.
+      }
+    }
+    if (!app) {
+      return {
+        exitCode: 0,
+        output: "No dist/migrate.js: the applications migrate as they start\n",
+      };
+    }
+    const home = this.home(projectId);
+    const account = await this.isolation.account(projectId, home);
+    const linux = process.platform === "linux";
+    // The executor's own Node, as for the applications.
+    const node = [process.execPath, "dist/migrate.js"];
+    const { stdout, stderr, exitCode } = await runCommand(
+      linux ? "nice" : process.execPath,
+      linux ? ["-n", "10", ...node] : node.slice(1),
+      {
+        cwd: join(folder, "apps", app.id),
+        timeoutMs: this.env.JOB_STEP_TIMEOUT_MS,
+        account,
+        accept: () => true,
+        signal: this.abortSignal(projectId),
+        ...(live ? { onOutput: live } : {}),
+        env: {
+          HOME: home,
+          NODE_ENV: "production",
+          DATABASE_URL: this.devBackends.databaseUrlFor(
+            projectUser(projectId),
+            config.databasePassword,
+          ),
+          NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
+        },
+      },
+    );
+    return {
+      exitCode,
+      output: tail(`${app.id}: dist/migrate.js\n${stdout.toString()}${stderr}`),
+    };
   }
 
   /**

@@ -554,8 +554,8 @@ export type RepositorySearchResult = z.infer<typeof repositorySearchResultSchema
 
 /**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
- * checks. A deploy of Dev: the same folder and install, the build, its database and Valkey, then
- * the start of its applications.
+ * checks. A deploy of Dev: the same folder and install, the build, its database and Valkey, its
+ * migrations, then the start of its applications.
  */
 export const JOB_STEPS = [
   "checkout",
@@ -563,6 +563,7 @@ export const JOB_STEPS = [
   "checks",
   "build",
   "database",
+  "migrate",
   "start",
   "generate",
   "commit",

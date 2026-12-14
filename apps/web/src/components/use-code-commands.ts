@@ -162,15 +162,15 @@ export function useCodeCommands({
     };
   };
 
+  /** Renames a name and the code that reads it: why it did not, or nothing, its count said. */
   const renameTo = async (
     handle: FileEditorHandle,
     position: Position,
     name: string,
     next: string,
-  ) => {
+  ): Promise<string | undefined> => {
     if (!isIdentifier(next)) {
-      setNotice(`« ${next} » n'est pas un nom : des lettres, des chiffres, _ ou $.`);
-      return;
+      return `« ${next} » n'est pas un nom : des lettres, des chiffres, _ ou $.`;
     }
     setBusy(true);
     /** The other files already saved renamed, as their drafts. */
@@ -181,24 +181,17 @@ export function useCodeCommands({
         newName: next,
       });
       const byPath = editsByPath(answer);
-      if (!byPath || byPath.size === 0) {
-        setNotice(`TypeScript n'a pas pu renommer ${name}.`);
-        return;
-      }
+      if (!byPath || byPath.size === 0) return `TypeScript n'a pas pu renommer ${name}.`;
       const others: { path: string; content: string; base: string; baseSha: string | null }[] = [];
       for (const [other, edits] of byPath) {
         if (other === path) continue;
         const read = await readOther(other);
         if (read.content === null) {
-          setNotice(`${other} ne se lit pas : ${name} n'est renommé nulle part.`);
-          return;
+          return `${other} ne se lit pas : ${name} n'est renommé nulle part.`;
         }
         const content = read.content;
         if (edits.some((edit) => textAt(content, edit.range) !== name)) {
-          setNotice(
-            `${other} a changé depuis que TypeScript l'a lu (son brouillon) : ${name} n'est renommé nulle part. Renommez-le à la main.`,
-          );
-          return;
+          return `${other} a changé depuis que TypeScript l'a lu (son brouillon) : ${name} n'est renommé nulle part. Renommez-le à la main.`;
         }
         others.push({
           path: other,
@@ -223,12 +216,11 @@ export function useCodeCommands({
           others.length > 0 ? ` dans ${countOf(byPath.size, "fichier")}` : ""
         }.`,
       );
+      return undefined;
     } catch (error) {
-      setNotice(
-        renamed.length === 0
-          ? `${name} n'est renommé nulle part : ${repositoryRefusal(error)}`
-          : `Le renommage s'est arrêté : ${repositoryRefusal(error)} ${name} est déjà renommé dans ${renamed.join(", ")} (leur brouillon), pas ailleurs.`,
-      );
+      return renamed.length === 0
+        ? `${name} n'est renommé nulle part : ${repositoryRefusal(error)}`
+        : `Le renommage s'est arrêté : ${repositoryRefusal(error)} ${name} est déjà renommé dans ${renamed.join(", ")} (leur brouillon), pas ailleurs.`;
     } finally {
       if (renamed.length > 0) {
         void queryClient.invalidateQueries({
@@ -273,7 +265,10 @@ export function useCodeCommands({
         (elsewhere > 0
           ? `, ${countOf(elsewhere, "autre")} dans ${countOf(files.size, "fichier")}`
           : ""),
-      onRename: (next) => void renameTo(handle, position, name, next),
+      onRename: (next) =>
+        void renameTo(handle, position, name, next).then((refused) => {
+          if (refused !== undefined) setNotice(refused);
+        }),
     });
   };
 

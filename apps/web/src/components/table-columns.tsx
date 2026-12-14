@@ -60,6 +60,17 @@ export interface ColumnRow {
   references: string;
 }
 
+/** A row with nothing typed yet: a required text. */
+export const emptyColumnRow = (id: number): ColumnRow => ({
+  id,
+  name: "",
+  type: "string",
+  optional: false,
+  default: "",
+  values: [],
+  references: "",
+});
+
 /** A column as `createTable` writes it, from its row: what its type does not take left out. */
 export function columnOfRow(row: ColumnRow, tables: readonly TableReference[]): NewColumn {
   const column: NewColumn = { name: row.name.trim(), type: row.type };
@@ -118,18 +129,7 @@ export function ColumnRows({
   const addRow = () => {
     nextRow.current += 1;
     focusTo.current = rows.length;
-    onRowsChange((current) => [
-      ...current,
-      {
-        id: nextRow.current,
-        name: "",
-        type: "string",
-        optional: false,
-        default: "",
-        values: [],
-        references: "",
-      },
-    ]);
+    onRowsChange((current) => [...current, emptyColumnRow(nextRow.current)]);
     onAdd?.();
   };
 
@@ -177,7 +177,8 @@ export function ColumnRows({
  */
 export const COLUMN_GRID = "grid grid-cols-[minmax(0,1fr)_10rem_6.5rem_auto] items-center gap-2";
 
-function ColumnRowFields({
+/** A column of a new table, or one added to a table: its name, type, « Facultatif », options. */
+export function ColumnRowFields({
   row,
   said,
   place,

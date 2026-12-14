@@ -1,10 +1,11 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { defineWorkflow } from "../registry";
 import { TestTools } from "../test-tools";
 import { testEvent, testWorkflow } from "../testing/fixtures";
-import { useHarness } from "../testing/harness";
+import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
 
@@ -223,6 +224,48 @@ describe("a cancellation that meets what stops a run on its own", () => {
     expect((await t.runOf(runId)).status).toBe("cancelled");
     expect(undone).toEqual([]);
     expect((await t.stepsOf(runId)).map((step) => step.stepKey)).not.toContain("undo:label");
+  });
+
+  it("ends as timed out a wait whose delay passed during the pause, the emission after it left", async () => {
+    const workflow = testWorkflow("late-delivery", (ctx) =>
+      ctx.waitFor("delivered", "ping", { timeout: "300ms" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+
+    await engine.actions.pause(runId);
+    const { wakeAt: deadline } = await t.stepOf(runId, "delivered");
+    await waitUntil("the delay of the wait to pass", () =>
+      t.holds(runId, sql`clock_timestamp() > ${deadline}::timestamptz`),
+    );
+    // Came after the delay: the wait does not take it.
+    await engine.emit("ping", { parcel: 7 });
+    expect(await engine.dispatchOnce()).toBe(1);
+    expect((await t.runOf(runId)).status).toBe("paused");
+
+    await engine.actions.resume(runId);
+    expect(await engine.execute(runId)).toBe("completed");
+    expect((await t.runOf(runId)).output).toBeNull();
+    expect((await t.stepOf(runId, "delivered")).matchedOccurrenceId).toBeNull();
+  });
+
+  it("lets a run stopped at a breakpoint of the test mode go past it when resumed", async () => {
+    const gate = t.gate();
+    gate.release();
+    const { ran, workflow } = parcel("resume-at-breakpoint", gate);
+    const tools = new TestTools();
+    tools.setBreakpoints([{ workflow: workflow.slug, step: "ship" }]);
+    const engine = await t.engine({ workflows: [workflow], roles: false, testTools: tools });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+    expect((await t.runOf(runId)).status).toBe("paused");
+    expect(ran).toEqual(["label"]);
+
+    expect(await engine.actions.resume(runId)).toEqual({ status: "pending", stopping: false });
+    expect(await engine.execute(runId)).toBe("completed");
+    expect(await t.runOf(runId)).toMatchObject({ status: "completed", output: "shipped" });
+    expect(ran).toEqual(["label", "ship"]);
   });
 
   it("stays cancelled when its next step has a breakpoint of the test mode", async () => {

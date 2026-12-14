@@ -833,4 +833,35 @@ describe("the statistics of the admin API (revision 8)", () => {
     // last two.
     expect(first.errors[0]!.series).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
   });
+
+  it("groups two failures whose messages differ only after their first 300 characters", async () => {
+    const wf = await engine();
+    const runs = await Promise.all(
+      Array.from({ length: 3 }, (_, order) => wf.trigger(other.slug, { order })),
+    );
+    const head = "The carrier refused the parcel: ".padEnd(300, "x");
+    const messages = [`${head} (order 1)`, `${head} (order 2)`, `y${head.slice(1)}`];
+    for (const [index, id] of runs.entries()) {
+      await setRun(
+        id,
+        sql`status = 'failed', created_at = now() - interval '11 minutes', finished_at = now() - interval '10 minutes', error = ${JSON.stringify({ name: "Error", message: messages[index] })}::jsonb`,
+      );
+    }
+    const now = await clock();
+    const admin = createAdmin(t.db);
+
+    const stats = await admin.errorStats({
+      from: new Date(now.getTime() - minutes(60)),
+      to: now,
+      bucket: "1h",
+      limit: 10,
+    });
+
+    expect(stats).toMatchObject({ failed: 3, groups: 2 });
+    // The two that differ after 300 characters together, under those 300 characters.
+    expect(stats.errors.map(({ message, runs }) => ({ message, runs }))).toEqual([
+      { message: head, runs: 2 },
+      { message: messages[2], runs: 1 },
+    ]);
+  });
 });

@@ -163,6 +163,23 @@ export function EditorWorkspace({
   };
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
+  // The errors TypeScript found in each file opened, by branch and path: the explorer marks them
+  // and Changements names them before a commit (J35). A file not opened since is not known.
+  const [errorsBy, setErrorsBy] = useState<ReadonlyMap<string, number>>(new Map());
+  const errors = new Map(
+    [...errorsBy].flatMap(([key, count]) =>
+      key.startsWith(`${branch}\u0000`) ? [[key.slice(branch.length + 1), count] as const] : [],
+    ),
+  );
+  const countErrors = (file: string, count: number) =>
+    setErrorsBy((current) => {
+      const key = `${branch}\u0000${file}`;
+      if ((current.get(key) ?? 0) === count) return current;
+      const next = new Map(current);
+      if (count === 0) next.delete(key);
+      else next.set(key, count);
+      return next;
+    });
   const [side, setSide] = useState<Side>("files");
   // « Éléments seulement » (ADR 0019): the tree keeps the files the index knows, drafts included.
   // Until the index is read, it shows them all.
@@ -495,6 +512,7 @@ export function EditorWorkspace({
               applications={project.applications}
               selected={path}
               marks={marks}
+              errors={errors}
               elementPaths={elementPaths}
               expanded={expanded}
               onToggle={(folder, open) =>
@@ -570,6 +588,7 @@ export function EditorWorkspace({
               at={at}
               onArrived={onArrived}
               onOpen={onOpen}
+              onErrors={countErrors}
             />
           </PaneLife>
         ) : path ? (
@@ -626,6 +645,7 @@ export function EditorWorkspace({
           onDiscarded={(file) => {
             if (file === path) setDiscards((count) => count + 1);
           }}
+          typeErrors={errors}
         />
       )}
       {drafts.data &&

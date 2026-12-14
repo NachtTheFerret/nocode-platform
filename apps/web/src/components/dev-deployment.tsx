@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, LoaderCircle, RotateCw } from "lucide-react";
 import { useId, useState } from "react";
 
-import { deployDev, getReadDevQueryKey, useReadDev } from "#src/api/generated/api";
+import { deployDev, getReadDevQueryKey, useListJobs, useReadDev } from "#src/api/generated/api";
 import type { DevStateApplicationsItem as DevApplication } from "#src/api/generated/api.schemas";
 import { JobDialog, running, STEP_NAMES } from "#src/components/checks-status";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
@@ -100,6 +100,7 @@ export function DevDeployment({
     },
   });
   const [details, setDetails] = useState(false);
+  const [checksShown, setChecksShown] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [starting, setStarting] = useState(false);
   const state = dev.data;
@@ -120,6 +121,26 @@ export function DevDeployment({
       setStarting(false);
     }
   };
+
+  // The latest checks of the commit Dev runs, of that commit alone: checks with drafts read
+  // another code. Dev deploys a commit whatever its checks said, and said only « Dernier
+  // déploiement réussi » over one that failed them (J35).
+  const deployed = state?.commit ?? null;
+  const jobs = useListJobs(
+    projectId,
+    { branch: state?.branch ?? "" },
+    {
+      query: {
+        enabled: deployed !== null,
+        refetchInterval: (query) => (running(query.state.data?.jobs[0]) ? 2000 : 15_000),
+      },
+    },
+  );
+  const checks = jobs.data?.jobs.find(
+    (candidate) => candidate.commit === deployed && candidate.drafts === undefined,
+  );
+  const checksFailed = checks?.status === "failed" ? checks : undefined;
+  const checksStep = checksFailed?.steps.find((step) => step.status === "failed");
 
   const failedStep = job?.steps.find((step) => step.status === "failed");
   const runningStep = job?.steps.find((step) => step.status === "running");
@@ -175,6 +196,35 @@ export function DevDeployment({
               <code className="font-mono">{state.branch}</code> a avancé depuis :{" "}
               <code className="font-mono">{short(state.head)}</code> n'est pas encore déployé.
             </p>
+          )}
+
+          {checksFailed && deployed !== null && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <CircleX aria-hidden className="size-4 text-destructive" />
+              <span className="text-destructive">
+                Le commit <code className="font-mono">{short(deployed)}</code> que Dev fait tourner
+                a échoué à ses vérifications
+                {checksStep ? ` : ${STEP_NAMES[checksStep.name].toLowerCase()}` : ""}.
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setChecksShown(true)}
+              >
+                Voir les vérifications
+              </Button>
+              <JobDialog
+                job={checksFailed}
+                open={checksShown}
+                onOpenChange={setChecksShown}
+                title={
+                  <>
+                    Vérifications de <code className="font-mono">{short(deployed)}</code>
+                  </>
+                }
+              />
+            </div>
           )}
 
           {job !== null && (

@@ -10,6 +10,7 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from "@codemirror/language";
+import { forEachDiagnostic, setDiagnosticsEffect } from "@codemirror/lint";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
@@ -120,6 +121,8 @@ export interface FileEditorHandle {
    * view.
    */
   goTo: (line: number, character?: number) => void;
+  /** Puts the caret on the first error TypeScript found, in the middle of the view. */
+  goToError: () => void;
   /** Measures the editor again: it was hidden, and draws only the lines it thought it showed. */
   measure: () => void;
   /** Where the caret is, as the language server counts. */
@@ -161,6 +164,15 @@ export interface Cursor {
   column: number;
 }
 
+/** Where the errors of a file start, in the order of its text: its hints and warnings left out. */
+function errorsIn(state: EditorState) {
+  const starts: number[] = [];
+  forEachDiagnostic(state, (diagnostic, from) => {
+    if (diagnostic.severity === "error") starts.push(from);
+  });
+  return starts.toSorted((a, b) => a - b);
+}
+
 /** The editor of one file: the pane that holds it mounts another for another file. */
 export default function FileEditor({
   text,
@@ -171,6 +183,7 @@ export default function FileEditor({
   outline,
   onChange,
   onCursor,
+  onErrors,
   onReady,
   onCommand,
   onOpenPart,
@@ -186,6 +199,8 @@ export default function FileEditor({
   outline?: StepOutline | undefined;
   onChange: (text: string) => void;
   onCursor: (cursor: Cursor) => void;
+  /** How many errors TypeScript finds in the file, each time it says them again (J35). */
+  onErrors?: ((errors: number) => void) | undefined;
   onReady: (handle: FileEditorHandle) => void;
   /** A command asked by its key, or by Ctrl and a click on a name (its definition). */
   onCommand?: ((command: CodeCommand) => void) | undefined;
@@ -214,6 +229,7 @@ export default function FileEditor({
     languageServer,
     onChange,
     onCursor,
+    onErrors,
     onReady,
     onCommand,
     onOpenPart,
@@ -227,6 +243,7 @@ export default function FileEditor({
       languageServer,
       onChange,
       onCursor,
+      onErrors,
       onReady,
       onCommand,
       onOpenPart,
@@ -322,6 +339,10 @@ export default function FileEditor({
             const line = update.state.doc.lineAt(head);
             latest.current.onCursor({ line: line.number, column: head - line.from + 1 });
           }
+          const linted = update.transactions.some((transaction) =>
+            transaction.effects.some((effect) => effect.is(setDiagnosticsEffect)),
+          );
+          if (linted) latest.current.onErrors?.(errorsIn(update.state).length);
         }),
         EditorView.contentAttributes.of({ "aria-labelledby": options.labelledBy }),
       ],
@@ -358,6 +379,15 @@ export default function FileEditor({
         editor.dispatch({
           selection: { anchor: at },
           effects: EditorView.scrollIntoView(at, { y: "center" }),
+        });
+        editor.focus();
+      },
+      goToError: () => {
+        const [first] = errorsIn(editor.state);
+        if (first === undefined) return;
+        editor.dispatch({
+          selection: { anchor: first },
+          effects: EditorView.scrollIntoView(first, { y: "center" }),
         });
         editor.focus();
       },

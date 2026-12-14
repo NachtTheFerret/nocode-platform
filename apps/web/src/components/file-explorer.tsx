@@ -7,6 +7,7 @@ import {
   BookOpen,
   Boxes,
   ChevronRight,
+  CircleX,
   CodeXml,
   Cog,
   Container,
@@ -71,6 +72,7 @@ import { Separator } from "#src/components/ui/separator";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { fileName, folderOf, isSecondary, readOnlyReason } from "#src/lib/files";
+import { countOf } from "#src/lib/format";
 import { usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -440,6 +442,7 @@ export function FileExplorer({
   applications = [],
   selected,
   marks,
+  errors,
   elementPaths,
   expanded,
   readOnly = false,
@@ -464,6 +467,8 @@ export function FileExplorer({
   selected: string | undefined;
   /** The drafts of the branch, by path. */
   marks: ReadonlyMap<string, DraftMark>;
+  /** The errors TypeScript found in each file opened, by path: a file with none is not in it. */
+  errors?: ReadonlyMap<string, number> | undefined;
   /**
    * « Éléments seulement » (ADR 0019): the files of the elements, by path. Given, the tree shows
    * them and the folders that hold one; what is open or has a draft stays.
@@ -931,6 +936,7 @@ export function FileExplorer({
         const isOpen = isFolder && expanded.has(entry.path);
         const Icon = iconOf(entry, isOpen, applications);
         const mark = marks.get(entry.path);
+        const errorCount = isFolder ? 0 : (errors?.get(entry.path) ?? 0);
         const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
         const submodule = entry.type === "submodule";
         const secondary = secondaryFiles !== "normal" && isSecondary(entry.path);
@@ -952,6 +958,7 @@ export function FileExplorer({
               locked && "lecture seule",
               mark && WORDS[mark.kind],
               mark?.attention && "à fusionner",
+              errorCount > 0 && `${countOf(errorCount, "erreur")} TypeScript`,
               submodule && "sous-module",
             ]
               .filter(Boolean)
@@ -1008,6 +1015,15 @@ export function FileExplorer({
             />
             <span className="min-w-0 flex-1 truncate">{entry.name}</span>
             {locked && <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+            {errorCount > 0 && (
+              <span
+                aria-hidden
+                className="flex shrink-0 items-center gap-0.5 font-mono text-xs text-destructive"
+              >
+                <CircleX className="size-3" />
+                {errorCount}
+              </span>
+            )}
             {mark && (
               <span
                 aria-hidden

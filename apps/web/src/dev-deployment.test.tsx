@@ -6,6 +6,7 @@ import {
   getDeployDevMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
+  getListJobsMockHandler,
   getListProjectsMockHandler,
   getReadDevMockHandler,
   getReadEnvironmentEngineMockHandler,
@@ -95,6 +96,7 @@ const worker = mockApi(
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
   getReadDevMockHandler(failed),
+  getListJobsMockHandler({ jobs: [] }),
 );
 
 const page = "/projects/boutique/environments/dev";
@@ -131,6 +133,46 @@ describe("the code Dev runs", () => {
     // Opened on its last lines.
     const pre = logs.getByText("Nest application successfully started", { exact: false }).element();
     expect(pre.scrollTop + pre.clientHeight).toBeGreaterThanOrEqual(pre.scrollHeight - 1);
+  });
+
+  // Dev ran a commit whose checks had failed, under « Dernier déploiement réussi » (test of
+  // 2026-12-13, J35).
+  it("says when the commit Dev runs failed its checks, and at which step (J35)", async () => {
+    const checks = (commit: string, status: Job["status"], drafts?: Job["drafts"]): Job => ({
+      ...deploy(status, [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("checks", status === "failed" ? "failed" : "passed"),
+      ]),
+      kind: "checks",
+      commit,
+      ...(drafts ? { drafts } : {}),
+    });
+    const jobs: Job[] = [
+      // The checks of the commit with drafts are not those of the code Dev runs.
+      checks("a".repeat(40), "passed", { count: 1, savedAt: "2026-11-15T10:00:00.000Z" }),
+      checks("a".repeat(40), "failed"),
+      checks("9".repeat(40), "passed"),
+    ];
+    worker.use(
+      getReadDevMockHandler({
+        ...failed,
+        head: "a".repeat(40),
+        job: { ...deploy("passed", [step("checkout", "passed")]), commit: "a".repeat(40) },
+      }),
+      getListJobsMockHandler(() => ({ jobs })),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+
+    await expect.element(card.getByText(/^Dernier déploiement réussi/)).toBeVisible();
+    await expect
+      .element(
+        card.getByText(
+          "Le commit aaaaaaa que Dev fait tourner a échoué à ses vérifications : vérifications (types, lint).",
+        ),
+      )
+      .toBeVisible();
   });
 
   it("deploys again when asked, and says the deploy under way", async () => {

@@ -117,11 +117,16 @@ const server = lsp.addEventListener("connection", ({ client }) => {
         answer({
           kind: "full",
           items: [
-            {
-              range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
-              severity: 1,
-              message: "Type 'string' is not assignable to type 'number'.",
-            },
+            // The error goes once the text no longer gives a text to `count`.
+            ...(text.includes('"trois"')
+              ? [
+                  {
+                    range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+                    severity: 1,
+                    message: "Type 'string' is not assignable to type 'number'.",
+                  },
+                ]
+              : []),
             // As TypeScript 7 sends them to a client that reads tags: a hint, tagged.
             {
               range: { start: { line: 1, character: 6 }, end: { line: 1, character: 10 } },
@@ -231,6 +236,76 @@ describe("the language server in the editor", () => {
     await expect
       .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
       .toBe("count");
+  });
+
+  // An error of TypeScript was only a red line, out of sight at line 87: the status bar said
+  // « TypeScript prêt » and the explorer did not mark the file (test of 2026-12-13, J35).
+  it("counts the errors of the file in the status bar and on its row, and goes to the first (J35)", async () => {
+    const screen = await renderApp(page);
+
+    // The hints (never read, deprecated) are not errors.
+    const errors = screen.getByRole("button", {
+      name: "1 erreur TypeScript : aller à la première",
+    });
+    await expect.element(errors).toBeVisible();
+    expect(errors.element().textContent?.trim()).toBe("1 erreur");
+    await expect
+      .element(screen.getByRole("treeitem", { name: "main.ts, 1 erreur TypeScript" }))
+      .toBeVisible();
+    await expect.element(screen.getByText("Ln 1, Col 1")).toBeVisible();
+    await errors.click();
+    await expect.element(screen.getByText("Ln 1, Col 7")).toBeVisible();
+
+    // Mended, the file has none: the bar says TypeScript is ready, the row its name alone.
+    await userEvent.keyboard("{Control>}a{/Control}const count = 3;");
+    await expect.element(errors).not.toBeInTheDocument();
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    await expect
+      .element(screen.getByRole("treeitem", { name: "main.ts", exact: true }))
+      .toBeVisible();
+  });
+
+  // The commit dialog warned of nothing, and the commit went with the error (J35).
+  it("names the errors of a file to commit, and says the commit goes anyway (J35)", async () => {
+    const draft = {
+      path: PATH,
+      encoding: "utf-8",
+      base: HEAD,
+      baseSha: "a".repeat(40),
+      updatedAt: "2026-12-13T10:00:00.000Z",
+    };
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          drafts: [{ ...draft, kind: "modified", stale: false, conflicted: false }],
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json({ ...draft, branch: "main", content: `${TEXT}// brouillon\n` }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByRole("button", { name: /^1 erreur TypeScript/ }))
+      .toBeVisible();
+
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    const named = dialog.getByRole("list", { name: "Erreurs TypeScript" });
+    await expect.element(named).toHaveTextContent("1 erreur TypeScript dans main.ts");
+    await expect
+      .element(
+        dialog.getByText("Les vérifications du commit les trouveront aussi.", { exact: false }),
+      )
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Commiter 1 fichier quand même" }))
+      .toBeVisible();
+    // Left out of the commit, the file is no longer named.
+    await dialog.getByRole("checkbox", { name: `Commiter ${PATH}` }).click();
+    await expect.element(named).not.toBeInTheDocument();
   });
 
   // The errors came raw, in English (test of 2026-12-13): the common ones are said in French,

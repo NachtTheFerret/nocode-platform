@@ -35,7 +35,8 @@ export function DialogShell({
   children,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** Asked to open or close: by what, in `details.reason` (`close-press`, `escape-key`…). */
+  onOpenChange: (open: boolean, details: Dialog.Root.ChangeEventDetails) => void;
   alert?: boolean;
   /** Its accessible name, when it has no `Dialog.Title`. */
   label?: string;
@@ -59,8 +60,17 @@ export function DialogShell({
   // `open` is already false while Base UI plays the exit: the entrance is never made instant.
   const instant = !open && !pointerClose ? "" : undefined;
   const change = (next: boolean, details: Dialog.Root.ChangeEventDetails) => {
+    // Échap closes the list of a <select>, which the browser does not keep from the page: it does
+    // not close the dialog too (gardening test of 2026-12-14, J5).
+    if (
+      !next &&
+      details.reason === "escape-key" &&
+      details.event.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
     setPointerClose(!next && byPointer(details));
-    onOpenChange(next);
+    onOpenChange(next, details);
   };
   const portal = (
     <Dialog.Portal>

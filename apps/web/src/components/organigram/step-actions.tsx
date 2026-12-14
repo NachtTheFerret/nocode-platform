@@ -46,6 +46,8 @@ export interface ActionRow {
 const DATABASE_LABELS = {
   read: "Lire",
   list: "Lire des lignes",
+  count: "Compter",
+  sum: "Additionner",
   insert: "Insérer",
   update: "Mettre à jour",
   delete: "Supprimer",

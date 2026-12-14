@@ -18,6 +18,16 @@ const NUMBERS = new Set([
   "real",
 ]);
 
+/** The functions of Drizzle whose column holds a number that JavaScript gets as a text. */
+const DECIMALS = new Set(["bigint", "bigserial", "numeric", "decimal"]);
+
+/**
+ * Whether a total adds up a column (J16): it holds a number, an integer of any size or a decimal,
+ * which `mapWith(Number)` gives as a number. Not a column that holds a list.
+ */
+export const summable = (column: TableColumn) =>
+  !column.array && (NUMBERS.has(column.type) || DECIMALS.has(column.type));
+
 /**
  * What a value of a column is, as Drizzle gives it to its query: the values a text lists; a yes or
  * no; a `timestamp` a Date, a text in its mode "string"; a `date` a text, a Date in its mode

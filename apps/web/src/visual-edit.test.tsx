@@ -1254,6 +1254,8 @@ describe("adding, removing and renaming parts", () => {
     expect(offered("Données")).toEqual([
       "Lire une ligne",
       "Lire des lignes",
+      "Compter des lignes",
+      "Additionner une colonne",
       "Insérer une ligne",
       "Mettre à jour",
       "Supprimer des lignes",
@@ -1335,9 +1337,9 @@ describe("adding, removing and renaming parts", () => {
     await expect
       .element(menu.getByRole("option", { name: "Échouer", exact: true }))
       .toHaveAttribute("aria-selected", "true");
-    // Round to the first, then down the five rows of Données to Si and Pour chaque.
+    // Round to the first, then down the seven rows of Données to Si and Pour chaque.
     await userEvent.keyboard(
-      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}",
+      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}",
     );
     await expect.element(menu.getByRole("region", { name: "Aperçu : Pour chaque" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
@@ -1347,7 +1349,7 @@ describe("adding, removing and renaming parts", () => {
 
     await end.click();
     await userEvent.keyboard(
-      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}",
+      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}",
     );
     await expect
       .poll(code, SOON)
@@ -4379,6 +4381,8 @@ return orderRow;`);
     ).toEqual([
       "Lire une ligne",
       "Lire des lignes",
+      "Compter des lignes",
+      "Additionner une colonne",
       "Insérer une ligne",
       "Mettre à jour",
       "Supprimer des lignes",
@@ -4512,6 +4516,133 @@ return orderRow;`);
       .toHaveAttribute("aria-pressed", "true");
   });
 
+  it("adds a count of rows from the menu, kept as a number, and counts those of a condition (J16)", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await menu.getByRole("option", { name: "Compter des lignes", exact: true }).hover();
+    expect(
+      menu.getByRole("region", { name: "Aperçu : Compter des lignes" }).element().textContent,
+    ).toContain("0 quand aucune ne les remplit");
+    await menu.getByRole("option", { name: "Compter des lignes", exact: true }).click();
+    // Kept under the step's name, for the steps after it: a number, 0 with no row.
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        "    await this.mark(order.id);\n    const rowCount = await this.rowCount();\n  }",
+      );
+    expect(formats.at(-1)).toContain(
+      "  @Step()\n  async rowCount() {\n    const [row] = await this.db.select({ count: count() }).from(ordersTable);\n    return row?.count ?? 0;\n  }\n}",
+    );
+    expect(formats.at(-1)).toMatch(/import \{[^}]*\bcount\b[^}]*\} from "drizzle-orm";/);
+    const drawer = screen.getByRole("complementary", { name: "rowCount · Compter des lignes" });
+    await expect
+      .element(
+        drawer.getByText("Elle rend leur nombre : 0 quand aucune ligne ne remplit ses conditions."),
+        SOON,
+      )
+      .toBeVisible();
+    // A number always comes back: no failure for want of a row, no columns kept.
+    expect(drawer.getByRole("group", { name: /^Si aucune ligne/ }).query()).toBeNull();
+    expect(drawer.getByRole("group", { name: "Champs gardés" }).query()).toBeNull();
+
+    const where = drawer.getByRole("region", { name: "Où" });
+    await expect
+      .element(
+        where.getByText("Les lignes comptées remplissent ces conditions ; sans condition, toutes."),
+      )
+      .toBeVisible();
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("status");
+    const status = where.getByRole("group", { name: "status =", exact: true });
+    await status.getByRole("button", { name: "Valeur fixe" }).click();
+    await status.getByRole("textbox").fill("paid");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'const [row] = await this.db.select({ count: count() }).from(ordersTable).where(eq(ordersTable.status, "paid"));',
+      );
+  });
+
+  it("adds a total of a column of numbers from the menu, and changes the column it adds up (J16)", async () => {
+    const column = (name: string, type = "text") => ({ name, type, at: AT });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            columns: [
+              column("id", "uuid"),
+              column("status"),
+              column("total_cents", "integer"),
+              column("tip", "numeric"),
+            ],
+          },
+          // First by its name, and no column of numbers: a total is not offered on it.
+          {
+            ...ORDERS,
+            path: "packages/db/src/tables/clients.table.ts",
+            declaredAs: "clientsTable",
+            name: "clients",
+            columns: [column("id", "uuid"), column("name")],
+          },
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await menu.getByRole("option", { name: "Lire une ligne", exact: true }).hover();
+    await expect.element(menu.getByRole("combobox", { name: "Table" })).toHaveValue("clients");
+    await menu.getByRole("option", { name: "Additionner une colonne", exact: true }).hover();
+    const preview = menu.getByRole("region", { name: "Aperçu : Additionner une colonne" });
+    const table = preview.getByRole("combobox", { name: "Table" });
+    await expect.element(table).toHaveValue("orders");
+    expect(
+      table
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    ).toEqual(["orders"]);
+    await menu.getByRole("option", { name: "Additionner une colonne", exact: true }).click();
+    // Its first column of numbers, as a number, 0 with no row: as the formatter writes it.
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("    await this.mark(order.id);\n    const total = await this.total();\n  }");
+    expect(formats.at(-1)).toContain(
+      "  @Step()\n  async total() {\n    const [row] = await this.db\n      .select({ total: sum(ordersTable.total_cents).mapWith(Number) })\n      .from(ordersTable);\n    return row?.total ?? 0;\n  }\n}",
+    );
+    expect(formats.at(-1)).toMatch(/import \{[^}]*\bsum\b[^}]*\} from "drizzle-orm";/);
+    const drawer = screen.getByRole("complementary", { name: "total · Additionner une colonne" });
+    await expect
+      .element(
+        drawer.getByText(
+          "Elle rend le total de la colonne : 0 quand aucune ligne ne remplit ses conditions.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    expect(drawer.getByRole("group", { name: /^Si aucune ligne/ }).query()).toBeNull();
+
+    // The columns of numbers of its table, an integer or a decimal.
+    const summed = drawer.getByRole("combobox", { name: "Colonne additionnée" });
+    await expect.element(summed).toHaveValue("total_cents");
+    expect(
+      summed
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    ).toEqual(["total_cents", "tip"]);
+    await summed.selectOptions("tip");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".select({ total: sum(ordersTable.tip).mapWith(Number) })");
+  });
+
   it("keeps the rows in the menu when the project has no table, and offers to create one", async () => {
     worker.use(http.get("*/projects/:projectId/repository/index", () => indexOf(INDEXED)));
     const screen = await open(CHARGE_ORDER);
@@ -4524,6 +4655,8 @@ return orderRow;`);
     expect(rows.getByRole("option").elements().map(label)).toEqual([
       "Lire une ligne",
       "Lire des lignes",
+      "Compter des lignes",
+      "Additionner une colonne",
       "Insérer une ligne",
       "Mettre à jour",
       "Supprimer des lignes",

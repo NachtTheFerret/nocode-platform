@@ -628,7 +628,13 @@ class OutlineReader {
     };
     for (let index = 0; index < statements.length; index += 1) {
       const statement = statements[index] as SyntaxNode;
-      const query = dbQueryOf(statement, statements[index + 1], this.source, this.klass);
+      const query = dbQueryOf(
+        statement,
+        statements[index + 1],
+        this.source,
+        this.klass,
+        this.imports,
+      );
       const action = query ? undefined : this.action(statement);
       if (!query && !action) {
         code.push(statement);

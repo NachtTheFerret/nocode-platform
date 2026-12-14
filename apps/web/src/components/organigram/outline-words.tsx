@@ -153,6 +153,8 @@ export function undoesStep(outline: OutlineNode[], target: OutlineNode): boolean
 export const DB_OPERATIONS: Record<DbOperation["operation"], string> = {
   read: "Lire une ligne",
   list: "Lire des lignes",
+  count: "Compter des lignes",
+  sum: "Additionner une colonne",
   insert: "Insérer une ligne",
   update: "Mettre à jour",
   delete: "Supprimer des lignes",
@@ -207,7 +209,12 @@ export function databaseDetail(database: DbOperation) {
     database.operation === "list" && database.limit !== undefined
       ? `${database.limit} au plus`
       : undefined;
-  return [tableOfStep(database), conditions ?? written, most].filter(Boolean).join(" · ");
+  // A total names the column it adds up: `chantier_hours.hours`.
+  const read =
+    database.summed === undefined
+      ? tableOfStep(database)
+      : `${tableOfStep(database)}.${database.summed}`;
+  return [read, conditions ?? written, most].filter(Boolean).join(" · ");
 }
 
 /** « 3 actions »: what a step does, a query's check counted as an action of its own (P11). */

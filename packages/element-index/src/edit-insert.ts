@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { Imported, NewPart, PartPlace } from "./edit";
-import { ensureImport, importsFor, syncImports } from "./edit-imports";
+import { ensureImport, importsFor, LINE_WIDTH, syncImports } from "./edit-imports";
 import { checkMethodName, checkSiblings, checkVariable, prefixAt } from "./edit-names";
 import {
   checkDuration,
@@ -100,9 +100,10 @@ type DatabaseStep = Extract<NewPart, { table: Imported }>;
 const isDatabaseStep = (part: NewPart): part is DatabaseStep =>
   part.kind === "step" && "table" in part;
 
-/** Whether a new step keeps what it gives under its name: a row, or rows. */
+/** Whether a new step keeps what it gives under its name: a row, rows, or a number. */
 const keepsWhatItGives = (part: NewPart) =>
-  part.kind === "step" && (part.does === "read" || part.does === "list");
+  part.kind === "step" &&
+  (part.does === "read" || part.does === "list" || part.does === "count" || part.does === "sum");
 
 /** Where the workflows of an application take the database, as the generator imports it. */
 const WORKFLOWS_MODULE = "#src/workflows/workflows.module";
@@ -203,6 +204,12 @@ function checkPart(
             refuse("Une suppression commence par une condition sur une colonne de sa table.");
           }
           if (!IDENTIFIER.test(part.key)) refuse(`« ${part.key} » n'est pas le nom d'une colonne.`);
+        }
+        if (part.does === "sum") {
+          if (part.column === "") refuse("Un total additionne une colonne de sa table.");
+          if (!IDENTIFIER.test(part.column)) {
+            refuse(`« ${part.column} » n'est pas le nom d'une colonne.`);
+          }
         }
       }
       break;
@@ -480,6 +487,27 @@ function addStepMethod(
         "return rows;",
       );
       break;
+    // A number, 0 when no row is there: a total of no row is null in SQL, and the steps after it
+    // compare a number. Drizzle gives a total as a text, `mapWith(Number)` makes it one.
+    case "count":
+    case "sum": {
+      const table = part.table.local;
+      const [key, asked] =
+        part.does === "count"
+          ? ["count", "count()"]
+          : ["total", `sum(${table}.${part.column}).mapWith(Number)`];
+      const single = `const [row] = await ${db}.select({ ${key}: ${asked} }).from(${table});`;
+      const query =
+        inner.length + single.length <= LINE_WIDTH
+          ? [single]
+          : [
+              `const [row] = await ${db}`,
+              `${unit}.select({ ${key}: ${asked} })`,
+              `${unit}.from(${table});`,
+            ];
+      lines = body(...query, `return row?.${key} ?? 0;`);
+      break;
+    }
     case "insert":
       lines = body(`await ${db}.insert(${part.table.local}).values({});`);
       break;

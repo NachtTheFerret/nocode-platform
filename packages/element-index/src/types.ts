@@ -163,7 +163,7 @@ export interface DbWhere {
  * update rows, or delete them.
  */
 export interface DbOperation {
-  operation: "read" | "list" | "insert" | "update" | "delete";
+  operation: "read" | "list" | "count" | "sum" | "insert" | "update" | "delete";
   /** Where the query is (`this.db.select()…`): its values read the names of the method there. */
   at: Location;
   /** The table, as the file names it: `ordersTable`, imported from `@repo/db`. */
@@ -187,8 +187,10 @@ export interface DbOperation {
   limit?: number;
   /** A read of rows: the order of its rows, as code (`desc(t.created_at)`); none for any. */
   order?: { code: string };
+  /** A total: the column of the table it adds up (`sum(t.total_cents).mapWith(Number)`). */
+  summed?: string;
   /**
-   * All but an insert: the run fails when no row comes back (none read, changed or deleted), its
+   * A read, an update or a delete: the run fails when no row comes back (none read, changed or deleted), its
    * status and its message as a failure has them (`if (!row) throw new WorkflowError(…)`, right
    * after the query).
    */

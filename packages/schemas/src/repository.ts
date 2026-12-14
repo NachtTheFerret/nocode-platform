@@ -215,6 +215,7 @@ export const repositoryErrorSchema = z.object({
 export type Repository = z.infer<typeof repositorySchema>;
 export type RepositoryTree = z.infer<typeof repositoryTreeSchema>;
 export type RepositoryFiles = z.infer<typeof repositoryFilesSchema>;
+export type GoneDraftBranches = z.infer<typeof goneDraftBranchesSchema>;
 export type RepositoryFile = z.infer<typeof repositoryFileSchema>;
 export type RepositoryProblem = z.infer<typeof repositoryProblemSchema>;
 
@@ -458,6 +459,34 @@ export const draftSchema = z.object({
   baseSha: z.string().nullable(),
   updatedAt: datetime,
 });
+
+/**
+ * The branches that drafts are kept on and that the repository no longer has (ADR 0019): deleted,
+ * or renamed elsewhere. Their drafts are listed apart, to move to a branch or give up.
+ */
+export const goneDraftBranchesSchema = z.object({
+  /** By name. */
+  branches: z.array(
+    z.object({
+      branch: z.string(),
+      /** How many files it has a draft of. */
+      files: z.int(),
+      /** When the last of them was saved. */
+      updatedAt: datetime,
+    }),
+  ),
+});
+
+/** Moves every draft of a branch to another one, which the repository has. */
+export const rebranchDraftsSchema = z
+  .object({ from: branchNameSchema, to: branchNameSchema })
+  .refine((body) => body.from !== body.to, {
+    message: "Une autre branche que celle des brouillons",
+    path: ["to"],
+  });
+
+/** How many drafts moved. */
+export const rebranchedDraftsSchema = z.object({ moved: z.int() });
 
 /** The drafts saved together, in the order given. */
 export const savedDraftsSchema = z.object({ drafts: z.array(draftSchema) });

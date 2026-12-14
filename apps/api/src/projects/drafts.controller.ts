@@ -34,6 +34,7 @@ import {
   draftRefSchema,
   draftSchema,
   draftsSchema,
+  goneDraftBranchesSchema,
   jobSchema,
   mergedDraftSchema,
   repositoryErrorSchema,
@@ -44,6 +45,8 @@ import {
   deletedFileSchema,
   moveDraftSchema,
   movedDraftsSchema,
+  rebranchDraftsSchema,
+  rebranchedDraftsSchema,
   saveDraftsSchema,
   savedDraftsSchema,
   startMigrationsSchema,
@@ -202,6 +205,49 @@ export class DraftsController {
     @Query({ schema: draftRefSchema }) query: z.output<typeof draftRefSchema>,
   ) {
     await this.drafts.discard(projectId, query.branch, query.path);
+  }
+
+  /** The branches drafts are kept on that the repository no longer has (ADR 0019). */
+  @Get("drafts/gone")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: goneDraftBranchesSchema })
+  @ApiOkResponse({ standardSchema: goneDraftBranchesSchema.meta({ id: "GoneDraftBranches" }) })
+  listGoneDraftBranches(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+  ) {
+    return this.drafts.gone(projectId);
+  }
+
+  /** Every draft of a branch moved to another one: « Déplacer vers… » of a branch that is gone. */
+  @Post("drafts/rebranch")
+  @HttpCode(200)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: rebranchedDraftsSchema })
+  @ApiOkResponse({ standardSchema: rebranchedDraftsSchema.meta({ id: "RebranchedDrafts" }) })
+  @ApiConflictResponse({
+    description:
+      "The branch is the one of a protected environment (branch_protected), or has a draft of one of the files already (file_exists)",
+    standardSchema: error,
+  })
+  rebranchDrafts(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: rebranchDraftsSchema.meta({ id: "RebranchDrafts" }) }) body: z.output<
+      typeof rebranchDraftsSchema
+    >,
+  ) {
+    return this.drafts.rebranch(projectId, body.from, body.to);
+  }
+
+  /** Every draft of a branch given up: « Abandonner » of a branch that is gone. */
+  @Delete("drafts/branch")
+  @HttpCode(204)
+  @OnTheDrafts()
+  @ApiNoContentResponse({ description: "Given up: the branch has no draft any more" })
+  async discardBranchDrafts(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: branchQuery }) query: z.output<typeof branchQuery>,
+  ) {
+    await this.drafts.discardBranch(projectId, query.branch);
   }
 
   @Post("drafts/merge")

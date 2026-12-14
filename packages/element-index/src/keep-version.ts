@@ -62,6 +62,43 @@ function withVersion(text: string, version: number) {
 }
 
 /**
+ * The code of version `version` of the workflow in `path`, kept in `keptPath` with its class
+ * renamed (`ShipOrderWorkflowV1`), and `module` listing that class: the kept file, then the
+ * module. Throws a Refusal for a workflow that is no `@Workflow` class, or out of an application.
+ */
+function keptCopy(
+  path: string,
+  text: string,
+  version: number,
+  keptPath: string,
+  module: { path: string; text: string },
+): [WrittenFile, WrittenFile] {
+  const workflow = workflowIn(path, text);
+  const className = workflow?.declaredAs;
+  if (workflow?.form !== "decorator" || !className) {
+    throw new Refusal(
+      `${path} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
+    );
+  }
+  const keptAlias = aliasOf(keptPath);
+  if (keptAlias === undefined) throw new Refusal(`${path} n'est pas dans une application.`);
+  const keptClass = `${className}V${version}`;
+  // The class renamed wherever its file names it: its declaration, and its own references.
+  const keptText = text.replace(new RegExp(`\\b${className}\\b`, "g"), keptClass);
+  let [moduleText] = edited(module.path, module.text, (writer) => {
+    moduleIn(writer);
+    syncImports(writer, [], [keptClass], keptAlias);
+  });
+  [moduleText] = edited(module.path, moduleText, (writer) =>
+    addToModule(writer, moduleIn(writer), "providers", keptClass),
+  );
+  return [
+    { path: keptPath, text: keptText, added: true },
+    { path: module.path, text: moduleText, added: false },
+  ];
+}
+
+/**
  * Whether committing `after` over `before` raises the version of a durable workflow, and why:
  * what the commit window says before it writes anything. None when the change is compatible,
  * when the new code took a higher number already, or for a kept version, which never changes.
@@ -111,36 +148,11 @@ export function keepVersion({
 }): KeptVersion | { refused: string } | undefined {
   const raise = versionRaise({ path, before, after });
   if (!raise) return undefined;
-  const old = workflowIn(path, before)!;
-  const className = old.declaredAs;
-  if (old.form !== "decorator" || !className) {
-    return {
-      refused: `${path} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
-    };
-  }
   try {
-    const { kept, version, keptPath } = raise;
-    const keptClass = `${className}V${kept}`;
-    const keptAlias = aliasOf(keptPath);
-    if (keptAlias === undefined) {
-      return { refused: `${path} n'est pas dans une application.` };
-    }
-    // The class renamed wherever its file names it: its declaration, and its own references.
-    const keptText = before.replace(new RegExp(`\\b${className}\\b`, "g"), keptClass);
-    let [moduleText] = edited(module.path, module.text, (writer) => {
-      moduleIn(writer);
-      syncImports(writer, [], [keptClass], keptAlias);
-    });
-    [moduleText] = edited(module.path, moduleText, (writer) =>
-      addToModule(writer, moduleIn(writer), "providers", keptClass),
-    );
+    const [kept, listed] = keptCopy(path, before, raise.kept, raise.keptPath, module);
     return {
       ...raise,
-      files: [
-        { path: keptPath, text: keptText, added: true },
-        { path, text: withVersion(after, version), added: false },
-        { path: module.path, text: moduleText, added: false },
-      ],
+      files: [kept, { path, text: withVersion(after, raise.version), added: false }, listed],
     };
   } catch (error) {
     if (error instanceof Refusal) return { refused: error.message };

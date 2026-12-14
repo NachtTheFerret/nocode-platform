@@ -1,10 +1,11 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
-import { GitCommitHorizontal, Plus } from "lucide-react";
+import { GitCommitHorizontal, ListFilter, Plus } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -28,6 +29,7 @@ import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer, type MoveOutcome } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { QueryState } from "#src/components/load-state";
 import { importRewrites, importersOf, ownRewrite } from "#src/components/move-imports";
 import { NewEventDialog } from "#src/components/new-event-dialog";
@@ -48,7 +50,8 @@ import { anyDraftUnsaved, draftQueue, subscribeDraftsUnsaved } from "#src/lib/dr
 import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
-import { rememberFile } from "#src/lib/preferences";
+import { rememberFile, setPreferences, usePreference } from "#src/lib/preferences";
+import { cn } from "#src/lib/utils";
 
 /** What the lower part of the explorer shows: the tree of the files, or the search in them. */
 /**
@@ -161,6 +164,17 @@ export function EditorWorkspace({
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
   const [side, setSide] = useState<Side>("files");
+  // « Éléments seulement » (ADR 0019): the tree keeps the files the index knows, drafts included.
+  // Until the index is read, it shows them all.
+  const elementsOnly = usePreference((preferences) => preferences.elementsOnly);
+  const elementIndex = useIndexWithDrafts(project.id, branch, { enabled: elementsOnly });
+  const elementPaths = useMemo(
+    () =>
+      elementsOnly && elementIndex.data
+        ? new Set(elementIndex.data.elements.map((element) => element.path))
+        : undefined,
+    [elementsOnly, elementIndex.data],
+  );
   // The width given to the explorer, kept in this browser as the drawers' are (F-deplacer).
   const explorerWidth = useDrawerWidth("explorer");
   const [searchRequest, setSearchRequest] = useState<SearchRequest>();
@@ -449,6 +463,16 @@ export function EditorWorkspace({
               tabs={SIDES}
               className="min-w-0 flex-1 border-b-0 px-1"
             />
+            {side === "files" && (
+              <IconButton
+                label="Éléments seulement"
+                aria-pressed={elementsOnly}
+                className={cn(elementsOnly && "bg-accent text-accent-foreground")}
+                onClick={() => setPreferences({ elementsOnly: !elementsOnly })}
+              >
+                <ListFilter aria-hidden />
+              </IconButton>
+            )}
             <IconButton
               label="Nouveau workflow"
               disabled={creationRefused}
@@ -471,6 +495,7 @@ export function EditorWorkspace({
               applications={project.applications}
               selected={path}
               marks={marks}
+              elementPaths={elementPaths}
               expanded={expanded}
               onToggle={(folder, open) =>
                 setExpanded((current) => {

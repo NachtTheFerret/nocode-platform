@@ -8,7 +8,7 @@ import { getListDraftsQueryKey } from "#src/api/generated/api";
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository, RepositoryTree } from "#src/api/generated/api.schemas";
 import { sizeOf } from "#src/lib/format";
-import { setPreferences } from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { giveUpDraft, mockApi, renderApp } from "#src/testing";
 
@@ -562,6 +562,63 @@ describe("the editor of a project", () => {
     await expect.element(row("docker")).not.toHaveAccessibleDescription("Fichier secondaire");
     expect(greyed("turbo.json, modifié")).toBe(false);
     await expect.element(row("pnpm-lock.yaml, lecture seule")).toBeVisible();
+  });
+
+  it("shows only the elements and the folders that hold one, a file with a draft kept (ADR 0019)", async () => {
+    resetDrafts();
+    onTestFinished(resetDrafts);
+    serverDrafts.set("package.json", { content: "{}\n" });
+    const workflow = "apps/orders/ship.workflow.ts";
+    const tree: Record<string, RepositoryTree["entries"]> = {
+      "": [folder("folder", "apps"), folder("folder", "docs"), file("package.json")],
+      apps: [folder("folder", "apps/orders"), file("apps/README.md")],
+      "apps/orders": [file(workflow), file("apps/orders/notes.md")],
+    };
+    const [element] = readFile(
+      workflow,
+      '@Workflow({ slug: "ship", trigger: { type: "manual" } })\nexport class ShipWorkflow {}\n',
+    ).elements;
+    worker.use(
+      http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path") ?? "";
+        return HttpResponse.json({ branch: "main", path, entries: tree[path] ?? [] });
+      }),
+      http.get("*/projects/:projectId/repository/index", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          truncated: false,
+          problems: [],
+          elements: [element],
+        }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    const explorer = screen.getByRole("tree");
+    const row = (name: string) => explorer.getByRole("treeitem", { name, exact: true });
+    const toggle = screen.getByRole("button", { name: "Éléments seulement" });
+    await expect.element(row("docs")).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await toggle.click();
+
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect.element(row("docs")).not.toBeInTheDocument();
+    // The folder that holds a workflow stays, and a file with a draft.
+    await expect.element(row("package.json, modifié")).toBeVisible();
+    // The folders of the applications open by themselves.
+    await expect.element(row("apps")).toHaveAttribute("aria-expanded", "true");
+    await expect.element(row("orders")).toBeVisible();
+    await expect.element(row("README.md")).not.toBeInTheDocument();
+    await row("orders").click();
+    await expect.element(row("ship.workflow.ts")).toBeVisible();
+    await expect.element(row("notes.md")).not.toBeInTheDocument();
+    expect(getPreferences().elementsOnly).toBe(true);
+
+    // Off: every file again.
+    await toggle.click();
+    await expect.element(row("docs")).toBeVisible();
+    await expect.element(row("notes.md")).toBeVisible();
   });
 
   it("says a binary file does not open, and downloads it", async () => {

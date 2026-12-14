@@ -14,7 +14,12 @@ import {
 import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
 
 import {
+  getListDraftsQueryKey,
   getListJobsQueryKey,
+  getReadDraftQueryKey,
+  readDraft,
+  readRepositoryFile,
+  saveDraft,
   startChecks,
   startMigrations,
   useListDrafts,
@@ -27,9 +32,11 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { withoutAnsi } from "#src/lib/ansi";
+import { withValueForRows } from "#src/lib/migration-values";
 import { cn } from "#src/lib/utils";
 
 export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
@@ -597,13 +604,125 @@ const WARNING_TEXT: Record<MigrationWarning["kind"], (table: string) => string> 
 };
 
 /**
+ * A value for the rows already there of a column the migration adds NOT NULL without a default,
+ * as the owner asked (test of 2026-12-14, J33): written in the migration as a draft, over the
+ * draft of it if there is one, then opened, to commit. Postgres casts it to the column's type.
+ */
+function RowsValue({
+  projectId,
+  branch,
+  warning,
+  onOpen,
+}: {
+  projectId: string;
+  branch: string;
+  warning: MigrationWarning & { column: string };
+  onOpen?: (path: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [writing, setWriting] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const name = `${warning.table}.${warning.column}`;
+
+  const write = async (event: FormEvent) => {
+    event.preventDefault();
+    setFailure(undefined);
+    setWriting(true);
+    try {
+      const params = { branch, path: warning.path };
+      // The draft of the migration first, never written over: the file of the branch without one.
+      const draft = await readDraft(projectId, params).catch(
+        (error: Error & { status?: number }) => {
+          if (error.status === 404) return undefined;
+          throw error;
+        },
+      );
+      const file = draft ? undefined : await readRepositoryFile(projectId, params);
+      const content = draft ? draft.content : (file?.content ?? null);
+      const written =
+        content === null
+          ? undefined
+          : withValueForRows(content, warning.table, warning.column, value);
+      if (written === undefined) {
+        setFailure(
+          "La migration n'a plus cette instruction telle que drizzle-kit l'écrit : corrigez-la dans l'éditeur.",
+        );
+        return;
+      }
+      const saved = await saveDraft(projectId, {
+        branch,
+        path: warning.path,
+        content: written,
+        base: draft ? draft.base : file!.commit,
+        baseSha: draft ? draft.baseSha : file!.sha,
+        previous: draft ? draft.updatedAt : null,
+      });
+      queryClient.setQueryData(getReadDraftQueryKey(projectId, params), saved);
+      await queryClient.invalidateQueries({
+        queryKey: getListDraftsQueryKey(projectId, { branch }),
+      });
+      onOpen?.(warning.path);
+    } catch (error) {
+      setFailure(repositoryRefusal(error));
+    } finally {
+      setWriting(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-6 self-start px-1.5 text-xs"
+        aria-label={`Donner une valeur aux lignes existantes de ${name}`}
+        onClick={() => setOpen(true)}
+      >
+        Donner une valeur aux lignes existantes
+      </Button>
+    );
+  }
+  return (
+    <form className="flex flex-col gap-1" onSubmit={(event) => void write(event)}>
+      <label htmlFor={id}>
+        Valeur des lignes existantes de <code className="font-mono">{name}</code>
+      </label>
+      <div className="flex gap-1">
+        <Input
+          id={id}
+          value={value}
+          autoFocus
+          className="h-7 flex-1 text-xs"
+          onChange={(event) => setValue(event.target.value)}
+        />
+        <Button type="submit" size="sm" className="h-7 text-xs" disabled={value === "" || writing}>
+          Écrire dans la migration
+        </Button>
+      </div>
+      <p className="text-muted-foreground">
+        Postgres la convertit au type de la colonne : un nombre, un jour (2026-12-14), true, une
+        valeur de l'enum. La migration devient un brouillon, à commiter.
+      </p>
+      {failure !== undefined && <p className="text-destructive">{failure}</p>}
+    </form>
+  );
+}
+
+/**
  * What the migration the tool committed may do to the rows already there, which drizzle-kit does
  * not say when it writes it (test of 2026-12-14, J33): a list, and the file to open, once per file.
  */
 function MigrationWarnings({
+  projectId,
+  branch,
   warnings,
   onOpen,
 }: {
+  projectId: string;
+  branch: string;
   warnings: MigrationWarning[];
   onOpen?: (path: string) => void;
 }) {
@@ -618,6 +737,14 @@ function MigrationWarnings({
               {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
             </code>{" "}
             : {WARNING_TEXT[warning.kind](warning.table)}
+            {warning.kind === "not_null_without_default" && warning.column !== undefined && (
+              <RowsValue
+                projectId={projectId}
+                branch={branch}
+                warning={{ ...warning, column: warning.column }}
+                {...(onOpen && { onOpen })}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -788,6 +915,8 @@ export function MigrationsStatus({
         </div>
         {warnings.length > 0 && (
           <MigrationWarnings
+            projectId={projectId}
+            branch={branch}
             warnings={warnings}
             {...(onOpen && {
               onOpen: (path: string) => {

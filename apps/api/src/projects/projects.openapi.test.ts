@@ -66,6 +66,7 @@ describe("the document of the routes of the projects", () => {
       readEnvironmentTables: relayed,
       listEnvironmentRows: relayed,
       insertEnvironmentRow: written("201"),
+      insertEnvironmentRows: written("201"),
       updateEnvironmentRow: written("200"),
       deleteEnvironmentRows: written("200"),
       readEnvironmentHealth: ["200", "400", "404", "409"],

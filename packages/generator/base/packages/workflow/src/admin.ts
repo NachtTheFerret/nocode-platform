@@ -33,7 +33,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 14;
+export const ADMIN_REVISION = 15;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -74,6 +74,12 @@ export const ADMIN_FEATURES = [
   // Revision 14: the state of each version (active, draining, retired) as the processes alive keep
   // it, and its runs not finished (`workflows[].versions[].unfinished`).
   "versions.unfinished",
+  // Revision 15: the data, for the tab Données: a filter `in` (`rows.in`), rows added by the
+  // hundred, all or none (`rows.batch`), and what deleting a row does to those that point at it
+  // (`tables.onDelete`).
+  "rows.in",
+  "rows.batch",
+  "tables.onDelete",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */

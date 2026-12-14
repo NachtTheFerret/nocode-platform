@@ -43,6 +43,7 @@ import {
   adminLogsSchema,
   adminMetricsQuerySchema,
   adminMetricsSchema,
+  adminInsertedRowsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunStatsSchema,
@@ -61,7 +62,9 @@ import {
   environmentHealthSchema,
   environmentPlanSchema,
   environmentSchema,
+  filtersUseIn,
   insertRowSchema,
+  insertRowsSchema,
   newSavedViewSchema,
   projectSchema,
   projectsSchema,
@@ -631,6 +634,7 @@ export class ProjectsController {
   ) {
     return this.health.read(params, async (target) => {
       await this.admin.require(target, "tables");
+      if (filtersUseIn(query.filter)) await this.admin.require(target, "rows.in");
       return this.admin.get(target, `tables/${params.table}/rows`, adminRowsSchema, {
         query: asQuery(query),
         on404: "resource",
@@ -652,6 +656,20 @@ export class ProjectsController {
     @Body({ schema: insertRowSchema }) body: z.output<typeof insertRowSchema>,
   ) {
     return this.writeRows(params, "POST", body, adminRowSchema);
+  }
+
+  /**
+   * Revision 15: rows added to a table, all or none: the project's refusal says which row
+   * (« Row 3: … »). Refused as a row is, and by a project before revision 15 (502 `outdated`).
+   */
+  @Post(":projectId/environments/:environmentId/tables/:table/rows/batch")
+  @HttpCode(201)
+  @WritesAnEnvironment(adminInsertedRowsSchema, "AdminInsertedRows", true)
+  insertEnvironmentRows(
+    @Param({ schema: tableParams }) params: z.output<typeof tableParams>,
+    @Body({ schema: insertRowsSchema }) body: z.output<typeof insertRowsSchema>,
+  ) {
+    return this.writeRows(params, "POST", body, adminInsertedRowsSchema, "rows.batch");
   }
 
   /** Revision 6: a row changed, named by its primary key: none such is a 404. */
@@ -806,11 +824,15 @@ export class ProjectsController {
     method: "POST" | "PATCH" | "DELETE",
     body: unknown,
     schema: Schema,
+    /** Revision 15: rows added by the hundred, at their own address. */
+    batch?: "rows.batch",
   ): Promise<z.output<Schema>> {
     await this.projects.refuseProtected(params);
     return this.health.write(params, async (target) => {
       await this.admin.require(target, "tables");
-      return this.admin.send(target, method, `tables/${params.table}/rows`, body, schema);
+      if (batch) await this.admin.require(target, batch);
+      const path = `tables/${params.table}/rows${batch ? "/batch" : ""}`;
+      return this.admin.send(target, method, path, body, schema);
     });
   }
 }

@@ -17,6 +17,7 @@ import {
   apiRoutes,
   health,
   LOCAL,
+  localRepository,
   MAIN_API,
   PROJECT,
   project,
@@ -202,6 +203,84 @@ describe("the page of a workflow", () => {
       ["v2", "en vidage", "2"],
       ["v1", "retirée", "0"],
     ]);
+  });
+
+  it("says the commit that created each version and why, from the history of its branch (ADR 0022)", async () => {
+    const ship = workflows.workflows.find((workflow) => workflow.slug === "ship-order")!;
+    let asked: URLSearchParams | undefined;
+    worker.use(
+      getListEnvironmentWorkflowsMockHandler({
+        ...workflows,
+        workflows: [
+          {
+            ...ship,
+            currentVersion: 2,
+            versions: [
+              { version: 1, status: "draining", trigger: "event", createdAt: null, unfinished: 1 },
+              { version: 2, status: "active", trigger: "event", createdAt: null, unfinished: 0 },
+            ],
+          },
+        ],
+      }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+      http.get("*/projects/:projectId/repository/version-history", ({ request }) => {
+        asked = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          branch: "main",
+          head: "f".repeat(40),
+          path: "apps/api/src/orders/ship-order.workflow.ts",
+          versions: [
+            {
+              version: 2,
+              commit: "abc1234".padEnd(40, "0"),
+              at: "2026-12-14T10:00:00.000Z",
+              reasons: ["étape label supprimée", "étape notify supprimée"],
+            },
+            {
+              version: 1,
+              commit: "9f8e7d6".padEnd(40, "0"),
+              at: "2026-12-10T10:00:00.000Z",
+              reasons: null,
+            },
+          ],
+          complete: true,
+        });
+      }),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order?tab=versions`);
+
+    await expect
+      .element(screen.getByTitle("Version courante, et le commit qui l'a créée"))
+      .toHaveTextContent("v2 · abc1234");
+    const table = screen.getByRole("region", { name: "Ses versions" });
+    await expect.element(table.getByText("abc1234")).toBeVisible();
+    const rows = [...table.element().querySelectorAll("tbody tr")].map((row) =>
+      [...row.querySelectorAll("td")].slice(3, 5).map((cell) => cell.textContent),
+    );
+    expect(rows).toEqual([
+      ["Étape label supprimée, étape notify supprimée", expect.stringMatching(/^abc1234 · /)],
+      ["Première version", expect.stringMatching(/^9f8e7d6 · /)],
+    ]);
+    // The branch the environment deploys: Local names none, so the default branch.
+    expect(Object.fromEntries(asked!)).toEqual({ branch: "main", slug: "ship-order" });
+  });
+
+  it("keeps the number alone where the history of its branch cannot be read", async () => {
+    let asked = 0;
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+      http.get("*/projects/:projectId/repository/version-history", () => {
+        asked += 1;
+        return HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 });
+      }),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order?tab=versions`);
+    const version = screen.getByTitle("Version courante, et le commit qui l'a créée");
+
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await expect.element(version).toBeVisible();
+    await expect.poll(() => version.element().textContent).toMatch(/^v\d+$/);
+    await expect.element(screen.getByRole("region", { name: "Ses versions" })).toBeVisible();
   });
 
   it("opens the workflow in the editor from its main button, on the branch of the environment", async () => {

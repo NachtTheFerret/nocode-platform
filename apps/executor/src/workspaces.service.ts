@@ -17,6 +17,7 @@ import {
   KEPT_VERSION,
   type ProjectIndex,
   readFile,
+  versionStarts,
 } from "@repo/element-index";
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
@@ -1385,6 +1386,30 @@ ${read}`,
         throw new NotFound(`No commit of ${branch} has version ${version} of ${slug}`);
       }
       return { branch, inHead: false, path: found.path, commit: found.commit, content: found.text };
+    });
+  }
+
+  /**
+   * When each version of the workflow `slug` started on the branch, and why (ADR 0022,
+   * « v4 · abc1234 »): read in the history of its file, as far as the index reads it.
+   */
+  async versionHistory(projectId: string, branch: string, slug: string) {
+    const index = await this.index(projectId, branch);
+    const workflow = index.elements.find(
+      (element) =>
+        element.kind === "workflow" && element.slug === slug && !KEPT_VERSION.test(element.path),
+    );
+    if (!workflow) throw new NotFound(`No workflow ${slug} in ${branch}`);
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const history =
+        (await repository.workflowHistory(index.head, [workflow.path], HISTORY_LIMITS)).get(
+          workflow.path,
+        ) ?? [];
+      const { versions, complete } = versionStarts(workflow.path, history, {
+        bounded: history.length >= HISTORY_LIMITS.perFile,
+      });
+      return { branch, head: index.head, path: workflow.path, versions, complete };
     });
   }
 

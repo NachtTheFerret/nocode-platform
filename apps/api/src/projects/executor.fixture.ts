@@ -7,6 +7,7 @@ import {
   MAX_DRAFT_LENGTH,
   type MigrationHint,
   type RepositorySearch,
+  type VersionHistory,
 } from "@repo/schemas";
 
 import { messageOf } from "#src/projects/background";
@@ -252,6 +253,19 @@ export class FakeExecutor implements Public<ExecutorClient> {
   }
 
   /** The index as the executor gives it: read from the files of the branch, without outlines. */
+  /**
+   * When each version of a workflow started: answered from `versionHistories`, set by a test,
+   * after the branch has the workflow.
+   */
+  readonly versionHistories = new Map<string, VersionHistory>();
+
+  async versionHistory(projectId: string, branch: string, slug: string) {
+    this.record("versionHistory", projectId);
+    const history = this.versionHistories.get(`${projectId} ${branch} ${slug}`);
+    if (!history) throw new ExecutorError(404, "not_found", `No workflow ${slug} in ${branch}`);
+    return history;
+  }
+
   /**
    * Where the code of a version is: the branch, else the newest commit the fake made that has it
    * (its commits in the order they were made).

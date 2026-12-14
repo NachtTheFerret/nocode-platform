@@ -100,6 +100,8 @@ const fileSchema = readSchema.extend({
 
 const indexSchema = z.object({ branch: z.string().min(1).max(200) });
 
+const versionHistorySchema = indexSchema.extend({ slug: z.string().min(1).max(200) });
+
 const versionSourceSchema = indexSchema.extend({
   slug: z.string().min(1).max(200),
   version: z.coerce.number().int().min(1),
@@ -272,6 +274,14 @@ export class WorkspacesController {
     @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
   ) {
     return this.workspaces.index(projectId, query.branch);
+  }
+
+  @Get("version-history")
+  readVersionHistory(
+    @Param("projectId") projectId: string,
+    @Query({ schema: versionHistorySchema }) query: z.output<typeof versionHistorySchema>,
+  ) {
+    return this.workspaces.versionHistory(projectId, query.branch, query.slug);
   }
 
   @Get("version-source")

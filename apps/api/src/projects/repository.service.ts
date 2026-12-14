@@ -422,6 +422,11 @@ export class RepositoryService {
     return this.executor.index(projectId, branch);
   }
 
+  async versionHistory(projectId: string, branch: string, slug: string) {
+    await this.existing(projectId);
+    return this.executor.versionHistory(projectId, branch, slug);
+  }
+
   async versionSource(projectId: string, branch: string, slug: string, version: number) {
     await this.existing(projectId);
     return this.executor.versionSource(projectId, branch, slug, version);

@@ -5,6 +5,7 @@ import {
   keepVersion,
   type KeptVersion,
   restoreVersion,
+  versionStarts,
 } from "./keep-version";
 import { readFile } from "./read-file";
 
@@ -229,5 +230,59 @@ describe("restoreVersion", () => {
     expect(restoreVersion({ path: PATH, text: BEFORE, version: 3, module: MODULE })).toEqual({
       refused: `${PATH} ne déclare pas la version 3 de ce workflow.`,
     });
+  });
+});
+
+describe("versionStarts", () => {
+  const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T10:00:00.000Z`;
+  const v = (version: number, steps: string[]) =>
+    source(steps, `  slug: "ship-order",\n  version: ${version},`);
+
+  it("gives each version the oldest commit that has it, and why it followed the one before", () => {
+    const history = [
+      { commit: "5".repeat(40), at: at(5), text: v(3, ["reserve", "pack"]) },
+      { commit: "4".repeat(40), at: at(4), text: v(3, ["reserve"]) },
+      { commit: "3".repeat(40), at: at(3), text: v(2, ["reserve", "label", "notify"]) },
+      { commit: "2".repeat(40), at: at(2), text: v(2, ["reserve", "label"]) },
+      { commit: "1".repeat(40), at: at(1), text: BEFORE.replace(`"label"`, `"print"`) },
+    ];
+
+    expect(versionStarts(PATH, history)).toEqual({
+      versions: [
+        {
+          version: 3,
+          commit: "4".repeat(40),
+          at: at(4),
+          reasons: ["étape label supprimée", "étape notify supprimée"],
+        },
+        { version: 2, commit: "2".repeat(40), at: at(2), reasons: ["étape print supprimée"] },
+        { version: 1, commit: "1".repeat(40), at: at(1), reasons: null },
+      ],
+      complete: true,
+    });
+  });
+
+  it("stops where the file was not there, and says when the oldest commit read may not be its start", () => {
+    const history = [
+      { commit: "3".repeat(40), at: at(3), text: v(2, ["reserve"]) },
+      { commit: "2".repeat(40), at: at(2), text: null },
+      { commit: "1".repeat(40), at: at(1), text: BEFORE },
+    ];
+    expect(versionStarts(PATH, history)).toEqual({
+      versions: [{ version: 2, commit: "3".repeat(40), at: at(3), reasons: null }],
+      complete: true,
+    });
+    // The bound of the history reached: the oldest version read may have started before.
+    expect(versionStarts(PATH, history.slice(0, 1), { bounded: true })).toEqual({
+      versions: [{ version: 2, commit: "3".repeat(40), at: at(3), reasons: null }],
+      complete: false,
+    });
+    // A version raised by hand with no breaking change has no reason.
+    expect(
+      versionStarts(PATH, [
+        { commit: "2".repeat(40), at: at(2), text: v(2, ["reserve", "label"]) },
+        { commit: "1".repeat(40), at: at(1), text: BEFORE },
+      ]).versions[0]!.reasons,
+    ).toEqual([]);
   });
 });

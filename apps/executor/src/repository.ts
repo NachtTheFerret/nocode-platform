@@ -422,10 +422,10 @@ export class Repository {
     paths: readonly string[],
     limits: { commits: number; perFile: number; bytes: number },
   ) {
-    const histories = new Map<string, { commit: string; text: string | null }[]>();
+    const histories = new Map<string, { commit: string; at: string; text: string | null }[]>();
     // One `<commit>:<path>` a line for cat-file: a path with a line feed has no history read.
     const wanted = new Set(paths.filter((path) => !path.includes("\n")));
-    const asked: { path: string; commit: string }[] = [];
+    const asked: { path: string; commit: string; at: string }[] = [];
     const counts = new Map<string, number>();
     if (wanted.size === 0) return histories;
     // Paths are literal here (GIT_LITERAL_PATHSPECS): given by name, a few thousand characters
@@ -436,7 +436,8 @@ export class Repository {
           "log",
           "--first-parent",
           "--no-renames",
-          "--format=%x01%H",
+          // The committer's date, strict ISO 8601: when the commit landed on the branch.
+          "--format=%x01%H %cI",
           "--name-only",
           "-z",
           `--max-count=${limits.commits}`,
@@ -447,12 +448,13 @@ export class Repository {
         { maxOutput: 16 * 1024 * 1024 },
       );
       for (const record of stdout.toString().split("\x01").filter(Boolean)) {
-        const [commit, ...names] = record.split(/[\n\0]/).filter(Boolean);
+        const [header, ...names] = record.split(/[\n\0]/).filter(Boolean);
+        const [commit, at] = header!.split(" ");
         for (const path of names) {
           const kept = counts.get(path) ?? 0;
           if (!wanted.has(path) || kept >= limits.perFile) continue;
           counts.set(path, kept + 1);
-          asked.push({ path, commit: objectId(commit!) });
+          asked.push({ path, commit: objectId(commit!), at: new Date(at!).toISOString() });
         }
       }
     }
@@ -473,7 +475,8 @@ export class Repository {
       const history = histories.get(entry.path) ?? [];
       histories.set(entry.path, history);
       if (header.endsWith(" missing")) {
-        if (!ended.has(entry.path)) history.push({ commit: entry.commit, text: null });
+        if (!ended.has(entry.path))
+          history.push({ commit: entry.commit, at: entry.at, text: null });
         continue;
       }
       const size = Number(header.split(" ")[2]);
@@ -489,7 +492,7 @@ export class Repository {
         }
       }
       if (text === undefined) ended.add(entry.path);
-      else history.push({ commit: entry.commit, text });
+      else history.push({ commit: entry.commit, at: entry.at, text });
     }
     return histories;
   }

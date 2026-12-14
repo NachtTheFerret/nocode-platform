@@ -172,6 +172,34 @@ export const indexProblemSchema = z.object({
 
 export const elementIndexQuerySchema = z.object({ branch: branchNameSchema });
 
+/** The workflow whose versions are read in the history of a branch. */
+export const versionHistoryQuerySchema = elementIndexQuerySchema.extend({
+  slug: z.string().min(1).max(200),
+});
+
+/**
+ * When each version of a workflow started on a branch, and why (ADR 0022, « v4 · abc1234 »),
+ * newest first. `reasons`: the breaking changes against the version before; empty for a number
+ * raised with none; null for the oldest version read. `complete` is false when the history read
+ * was cut by its bound: the oldest version may have started before.
+ */
+export const versionHistorySchema = z.object({
+  branch: z.string(),
+  head: z.string(),
+  path: z.string(),
+  versions: z.array(
+    z.object({
+      version: z.int(),
+      commit: z.string(),
+      at: z.iso.datetime(),
+      reasons: z.array(z.string()).nullable(),
+    }),
+  ),
+  complete: z.boolean(),
+});
+
+export type VersionHistory = z.infer<typeof versionHistorySchema>;
+
 /** The code of a version of a workflow, looked for to restore it for the runs it blocks. */
 export const versionSourceQuerySchema = elementIndexQuerySchema.extend({
   slug: z.string().min(1).max(200),

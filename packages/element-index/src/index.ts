@@ -88,6 +88,8 @@ export {
   type KeptVersion,
   restoreVersion,
   versionRaise,
+  type VersionStart,
+  versionStarts,
 } from "./keep-version";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
 export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";

@@ -46,6 +46,8 @@ import {
   repositoryRawQuerySchema,
   repositorySchema,
   repositoryTreeSchema,
+  versionHistoryQuerySchema,
+  versionHistorySchema,
   versionSourceQuerySchema,
   versionSourceSchema,
 } from "@repo/schemas";
@@ -236,6 +238,21 @@ export class RepositoryController {
     @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
   ) {
     return this.repositories.index(projectId, query.branch);
+  }
+
+  /**
+   * When each version of a workflow started on the branch, its commit and why (ADR 0022). 404
+   * when the branch has no such workflow.
+   */
+  @Get("version-history")
+  @OnTheRepository()
+  @SerializeOptions({ schema: versionHistorySchema })
+  @ApiOkResponse({ standardSchema: versionHistorySchema.meta({ id: "VersionHistory" }) })
+  readVersionHistory(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: versionHistoryQuerySchema }) query: z.output<typeof versionHistoryQuerySchema>,
+  ) {
+    return this.repositories.versionHistory(projectId, query.branch, query.slug);
   }
 
   /**

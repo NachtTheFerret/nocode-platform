@@ -3883,6 +3883,53 @@ export class ShipOrderWorkflowV1 {
       .expect(404);
   });
 
+  // « Télécharger le code » (staging test of 2026-12-13, owner's yes of 2026-12-14): the code of
+  // a project with no remote, which no clone can get.
+  it("serves the committed files of a branch as a zip named for the project and the branch", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    // « Ma Boutique », the name newProject gives.
+    const slug = "ma-boutique";
+    await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "feature/orders", from: "main" })
+      .expect(201);
+    const archive = (branch: string) =>
+      api()
+        .get(`/projects/${id}/repository/archive`)
+        .query({ branch })
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => done(null, Buffer.concat(chunks)));
+        });
+
+    const main = await archive("main").expect(200);
+    expect(main.body.toString()).toBe(`zip of main under ${slug}-main/`);
+    expect(main.headers).toMatchObject({
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${slug}-main.zip"; filename*=UTF-8''${slug}-main.zip`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    });
+    expect(executor.calls.at(-1)).toMatchObject({ action: "archive" });
+    // A branch in a folder: its slash would be a folder in the name of the file.
+    const feature = await archive("feature/orders").expect(200);
+    expect(feature.body.toString()).toBe(`zip of feature/orders under ${slug}-feature-orders/`);
+    expect(feature.headers["content-disposition"]).toBe(
+      `attachment; filename="${slug}-feature-orders.zip"; filename*=UTF-8''${slug}-feature-orders.zip`,
+    );
+
+    await archive("nope").expect(404);
+    await api().get(`/projects/${id}/repository/archive`).expect(400);
+    await archive("a..b").expect(400);
+    await api()
+      .get(`/projects/${randomUUID()}/repository/archive`)
+      .query({ branch: "main" })
+      .expect(404);
+  });
+
   it("gives the element index of a branch, as the executor reads it", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

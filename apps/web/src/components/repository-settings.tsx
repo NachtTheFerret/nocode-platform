@@ -6,7 +6,7 @@ import {
 } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { GitBranch, RefreshCw, TriangleAlert } from "lucide-react";
+import { Download, GitBranch, RefreshCw, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
 import {
@@ -15,6 +15,7 @@ import {
   fetchRepository,
   getGetRepositoryQueryKey,
   getListProjectsQueryKey,
+  getReadRepositoryArchiveUrl,
   linkRemote,
   replaceRepositoryToken,
   useGetRepository,
@@ -23,7 +24,7 @@ import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { errorMessage, FormError } from "#src/components/form";
 import { QueryState } from "#src/components/load-state";
 import { Time } from "#src/components/time";
-import { Button } from "#src/components/ui/button";
+import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
@@ -439,7 +440,11 @@ function RepositoryDetails({
           </Button>
         </div>
       ) : (
-        <Branches project={project} workspace={repository.workspace} />
+        <Branches
+          project={project}
+          workspace={repository.workspace}
+          downloadable={repository.remote === null}
+        />
       )}
     </div>
   );
@@ -623,9 +628,12 @@ function ReplaceToken({
 function Branches({
   project,
   workspace,
+  downloadable,
 }: {
   project: Project;
   workspace: NonNullable<Repository["workspace"]>;
+  /** No remote: no clone gets the code of a branch, which is downloaded here instead. */
+  downloadable: boolean;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
@@ -655,12 +663,22 @@ function Branches({
                   <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs">par défaut</span>
                 )}
               </span>
-              <code
-                className="shrink-0 font-mono text-xs text-muted-foreground"
-                title={branch.head}
-              >
-                {branch.head.slice(0, 7)}
-              </code>
+              <span className="flex shrink-0 items-center gap-2">
+                <code className="font-mono text-xs text-muted-foreground" title={branch.head}>
+                  {branch.head.slice(0, 7)}
+                </code>
+                {downloadable && (
+                  <a
+                    href={getReadRepositoryArchiveUrl(project.id, { branch: branch.name })}
+                    download
+                    aria-label={`Télécharger le code de ${branch.name} (.zip)`}
+                    title={`Télécharger le code de ${branch.name} (.zip), sans les changements pas encore commités`}
+                    className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+                  >
+                    <Download aria-hidden />
+                  </a>
+                )}
+              </span>
             </li>
           ))}
         </ul>

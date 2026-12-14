@@ -137,6 +137,14 @@ export interface ExecutorRaw {
   content: string;
 }
 
+/** The committed files of a branch as a zip, in base64, with the commit they are of. */
+export interface ExecutorArchive {
+  branch: string;
+  commit: string;
+  size: number;
+  content: string;
+}
+
 /** The drafts of a branch its checks put over its head: when the latest was saved, and each. */
 export interface ChecksDrafts {
   savedAt: string;
@@ -260,6 +268,11 @@ export class ExecutorClient {
   /** The bytes of a file, whatever they hold: an image to show, a file to download. */
   raw(projectId: string, branch: string, path: string) {
     return this.call<ExecutorRaw>("GET", projectId, "raw", { query: { branch, path } });
+  }
+
+  /** The committed files of a branch as a zip, each under `prefix/`. */
+  archive(projectId: string, branch: string, prefix: string) {
+    return this.call<ExecutorArchive>("GET", projectId, "archive", { query: { branch, prefix } });
   }
 
   /** The element index of a branch (ADR 0020): its workflows, functions, events, tables, problems. */

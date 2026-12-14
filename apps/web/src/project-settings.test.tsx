@@ -12,7 +12,14 @@ import {
 } from "#src/api/generated/api.msw";
 import type { ApplicationsRead, Project, Repository } from "#src/api/generated/api.schemas";
 import { getPreferences } from "#src/lib/preferences";
-import { linkedRepository, LOCAL, localRepository, MAIN_API, project } from "#src/test-fixtures";
+import {
+  linkedRepository,
+  LOCAL,
+  localRepository,
+  MAIN_API,
+  PROJECT,
+  project,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const SITE = "0198f0b2-0000-7000-8000-0000000000c1";
@@ -1114,6 +1121,46 @@ describe("the repository of a project", () => {
       )
       .toBeVisible();
     expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
+  });
+
+  it("offers the code of each branch as a zip while the project has no remote", async () => {
+    worker.use(
+      repositoryOf({
+        ...localRepository,
+        workspace: {
+          defaultBranch: "main",
+          branches: [
+            { name: "main", head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" },
+            { name: "feature/orders", head: "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c" },
+          ],
+        },
+      }),
+    );
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+
+    const feature = section.getByRole("link", {
+      name: "Télécharger le code de feature/orders (.zip)",
+    });
+    await expect
+      .element(feature)
+      .toHaveAttribute(
+        "href",
+        `/api/projects/${PROJECT}/repository/archive?branch=feature%2Forders`,
+      );
+    await expect.element(feature).toHaveAttribute("download");
+    await expect
+      .element(section.getByRole("link", { name: "Télécharger le code de main (.zip)" }))
+      .toBeVisible();
+  });
+
+  it("offers no zip of a branch once the project has a remote: a clone gets its code", async () => {
+    worker.use(repositoryOf(linkedRepository));
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+
+    await expect.element(section.getByText("par défaut")).toBeVisible();
+    expect(section.getByRole("link", { name: /^Télécharger le code/ }).query()).toBeNull();
   });
 
   it("reads again the branch of each environment once the repository is made: Production follows its main branch (J7)", async () => {

@@ -703,6 +703,33 @@ describe("a workspace with a remote", () => {
       .expect(404);
   });
 
+  // « Télécharger le code » of a project with no remote: its committed files, in base64 as the
+  // bytes of a file are.
+  it("gives the committed files of a branch as a zip, under the folder the API names", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [
+      { path: "apps/api/src/main.ts", content: "main" },
+      { path: "README.md", content: "# Boutique" },
+    ]).expect(201);
+    const archive = await api("get", `/v1/projects/${id}/archive`)
+      .query({ branch: "main", prefix: "boutique-main" })
+      .expect(200);
+    expect(archive.body).toMatchObject({ branch: "main", commit: first.body.commit });
+    const zip = Buffer.from(archive.body.content, "base64");
+    expect(archive.body.size).toBe(zip.length);
+    expect(zip.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    expect(zip.includes("boutique-main/apps/api/src/main.ts")).toBe(true);
+    expect(zip.includes("boutique-main/README.md")).toBe(true);
+
+    await api("get", `/v1/projects/${id}/archive`)
+      .query({ branch: "none", prefix: "boutique-none" })
+      .expect(404);
+    // A folder that git could read as an option, or that leaves the archive's own.
+    for (const prefix of ["", "-o", "../up", "a/b", "a b", ".hidden"]) {
+      await api("get", `/v1/projects/${id}/archive`).query({ branch: "main", prefix }).expect(400);
+    }
+  });
+
   it("pushes each commit, keeps an executable file executable", async () => {
     const { origin, work } = await remote("push", { "run.sh": "echo 1\n" });
     await git(work, "update-index", "--chmod=+x", "run.sh");

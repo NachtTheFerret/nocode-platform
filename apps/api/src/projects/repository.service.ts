@@ -449,6 +449,18 @@ export class RepositoryService {
     return { path: raw.path, sha: raw.sha, bytes: Buffer.from(raw.content, "base64") };
   }
 
+  /**
+   * The committed files of a branch as a zip, and its name: the project and the branch, whose
+   * slashes would be folders in the name of a file. Its files are in a folder of that name.
+   */
+  async archive(projectId: string, branch: string) {
+    const project = await this.project(projectId);
+    await this.existing(projectId);
+    const name = `${project.slug}-${branch.replaceAll("/", "-")}`;
+    const archive = await this.executor.archive(projectId, branch, name);
+    return { name, bytes: Buffer.from(archive.content, "base64") };
+  }
+
   async index(projectId: string, branch: string) {
     await this.existing(projectId);
     return this.executor.index(projectId, branch);

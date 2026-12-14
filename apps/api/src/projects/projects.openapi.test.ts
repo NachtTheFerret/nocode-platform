@@ -103,6 +103,7 @@ describe("the document of the routes of the projects", () => {
       readRepositoryTree: repository("200"),
       readRepositoryFile: repository("200"),
       readRepositoryRaw: repository("200", "304", "413"),
+      readRepositoryArchive: repository("200", "413"),
       readRepositoryFiles: repository("200"),
       readElementIndex: repository("200"),
       readVersionHistory: repository("200"),

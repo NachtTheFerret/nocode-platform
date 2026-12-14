@@ -63,6 +63,12 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
  */
 export const MAX_RAW_BYTES = 20 * 1024 * 1024;
 
+/**
+ * The largest zip of a branch the console downloads (« Télécharger le code »): a generated
+ * project weighs less than a megabyte, its images and fixtures aside. Sent in base64 as well.
+ */
+export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
+
 /** The most files a migrations job commits at once: drizzle-kit writes two per migration. */
 const MAX_MIGRATION_FILES = 1000;
 /** What the element index reads of a branch: its element files and modules, each this small. */
@@ -1437,6 +1443,15 @@ ${read}`,
       const { repository } = await this.repository(projectId);
       const { bytes, ...blob } = await repository.readBlob(branch, path, MAX_RAW_BYTES);
       return { branch, ...blob, content: bytes.toString("base64") };
+    });
+  }
+
+  /** The committed files of a branch as a zip, in base64: the code of a project with no remote. */
+  archive(projectId: string, branch: string, prefix: string) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const { commit, bytes } = await repository.archive(branch, prefix, MAX_ARCHIVE_BYTES);
+      return { branch, commit, size: bytes.length, content: bytes.toString("base64") };
     });
   }
 

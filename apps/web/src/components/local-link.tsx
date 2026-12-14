@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState, useSyncExternalStore } from "react";
 
-import { useGetRepository } from "#src/api/generated/api";
+import { getReadRepositoryArchiveUrl, useGetRepository } from "#src/api/generated/api";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -41,6 +41,7 @@ export function LocalLink({
   projectId,
   projectSlug,
   environmentId,
+  branch,
   applications,
   unreachable,
   checkedAt,
@@ -50,6 +51,8 @@ export function LocalLink({
   /** Where its repository is set: a project with no remote is linked there first. */
   projectSlug: string;
   environmentId: string;
+  /** The branch Local runs, whose code a project with no remote downloads; null: none set. */
+  branch: string | null;
   applications: LocalApplication[];
   /** Nothing answers on this machine: the project is not started. */
   unreachable: boolean;
@@ -63,6 +66,14 @@ export function LocalLink({
   // the project is linked to a remote and cloned (first pass of the staging test of 2026-12-13).
   // Unknown yet, the step is the usual one.
   const withoutRemote = repository.data !== undefined && repository.data.remote === null;
+  // The code to download: of Local's branch, else of the main one; none while the execution
+  // server does not answer, as its branches are not known.
+  const workspace = repository.data?.workspace;
+  const archived = workspace
+    ? branch !== null && workspace.branches.some((candidate) => candidate.name === branch)
+      ? branch
+      : workspace.defaultBranch
+    : undefined;
   const id = useId();
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string>();
@@ -118,15 +129,32 @@ export function LocalLink({
                 </span>
                 <span className="text-muted-foreground">
                   Son code n'est que sur le serveur d'exécution de l'outil : votre machine ne peut
-                  pas l'avoir tel quel. Reliez-le d'abord à un dépôt distant (GitHub, GitLab…),
-                  clonez ce dépôt sur votre machine, puis, dans son dossier :
+                  pas l'avoir tel quel. Téléchargez-le, ou reliez-le à un dépôt distant (GitHub,
+                  GitLab…) et clonez ce dépôt sur votre machine. Puis, dans son dossier :
                 </span>
-                <Link
-                  {...projectSettingsLink(projectSlug, "repository")}
-                  className={cn("hit-area w-fit", sentenceLink)}
-                >
-                  Relier un dépôt distant
-                </Link>
+                <span className="flex flex-wrap gap-x-4 gap-y-1">
+                  {archived !== undefined && (
+                    <a
+                      href={getReadRepositoryArchiveUrl(projectId, { branch: archived })}
+                      download
+                      className={cn("hit-area w-fit", sentenceLink)}
+                    >
+                      Télécharger le code de {archived} (.zip)
+                    </a>
+                  )}
+                  <Link
+                    {...projectSettingsLink(projectSlug, "repository")}
+                    className={cn("hit-area w-fit", sentenceLink)}
+                  >
+                    Relier un dépôt distant
+                  </Link>
+                </span>
+                {archived !== undefined && (
+                  <span className="text-muted-foreground">
+                    L'archive contient le code commité de {archived}, sans les changements pas
+                    encore commités.
+                  </span>
+                )}
                 <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
                   pnpm install && pnpm dev
                 </code>

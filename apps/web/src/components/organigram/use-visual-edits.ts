@@ -226,8 +226,17 @@ export function carry(
 /** An edit whose offsets are moved; undefined when its part went. */
 export function moveEdit(edit: Edit, map: OffsetMap): Edit | undefined {
   // A workflow is named by its place among those of its file, which an edit does not move; so are
-  // the schema a field is added to and the table a column is added to.
-  if ("workflow" in edit || edit.kind === "field-add" || edit.kind === "column-add") return edit;
+  // the schema a field is added to, the table a column is added to, and a column constrained (by
+  // its table and its name).
+  if (
+    "workflow" in edit ||
+    edit.kind === "field-add" ||
+    edit.kind === "column-add" ||
+    edit.kind === "column-constraints" ||
+    edit.kind === "column-unique"
+  ) {
+    return edit;
+  }
   // A rule added to a field moves with it; one on all the fields of a schema is named as one is.
   if (edit.kind === "rule-add") {
     if (!("at" in edit.on)) return edit;

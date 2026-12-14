@@ -1,3 +1,5 @@
+import type { ColumnConstraints, TableCheck } from "./table-checks";
+
 /** Where something is in its file: offsets, and lines from 1. */
 export interface Location {
   from: number;
@@ -536,6 +538,8 @@ export interface IndexedTable {
   declaredAs?: string;
   name?: string;
   columns: TableColumn[];
+  /** The checks of the table that are not a column's constraints the form writes: the code's. */
+  checks?: TableCheck[];
 }
 
 /**
@@ -565,6 +569,10 @@ export interface TableColumn {
   defaultNow?: true;
   /** What `.references(() => clientsTable.id)` points at: the variable of the table, its column. */
   references?: { table: string; column: string };
+  /** `.unique()` written on it: no two rows hold the same value. */
+  unique?: true;
+  /** What the checks of its table the form writes say of it (J23): its bounds, its pattern… */
+  constraints?: ColumnConstraints;
 }
 
 export type IndexedElement = IndexedWorkflow | IndexedFunction | IndexedEvent | IndexedTable;

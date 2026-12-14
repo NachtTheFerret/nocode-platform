@@ -698,13 +698,17 @@ export class DraftsService {
         `The branch changed ${stale.map((row) => row.path).join(", ")} since: merge first`,
       );
     }
+    // The empty `.gitkeep` that « Nouveau dossier » writes holds a folder git would not keep: once
+    // the commit adds another file under that folder, it holds nothing, and it went in all the
+    // same (test of 2026-12-13, J41). Left out, its draft is given up with the others.
+    const kept = rows.filter((row) => !holdsOnlyAFolder(row, rows));
     const result = await this.repositories.commit(projectId, {
       branch: body.branch,
       parent: status.head,
       message: body.message,
       author: body.author,
       // A text goes as it always did; the executor reads a text when nothing says otherwise.
-      changes: rows.map((row) => ({
+      changes: kept.map((row) => ({
         path: row.path,
         content: row.content,
         ...(row.encoding === "base64" && { encoding: "base64" as const }),
@@ -739,7 +743,7 @@ export class DraftsService {
     );
     // Dev deploys each commit on its branch (ADR 0020), in the background as well.
     this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
-    return { ...result, committed: rows.map((row) => row.path).toSorted() };
+    return { ...result, committed: kept.map((row) => row.path).toSorted() };
   }
 
   /**
@@ -782,4 +786,20 @@ function migrationMessage(hints: MigrationHint[]) {
     ...(renamed.length > 0 ? [`Renommages : ${renamed.join(", ")}`] : []),
     ...(created.length > 0 ? [`Ajouts : ${created.join(", ")}`] : []),
   ].join("\n");
+}
+
+/**
+ * Whether `row` adds the empty `.gitkeep` of a folder that another file added by the same commit
+ * holds already: a `.gitkeep` written by hand, with a text, is the project's own and goes.
+ */
+function holdsOnlyAFolder(row: Row, rows: readonly Row[]) {
+  if (row.baseSha !== null || row.content !== "" || !row.path.endsWith("/.gitkeep")) return false;
+  const folder = row.path.slice(0, -".gitkeep".length);
+  return rows.some(
+    (other) =>
+      other !== row &&
+      other.baseSha === null &&
+      other.content !== null &&
+      other.path.startsWith(folder),
+  );
 }

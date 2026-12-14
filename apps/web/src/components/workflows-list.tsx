@@ -9,7 +9,7 @@ import { MiniBars } from "#src/components/charts/mini-bars";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { PageHeading } from "#src/components/page-heading";
-import { usePlanFollowsDev } from "#src/components/plan-follows-dev";
+import { startingWords, usePlanFollowsDev } from "#src/components/plan-follows-dev";
 import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { statusClass } from "#src/components/status";
@@ -99,7 +99,7 @@ export function WorkflowsList({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
-  usePlanFollowsDev(place, environment);
+  const { starting } = usePlanFollowsDev(place, environment);
   const days = useWorkflowDays(place, health.data);
   const groups = workflowGroups({
     applications: project.applications,
@@ -187,6 +187,10 @@ export function WorkflowsList({
       );
     }
     if (!lastUpOf(health.data)) {
+      // Dev deploys: its applications start, and do not answer yet (test of 2026-12-13, J18).
+      if (starting) {
+        return <Loading>{startingWords(starting)}</Loading>;
+      }
       return (
         <>
           {stale}
@@ -278,7 +282,11 @@ export function WorkflowsList({
           {countOf(count, "workflow affiché", "workflows affichés")}
         </p>
         <DaysUnread days={days} />
-        {all.length === 0 ? (
+        {all.length === 0 && starting ? (
+          // What answers while Dev deploys is the version before, or none: the list is not there
+          // yet, which « Aucun workflow » would deny (test of 2026-12-13, J18).
+          <Loading>{startingWords(starting)}</Loading>
+        ) : all.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Aucun workflow dans {environment.name}.
             {environment.deployedByTool &&

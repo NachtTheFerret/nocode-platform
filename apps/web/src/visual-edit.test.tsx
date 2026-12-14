@@ -1251,7 +1251,13 @@ describe("adding, removing and renaming parts", () => {
       menu.getByRole("group", { name: group }).getByRole("option").elements().map(label);
     // No table in the project, no function in its modules: the kinds that need one stay, to
     // create it (owner's ask, 2026-12-09).
-    expect(offered("Données")).toEqual(["Lire une ligne", "Insérer une ligne", "Mettre à jour"]);
+    expect(offered("Données")).toEqual([
+      "Lire une ligne",
+      "Lire des lignes",
+      "Insérer une ligne",
+      "Mettre à jour",
+      "Supprimer des lignes",
+    ]);
     expect(offered("Contrôle")).toEqual(["Si", "Pour chaque", "Essayer", "Groupe", "Dormir"]);
     expect(offered("Appels")).toEqual(["Appel HTTP", "Étape de code", "Appeler une fonction"]);
     expect(offered("Événements")).toEqual(["Émettre", "Attendre un événement"]);
@@ -1329,8 +1335,10 @@ describe("adding, removing and renaming parts", () => {
     await expect
       .element(menu.getByRole("option", { name: "Échouer", exact: true }))
       .toHaveAttribute("aria-selected", "true");
-    // Round to the first, then down the rows of Données to Si and Pour chaque.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // Round to the first, then down the five rows of Données to Si and Pour chaque.
+    await userEvent.keyboard(
+      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}",
+    );
     await expect.element(menu.getByRole("region", { name: "Aperçu : Pour chaque" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(menu).not.toBeInTheDocument();
@@ -1338,7 +1346,9 @@ describe("adding, removing and renaming parts", () => {
     expect(formatRequests).toBe(0);
 
     await end.click();
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
+    await userEvent.keyboard(
+      "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}",
+    );
     await expect
       .poll(code, SOON)
       .toContain(
@@ -4366,7 +4376,13 @@ return orderRow;`);
     const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
     expect(
       menu.getByRole("group", { name: "Données" }).getByRole("option").elements().map(label),
-    ).toEqual(["Lire une ligne", "Insérer une ligne", "Mettre à jour"]);
+    ).toEqual([
+      "Lire une ligne",
+      "Lire des lignes",
+      "Insérer une ligne",
+      "Mettre à jour",
+      "Supprimer des lignes",
+    ]);
     await menu.getByRole("option", { name: "Lire une ligne", exact: true }).hover();
     const preview = menu.getByRole("region", { name: "Aperçu : Lire une ligne" });
     // The tables the index knows, by their name in the database.
@@ -4416,6 +4432,86 @@ return orderRow;`);
       .toBeVisible();
   });
 
+  it("adds a read of rows from the menu, a hundred at most, and changes how many (J16)", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await menu.getByRole("option", { name: "Lire des lignes", exact: true }).click();
+    // Kept under the step's name, for the steps after it: a list to go through.
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("    await this.mark(order.id);\n    const rows = await this.rows();\n  }");
+    expect(formats.at(-1)).toContain(
+      "  @Step()\n  async rows() {\n    const rows = await this.db.select().from(ordersTable).limit(100);\n    return rows;\n  }\n}",
+    );
+    const drawer = screen.getByRole("complementary", { name: "rows · Lire des lignes" });
+    await expect.element(drawer, SOON).toBeVisible();
+    await expect
+      .element(drawer.getByRole("group", { name: "Champs gardés" }))
+      .toHaveAccessibleDescription("Chaque ligne : { id: text, status: text, total_cents: text }");
+    await expect
+      .element(
+        drawer
+          .getByRole("group", { name: "Si aucune ligne ne correspond" })
+          .getByRole("button", { name: "Continuer avec une liste vide" }),
+      )
+      .toHaveAttribute("aria-pressed", "true");
+
+    const most = drawer.getByRole("textbox", { name: "Lignes au plus" });
+    await expect.element(most).toHaveValue("100");
+    await most.fill("20");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain(".from(ordersTable).limit(20);");
+    // Empty: all of them.
+    await most.fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("    const rows = await this.db.select().from(ordersTable);\n    return rows;");
+    await expect
+      .element(drawer.getByRole("textbox", { name: "Lignes au plus" }), SOON)
+      .toHaveAttribute("placeholder", "Toutes");
+  });
+
+  it("adds a delete that deletes no row before its condition is changed, and keeps one (J16)", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await menu.getByRole("option", { name: "Supprimer des lignes", exact: true }).hover();
+    expect(
+      menu.getByRole("region", { name: "Aperçu : Supprimer des lignes" }).element().textContent,
+    ).toContain("elle ne supprime rien avant que vous la changiez");
+    await menu.getByRole("option", { name: "Supprimer des lignes", exact: true }).click();
+    // In the transaction of its step, its condition on the key of the table holding no row.
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        "  @Step({ transactional: true })\n  async deleteRows() {\n    await this.db.delete(ordersTable).where(inArray(ordersTable.id, []));\n  }",
+      );
+    expect(formats.at(-1)).toMatch(/import \{[^}]*\binArray\b[^}]*\} from "drizzle-orm";/);
+    const drawer = screen.getByRole("complementary", { name: "deleteRows · Supprimer des lignes" });
+    await expect
+      .element(
+        drawer.getByText(
+          "Elle ne supprime encore aucune ligne : aucune n'a id dans une liste vide. Changez cette condition.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    // Its only condition stays: without it, it would delete every row of its table.
+    const where = drawer.getByRole("region", { name: "Où" });
+    expect(where.getByRole("button", { name: "Retirer la condition sur id" }).query()).toBeNull();
+    await expect
+      .element(
+        drawer
+          .getByRole("group", { name: "Si aucune ligne n'est supprimée" })
+          .getByRole("button", { name: "Continuer" }),
+      )
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
   it("keeps the rows in the menu when the project has no table, and offers to create one", async () => {
     worker.use(http.get("*/projects/:projectId/repository/index", () => indexOf(INDEXED)));
     const screen = await open(CHARGE_ORDER);
@@ -4427,8 +4523,10 @@ return orderRow;`);
     await expect.element(rows).toBeVisible();
     expect(rows.getByRole("option").elements().map(label)).toEqual([
       "Lire une ligne",
+      "Lire des lignes",
       "Insérer une ligne",
       "Mettre à jour",
+      "Supprimer des lignes",
     ]);
     await menu.getByRole("combobox", { name: "Filtrer les éléments" }).fill("Mettre à jour");
     await expect

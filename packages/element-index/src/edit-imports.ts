@@ -14,6 +14,8 @@ import { ENGINE_MODULE } from "./workflow";
 export const LINE_WIDTH = 100;
 /** Where `httpRequest` comes from. */
 const RUNTIME_MODULE = "@repo/workflow/runtime";
+/** Where the operators of a `where` come from (database.ts says it too; it imports this file). */
+const DRIZZLE_MODULE = "drizzle-orm";
 
 /** Code imported from a project file: `#src/…` or relative. */
 const fromProject = (module: string) => module.startsWith("#") || module.startsWith(".");
@@ -28,6 +30,8 @@ export function importsFor(part: NewPart): [string, string][] {
       return [
         ...(part.does === "http" ? [["httpRequest", RUNTIME_MODULE] as [string, string]] : []),
         ...("table" in part ? [[part.table.local, part.table.from] as [string, string]] : []),
+        // The condition a delete starts with, which holds no row.
+        ...(part.does === "delete" ? [["inArray", DRIZZLE_MODULE] as [string, string]] : []),
         ["Step", ENGINE_MODULE],
       ];
     case "sleep":

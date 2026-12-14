@@ -88,8 +88,10 @@ export interface KnownFunctionStep extends Imported {
 /** A kind of part the writer adds. */
 type Kind =
   | "read"
+  | "list"
   | "insert"
   | "update"
+  | "delete"
   | "if"
   | "for"
   | "try"
@@ -104,7 +106,7 @@ type Kind =
   | "fail";
 
 /** The kinds that read or write a row of a table: the menu asks which. */
-const DATABASE: ReadonlySet<Kind> = new Set(["read", "insert", "update"]);
+const DATABASE: ReadonlySet<Kind> = new Set(["read", "list", "insert", "update", "delete"]);
 
 interface Item {
   kind: Kind;
@@ -173,6 +175,13 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
         when: "pour retrouver une commande, un client, un produit.",
       },
       {
+        kind: "list",
+        label: "Lire des lignes",
+        icon: Database,
+        does: "Lit les lignes d'une table qui remplissent ses conditions, cent au plus. Elles sont gardées ensemble sous le nom de l'étape : une liste, à parcourir avec « Pour chaque ».",
+        when: "pour les heures d'un chantier, les commandes d'un client.",
+      },
+      {
         kind: "insert",
         label: "Insérer une ligne",
         icon: Database,
@@ -185,6 +194,13 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
         icon: Database,
         does: "Change des colonnes des lignes d'une table qui remplissent ses conditions, que Postgres vérifie dans la requête.",
         when: "pour marquer une commande payée, diminuer un stock.",
+      },
+      {
+        kind: "delete",
+        label: "Supprimer des lignes",
+        icon: Database,
+        does: "Supprime les lignes d'une table qui remplissent ses conditions. Elle commence par une condition qu'aucune ligne ne remplit : elle ne supprime rien avant que vous la changiez.",
+        when: "pour retirer une réservation annulée, un brouillon.",
       },
     ],
   },
@@ -322,6 +338,21 @@ function partOf(
       return typeof row === "string"
         ? row
         : { kind: "step", name: "updateRows", does: "update", table: row };
+    case "list":
+      return typeof row === "string"
+        ? row
+        : { kind: "step", name: "rows", does: "list", table: row };
+    // Its first condition, on the key of the table as the generator names it, holds no row.
+    case "delete":
+      return typeof row === "string"
+        ? row
+        : {
+            kind: "step",
+            name: "deleteRows",
+            does: "delete",
+            table: row,
+            key: table?.columns.includes("id") ? "id" : (table?.columns[0] ?? "id"),
+          };
     case "if":
       return { kind: "if", condition: "true" };
     case "for":

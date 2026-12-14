@@ -152,8 +152,10 @@ export function undoesStep(outline: OutlineNode[], target: OutlineNode): boolean
 /** What a database step does, in the editor's words (F-tiroirs-donnees). */
 export const DB_OPERATIONS: Record<DbOperation["operation"], string> = {
   read: "Lire une ligne",
+  list: "Lire des lignes",
   insert: "Insérer une ligne",
   update: "Mettre à jour",
+  delete: "Supprimer des lignes",
 };
 
 /** A comparison of a `where` as it reads: `gte` is `≥`, `ilike` « contient ». */
@@ -181,7 +183,8 @@ const conditionWords = ({ column, operator, value }: DbCondition) =>
 
 /**
  * What a database step says on its card: its table, then what a row must hold (`où id =
- * orderId et (status = "paid" ou total < 3)`) or how many columns an insert writes.
+ * orderId et (status = "paid" ou total < 3)`) or how many columns an insert writes, and how many
+ * rows a read of rows gives at most.
  */
 export function databaseDetail(database: DbOperation) {
   const { where, values } = database;
@@ -200,7 +203,11 @@ export function databaseDetail(database: DbOperation) {
     database.operation === "insert" && count !== undefined
       ? `${count} ${count === 1 ? "valeur" : "valeurs"}`
       : undefined;
-  return [tableOfStep(database), conditions ?? written].filter(Boolean).join(" · ");
+  const most =
+    database.operation === "list" && database.limit !== undefined
+      ? `${database.limit} au plus`
+      : undefined;
+  return [tableOfStep(database), conditions ?? written, most].filter(Boolean).join(" · ");
 }
 
 /** « 3 actions »: what a step does, a query's check counted as an action of its own (P11). */

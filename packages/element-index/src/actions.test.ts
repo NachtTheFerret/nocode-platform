@@ -165,9 +165,10 @@ describe("the actions of a step written as a method", () => {
         `    await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));`,
       ).actions,
     ).toBeUndefined();
-    // Code alone, one statement or several.
+    // Code alone, one statement or several. (Rows read with `select().from(…)` are a query the
+    // reader knows since J16: a raw query stays code.)
     expect(
-      actionsOf(`    const rows = await this.db.select().from(ordersTable);
+      actionsOf(`    const rows = await this.db.execute(sql\`select id from orders\`);
     return rows.map((row) => row.id);`).actions,
     ).toBeUndefined();
     // What it returns, alone.

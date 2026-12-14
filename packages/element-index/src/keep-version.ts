@@ -231,3 +231,74 @@ export function restoreVersion({
     throw error;
   }
 }
+
+/** The breaking changes from one code of a workflow to the next, whatever their numbers. */
+function breakingReasons(path: string, before: string, after: string) {
+  const old = workflowIn(path, before);
+  const now = workflowIn(path, after);
+  if (!old || !now) return [];
+  const change = compareVersions(old, now);
+  return change.breaking ? change.reasons : [];
+}
+
+/** When each version of a workflow started, and why: what `versionStarts` reads in git. */
+export interface VersionStart {
+  version: number;
+  /** The oldest commit of the branch, along its first parents, whose file has this version. */
+  commit: string;
+  /** When that commit landed. */
+  at: string;
+  /**
+   * The breaking changes against the last code of the version before; empty for a number raised
+   * with none; null for the oldest version read, which followed nothing read.
+   */
+  reasons: string[] | null;
+}
+
+/**
+ * The versions of the workflow in `path`, newest first, from its `history` newest first (ADR 0022,
+ * « v4 · abc1234 »). The history stops where the file was not there, or was no workflow.
+ * `complete` is false when the history read was cut by its bound: the oldest version may have
+ * started before its oldest commit read.
+ */
+export function versionStarts(
+  path: string,
+  history: readonly { commit: string; at: string; text: string | null }[],
+  { bounded = false }: { bounded?: boolean } = {},
+): { versions: VersionStart[]; complete: boolean } {
+  const groups: {
+    version: number;
+    newest: string;
+    oldest: { commit: string; at: string; text: string };
+  }[] = [];
+  let complete = bounded ? false : true;
+  for (const entry of history) {
+    const workflow = entry.text === null ? undefined : workflowIn(path, entry.text);
+    if (entry.text === null || workflow?.version === undefined) {
+      complete = true;
+      break;
+    }
+    const last = groups.at(-1);
+    if (last?.version === workflow.version) {
+      last.oldest = { commit: entry.commit, at: entry.at, text: entry.text };
+    } else {
+      groups.push({
+        version: workflow.version,
+        newest: entry.text,
+        oldest: { commit: entry.commit, at: entry.at, text: entry.text },
+      });
+    }
+  }
+  return {
+    versions: groups.map((group, index) => {
+      const before = groups[index + 1];
+      return {
+        version: group.version,
+        commit: group.oldest.commit,
+        at: group.oldest.at,
+        reasons: before ? breakingReasons(path, before.newest, group.oldest.text) : null,
+      };
+    }),
+    complete,
+  };
+}

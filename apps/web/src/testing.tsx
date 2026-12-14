@@ -156,6 +156,10 @@ const fallbacks = [
   http.put("*/projects/:projectId/repository", () =>
     HttpResponse.json(localRepository, { status: 201 }),
   ),
+  // No history of a workflow read: the versions say their numbers alone.
+  http.get("*/projects/:projectId/repository/version-history", () =>
+    HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+  ),
   // No job of the executor yet.
   http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
   // No view of the runs saved.

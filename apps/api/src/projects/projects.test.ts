@@ -3600,6 +3600,36 @@ describe("the repository of a project", () => {
     expect(JSON.stringify(invalid.body)).toContain("Un identifiant de commit");
   });
 
+  it("says when each version of a workflow started, as the executor reads it (ADR 0022)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const history = {
+      branch: "main",
+      head: "a".repeat(40),
+      path: "apps/api/src/orders/ship-order.workflow.ts",
+      versions: [
+        {
+          version: 2,
+          commit: "b".repeat(40),
+          at: "2026-12-14T10:00:00.000Z",
+          reasons: ["étape label supprimée"],
+        },
+        { version: 1, commit: "c".repeat(40), at: "2026-12-10T10:00:00.000Z", reasons: null },
+      ],
+      complete: true,
+    };
+    executor.versionHistories.set(`${id} main ship-order`, history);
+    const read = (slug: string) =>
+      api().get(`/projects/${id}/repository/version-history`).query({ branch: "main", slug });
+
+    expect((await read("ship-order").expect(200)).body).toEqual(history);
+    expect((await read("other").expect(404)).body.problem).toBe("not_found");
+    await api()
+      .get(`/projects/${id}/repository/version-history`)
+      .query({ branch: "main" })
+      .expect(400);
+  });
+
   it("finds the code of a version of a workflow, in the branch or a commit before (ADR 0022)", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

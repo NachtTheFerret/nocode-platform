@@ -14,6 +14,7 @@ import type {
   RepositorySearch,
   RepositorySearchResult,
   RepositoryTree,
+  VersionHistory,
   VersionSource,
 } from "@repo/schemas";
 
@@ -258,6 +259,13 @@ export class ExecutorClient {
   /** The element index of a branch (ADR 0020): its workflows, functions, events, tables, problems. */
   index(projectId: string, branch: string) {
     return this.call<ElementIndex>("GET", projectId, "index", { query: { branch } });
+  }
+
+  /** When each version of a workflow started on the branch, and why. */
+  versionHistory(projectId: string, branch: string, slug: string) {
+    return this.call<VersionHistory>("GET", projectId, "version-history", {
+      query: { branch, slug },
+    });
   }
 
   /** Where the code of a version of a workflow is: the branch, or a commit of its history. */

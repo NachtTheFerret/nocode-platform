@@ -303,6 +303,54 @@ export class OrdersModule {}
     await api("get", `/v1/projects/${id}/index`).expect(400);
   });
 
+  it("says when each version of a workflow started, and why (ADR 0022)", async () => {
+    const id = await newWorkspace();
+    const path = "apps/api/src/orders/ship-order.workflow.ts";
+    const workflow = (version: number, steps: string[]) => `import { step } from "@repo/workflow";
+@Workflow({ slug: "ship-order", version: ${version}, trigger: { type: "event", event: "order.paid" } })
+export class ShipOrderWorkflow {
+  async run() {
+${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n")}
+  }
+}
+`;
+    const history = () =>
+      api("get", `/v1/projects/${id}/version-history`).query({
+        branch: "main",
+        slug: "ship-order",
+      });
+    const first = await commit(id, null, [
+      { path, content: workflow(1, ["reserve", "label"]) },
+    ]).expect(201);
+    const grown = await commit(id, first.body.commit, [
+      { path, content: workflow(1, ["reserve", "label", "notify"]) },
+    ]).expect(201);
+    const second = await commit(id, grown.body.commit, [
+      { path, content: workflow(2, ["reserve", "notify"]) },
+    ]).expect(201);
+    const later = await commit(id, second.body.commit, [
+      { path: "README.md", content: "# Projet\n" },
+    ]).expect(201);
+
+    const { body } = await history().expect(200);
+    expect(body).toMatchObject({
+      branch: "main",
+      head: later.body.commit,
+      path,
+      complete: true,
+      versions: [
+        { version: 2, commit: second.body.commit, reasons: ["étape label supprimée"] },
+        { version: 1, commit: first.body.commit, reasons: null },
+      ],
+    });
+    // The date of the commit, as git has it.
+    expect(Date.parse(body.versions[0].at)).not.toBeNaN();
+
+    await api("get", `/v1/projects/${id}/version-history`)
+      .query({ branch: "main", slug: "other" })
+      .expect(404);
+  }, 20_000);
+
   it("finds the code of a version in the branch, or in the newest commit that had it (ADR 0022)", async () => {
     const id = await newWorkspace();
     const path = "apps/api/src/orders/ship-order.workflow.ts";

@@ -3,12 +3,19 @@ import { Ban, CodeXml, Hourglass } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
+  useGetRepository,
   useListEnvironmentRuns,
   useListEnvironmentWorkflows,
   useReadApplicationRoutes,
   useReadEnvironmentPlan,
+  useReadVersionHistory,
 } from "#src/api/generated/api";
-import type { Environment, EnvironmentPlan, Project } from "#src/api/generated/api.schemas";
+import type {
+  Environment,
+  EnvironmentPlan,
+  Project,
+  VersionHistory,
+} from "#src/api/generated/api.schemas";
 import { type FluxRow, fluxGraph } from "#src/components/flux/graph";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
@@ -178,6 +185,7 @@ export function WorkflowView({
   const described = describedOf(plan.data, slug);
   const durable = row ? !row.inRequest : read !== undefined;
   const operator = useOperatorActions({ ids: place, project, environment });
+  const history = useVersionHistory(project, environment, slug, durable);
   const stale = (
     <StaleNotice query={health} why={UNVERIFIED}>
       {STALE_HEALTH}
@@ -202,7 +210,9 @@ export function WorkflowView({
   const active = read
     ? ACTIVE.reduce((sum, status) => sum + (read.runs[status] ?? 0), 0)
     : undefined;
-  const numbers = versionsOf(described, read);
+  const numbers = versionsOf(described, read, history.data);
+  const current = read?.currentVersion ?? described?.version;
+  const started = history.data?.versions.find((version) => version.version === current);
 
   const tabs: PageTab<WorkflowTab>[] = [
     {
@@ -388,7 +398,7 @@ export function WorkflowView({
         <h2 id="versions" className="sr-only">
           Versions
         </h2>
-        <Versions numbers={numbers} described={described} read={read} />
+        <Versions numbers={numbers} described={described} read={read} history={history.data} />
       </section>
     ),
   });
@@ -402,6 +412,21 @@ export function WorkflowView({
           <PageHeading className="font-mono">{slug}</PageHeading>
           {name !== slug && <p className="text-muted-foreground">{name}</p>}
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {durable && current !== undefined && (
+              // The commit that created the version (ADR 0022): its id, unique where the number
+              // is not, once the history of its branch is read.
+              <span className="font-mono" title="Version courante, et le commit qui l'a créée">
+                v{current}
+                {started && (
+                  <>
+                    {" · "}
+                    <abbr title={started.commit} className="no-underline">
+                      {started.commit.slice(0, 7)}
+                    </abbr>
+                  </>
+                )}
+              </span>
+            )}
             {row && (
               <Link
                 {...applicationLink(place, row.application.slug)}
@@ -700,12 +725,49 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
   return undefined;
 }
 
-/** The numbers of its versions, as its description and the database give them, newest first. */
-function versionsOf(described: DescribedWorkflow | undefined, read: ReadWorkflow | undefined) {
+/**
+ * When each version of a durable workflow started, read in the history of the branch the
+ * environment deploys (its default branch when it names none). Nothing for a project with no
+ * repository in the tool, or a branch without the workflow: the page says less, nothing fails.
+ */
+function useVersionHistory(
+  project: Project,
+  environment: Environment,
+  slug: string,
+  durable: boolean,
+) {
+  const repository = useGetRepository(project.id, { query: { retry: false, staleTime: 60_000 } });
+  const branch = environment.branch ?? repository.data?.workspace?.defaultBranch;
+  return useReadVersionHistory(
+    project.id,
+    { branch: branch ?? "", slug },
+    { query: { enabled: durable && branch !== undefined, retry: false, staleTime: 60_000 } },
+  );
+}
+
+/** Why a version exists, as the history of its branch says it. */
+function reasonsText(started: VersionHistory["versions"][number] | undefined, complete: boolean) {
+  if (!started) return "—";
+  if (started.reasons === null) return complete ? "Première version" : "—";
+  if (started.reasons.length === 0) return "Numéro monté sans changement cassant";
+  const [first, ...rest] = started.reasons;
+  return [`${first!.charAt(0).toUpperCase()}${first!.slice(1)}`, ...rest].join(", ");
+}
+
+/**
+ * The numbers of its versions, as its description, the database and the history of its branch
+ * give them, newest first.
+ */
+function versionsOf(
+  described: DescribedWorkflow | undefined,
+  read: ReadWorkflow | undefined,
+  history: VersionHistory | undefined,
+) {
   return [
     ...new Set([
       ...(described?.versions.map((version) => version.version) ?? []),
       ...(read?.versions.map((version) => version.version) ?? []),
+      ...(history?.versions.map((version) => version.version) ?? []),
     ]),
   ].toSorted((a, b) => b - a);
 }
@@ -730,11 +792,13 @@ function Versions({
   numbers,
   described,
   read,
+  history,
 }: {
   /** Their numbers, newest first. */
   numbers: number[];
   described: DescribedWorkflow | undefined;
   read: ReadWorkflow | undefined;
+  history: VersionHistory | undefined;
 }) {
   // The database decides which version new runs take: the code of one app may be behind.
   const current = read?.currentVersion ?? described?.version;
@@ -753,6 +817,8 @@ function Versions({
             <th className="px-3 py-2 font-medium">Version</th>
             <th className="px-3 py-2 font-medium">État</th>
             <th className="px-3 py-2 font-medium">Runs pas finis</th>
+            <th className="px-3 py-2 font-medium">Pourquoi</th>
+            <th className="px-3 py-2 font-medium">Commit</th>
             <th className="px-3 py-2 font-medium">Déclencheur</th>
             <th className="px-3 py-2 font-medium">Émet</th>
             <th className="px-3 py-2 font-medium">Attend</th>
@@ -763,6 +829,7 @@ function Versions({
           {numbers.map((number) => {
             const told = described?.versions.find((version) => version.version === number);
             const kept = read?.versions.find((version) => version.version === number);
+            const started = history?.versions.find((version) => version.version === number);
             return (
               <tr key={number} className="border-b last:border-0">
                 <td className="px-3 py-2 font-mono whitespace-nowrap">v{number}</td>
@@ -771,6 +838,21 @@ function Versions({
                 </td>
                 <td className="px-3 py-2 tabular-nums">
                   {kept?.unfinished === undefined ? "—" : formatCount(kept.unfinished)}
+                </td>
+                <td className="px-3 py-2">{reasonsText(started, history?.complete ?? false)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">
+                  {started ? (
+                    <>
+                      <abbr title={started.commit} className="font-mono text-xs no-underline">
+                        {started.commit.slice(0, 7)}
+                      </abbr>{" "}
+                      <span className="text-muted-foreground">
+                        · <Time value={started.at} />
+                      </span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="px-3 py-2">{triggerText(told?.trigger ?? kept?.trigger)}</td>
                 <td className="px-3 py-2 font-mono text-xs">

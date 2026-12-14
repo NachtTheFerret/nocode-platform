@@ -4,6 +4,7 @@ import { checkClass, checkDefinedRun } from "./checks";
 import { runFollows } from "./event-schema";
 import { shapeOf } from "./schema-fields";
 import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
+import { constraintsOfColumn, readChecks } from "./table-checks";
 import type {
   ElementKind,
   FunctionStep,
@@ -611,6 +612,7 @@ function columnOf(
     ...(fallback ? { default: source.of(fallback) } : {}),
     ...(methods.has("defaultNow") ? { defaultNow: true as const } : {}),
     ...(references ? { references } : {}),
+    ...(methods.has("unique") ? { unique: true as const } : {}),
   };
 }
 
@@ -642,19 +644,26 @@ function readTables(path: string, source: Source, problems: Problem[]) {
     if (value.name !== "CallExpression") continue;
     const callee = source.path(calleeOf(value));
     if (!callee || (callee.at(-1) !== "table" && callee.join(".") !== "pgTable")) continue;
-    const [id, shape] = argumentsOf(value);
+    const [id, shape, extras] = argumentsOf(value);
     const tableName = source.string(id);
+    const columns: TableColumn[] = [...source.properties(shape)].map(([column, definition]) => ({
+      name: column,
+      ...columnOf(definition, source, enums),
+      at: source.at(definition),
+    }));
+    const checks = readChecks(extras, source, columns);
+    for (const column of columns) {
+      const constraints = constraintsOfColumn(checks.read, column.name);
+      if (Object.keys(constraints).length > 0) column.constraints = constraints;
+    }
     tables.push({
       kind: "table",
       path,
       at: source.at(node),
       declaredAs: name,
       ...(tableName === undefined ? {} : { name: tableName }),
-      columns: [...source.properties(shape)].map(([column, definition]) => ({
-        name: column,
-        ...columnOf(definition, source, enums),
-        at: source.at(definition),
-      })),
+      columns,
+      ...(checks.others.length > 0 ? { checks: checks.others } : {}),
     });
   }
   if (tables.length === 0) {

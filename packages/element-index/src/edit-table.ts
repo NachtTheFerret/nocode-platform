@@ -8,23 +8,54 @@ import {
   TABLE_OWN_COLUMNS,
 } from "./create-elements";
 import { ensureImport, syncImports } from "./edit-imports";
+import { rebased } from "./edit-schema";
 import { indentOf, refuse, type Writer } from "./edit-writer";
 import { relativeTo, SCRIPT } from "./move-imports";
-import { constants } from "./read-file";
-import { argumentsOf, nextCode } from "./syntax";
+import { constants, readFile } from "./read-file";
+import { argumentsOf, children, nextCode } from "./syntax";
+import {
+  checkCode,
+  type ColumnConstraints,
+  constraintKindOf,
+  constraintsRefusal,
+  extrasOf,
+  readChecks,
+  rulesOf,
+} from "./table-checks";
+import type { IndexedTable } from "./types";
 import { calleeOf } from "./workflow";
 
 // The columns of a table as its form view changes them (gardening test of 2026-12-14, J3): one
-// added, written as « Nouvelle table » writes it, made optional or required, or taken off. The
-// rest of the file stays as written. Renaming one is left to TypeScript's own rename, which
-// renames the code that reads it too: a column is a property of the table for the code.
+// added, written as « Nouvelle table » writes it, made optional or required, or taken off; its
+// constraints written as checks of the table, and whether its values are unique (J23). The rest
+// of the file stays as written. Renaming one is left to TypeScript's own rename, which renames
+// the code that reads it too: a column is a property of the table for the code.
 
 export type TableEdit =
   /** A column added to a table of the file, by its place among them, from 0. */
   | { kind: "column-add"; table: number; column: NewColumn }
   /** Whether a row may leave it empty: `.notNull()` written or taken off. */
   | { kind: "column-optional"; at: number; optional: boolean }
-  | { kind: "column-remove"; at: number };
+  | { kind: "column-remove"; at: number }
+  /**
+   * The constraints of a column, all of them: those the form wrote before are replaced, a check
+   * of the code stays as it is. The column by its table's place in the file and its name, not by
+   * where it is: the import of `check` an edit before it adds may move it.
+   */
+  | {
+      kind: "column-constraints";
+      table: number;
+      column: string;
+      constraints: ColumnConstraints;
+      /**
+       * The constraints `constraints` was composed from, as the column said them then: only what
+       * changes from them is written over what it says now. Two bounds typed in a row, the
+       * second composed before the first was written (J24).
+       */
+      from?: ColumnConstraints;
+    }
+  /** Whether no two rows may hold the same value: `.unique()` written or taken off. */
+  | { kind: "column-unique"; table: number; column: string; unique: boolean };
 
 const PG_CORE = "drizzle-orm/pg-core";
 
@@ -38,11 +69,13 @@ function tablesIn(writer: Writer) {
     if (value.name !== "CallExpression") return [];
     const callee = source.path(calleeOf(value));
     if (!callee || (callee.at(-1) !== "table" && callee.join(".") !== "pgTable")) return [];
-    const [id, shape] = argumentsOf(value);
+    const [id, shape, extras] = argumentsOf(value);
     return [
       {
         name: source.string(id),
         shape: shape?.name === "ObjectExpression" ? shape : undefined,
+        extras,
+        call: value,
       },
     ];
   });
@@ -145,6 +178,95 @@ function removeColumn(writer: Writer, at: number) {
   syncImports(writer, [range], [], PG_CORE);
 }
 
+/** A column of the file as the index reads it: its type, what it holds. */
+/** A column by its table's place in the file and its name: where it is now. */
+function columnNamed(writer: Writer, place: number, name: string) {
+  const table = tablesIn(writer)[place];
+  const column = table && columnsOf(writer, table).find((each) => each.name === name);
+  if (!table || !column)
+    refuse(`La colonne ${name} n'est plus dans cette table : relisez le fichier.`);
+  return { table, ...column };
+}
+
+/** That column as the index reads it, its table with it: its type, its constraints now. */
+function indexedColumn(writer: Writer, place: number, name: string) {
+  const tables = readFile(writer.path, writer.text).elements.filter(
+    (element): element is IndexedTable => element.kind === "table",
+  );
+  const table = tables[place];
+  const column = table?.columns.find((each) => each.name === name);
+  if (!table || !column)
+    refuse(`La colonne ${name} n'est plus dans cette table : relisez le fichier.`);
+  return { table, column };
+}
+
+const OTHER_EXTRAS =
+  "Les règles de cette table ne s'écrivent pas comme le formulaire les écrit : changez-les dans la vue Code.";
+
+function setConstraints(writer: Writer, edit: Extract<TableEdit, { kind: "column-constraints" }>) {
+  const { table, name } = columnNamed(writer, edit.table, edit.column);
+  const { table: indexed, column } = indexedColumn(writer, edit.table, edit.column);
+  const constraints = edit.from
+    ? rebased(edit.from, edit.constraints, column.constraints ?? {})
+    : edit.constraints;
+  const refused = constraintsRefusal(column, constraints);
+  if (refused !== undefined) refuse(refused);
+  const { source } = writer;
+  const { shape, extras } = table;
+  if (!shape) refuse(OTHER_EXTRAS);
+  const form = extrasOf(extras, source);
+  if (extras && !form) refuse(OTHER_EXTRAS);
+  const parameter = form?.parameter ?? "table";
+  const kind = constraintKindOf(column);
+  const entries = kind
+    ? rulesOf(kind, constraints).map((rule) => checkCode(rule, name, parameter))
+    : [];
+  // The checks the form wrote for this column, replaced; any other stays as written.
+  const mine = readChecks(extras, source, indexed.columns).read.filter(
+    (check) => check.column === name,
+  );
+  const kept = form
+    ? children(form.list).filter(
+        (element) => !mine.some((check) => check.call.from === element.from),
+      )
+    : [];
+  if (!form && entries.length === 0) return;
+  const indent = indentOf(writer.lineAt(table.call.from).text);
+  const list = [...kept.map((element) => source.of(element)), ...entries];
+  const written = `[\n${list.map((element) => `${indent}  ${element},\n`).join("")}${indent}]`;
+  if (!form) {
+    writer.change(shape.to, shape.to, `, (${parameter}) => ${written}`);
+  } else if (list.length === 0) {
+    // Nothing left in it: the argument goes, with the comma before it.
+    writer.change(shape.to, extras!.to, "");
+  } else {
+    writer.change(form.list.from, form.list.to, written);
+  }
+  if (entries.length > 0) {
+    syncImports(writer, [], ["check"], PG_CORE);
+    ensureImport(writer, "sql", "drizzle-orm");
+  } else {
+    // `check` and `sql` no longer imported when nothing else reads them.
+    syncImports(
+      writer,
+      mine.map(({ call }) => ({ from: call.from, to: call.to })),
+      [],
+      PG_CORE,
+    );
+  }
+}
+
+function setUnique(writer: Writer, place: number, name: string, unique: boolean) {
+  const { definition } = columnNamed(writer, place, name);
+  if (isKey(writer, definition)) refuse(KEY);
+  const calls = callsOf(writer, definition, "unique");
+  if (!unique) {
+    for (const { call, member } of calls) writer.change(member!.firstChild!.to, call.to, "");
+    return;
+  }
+  if (calls.length === 0) writer.change(definition.to, definition.to, ".unique()");
+}
+
 /** Where the comma before a property is, when there is one. */
 function previousComma(writer: Writer, table: Table, property: SyntaxNode) {
   let node = property.prevSibling;
@@ -235,6 +357,12 @@ export function editTable(writer: Writer, edit: TableEdit) {
       break;
     case "column-remove":
       removeColumn(writer, edit.at);
+      break;
+    case "column-constraints":
+      setConstraints(writer, edit);
+      break;
+    case "column-unique":
+      setUnique(writer, edit.table, edit.column, edit.unique);
       break;
   }
 }

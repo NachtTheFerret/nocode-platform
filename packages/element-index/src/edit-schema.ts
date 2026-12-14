@@ -460,7 +460,7 @@ export function constrainedField(source: Source, { at, code, from }: FieldConstr
  * What a change composed from `from` asks of a field that says `now`: each constraint it changes
  * from `from`, the others as the field says them now; the bounds of a list one by one.
  */
-function rebased(
+export function rebased(
   from: FieldConstraints,
   wanted: FieldConstraints,
   now: FieldConstraints,

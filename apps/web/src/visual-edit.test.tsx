@@ -2474,6 +2474,20 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
     expect(moveEdit({ kind: "remove", at: 0 }, map)).toBeUndefined();
   });
 
+  it("leaves a column constrained as it is, named by its table and its name (J23)", () => {
+    const map = (offset: number) => offset + 10;
+    const constraints = {
+      kind: "column-constraints",
+      table: 0,
+      column: "heures",
+      constraints: { min: { value: 0 } },
+      from: {},
+    } as const;
+    expect(moveEdit(constraints, map)).toEqual(constraints);
+    const unique = { kind: "column-unique", table: 1, column: "code", unique: true } as const;
+    expect(moveEdit(unique, map)).toEqual(unique);
+  });
+
   it("moves a rule added to a field with it, and leaves one on all the fields as it is (G3)", () => {
     const map = (offset: number) => (offset === 0 ? undefined : offset + 10);
     const rule = { kind: "rule-add", check: "isSmall", message: "" } as const;

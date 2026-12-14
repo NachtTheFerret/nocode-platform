@@ -84,6 +84,13 @@ export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
 export { fieldKindOf } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
 export type { TableEdit } from "./edit-table";
+export {
+  type ColumnConstraints,
+  type ConstraintKind,
+  constraintKeysOf,
+  constraintKindOf,
+  type TableCheck,
+} from "./table-checks";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
 export { compareVersions, type VersionChange } from "./compare-versions";
 export {

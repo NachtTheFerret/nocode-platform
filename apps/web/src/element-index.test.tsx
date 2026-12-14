@@ -295,7 +295,7 @@ describe("a table opened by its name", () => {
 });
 
 describe("a breaking change committed without a new version", () => {
-  it("keeps the code the version started with, as drafts, from « Créer la version 2 » (ADR 0022)", async () => {
+  it("keeps the code of the commit the problem names, as drafts, from « Créer la version 2 » (ADR 0022)", async () => {
     const path = "apps/api/src/orders/pack-order.workflow.ts";
     const modulePath = "apps/api/src/orders/orders.module.ts";
     const since = "5".repeat(40);
@@ -405,7 +405,7 @@ export class OrdersModule {}
       "apps/api/src/orders/pack-order.v1.workflow.ts",
       path,
     ]);
-    // The code the version started with, not the head's.
+    // The code of that commit, not the head's.
     expect(written.get("apps/api/src/orders/pack-order.v1.workflow.ts")).toBe(
       workflow(["reserve", "label"]).replaceAll("PackOrderWorkflow", "PackOrderWorkflowV1"),
     );

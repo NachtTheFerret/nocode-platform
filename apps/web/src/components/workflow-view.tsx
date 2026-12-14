@@ -1,13 +1,16 @@
-import { Link } from "@tanstack/react-router";
-import { Ban, CodeXml, Hourglass } from "lucide-react";
-import type { ReactNode } from "react";
+import { type IndexedWorkflow, readFile } from "@repo/element-index";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Ban, CodeXml, FlaskConical, Hourglass } from "lucide-react";
+import { type ReactNode, useMemo } from "react";
 
 import {
   useGetRepository,
   useListEnvironmentRuns,
   useListEnvironmentWorkflows,
   useReadApplicationRoutes,
+  useReadElementIndex,
   useReadEnvironmentPlan,
+  useReadRepositoryFile,
   useReadVersionHistory,
 } from "#src/api/generated/api";
 import type {
@@ -19,6 +22,7 @@ import type {
 import { type FluxRow, fluxGraph } from "#src/components/flux/graph";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
+import { Pile } from "#src/components/organigram/pile";
 import { PageHeading } from "#src/components/page-heading";
 import { RouteDoc, routeOf } from "#src/components/routes";
 import {
@@ -47,6 +51,7 @@ import {
 } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
+import { testable } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
 import {
   currentReadTriggerOf,
@@ -286,6 +291,7 @@ export function WorkflowView({
                 </Fact>
               )}
             </dl>
+            <WorkflowSteps project={project} environment={environment} slug={slug} />
             {row && (
               <p className="text-sm">
                 <Link
@@ -473,6 +479,21 @@ export function WorkflowView({
             <CodeXml aria-hidden data-icon="inline-start" />
             Ouvrir dans l'éditeur
           </Link>
+          {/* Where the environment has a test mode, Local or Dev: tried from its page, with no
+              guess that « Tester » is in the editor (test of 2026-12-13, J19). */}
+          {testable(environment) && (
+            <Link
+              {...projectEditorLink(project.slug, {
+                branch: environment.branch ?? undefined,
+                workflow: slug,
+                test: true,
+              })}
+              className={cn(buttonVariants({ variant: "outline" }), "hit-area")}
+            >
+              <FlaskConical aria-hidden data-icon="inline-start" />
+              Essayer en mode test
+            </Link>
+          )}
           {durable && read && (
             <WorkflowSwitch operator={operator} workflow={slug} enabled={read.enabled} />
           )}
@@ -729,6 +750,98 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
     }
   }
   return undefined;
+}
+
+/**
+ * The steps of a workflow, as the branch of the environment has its code: its pile, read only,
+ * each part opening the editor at its line (test of 2026-12-13, J19). What the environment runs
+ * may be a commit behind its branch, while it deploys: the heading names the branch. Nothing
+ * where the project has no repository, or where the branch has not its file; a read that fails
+ * says so.
+ */
+function WorkflowSteps({
+  project,
+  environment,
+  slug,
+}: {
+  project: Project;
+  environment: Environment;
+  slug: string;
+}) {
+  const navigate = useNavigate();
+  const repository = useGetRepository(project.id, { query: { retry: false, staleTime: 60_000 } });
+  const branch = repository.data?.workspace
+    ? (environment.branch ?? repository.data.workspace.defaultBranch)
+    : undefined;
+  const index = useReadElementIndex(
+    project.id,
+    { branch: branch ?? "" },
+    { query: { enabled: branch !== undefined, retry: false, staleTime: 30_000 } },
+  );
+  // The file of its newest version: an older one kept for its runs is a copy beside it.
+  let path: string | undefined;
+  let newest = -1;
+  for (const element of index.data?.elements ?? []) {
+    if (element.kind === "workflow" && element.slug === slug && element.version > newest) {
+      path = element.path;
+      newest = element.version;
+    }
+  }
+  const file = useReadRepositoryFile(
+    project.id,
+    { branch: branch ?? "", path: path ?? "" },
+    {
+      query: {
+        enabled: branch !== undefined && path !== undefined,
+        retry: false,
+        staleTime: 30_000,
+      },
+    },
+  );
+  const content =
+    file.data?.encoding === "utf-8" && file.data.content !== null ? file.data.content : undefined;
+  const workflow = useMemo(
+    () =>
+      path === undefined || content === undefined
+        ? undefined
+        : readFile(path, content).elements.find(
+            (element): element is IndexedWorkflow =>
+              element.kind === "workflow" && element.slug === slug,
+          ),
+    [path, content, slug],
+  );
+  if (branch === undefined) return null;
+  if (index.isError || file.isError) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Ses étapes n'ont pas pu se lire sur la branche <InlineCode>{branch}</InlineCode>.
+      </p>
+    );
+  }
+  if (index.isPending || (path !== undefined && file.isPending)) {
+    return <Loading>Lecture de ses étapes…</Loading>;
+  }
+  if (!workflow || path === undefined) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="text-sm font-medium">
+        Ses étapes{" "}
+        <span className="font-normal text-muted-foreground">
+          sur la branche <InlineCode>{branch}</InlineCode>
+        </span>
+      </h3>
+      <Pile
+        workflow={workflow}
+        text={content}
+        label={`Étapes de ${slug}`}
+        inPage
+        selected={undefined}
+        onSelect={(node) =>
+          void navigate(projectEditorLink(project.slug, { branch, path, line: node.at.line }))
+        }
+      />
+    </div>
+  );
 }
 
 /**

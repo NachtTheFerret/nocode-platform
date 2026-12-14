@@ -1096,6 +1096,8 @@ export function Pile({
   adds,
   onRename,
   locked = false,
+  label,
+  inPage = false,
 }: {
   workflow: IndexedWorkflow;
   /** The text of the file, for the first line of each block of code. */
@@ -1114,6 +1116,10 @@ export function Pile({
   onRename?: ((node: OutlineNode, name: string) => Promise<string | undefined>) | undefined;
   /** A merge on its way: the « + » stay in their place, disabled, as the drawer's buttons. */
   locked?: boolean;
+  /** What a reader of the screen hears it named: « Pile de … » in the editor. */
+  label?: string;
+  /** In a page, left where its section is, rather than a pane of its own that scrolls. */
+  inPage?: boolean;
 }) {
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const renamedAt = useRef<number | undefined>(undefined);
@@ -1143,33 +1149,36 @@ export function Pile({
     locked,
   };
   const end = endOf(workflow.trigger);
-  return (
-    <div className="h-full overflow-auto">
-      <ol
-        aria-label={`Pile de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
-        className="flex max-w-[56rem] flex-col px-4 pt-3 pb-16"
-        // Centred, and left where it is when the drawer opens, which takes its right: a row moves
-        // not from under the pointer, and a double-click on a name renames the part.
-        style={{
-          marginLeft: "max(0px, calc((100% - 56rem) / 2))",
-          ...(drawerOpen ? { marginRight: "25rem" } : {}),
-        }}
-      >
-        <TriggerRow workflow={workflow} inputFields={inputFields} />
-        <Rows
-          nodes={workflow.outline}
-          place={{ depth: 0, group: undefined, caught: false }}
-          context={context}
-          into={{ run: true }}
-          bare
-        />
-        <li className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]">
-          <span className="flex items-center gap-2" title={end.title}>
-            <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
-            {end.text}
-          </span>
-        </li>
-      </ol>
-    </div>
+  const pile = (
+    <ol
+      aria-label={label ?? `Pile de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
+      className={cn("flex max-w-[56rem] flex-col", !inPage && "px-4 pt-3 pb-16")}
+      // Centred, and left where it is when the drawer opens, which takes its right: a row moves
+      // not from under the pointer, and a double-click on a name renames the part.
+      style={
+        inPage
+          ? undefined
+          : {
+              marginLeft: "max(0px, calc((100% - 56rem) / 2))",
+              ...(drawerOpen ? { marginRight: "25rem" } : {}),
+            }
+      }
+    >
+      <TriggerRow workflow={workflow} inputFields={inputFields} />
+      <Rows
+        nodes={workflow.outline}
+        place={{ depth: 0, group: undefined, caught: false }}
+        context={context}
+        into={{ run: true }}
+        bare
+      />
+      <li className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]">
+        <span className="flex items-center gap-2" title={end.title}>
+          <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
+          {end.text}
+        </span>
+      </li>
+    </ol>
   );
+  return inPage ? pile : <div className="h-full overflow-auto">{pile}</div>;
 }

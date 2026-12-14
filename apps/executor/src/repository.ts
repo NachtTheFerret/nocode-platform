@@ -428,11 +428,10 @@ export class Repository {
    */
   async readBlob(branch: string, path: string, maxBytes: number, commit?: string) {
     const file = repoPath(path);
+    const name = branchName(branch);
     // At a commit given, as it was there: the branch only names whose file it is.
     const ref =
-      commit === undefined
-        ? `refs/heads/${branchName(branch)}^{commit}`
-        : `${objectId(commit)}^{commit}`;
+      commit === undefined ? `refs/heads/${name}^{commit}` : `${objectId(commit)}^{commit}`;
     let read: { head: string; sha: string; size: number; bytes: Buffer } | undefined;
     // The bytes of the file, and three lines of an object id, a type and a size around them.
     await this.git(["cat-file", "--batch-command"], {

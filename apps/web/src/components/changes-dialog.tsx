@@ -178,6 +178,7 @@ export function ChangesDialog({
   onOpenChange,
   onOpenFile,
   onDiscarded,
+  typeErrors,
 }: {
   project: Project;
   branch: string;
@@ -187,6 +188,8 @@ export function ChangesDialog({
   onOpenFile: (path: string) => void;
   /** A draft given up here: the editor shows its file as read again. */
   onDiscarded: (path: string) => void;
+  /** The errors TypeScript found in each file opened, by path: a file with none is not in it. */
+  typeErrors?: ReadonlyMap<string, number> | undefined;
 }) {
   const queryClient = useQueryClient();
   const id = useId();
@@ -201,6 +204,11 @@ export function ChangesDialog({
 
   const ready = (draft: DraftsDraftsItem) => !draft.stale && !draft.conflicted;
   const checked = drafts.drafts.filter((draft) => ready(draft) && !unchecked.has(draft.path));
+  // The files to commit in which TypeScript found errors, as the editor read them (J35).
+  const flagged = checked.flatMap((draft) => {
+    const count = typeErrors?.get(draft.path) ?? 0;
+    return count > 0 ? [{ path: draft.path, count }] : [];
+  });
   const shown = drafts.drafts.find((draft) => draft.path === selected) ?? drafts.drafts[0];
 
   // What each draft changes: its text against the file at the head of the branch.
@@ -589,6 +597,24 @@ export function ChangesDialog({
             </p>
           </div>
         )}
+        {flagged.length > 0 && (
+          <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
+            <ul aria-label="Erreurs TypeScript" className="flex flex-col gap-1">
+              {flagged.map(({ path, count }) => (
+                <li key={path}>
+                  {countOf(count, "erreur")} TypeScript dans{" "}
+                  <button type="button" className={textLink} onClick={() => onOpenFile(path)}>
+                    {fileName(path)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Les vérifications du commit les trouveront aussi. Seuls les fichiers ouverts dans
+              l'éditeur sont comptés.
+            </p>
+          </div>
+        )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
@@ -596,7 +622,9 @@ export function ChangesDialog({
           </Dialog.Close>
           <Button type="submit" disabled={sending || checked.length === 0}>
             <GitCommitHorizontal aria-hidden />
-            {sending ? "Commit…" : `Commiter ${countOf(checked.length, "fichier")}`}
+            {sending
+              ? "Commit…"
+              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length > 0 ? " quand même" : ""}`}
           </Button>
         </div>
       </form>

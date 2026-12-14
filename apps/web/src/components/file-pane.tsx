@@ -12,6 +12,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
+  CircleX,
   CloudCheck,
   CloudOff,
   Code,
@@ -225,6 +226,7 @@ export function FilePane({
   at,
   onArrived,
   onOpen,
+  onErrors,
 }: {
   project: Project;
   branch: string;
@@ -243,6 +245,8 @@ export function FilePane({
   onArrived?: (() => void) | undefined;
   /** Opens another file of the branch: the event that starts a workflow, a definition. */
   onOpen?: ((path: string, at?: CodeTarget) => void) | undefined;
+  /** How many errors TypeScript finds in the file, each time it says them again (J35). */
+  onErrors?: ((path: string, errors: number) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -286,6 +290,7 @@ export function FilePane({
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
+  const [errors, setErrors] = useState(0);
   const queue = draftQueue(project.id, branch, path);
   // Opened again while a save of it waits, or is to be tried again: from its text, not from the
   // server's draft, which lacks it and which the next keystroke would save over it.
@@ -1647,6 +1652,10 @@ export function FilePane({
                   onOpenPart={openPartOf}
                   onChange={onChange}
                   onCursor={setCursor}
+                  onErrors={(count) => {
+                    setErrors(count);
+                    onErrors?.(path, count);
+                  }}
                   onReady={(ready) => {
                     handle.current = ready;
                     setEditorReady(true);
@@ -1685,6 +1694,8 @@ export function FilePane({
           language={language}
           languageServer={languageId ? languageServer : undefined}
           cursor={cursor}
+          errors={languageId ? errors : 0}
+          onGoToError={() => handle.current?.goToError()}
           readAt={file.data?.commit}
           onReread={() => void file.refetch()}
         />
@@ -1826,6 +1837,8 @@ function FileStatusBar({
   language,
   languageServer,
   cursor,
+  errors,
+  onGoToError,
   readAt,
   onReread,
 }: {
@@ -1836,6 +1849,9 @@ function FileStatusBar({
   /** The language server, for a file of code only. */
   languageServer: LanguageServer | undefined;
   cursor: Cursor;
+  /** The errors TypeScript found in the file: a red line alone was easy to miss (J35). */
+  errors: number;
+  onGoToError: () => void;
   /** The commit the file was read at: none for a file only its draft has. */
   readAt: string | undefined;
   onReread: () => void;
@@ -1867,6 +1883,17 @@ function FileStatusBar({
             </Button>
           )}
         </span>
+      )}
+      {errors > 0 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 px-1.5 font-sans text-xs text-destructive hover:text-destructive"
+          aria-label={`${countOf(errors, "erreur")} TypeScript : aller à la première`}
+          onClick={onGoToError}
+        >
+          <CircleX aria-hidden /> {countOf(errors, "erreur")}
+        </Button>
       )}
       <span>UTF-8 · {endings}</span>
       {rows === undefined ? (

@@ -38,7 +38,7 @@ import type { TextEdit } from "#src/lib/code-locations";
 import type { Position } from "#src/lib/completion-items";
 import { type FileLanguage, lineEndings } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
-import { dockerfileLanguage, envLanguage } from "#src/lib/stream-languages";
+import { dockerfileLanguage, envLanguage, sqlLanguage } from "#src/lib/stream-languages";
 
 /** The language server of a file: its client, the path it names it by, its language. */
 interface FileLanguageServer {
@@ -74,6 +74,8 @@ function languageOf(language: FileLanguage): Extension {
       return envLanguage;
     case "dockerfile":
       return dockerfileLanguage;
+    case "sql":
+      return sqlLanguage;
     // A CSV is read as a table beside its source (V3-fichier-ordinaire); its source is text.
     case "csv":
     case "text":

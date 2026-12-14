@@ -53,6 +53,15 @@ describe("the colours of the files that are not code (lot 6)", () => {
     expect(styleIn(text, "dockerfile", '"node"')).toEqual(TOKEN_STYLES.string);
   });
 
+  it("colours a migration: its keywords, its strings, its comments (test of 2026-12-14, J33)", () => {
+    const text =
+      '-- reference\nALTER TABLE "chantiers" ADD COLUMN "reference" text DEFAULT \'C-0001\' NOT NULL;\n';
+    expect(styleIn(text, "sql", "-- reference")).toEqual(TOKEN_STYLES.comment);
+    expect(styleIn(text, "sql", "ALTER")).toEqual(TOKEN_STYLES.literal);
+    expect(styleIn(text, "sql", "NOT")).toEqual(TOKEN_STYLES.literal);
+    expect(styleIn(text, "sql", "'C-0001'")).toEqual(TOKEN_STYLES.string);
+  });
+
   it("draws a Markdown file's headings, emphasis, code and links", () => {
     const text =
       "# Boutique\n\nUne **API** et `pnpm dev`, *vite*, [la doc](https://example.com).\n";
@@ -70,5 +79,7 @@ describe("the colours of the files that are not code (lot 6)", () => {
     expect(languageOfFence("Dockerfile")).toBe("dockerfile");
     expect(languageOfFence("dotenv")).toBe("env");
     expect(languageOfFence("md")).toBe("markdown");
+    expect(languageOfFence("sql")).toBe("sql");
+    expect(languageOfFence("postgresql")).toBe("sql");
   });
 });

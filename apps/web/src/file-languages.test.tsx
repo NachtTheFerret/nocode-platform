@@ -22,6 +22,8 @@ const files: Record<string, string> = {
   "README.md": "# Boutique\n\nUne **API** et son `README`.\n",
   "apps/api/.env.example": "# Postgres\nDATABASE_URL=postgres://localhost:5432/shop\n",
   "apps/api/Dockerfile": "# The API\nFROM node:24-alpine\n",
+  "packages/db/migrations/20261214000000_reference/migration.sql":
+    'ALTER TABLE "chantiers" ADD COLUMN "reference" text DEFAULT \'C-0001\' NOT NULL;\n',
 };
 
 /** The drafts the fake API keeps, by path: none here. */
@@ -143,6 +145,18 @@ describe("the files that are not code (lot 6)", () => {
       token: "FROM",
       style: "var(--code-literal)",
     },
+    {
+      path: "packages/db/migrations/20261214000000_reference/migration.sql",
+      name: "SQL",
+      token: "ALTER",
+      style: "var(--code-literal)",
+    },
+    {
+      path: "packages/db/migrations/20261214000000_reference/migration.sql",
+      name: "SQL",
+      token: "'C-0001'",
+      style: "var(--code-string)",
+    },
   ])(
     "colours $token in $path, which the status bar names $name",
     async ({ path, name, token, style }) => {
@@ -153,6 +167,18 @@ describe("the files that are not code (lot 6)", () => {
       expect(getComputedStyle(piece(token)!).color).toBe(colour(style));
     },
   );
+
+  it("says above a migration what it is, and when to change it no more (test of 2026-12-14, J33)", async () => {
+    const screen = await renderApp(
+      `${editor}?path=packages/db/migrations/20261214000000_reference/migration.sql`,
+    );
+    await expect
+      .element(screen.getByText(/^Migration écrite par drizzle-kit au commit/), SOON)
+      .toBeVisible();
+    await expect
+      .element(screen.getByText(/ne la modifiez plus : écrivez-en une nouvelle\.$/))
+      .toBeVisible();
+  });
 
   it("draws a Markdown heading bold and its strong words bold, in the editor", async () => {
     await renderApp(`${editor}?path=README.md`);

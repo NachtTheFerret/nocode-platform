@@ -309,6 +309,109 @@ export class Repository {
   }
 
   /**
+   * The newest workflow file, from `head` back along its first parents, whose text `matches`:
+   * its path, its text and the commit that has it. A file a commit deleted is read in that
+   * commit's parent. One `git log` over the last `limits.commits` commits, then the files read
+   * a batch at a time until one matches; a text over `limits.bytes` or not UTF-8 is passed over.
+   */
+  async findWorkflowFile(
+    head: string,
+    matches: (path: string, text: string) => boolean,
+    limits: { commits: number; bytes: number; batch: number },
+  ) {
+    const { stdout } = await this.git(
+      [
+        "log",
+        "--first-parent",
+        "--no-renames",
+        "--format=%x01%H %P",
+        "--name-only",
+        "-z",
+        `--max-count=${limits.commits}`,
+        objectId(head),
+      ],
+      { maxOutput: 64 * 1024 * 1024 },
+    );
+    const candidates: { path: string; commit: string; parent: string | undefined }[] = [];
+    for (const record of stdout.toString().split("\x01").filter(Boolean)) {
+      const [ids, ...names] = record.split(/[\n\0]/).filter(Boolean);
+      const [commit, parent] = ids!.split(" ");
+      for (const path of names) {
+        // One `<commit>:<path>` a line for cat-file.
+        if (!path.endsWith(".workflow.ts") || path.includes("\n")) continue;
+        candidates.push({ path, commit: objectId(commit!), parent: parent && objectId(parent) });
+      }
+    }
+    for (let at = 0; at < candidates.length; at += limits.batch) {
+      const batch = candidates.slice(at, at + limits.batch);
+      const read = await this.readTexts(
+        batch.map((candidate) => `${candidate.commit}:${candidate.path}`),
+        limits.bytes,
+      );
+      // Deleted by its commit: as its parent had it.
+      const gone = batch.filter((candidate, index) => read[index] === null && candidate.parent);
+      const before = await this.readTexts(
+        gone.map((candidate) => `${candidate.parent}:${candidate.path}`),
+        limits.bytes,
+      );
+      for (const [index, candidate] of batch.entries()) {
+        const text = read[index];
+        const found =
+          typeof text === "string"
+            ? { path: candidate.path, commit: candidate.commit, text }
+            : text === null && gone.includes(candidate)
+              ? {
+                  path: candidate.path,
+                  commit: candidate.parent!,
+                  text: before[gone.indexOf(candidate)],
+                }
+              : undefined;
+        if (typeof found?.text === "string" && matches(found.path, found.text)) {
+          return { path: found.path, commit: found.commit, text: found.text };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The texts `<commit>:<path>` names, in one `git cat-file --batch`: null where nothing is
+   * there, undefined where it is over `maxBytes` or not UTF-8.
+   */
+  private async readTexts(names: readonly string[], maxBytes: number) {
+    const texts: (string | null | undefined)[] = [];
+    if (names.length === 0) return texts;
+    const { stdout: output } = await this.git(["cat-file", "--batch"], {
+      input: `${names.join("\n")}\n`,
+      maxOutput: names.length * (maxBytes + 256) + 1024 * 1024,
+    });
+    let offset = 0;
+    for (let index = 0; index < names.length; index++) {
+      const end = output.indexOf(10, offset);
+      if (end === -1) break;
+      const header = output.subarray(offset, end).toString();
+      offset = end + 1;
+      if (header.endsWith(" missing")) {
+        texts.push(null);
+        continue;
+      }
+      const size = Number(header.split(" ")[2]);
+      const content = output.subarray(offset, offset + size);
+      offset += size + 1;
+      let text: string | undefined;
+      if (size <= maxBytes) {
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
+        } catch {
+          // Not text: passed over.
+        }
+      }
+      texts.push(text);
+    }
+    return texts;
+  }
+
+  /**
    * Each workflow file of `paths` at the commits that changed it, the newest first, from `head`
    * along its first parents: its text, or null where the commit deleted it. One `git log` over
    * the last `limits.commits` commits that touched a workflow file, then one `git cat-file

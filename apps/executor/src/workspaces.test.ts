@@ -303,6 +303,62 @@ export class OrdersModule {}
     await api("get", `/v1/projects/${id}/index`).expect(400);
   });
 
+  it("finds the code of a version in the branch, or in the newest commit that had it (ADR 0022)", async () => {
+    const id = await newWorkspace();
+    const path = "apps/api/src/orders/ship-order.workflow.ts";
+    const keptPath = "apps/api/src/orders/ship-order.v1.workflow.ts";
+    const workflow = (
+      version: number,
+      className: string,
+      steps: string[],
+    ) => `import { step } from "@repo/workflow";
+@Workflow({ slug: "ship-order", version: ${version}, trigger: { type: "event", event: "order.paid" } })
+export class ${className} {
+  async run() {
+${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n")}
+  }
+}
+`;
+    const source = (slug: string, version: number) =>
+      api("get", `/v1/projects/${id}/version-source`).query({ branch: "main", slug, version });
+    const first = await commit(id, null, [
+      { path, content: workflow(1, "ShipOrderWorkflow", ["reserve", "label"]) },
+    ]).expect(201);
+    // Version 1 is in the branch: nothing to look for.
+    expect((await source("ship-order", 1).expect(200)).body).toEqual({
+      branch: "main",
+      inHead: true,
+      path,
+      commit: first.body.commit,
+      content: null,
+    });
+
+    const kept = await commit(id, first.body.commit, [
+      { path, content: workflow(2, "ShipOrderWorkflow", ["reserve"]) },
+      { path: keptPath, content: workflow(1, "ShipOrderWorkflowV1", ["reserve", "label"]) },
+    ]).expect(201);
+    const retired = await commit(id, kept.body.commit, [{ path: keptPath, content: null }]).expect(
+      201,
+    );
+    await commit(id, retired.body.commit, [{ path: "README.md", content: "# Projet\n" }]).expect(
+      201,
+    );
+    // Retired: as the commit before its deletion had it, the newest one.
+    expect((await source("ship-order", 1).expect(200)).body).toEqual({
+      branch: "main",
+      inHead: false,
+      path: keptPath,
+      commit: kept.body.commit,
+      content: workflow(1, "ShipOrderWorkflowV1", ["reserve", "label"]),
+    });
+
+    await source("ship-order", 7).expect(404);
+    await source("other", 1).expect(404);
+    await api("get", `/v1/projects/${id}/version-source`)
+      .query({ branch: "main", slug: "ship-order", version: "zero" })
+      .expect(400);
+  }, 20_000);
+
   it("says a breaking change committed without a new version, against where the version started (ADR 0022)", async () => {
     const id = await newWorkspace();
     const path = "apps/api/src/orders/ship-order.workflow.ts";

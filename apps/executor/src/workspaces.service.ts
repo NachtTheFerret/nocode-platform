@@ -16,6 +16,7 @@ import {
   indexProject,
   KEPT_VERSION,
   type ProjectIndex,
+  readFile,
 } from "@repo/element-index";
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
@@ -70,6 +71,8 @@ const INDEX_LIMITS = { files: 2000, bytes: 512 * 1024 };
  * last commits that touched a workflow file, and of those, the last ones of each file.
  */
 const HISTORY_LIMITS = { commits: 500, perFile: 50, bytes: INDEX_LIMITS.bytes };
+/** How far back the code of a version is looked for, and how many files are read at a time. */
+const SOURCE_LIMITS = { commits: 2000, bytes: INDEX_LIMITS.bytes, batch: 100 };
 /** The indexes kept, by project and commit: a commit's index never changes. */
 const KEPT_INDEXES = 32;
 /**
@@ -1356,6 +1359,33 @@ ${read}`,
       this.logger.warn(`The versions of ${head} cannot be checked: ${(error as Error).message}`);
       return [];
     }
+  }
+
+  /**
+   * Where the code of version `version` of the workflow `slug` is (ADR 0022): in the branch
+   * itself, or in the newest commit of its history that has it, for the console to restore it
+   * for the runs it blocks.
+   */
+  async versionSource(projectId: string, branch: string, slug: string, version: number) {
+    const declares = (path: string, text: string) =>
+      readFile(path, text).elements.some(
+        (element) =>
+          element.kind === "workflow" && element.slug === slug && element.version === version,
+      );
+    const index = await this.index(projectId, branch);
+    const here = index.elements.find(
+      (element) =>
+        element.kind === "workflow" && element.slug === slug && element.version === version,
+    );
+    if (here) return { branch, inHead: true, path: here.path, commit: index.head, content: null };
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const found = await repository.findWorkflowFile(index.head, declares, SOURCE_LIMITS);
+      if (!found) {
+        throw new NotFound(`No commit of ${branch} has version ${version} of ${slug}`);
+      }
+      return { branch, inHead: false, path: found.path, commit: found.commit, content: found.text };
+    });
   }
 
   file(projectId: string, branch: string, path: string, commit?: string) {

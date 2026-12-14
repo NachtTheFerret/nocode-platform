@@ -100,6 +100,11 @@ const fileSchema = readSchema.extend({
 
 const indexSchema = z.object({ branch: z.string().min(1).max(200) });
 
+const versionSourceSchema = indexSchema.extend({
+  slug: z.string().min(1).max(200),
+  version: z.coerce.number().int().min(1),
+});
+
 const changeSchema = z.object({
   path: z.string().min(1).max(1024),
   // A text of 2 MB, or the base64 of 2 MB of bytes, a third longer: the API checks which.
@@ -267,6 +272,14 @@ export class WorkspacesController {
     @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
   ) {
     return this.workspaces.index(projectId, query.branch);
+  }
+
+  @Get("version-source")
+  readVersionSource(
+    @Param("projectId") projectId: string,
+    @Query({ schema: versionSourceSchema }) query: z.output<typeof versionSourceSchema>,
+  ) {
+    return this.workspaces.versionSource(projectId, query.branch, query.slug, query.version);
   }
 
   @Get("file")

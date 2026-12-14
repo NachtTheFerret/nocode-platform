@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { breakingWithoutVersion, keepVersion, type KeptVersion } from "./keep-version";
+import {
+  breakingWithoutVersion,
+  keepVersion,
+  type KeptVersion,
+  restoreVersion,
+} from "./keep-version";
 import { readFile } from "./read-file";
 
 const PATH = "apps/api/src/orders/workflows/ship-order.workflow.ts";
@@ -182,6 +187,47 @@ describe("the code « Créer la version N » keeps", () => {
     expect(breakingWithoutVersion(PATH, broken, history)).toMatchObject({
       message: expect.stringContaining("depuis le commit 1111111, où la version 1 a commencé"),
       since: "2".repeat(40),
+    });
+  });
+});
+
+describe("restoreVersion", () => {
+  const keptPath = "apps/api/src/orders/workflows/ship-order.v1.workflow.ts";
+
+  it("keeps the code of a version a commit had in the workflow's file, its class renamed", () => {
+    expect(restoreVersion({ path: PATH, text: BEFORE, version: 1, module: MODULE })).toEqual({
+      keptPath,
+      files: [
+        {
+          path: keptPath,
+          text: BEFORE.replaceAll("ShipOrderWorkflow", "ShipOrderWorkflowV1"),
+          added: true,
+        },
+        {
+          path: MODULE.path,
+          text: textOf(kept(source(["reserve"])), MODULE.path),
+          added: false,
+        },
+      ],
+    });
+  });
+
+  it("brings back a kept version as it was, its class listed again in the module", () => {
+    const retired = BEFORE.replaceAll("ShipOrderWorkflow", "ShipOrderWorkflowV1");
+    const restored = restoreVersion({ path: keptPath, text: retired, version: 1, module: MODULE });
+
+    expect(restored).toMatchObject({
+      keptPath,
+      files: [{ path: keptPath, text: retired, added: true }, { path: MODULE.path }],
+    });
+    expect("files" in restored! && restored.files[1]!.text).toContain(
+      "providers: [ShipOrderWorkflow, ShipOrderWorkflowV1],",
+    );
+  });
+
+  it("refuses a file that does not declare that version", () => {
+    expect(restoreVersion({ path: PATH, text: BEFORE, version: 3, module: MODULE })).toEqual({
+      refused: `${PATH} ne déclare pas la version 3 de ce workflow.`,
     });
   });
 });

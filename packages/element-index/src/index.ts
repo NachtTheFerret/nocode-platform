@@ -86,6 +86,7 @@ export {
   KEPT_VERSION,
   keepVersion,
   type KeptVersion,
+  restoreVersion,
   versionRaise,
 } from "./keep-version";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";

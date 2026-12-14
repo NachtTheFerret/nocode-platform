@@ -22,6 +22,7 @@ import {
 import { PageHeading } from "#src/components/page-heading";
 import { RunTimeline } from "#src/components/run-timeline";
 import { Diagnosis } from "#src/components/run/diagnosis";
+import { RestoreVersion } from "#src/components/run/restore-version";
 import {
   ActionsUnavailable,
   RunActionButtons,
@@ -227,6 +228,14 @@ function RunView({
           <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />
           <Diagnosis run={data} />
+          {data.status === "blocked" && (
+            <RestoreVersion
+              project={project}
+              environment={environment}
+              workflow={data.workflow}
+              version={data.version}
+            />
+          )}
         </div>
 
         {/* `items-start`: the timeline is as tall as its steps, not as the detail beside it. */}

@@ -3600,6 +3600,47 @@ describe("the repository of a project", () => {
     expect(JSON.stringify(invalid.body)).toContain("Un identifiant de commit");
   });
 
+  it("finds the code of a version of a workflow, in the branch or a commit before (ADR 0022)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const path = "apps/api/src/orders/ship-order.v1.workflow.ts";
+    const code = `@Workflow({ slug: "ship-order", version: 1, trigger: { type: "event", event: "order.paid" } })
+export class ShipOrderWorkflowV1 {
+  async run() {}
+}
+`;
+    const at = (changes: { path: string; content: string | null }[]) =>
+      executor.commit(id, {
+        branch: "main",
+        parent: executor.workspaces.get(id)!.branches.get("main")!,
+        message: "chore: versions",
+        author: { name: "Ada", email: "ada@example.com" },
+        changes,
+      });
+    const source = (version: number | string) =>
+      api()
+        .get(`/projects/${id}/repository/version-source`)
+        .query({ branch: "main", slug: "ship-order", version });
+    const kept = await at([{ path, content: code }]);
+    expect((await source(1).expect(200)).body).toEqual({
+      branch: "main",
+      inHead: true,
+      path,
+      commit: kept.commit,
+      content: null,
+    });
+    await at([{ path, content: null }]);
+    expect((await source(1).expect(200)).body).toEqual({
+      branch: "main",
+      inHead: false,
+      path,
+      commit: kept.commit,
+      content: code,
+    });
+    expect((await source(2).expect(404)).body.problem).toBe("not_found");
+    await source("one").expect(400);
+  });
+
   it("serves the bytes of a file: an image to show, any other file to save", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

@@ -46,6 +46,8 @@ import {
   repositoryRawQuerySchema,
   repositorySchema,
   repositoryTreeSchema,
+  versionSourceQuerySchema,
+  versionSourceSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -234,6 +236,22 @@ export class RepositoryController {
     @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
   ) {
     return this.repositories.index(projectId, query.branch);
+  }
+
+  /**
+   * Where the code of a version of a workflow is (ADR 0022): in the branch, or in the newest
+   * commit that has it, for the console to restore it for the runs it blocks. 404 when no commit
+   * of the branch's history has it.
+   */
+  @Get("version-source")
+  @OnTheRepository()
+  @SerializeOptions({ schema: versionSourceSchema })
+  @ApiOkResponse({ standardSchema: versionSourceSchema.meta({ id: "VersionSource" }) })
+  readVersionSource(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: versionSourceQuerySchema }) query: z.output<typeof versionSourceQuerySchema>,
+  ) {
+    return this.repositories.versionSource(projectId, query.branch, query.slug, query.version);
   }
 
   @Get("file")

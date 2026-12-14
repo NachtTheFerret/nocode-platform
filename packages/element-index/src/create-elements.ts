@@ -281,8 +281,11 @@ export function checkNewTable(table: NewTable): string | undefined {
   return undefined;
 }
 
-/** Why a column of a new table cannot be written as given, besides its name, or nothing. */
-function checkNewColumn(column: NewColumn): string | undefined {
+/** Whether a name is one of a table or a column: lowercase, digits and _, no digit first. */
+export const isSqlName = (name: string) => SQL_NAME.test(name);
+
+/** Why a column of a table cannot be written as given, besides its name, or nothing. */
+export function checkNewColumn(column: NewColumn): string | undefined {
   const { name, type } = column;
   if (!NEW_COLUMN_TYPES.includes(type)) {
     return `Le type ${type} n'est pas un de ${NEW_COLUMN_TYPES.join(", ")}.`;
@@ -348,40 +351,68 @@ function functionSource(fn: NewFunction) {
   ].join("\n");
 }
 
+/** What a column writes: its definition, the functions of pg-core it calls, its list, its import. */
+export interface ColumnCode {
+  /** `uuid().notNull().references(() => clientsTable.id)`. */
+  call: string;
+  pg: string[];
+  /** Its list of choices, a `pgEnum` of the file. */
+  enum?: { variable: string; declaration: string };
+  /** The table a relation points at, which the file imports. */
+  references?: TableReference;
+}
+
+/**
+ * The code of a column of a table, as « Nouvelle table » writes it: required unless it is said
+ * optional, a list of choices a `pgEnum` of the file, which Postgres checks and the index reads, a
+ * relation the key of the table it points at.
+ */
+export function columnCode(column: NewColumn, table: string): ColumnCode {
+  const pg: string[] = [];
+  const code: Omit<ColumnCode, "call" | "pg"> = {};
+  let call: string;
+  if (column.type === "enum") {
+    const variable = enumVariableOf(table, column.name);
+    pg.push("pgEnum");
+    const values = (column.values ?? []).map(quoted).join(", ");
+    code.enum = {
+      variable,
+      declaration: `export const ${variable} = pgEnum(${quoted(`${table}_${column.name}`)}, [${values}]);`,
+    };
+    call = `${variable}()`;
+  } else if (column.type === "relation") {
+    const target = column.references!;
+    pg.push(KEY_COLUMNS[target.key].pg);
+    code.references = target;
+    call = KEY_COLUMNS[target.key].call;
+  } else {
+    pg.push(COLUMN_TYPES[column.type].pg);
+    call = COLUMN_TYPES[column.type].call;
+  }
+  if (!column.optional) call += ".notNull()";
+  if (column.default !== undefined) call += `.default(${JSON.stringify(column.default)})`;
+  if (code.references) call += `.references(() => ${code.references.declaredAs}.id)`;
+  return { call, pg, ...code };
+}
+
 /**
  * The text of a new table, as the generator writes one: its key made by the database, its columns,
- * and when each row was made. A column is required unless it is said optional, a list of choices
- * is a `pgEnum` of the file, which Postgres checks and the index reads, and a relation imports the
- * table it points at, as the generator does, by a path from the file.
+ * and when each row was made. A relation imports the table it points at, as the generator does,
+ * by a path from the file.
  */
 function tableSource(table: NewTable) {
   const pg = new Set(["snakeCase", "timestamp", "uuid"]);
   const imports = new Map<string, string>();
   const enums: string[] = [];
   const columns = table.columns.map((column) => {
-    let call: string;
-    if (column.type === "enum") {
-      const variable = enumVariableOf(table.name, column.name);
-      pg.add("pgEnum");
-      const values = (column.values ?? []).map(quoted).join(", ");
-      enums.push(
-        `export const ${variable} = pgEnum(${quoted(`${table.name}_${column.name}`)}, [${values}]);`,
-      );
-      call = `${variable}()`;
-    } else if (column.type === "relation") {
-      const target = column.references!;
-      pg.add(KEY_COLUMNS[target.key].pg);
-      imports.set(target.declaredAs, relativeTo(TABLES_FOLDER, target.path.replace(SCRIPT, "")));
-      call = KEY_COLUMNS[target.key].call;
-    } else {
-      pg.add(COLUMN_TYPES[column.type].pg);
-      call = COLUMN_TYPES[column.type].call;
+    const code = columnCode(column, table.name);
+    for (const name of code.pg) pg.add(name);
+    if (code.enum) enums.push(code.enum.declaration);
+    if (code.references) {
+      const { declaredAs, path } = code.references;
+      imports.set(declaredAs, relativeTo(TABLES_FOLDER, path.replace(SCRIPT, "")));
     }
-    if (!column.optional) call += ".notNull()";
-    if (column.default !== undefined) call += `.default(${JSON.stringify(column.default)})`;
-    if (column.type === "relation")
-      call += `.references(() => ${column.references!.declaredAs}.id)`;
-    return `  ${column.name}: ${call},`;
+    return `  ${column.name}: ${code.call},`;
   });
   const own = [...imports]
     .toSorted(([, a], [, b]) => a.localeCompare(b))

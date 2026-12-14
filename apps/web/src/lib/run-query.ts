@@ -350,3 +350,33 @@ export const apiParams = (query: RunQuery, now = Date.now()) => ({
  * the API would be asked: the default order, or a span that names no instant, asks nothing.
  */
 export const needsRevision3 = (query: RunQuery) => readerNeedsRevision3(apiParams(query));
+
+/**
+ * The period a search of words gets when it names none (ADR 0018): without one, it reads the text
+ * of every run, which a large base does not do within the 4 s of the admin API.
+ */
+export const TEXT_SEARCH_PERIOD = "7j";
+
+/** Whether a query searches words: those of the input, or of an error. */
+const searchesText = (query: RunQuery) => Boolean(query.q || query.error);
+
+/**
+ * The query the bar or a facet makes, with the default period when it starts a search of words
+ * and names no period. Only then: a period taken away afterwards, or a link or a view that has
+ * none, is read as it says, over every run.
+ */
+export function withTextPeriod(previous: RunQuery, next: RunQuery): RunQuery {
+  if (!searchesText(next) || searchesText(previous) || next.since || next.before) {
+    return next;
+  }
+  return { ...next, since: TEXT_SEARCH_PERIOD };
+}
+
+/**
+ * Whether a query reads every run, with no period to bound it (ADR 0018): a search of words, or
+ * an order by duration. What makes a failed read worth bounding.
+ */
+export const readsEveryRun = (query: RunQuery) =>
+  !query.since &&
+  !query.before &&
+  (searchesText(query) || query.sort === "longest" || query.sort === "shortest");

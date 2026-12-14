@@ -27,6 +27,7 @@ import { RunsToolbar } from "#src/components/runs/runs-toolbar";
 import { useHeldRows } from "#src/components/runs/use-held-rows";
 import { useRunsKeys } from "#src/components/runs/use-runs-keys";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
+import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { useChanged, useChanges } from "#src/lib/changes";
 import { lastUpOf } from "#src/lib/environment";
@@ -38,8 +39,11 @@ import {
   apiConditions,
   apiParams,
   isFiltered,
+  readsEveryRun,
   type RunQuery,
   runQuerySchema,
+  TEXT_SEARCH_PERIOD,
+  withTextPeriod,
 } from "#src/lib/run-query";
 import { retryUnlessEnvironment } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -205,10 +209,14 @@ function RunsList({
   const menu = useRowMenu();
   const operator = useOperatorActions({ ids, project, environment });
 
-  /** Another query: every condition from it, the first page; the run chosen stays. */
+  /**
+   * Another query: every condition from it, the first page; the run chosen stays. A search of
+   * words it starts gets a period, when it names none (ADR 0018).
+   */
   const filter = (next: RunQuery, { focus = true } = {}) => {
+    const bounded = withTextPeriod(filters, next);
     void navigate({
-      search: (previous) => ({ run: previous.run, ...next, after: undefined }),
+      search: (previous) => ({ run: previous.run, ...bounded, after: undefined }),
     });
     // The control used may go away: the focus goes to the heading of the page.
     if (focus) {
@@ -325,6 +333,20 @@ function RunsList({
             count={runs.isPlaceholderData ? "loading" : runs.data ? rows.length : undefined}
             aside={phone && liveToggle}
           />
+          {/* A read that failed may have run out of time over every run: bounding it may do. */}
+          {runs.isError && runs.data === undefined && readsEveryRun(filters) && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-status-waiting/12 px-3 py-2 text-sm">
+              Sans période, cette recherche parcourt tous les runs, ce qui peut dépasser les 4 s
+              qu'un environnement lui donne.
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => filter({ ...filters, since: TEXT_SEARCH_PERIOD })}
+              >
+                Chercher sur les 7 derniers jours
+              </Button>
+            </p>
+          )}
           <QueryState query={runs} loading="Chargement des runs…">
             {(list) => (
               <>

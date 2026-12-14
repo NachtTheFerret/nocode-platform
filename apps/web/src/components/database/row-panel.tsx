@@ -17,6 +17,8 @@ import {
   numberOf,
   typedOf,
 } from "#src/components/database/column-kinds";
+import { RelationField } from "#src/components/database/relation-field";
+import { type Relation, relationOf } from "#src/components/database/relations";
 import { JsonPreview } from "#src/components/json-preview";
 import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
@@ -27,6 +29,7 @@ import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { Switch } from "#src/components/ui/switch";
 import { pressable } from "#src/components/ui/toggle-chip";
+import type { EnvironmentPlace } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 /** A side of the panel of a row: its columns one by one, or the whole row in JSON. */
@@ -113,14 +116,19 @@ const CLOCK_INPUT = {
  * column that may be null has a « null » beside it, which empties the field.
  */
 function ColumnField({
+  ids,
   column,
+  relation,
   said,
   value,
   creating,
   readOnly,
   onChange,
 }: {
+  ids: EnvironmentPlace;
   column: AdminTablesTablesItemColumnsItem;
+  /** Where the column points, alone in a foreign key: its rows are chosen among those there. */
+  relation: Relation | undefined;
   said: string;
   value: unknown;
   creating: boolean;
@@ -128,6 +136,8 @@ function ColumnField({
   onChange: (value: unknown) => void;
 }) {
   const id = useId();
+  // What names the row a relation points at: its field shows it, its description the key.
+  const [pointed, setPointed] = useState<string>();
   const isNull = value === null;
   const given = value !== undefined && !isNull;
   const kind = kindOf(column.type);
@@ -148,9 +158,13 @@ function ColumnField({
   const required = creating && requiredIn(column);
   const wrong = numberProblem(column, value);
   const numeric = numberKindOf(column.type);
+  // A key, a number or a text: a relation chooses it among the rows of its table.
+  const asRelation =
+    relation !== undefined && (value === undefined || value === null || typeof value !== "object");
   const described = [
     said,
     required && "obligatoire",
+    asRelation && pointed !== undefined && given && fieldText(value),
     asClock && clockKind === "instant" && `à l'heure de ${browserZone()}`,
     asClock && clockKind === "timestamp" && "sans fuseau",
     asClock && toDefault && "vide : sa valeur par défaut",
@@ -170,7 +184,24 @@ function ColumnField({
   const typed = (text: string, sent = text) => onChange(creating && text === "" ? undefined : sent);
 
   let control: React.ReactNode;
-  if (asChoice) {
+  if (asRelation) {
+    control = (
+      <RelationField
+        ids={ids}
+        id={id}
+        relation={relation}
+        value={value}
+        disabled={field.disabled}
+        readOnly={readOnly}
+        creating={creating}
+        placeholder={placeholder}
+        describedBy={field["aria-describedby"]}
+        required={required}
+        onChange={onChange}
+        onLabel={setPointed}
+      />
+    );
+  } else if (asChoice) {
     control = (
       <Select
         id={id}
@@ -380,6 +411,8 @@ function JsonSide({
  * words; a write without an answer may have been made, which the panel says.
  */
 export function RowPanel({
+  ids,
+  tables,
   table,
   opened,
   writable,
@@ -389,6 +422,9 @@ export function RowPanel({
   onDelete,
   onClose,
 }: {
+  ids: EnvironmentPlace;
+  /** The tables of the code, which the relations of this one point at. */
+  tables: readonly AdminTablesTablesItem[];
   table: AdminTablesTablesItem;
   opened: RowOpened;
   writable: boolean;
@@ -526,7 +562,9 @@ export function RowPanel({
           table.columns.map((column) => (
             <ColumnField
               key={column.name}
+              ids={ids}
               column={column}
+              relation={relationOf(tables, table, column.name)}
               said={said(column)}
               value={draft[column.name]}
               creating={creating}

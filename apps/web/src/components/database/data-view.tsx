@@ -36,6 +36,8 @@ import {
 } from "#src/components/database/column-kinds";
 import { ColumnMenu } from "#src/components/database/column-menu";
 import { DeleteRowsDialog } from "#src/components/database/delete-rows-dialog";
+import { usePointedLabels } from "#src/components/database/relation-field";
+import { type Relation, relationOf } from "#src/components/database/relations";
 import {
   keyOf,
   keySaid,
@@ -54,6 +56,7 @@ import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
 import { Switch } from "#src/components/ui/switch";
+import { textLink } from "#src/components/ui/text-link";
 import { answerLost, writeFailure } from "#src/lib/data-writes";
 import { countOf } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink } from "#src/lib/links";
@@ -506,6 +509,7 @@ function readOnlyWhy({
  */
 export function DataView({
   ids,
+  revision,
   project,
   branch,
   environment,
@@ -516,6 +520,8 @@ export function DataView({
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  /** The revision of the admin API that reads the data. */
+  revision: number;
   /** The slug of the project, whose editor a column opens in. */
   project: string;
   /** The branch the environment follows; its default branch when it follows none. */
@@ -538,6 +544,7 @@ export function DataView({
     <TableRows
       key={table.name}
       ids={ids}
+      revision={revision}
       editor={(column) =>
         projectEditorLink(project, { branch, table: table.name, tableColumn: column })
       }
@@ -553,6 +560,7 @@ export function DataView({
 
 function TableRows({
   ids,
+  revision,
   editor,
   environment,
   tables,
@@ -562,6 +570,7 @@ function TableRows({
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  revision: number;
   /** A column of the table in the editor. */
   editor: (column: string) => ReturnType<typeof projectEditorLink>;
   environment: string;
@@ -592,6 +601,27 @@ function TableRows({
     { query: { placeholderData: keepPreviousData, retry: retryUnlessEnvironment } },
   );
 
+  // The relations of the table, and what names the rows a page points at (revision 15).
+  const relations = useMemo(
+    () =>
+      new Map(
+        table.columns.flatMap((column) => {
+          const relation = relationOf(tables, table, column.name);
+          return relation ? [[column.name, relation] as const] : [];
+        }),
+      ),
+    [tables, table],
+  );
+  const pointed = usePointedLabels(ids, revision, relations, rows.data?.rows);
+  const showRelated = useCallback(
+    (relation: Relation, value: string) =>
+      onSearch({
+        table: relation.table.name,
+        filters: [{ column: relation.column, op: "eq", value }],
+      }),
+    [onSearch],
+  );
+
   const columns = useMemo(
     () =>
       table.columns.map((column) =>
@@ -601,9 +631,29 @@ function TableRows({
           meta: { label: column.name },
           cell: (info) => {
             const text = cellText(info.getValue());
-            return text === null ? (
-              <span className="text-muted-foreground italic">null</span>
-            ) : (
+            if (text === null) return <span className="text-muted-foreground italic">null</span>;
+            const relation = relations.get(column.name);
+            if (relation !== undefined) {
+              // What names the row it points at, which leads to it in its table.
+              const name = pointed.get(column.name)?.get(text);
+              return (
+                <button
+                  type="button"
+                  title={`${name === undefined ? "" : `${name} · `}${text} : sa ligne de ${relation.table.name}`}
+                  onClick={() => showRelated(relation, text)}
+                  data-relation=""
+                  className={cn(
+                    // A target of 24 px at least; truncated inside, which would clip the hit area.
+                    "hit-area flex max-w-full text-left",
+                    textLink,
+                    name !== undefined && "font-sans text-sm",
+                  )}
+                >
+                  <span className="truncate">{name ?? text}</span>
+                </button>
+              );
+            }
+            return (
               <span title={text} className="block truncate">
                 {text}
               </span>
@@ -611,7 +661,7 @@ function TableRows({
           },
         }),
       ),
-    [table],
+    [table, relations, pointed, showRelated],
   );
   const layout = useColumnLayout(`data:${ids.projectId}:${table.name}`, names, []);
   const grid = useTable({
@@ -919,8 +969,10 @@ function TableRows({
                       key={row.id}
                       className={
                         // Opaque, as the chosen run: the pinned first cell covers what scrolls.
+                        // On a chosen row, the blue of a link is under 4.5:1 in the light
+                        // theme: a relation reads in the colour of the text, underlined.
                         open || pickedHere
-                          ? "[&>td]:bg-selected"
+                          ? "[&_[data-relation]]:text-foreground [&_[data-relation]]:underline [&>td]:bg-selected"
                           : "[&>td]:bg-background hover:[&>td]:bg-row-hover"
                       }
                     >
@@ -1003,6 +1055,8 @@ function TableRows({
       )}
       {opened && (
         <RowPanel
+          ids={ids}
+          tables={tables}
           table={table}
           opened={opened}
           writable={writable}

@@ -306,6 +306,23 @@ describe("the monitoring of an environment", () => {
       .toHaveAttribute("datetime", "2026-11-10T09:00:00.000Z");
   });
 
+  it("counts the blocked runs among those not finished, and leads to them from revision 13", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(() => ({
+        ...counted,
+        environment: { ...up, revision: 13, runs: { running: 1, blocked: 2 }, lastFailedAt: null },
+      })),
+    );
+    const screen = await renderApp(pageOf("local"));
+    const now = panelOf(screen, "En ce moment");
+
+    const unfinished = now.getByRole("link", { name: "3 runs pas finis" });
+    await expect.element(unfinished).toBeVisible();
+    expect(searchOf(unfinished).get("status")).toBe(
+      "pending,running,sleeping,waiting,paused,blocked",
+    );
+  });
+
   it("leads nowhere from a count at zero, and to all the runs before revision 3", async () => {
     worker.use(
       getReadEnvironmentHealthMockHandler(() => ({

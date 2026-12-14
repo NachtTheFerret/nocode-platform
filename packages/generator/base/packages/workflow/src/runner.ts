@@ -917,7 +917,15 @@ export async function executeRun(
   }
   const workflow = registry.workflow(identity.slug, identity.version);
   if (!workflow) {
-    logger.warn({ runId, ...identity }, "No code for this version of the workflow here");
+    // Left due for a process that has the code, unless none alive has it: then it is blocked,
+    // which shows, until a process with its version says it is alive.
+    const blocked = await store.block(runId);
+    logger.warn(
+      { runId, ...identity },
+      blocked
+        ? "No process alive has the code of this version of the workflow: the run is blocked"
+        : "No code for this version of the workflow here",
+    );
     return "not-claimed";
   }
   const run = await store.claim(runId, dueAt);

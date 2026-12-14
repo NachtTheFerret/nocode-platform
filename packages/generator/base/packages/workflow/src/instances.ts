@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, type SQL, sql } from "drizzle-orm";
 
 import { BackgroundLoop } from "./background-loop";
 import type { WorkflowDb } from "./context";
@@ -14,6 +14,14 @@ export const INSTANCE_FORGOTTEN_MS = 24 * 3600 * 1000;
 
 const CLOCK = sql`clock_timestamp()`;
 
+/**
+ * Whether a description keeps the code of a version of a workflow: `workflows[].versions[]`, as
+ * `GET /admin/v1/app` writes it. Containment of jsonb matches the elements of an array in any
+ * order, whatever else they hold.
+ */
+export const keepsVersion = (description: SQL, slug: SQL, version: SQL) =>
+  sql`${description} @> jsonb_build_object('workflows', jsonb_build_array(jsonb_build_object('slug', ${slug}::text, 'versions', jsonb_build_array(jsonb_build_object('version', ${version}::int)))))`;
+
 /** A process of an app, as it writes itself in `wf.instances`. */
 export interface InstanceRecord {
   id: string;
@@ -24,8 +32,10 @@ export interface InstanceRecord {
 }
 
 /**
- * Writes that the process is alive, at the clock of Postgres, with what it runs; deletes the rows
- * of processes not seen for a day, which stopped without a word.
+ * Writes that the process is alive, at the clock of Postgres, with what it runs; makes due again
+ * the blocked runs of the versions its code keeps, for the catch-up of their app; deletes the rows
+ * of processes not seen for a day, which stopped without a word. The row comes first: a worker
+ * that blocks a run afterwards sees it, one that blocked it before is undone here.
  */
 export async function beatInstance(db: WorkflowDb, instance: InstanceRecord) {
   await db
@@ -35,6 +45,12 @@ export async function beatInstance(db: WorkflowDb, instance: InstanceRecord) {
       target: wfInstances.id,
       set: { commit: instance.commit, description: instance.description, seenAt: CLOCK },
     });
+  await db.execute(sql`
+    update wf.runs r set status = 'pending', wake_at = ${CLOCK}
+    from wf.workflows w
+    where w.id = r.workflow_id and r.status = 'blocked'
+      and ${keepsVersion(sql`${JSON.stringify(instance.description ?? null)}::jsonb`, sql`w.slug`, sql`r.version`)}
+  `);
   await db
     .delete(wfInstances)
     .where(

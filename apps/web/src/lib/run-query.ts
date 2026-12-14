@@ -55,7 +55,9 @@ export const ORDER_SAID: Record<RunOrder, string> = {
  * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
  * phase 3, step 3): a project before them answers 400 to `status=paused`.
  */
-export const FILTERED_STATUSES = RUN_STATUSES.filter((status) => status !== "paused");
+export const FILTERED_STATUSES = RUN_STATUSES.filter(
+  (status) => status !== "paused" && status !== "blocked",
+);
 
 /** The statuses as the bar writes them, in French. */
 export const STATUS_WORDS: Record<RunStatus, string> = {
@@ -64,6 +66,7 @@ export const STATUS_WORDS: Record<RunStatus, string> = {
   sleeping: "en-sommeil",
   waiting: "en-attente",
   paused: "en-pause",
+  blocked: "bloqué",
   completed: "terminé",
   failed: "échoué",
   cancelled: "annulé",

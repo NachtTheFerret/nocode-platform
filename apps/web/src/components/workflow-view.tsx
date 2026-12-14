@@ -50,7 +50,17 @@ import {
 } from "#src/lib/workflow-rows";
 
 /** The runs a workflow keeps that are not finished. */
-export const ACTIVE = ["pending", "running", "sleeping", "waiting", "paused"] as const;
+export const ACTIVE = ["pending", "running", "sleeping", "waiting", "paused", "blocked"] as const;
+
+/** The revision of the admin API that knows the status `blocked`. */
+export const BLOCKED_REVISION = 13;
+
+/**
+ * The runs not finished, as a filter of the list of runs: a project before revision 13 refuses
+ * `blocked`, which it never gives anyway.
+ */
+export const activeFilter = (revision: number) =>
+  revision >= BLOCKED_REVISION ? ACTIVE : ACTIVE.filter((status) => status !== "blocked");
 
 /** The parts of the page of a workflow. */
 export const WORKFLOW_TABS = ["overview", "documentation", "runs", "versions"] as const;

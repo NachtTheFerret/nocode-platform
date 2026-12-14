@@ -11,7 +11,14 @@ import type {
 import { stateOf } from "./environment-state";
 
 /** The statuses of a run that is not finished. */
-const ACTIVE: readonly RunStatus[] = ["pending", "running", "sleeping", "waiting", "paused"];
+const ACTIVE: readonly RunStatus[] = [
+  "pending",
+  "running",
+  "sleeping",
+  "waiting",
+  "paused",
+  "blocked",
+];
 
 type Workflow = AdminWorkflows["workflows"][number];
 

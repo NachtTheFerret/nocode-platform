@@ -148,4 +148,8 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - Révision 12 : `GET /admin/v1/instances` donne les processus de toutes les applications. Pour chacun, il dit son commit, sa description et s'il tourne encore (vu il y a moins de 30 s).
   - Le signe de vie part dès que l'application démarre, toutes les 10 s. Une instance qui s'arrête efface sa ligne. Une ligne qu'on n'a pas vue depuis 24 h est effacée.
   - Le Monitoring dit combien d'instances de chaque API sont en marche.
-  - Le statut « bloqué » et la clé unique par environnement viendront ensuite.
+  - La clé unique par environnement viendra ensuite.
+- **14 décembre 2026 : le statut « bloqué ».**
+  - Révision 13. Un worker qui n'a pas le code d'un run dû le bloque si aucun processus en marche de `wf.instances` ne garde sa version. Sans aucun processus inscrit, le run reste dû : rien ne dit que la version manque.
+  - Chaque signe de vie d'un processus remet en file les runs bloqués des versions que son code garde. Ils repartent donc au plus tard 10 s après le retour du code.
+  - La console l'écrit « Bloqué · version absente » et propose « Annuler ». Restaurer le fichier depuis un commit viendra avec la version fixée au commit.

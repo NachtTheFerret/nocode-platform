@@ -24,7 +24,7 @@ import { lookOf, StateDisc, type useEnvironmentHealth } from "#src/components/si
 import { Time } from "#src/components/time";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
-import { ACTIVE } from "#src/components/workflow-view";
+import { ACTIVE, activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
@@ -247,7 +247,7 @@ function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
               <span className="text-muted-foreground">0</span>
             ) : (
               <Link
-                {...runsLink(place, filters ? { status: UNFINISHED } : {})}
+                {...runsLink(place, filters ? { status: activeFilter(up.revision) } : {})}
                 aria-label={`${countOf(unfinished, "run")} pas ${unfinished > 1 ? "finis" : "fini"}`}
                 className={cn("hit-area", textLink)}
               >

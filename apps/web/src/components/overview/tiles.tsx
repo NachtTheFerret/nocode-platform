@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
-import { formatCount } from "#src/lib/format";
+import { formatCount, plural } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /** An environment whose runs its reader read: their counts, as the project counted them. */
@@ -61,7 +61,17 @@ export function Tiles({ state }: { state: UpState }) {
         icon={<RunStatusIcon status="waiting" />}
         hint={`${formatCount(count("waiting"))} en attente, ${formatCount(count("sleeping"))} en sommeil`}
       />
-      <Tile label="En pause" value={count("paused")} icon={<RunStatusIcon status="paused" />} />
+      {count("blocked") ? (
+        <Tile
+          label="En pause ou bloqués"
+          value={count("paused") + count("blocked")}
+          icon={<RunStatusIcon status="blocked" />}
+          tone={STATUS_TEXT.blocked}
+          hint={`${formatCount(count("blocked"))} ${plural(count("blocked"), "bloqué")} : version absente, ${formatCount(count("paused"))} en pause`}
+        />
+      ) : (
+        <Tile label="En pause" value={count("paused")} icon={<RunStatusIcon status="paused" />} />
+      )}
       {state.recent ? (
         <>
           <Tile

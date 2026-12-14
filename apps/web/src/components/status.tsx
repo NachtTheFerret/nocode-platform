@@ -7,6 +7,7 @@ import {
   CircleSlash,
   CircleX,
   Hourglass,
+  Lock,
   LoaderCircle,
   type LucideIcon,
   Moon,
@@ -28,6 +29,7 @@ const RUN_ICON: Record<RunStatus, LucideIcon> = {
   sleeping: Moon,
   waiting: Hourglass,
   paused: CirclePause,
+  blocked: Lock,
   completed: CircleCheck,
   failed: CircleX,
   cancelled: Ban,
@@ -44,6 +46,8 @@ const STATUS_CLASS: Record<string, { text: string; tint: string; fill: string }>
   },
   waiting: { text: "text-status-waiting", tint: "bg-status-waiting/14", fill: "bg-status-waiting" },
   paused: { text: "text-status-paused", tint: "bg-status-paused/14", fill: "bg-status-paused" },
+  // Stuck until its code comes back: it reads as a failure, which it becomes if no one acts.
+  blocked: { text: "text-status-failed", tint: "bg-status-failed/14", fill: "bg-status-failed" },
   completed: {
     text: "text-status-completed",
     tint: "bg-status-completed/14",

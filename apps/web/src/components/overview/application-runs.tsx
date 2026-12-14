@@ -6,7 +6,7 @@ import { useBucketLabels } from "#src/components/charts/buckets";
 import { MiniBars } from "#src/components/charts/mini-bars";
 import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { Time } from "#src/components/time";
-import { ACTIVE } from "#src/components/workflow-view";
+import { activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
@@ -19,6 +19,8 @@ type Figures = NonNullable<EnvironmentHealth["applications"][number]["figures"]>
 /** The runs of an API over the last 24 hours, by the hour, from the workflows it describes. */
 export type ApplicationDay = {
   workflows: string[];
+  /** The statuses of the runs not finished, as the project filters them. */
+  active: ReturnType<typeof activeFilter>;
   completed: number[];
   failed: number[];
   labels: string[];
@@ -53,6 +55,7 @@ export function useApplicationDays(ids: EnvironmentPlace, health: EnvironmentHea
       const length = stats.data.buckets.length;
       return {
         workflows,
+        active: activeFilter(environment.state === "up" ? environment.revision : 0),
         completed: sumPerBucket(
           mine.map((workflow) => workflow.completed),
           length,
@@ -115,7 +118,7 @@ export function ApplicationRuns({
           count={figures?.active ?? null}
           words={() => "en cours"}
           tail={`, runs ${ofName(name)}`}
-          link={workflow && runsLink(ids, { workflow, status: ACTIVE })}
+          link={workflow && day && runsLink(ids, { workflow, status: day.active })}
         />
         <Pill
           count={recent?.runs ?? null}

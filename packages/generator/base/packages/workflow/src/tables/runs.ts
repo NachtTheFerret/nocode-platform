@@ -26,8 +26,9 @@ export const wfRuns = wf.table(
       .references(() => wfWorkflows.id),
     version: integer().notNull(),
     /**
-     * `paused`: stopped before a step, at a breakpoint of the test mode, until it is let go on. A
-     * text column without a check: a status adds no migration.
+     * `paused`: stopped before a step, at a breakpoint of the test mode, until it is let go on.
+     * `blocked`: due, but its version is in the code of no process alive; due again when one
+     * with it says it is alive. A text column without a check: a status adds no migration.
      */
     status: text({
       enum: [
@@ -36,6 +37,7 @@ export const wfRuns = wf.table(
         "sleeping",
         "waiting",
         "paused",
+        "blocked",
         "completed",
         "failed",
         "cancelled",
@@ -72,6 +74,10 @@ export const wfRuns = wf.table(
     index()
       .on(table.wakeAt)
       .where(sql`${table.status} in ('pending', 'sleeping', 'waiting')`),
+    // The blocked runs a process with their version sets off again, at each of its signs of life.
+    index()
+      .on(table.workflowId, table.version)
+      .where(sql`${table.status} = 'blocked'`),
     // Expired leases.
     index()
       .on(table.leaseUntil)

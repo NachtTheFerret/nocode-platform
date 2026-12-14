@@ -160,6 +160,16 @@ function workerOf(leaseOwner: string) {
   return leaseOwner.replace(/:[^:]*$/, "");
 }
 
+/**
+ * The tries of a step before the retries of its run, the oldest first: a retry deletes the step it
+ * starts again, and keeps it as it was on the run (revision 16, test of 2026-12-13, J31).
+ */
+export function triesBefore(run: Pick<AdminRun, "retries">, key: string) {
+  return (run.retries ?? []).flatMap(({ at, steps }) =>
+    steps.filter((step) => step.key === key).map((step) => ({ ...step, retriedAt: at })),
+  );
+}
+
 type TimedStep = Pick<AdminRun["steps"][number], "kind" | "wakeAt" | "finishedAt">;
 
 /**

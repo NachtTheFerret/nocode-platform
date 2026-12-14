@@ -112,7 +112,7 @@ export function FieldRows({
             autoComplete="off"
             spellCheck={false}
             aria-label={words.name(at + 1)}
-            placeholder="order_id"
+            placeholder="commande_id"
             onChange={(changed) => change(row.id, { name: changed.target.value })}
           />
           <Select

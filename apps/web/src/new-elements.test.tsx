@@ -360,7 +360,7 @@ describe("a new event", () => {
     await expect
       .element(dialog.getByRole("alert"))
       .toHaveTextContent(
-        "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : order.shipped.",
+        "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.",
       );
 
     // A field left without a name, said on Créer, not as it is added (test of 2026-12-13);
@@ -375,6 +375,28 @@ describe("a new event", () => {
     await expect.element(payload.getByRole("button", { name: "Ajouter un champ" })).toHaveFocus();
     await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
     expect(batches).toEqual([]);
+  });
+
+  // Gardening test of 2026-12-14 (J6): its field example was in English, and its note named the
+  // file « events/.event.ts » before any name was typed.
+  it("gives its examples in French, and names its file once its name is typed", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvel événement…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    const payload = dialog.getByRole("group", { name: "Charge utile" });
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect
+      .element(payload.getByRole("textbox", { name: "Nom du champ 1 de la charge utile" }))
+      .toHaveAttribute("placeholder", "commande_id");
+    expect(dialog.getByRole("note").query()).toBeNull();
+
+    await dialog.getByRole("textbox", { name: "Libellé" }).fill("Commande expédiée");
+    await expect
+      .element(
+        dialog.getByRole("note").getByText("events/commande-expediee.event.ts", { exact: true }),
+        SOON,
+      )
+      .toBeVisible();
   });
 });
 
@@ -446,6 +468,14 @@ describe("a new function", () => {
       .click();
     const dialog = screen.getByRole("dialog", { name: "Nouvelle fonction" });
     await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
+    // Its example in French, and no file before it has a name (gardening test of 2026-12-14, J6).
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Nom" }))
+      .toHaveAttribute("placeholder", "calculer-livraison");
+    await expect
+      .element(dialog.getByText("Ses étapes s'appellent calculer-livraison.run dans les runs."))
+      .toBeVisible();
+    expect(dialog.getByRole("note").query()).toBeNull();
 
     await dialog.getByRole("textbox", { name: "Nom" }).fill("send-reminders");
     await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
@@ -496,7 +526,7 @@ describe("a new function", () => {
     await expect
       .element(dialog.getByRole("alert"))
       .toHaveTextContent(
-        "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : compute-shipping.",
+        "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.",
       );
     expect(batches).toEqual([]);
   });
@@ -573,7 +603,7 @@ describe("a new table", () => {
     await expect
       .element(dialog.getByRole("alert"))
       .toHaveTextContent(
-        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
       );
 
     // A column of the name of its key.
@@ -725,6 +755,33 @@ describe("a new table", () => {
       .element(dialog.getByRole("alert"))
       .toHaveTextContent("La liste de choix commande_id n'a aucune valeur.");
     expect(batches).toEqual([]);
+  });
+
+  // Gardening test of 2026-12-14 (J6): its examples were in English, and its note named the file
+  // « tables/.table.ts » before any name was typed.
+  it("gives its examples in French, and names its file once its name is typed", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvelle table…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+    await expect.element(name).toHaveAttribute("placeholder", "livraisons");
+    await expect
+      .element(dialog.getByText("Son nom en base ; le code la lit par livraisonsTable."))
+      .toBeVisible();
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    await expect
+      .element(columns.getByRole("textbox", { name: "Nom de la colonne 1" }))
+      .toHaveAttribute("placeholder", "commande_id");
+    expect(dialog.getByRole("note").query()).toBeNull();
+
+    await name.fill("livraisons");
+    await expect
+      .element(
+        dialog.getByRole("note").getByText("tables/livraisons.table.ts", { exact: true }),
+        SOON,
+      )
+      .toBeVisible();
   });
 
   it("is refused in a project with no schema for drizzle-kit", async () => {

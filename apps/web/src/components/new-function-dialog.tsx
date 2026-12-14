@@ -160,7 +160,7 @@ export function NewFunctionDialog({
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="compute-shipping"
+            placeholder="calculer-livraison"
             aria-describedby={`${nameId}-hint`}
             onChange={(changed) => setSlug(changed.target.value)}
           />
@@ -171,7 +171,7 @@ export function NewFunctionDialog({
             <span>
               Ses étapes s'appellent{" "}
               <code className="font-mono">
-                {isSlug(fn.slug) ? fn.slug : "compute-shipping"}.run
+                {isSlug(fn.slug) ? fn.slug : "calculer-livraison"}.run
               </code>{" "}
               dans les runs.
             </span>
@@ -187,7 +187,8 @@ export function NewFunctionDialog({
             )}
           </FieldDescription>
         </Field>
-        {modulePath && module.data && (
+        {/* Its file once it has a name: « functions/.function.ts » said nothing (J6). */}
+        {modulePath && module.data && isSlug(fn.slug) && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">

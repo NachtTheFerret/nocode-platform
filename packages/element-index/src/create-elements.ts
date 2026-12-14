@@ -231,7 +231,7 @@ export function checkNewEvent(event: NewEvent): string | undefined {
   }
   if (event.name.trim() === "") return "Le nom est vide.";
   if (!EVENT_NAME.test(event.name)) {
-    return "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : order.shipped.";
+    return "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.";
   }
   const seen = new Set<string>();
   for (const [at, field] of event.fields.entries()) {
@@ -254,7 +254,7 @@ export function checkNewFunction(fn: NewFunction): string | undefined {
     return "Une fonction se crée dans le dossier src d'une application (apps/<application>/src).";
   }
   if (!isSlug(fn.slug)) {
-    return "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : compute-shipping.";
+    return "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.";
   }
   return undefined;
 }
@@ -263,7 +263,7 @@ export function checkNewFunction(fn: NewFunction): string | undefined {
 export function checkNewTable(table: NewTable): string | undefined {
   if (table.name.trim() === "") return "Le nom est vide.";
   if (!SQL_NAME.test(table.name)) {
-    return "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.";
+    return "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.";
   }
   const own: readonly string[] = TABLE_OWN_COLUMNS;
   const seen = new Set<string>();

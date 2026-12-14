@@ -204,7 +204,7 @@ function ColumnRowFields({
           autoComplete="off"
           spellCheck={false}
           aria-label={`Nom de la colonne ${place}`}
-          placeholder="order_id"
+          placeholder="commande_id"
           onChange={(changed) => onChange({ name: changed.target.value })}
         />
         <Select

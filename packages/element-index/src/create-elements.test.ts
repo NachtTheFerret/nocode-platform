@@ -183,7 +183,7 @@ export class OrdersModule {}
     );
     expect(checkNewEvent({ ...shipped(), name: " " })).toBe("Le nom est vide.");
     expect(checkNewEvent({ ...shipped(), name: "Order.Shipped" })).toBe(
-      "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : order.shipped.",
+      "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.",
     );
     expect(checkNewEvent(shipped([{ name: "", type: "string" }]))).toBe(
       "Le champ 1 n'a pas de nom.",
@@ -274,7 +274,7 @@ export class OrdersModule {}
       "Une fonction se crée dans le dossier src d'une application (apps/<application>/src).",
     );
     expect(checkNewFunction({ ...reminders, slug: "Send reminders" })).toBe(
-      "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : compute-shipping.",
+      "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.",
     );
     expect(
       createFunction(
@@ -530,11 +530,11 @@ export * from "./tables/shipments.table";
       [{ name: " ", columns: [] }, "Le nom est vide."],
       [
         { name: "Shipments", columns: [] },
-        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
       ],
       [
         { name: "2shipments", columns: [] },
-        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
       ],
       [shipments([{ name: "", type: "string" }]), "La colonne 1 n'a pas de nom."],
       [

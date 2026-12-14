@@ -2,7 +2,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
-import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@repo/db";
+import {
+  applicationsTable,
+  type Db,
+  environmentsTable,
+  projectsTable,
+  repositoriesTable,
+} from "@repo/db";
 import {
   applicationFiles,
   DefinitionError,
@@ -18,6 +24,7 @@ import type {
   Repository,
   remoteSchema,
 } from "@repo/schemas";
+import { FIXED_ENVIRONMENTS } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
 import type { FormatConfig } from "oxfmt";
 import type { z } from "zod";
@@ -39,6 +46,11 @@ import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
  * the sources, as in the tests, the generator finds its own.
  */
 const BUNDLED_BASE = join(import.meta.dirname, "generator-base");
+
+/** The branch Production follows as the project is made, before its repository says its own. */
+const PRODUCTION_BRANCH = FIXED_ENVIRONMENTS.find(
+  (environment) => environment.slug === "production",
+)!.branch;
 
 /** Who commits what the platform writes itself, such as the monorepo a project starts from. */
 export const PLATFORM_AUTHOR = { name: "Outil no-code", email: "nocode@localhost" };
@@ -280,15 +292,30 @@ export class RepositoryService {
     }
     const url = body.remote?.url ?? null;
     try {
-      const [row] = await this.db
-        .insert(repositoriesTable)
-        .values({
-          projectId,
-          remoteUrl: url,
-          ...(url === null ? {} : this.sealed(projectId, url, body.remote?.token)),
-          fetchedAt: url === null ? null : new Date(),
-        })
-        .returning();
+      const row = await this.db.transaction(async (tx) => {
+        const [made] = await tx
+          .insert(repositoriesTable)
+          .values({
+            projectId,
+            remoteUrl: url,
+            ...(url === null ? {} : this.sealed(projectId, url, body.remote?.token)),
+            fetchedAt: url === null ? null : new Date(),
+          })
+          .returning();
+        // Production follows the main branch the repository starts on, the one typed or the
+        // remote's own, not `main` whatever it is (J7). A branch set in its form before stays.
+        await tx
+          .update(environmentsTable)
+          .set({ branch: workspace.defaultBranch })
+          .where(
+            and(
+              eq(environmentsTable.projectId, projectId),
+              eq(environmentsTable.slug, "production"),
+              eq(environmentsTable.branch, PRODUCTION_BRANCH),
+            ),
+          );
+        return made!;
+      });
       if (body.start === "empty") {
         // The first migration of its tables, as pnpm bootstrap writes it on a developer's
         // machine: the executor writes it with the project's own drizzle-kit, and commits it

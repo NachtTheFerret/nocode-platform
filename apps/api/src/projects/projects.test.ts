@@ -3567,6 +3567,54 @@ describe("the repository of a project", () => {
     expect(executor.commits).toEqual([]);
   });
 
+  // Production followed `main` whatever main branch « Nouveau projet » was given (test of
+  // 2026-12-13, J7).
+  it("has Production follow the main branch the repository starts on, the one typed or the remote's own, unless set by hand (J7)", async () => {
+    const branches = async (id: string) => {
+      const { body } = await api().get("/projects").expect(200);
+      const project = body.projects.find((item: { id: string }) => item.id === id);
+      return Object.fromEntries(
+        project.environments.map((item: { slug: string; branch: string | null }) => [
+          item.slug,
+          item.branch,
+        ]),
+      );
+    };
+    const typed = await newProject();
+    expect((await branches(typed)).production).toBe("main");
+    await api()
+      .put(`/projects/${typed}/repository`)
+      .send({ start: "empty", defaultBranch: "trunk" })
+      .expect(201);
+    expect(await branches(typed)).toEqual({
+      local: "dev",
+      dev: "dev",
+      staging: "staging",
+      production: "trunk",
+    });
+
+    executor.remotes.set(REMOTE, {
+      defaultBranch: "master",
+      branches: new Map([["master", "a".repeat(40)]]),
+      token: TOKEN,
+    });
+    const linked = await newProject();
+    await api()
+      .put(`/projects/${linked}/repository`)
+      .send({ start: "remote", defaultBranch: "main", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    expect((await branches(linked)).production).toBe("master");
+
+    // A branch set in the form of Production before the repository is made stays.
+    const set = await newProject();
+    await saveFixed(api, set, { name: "Production", branch: "release" });
+    await api()
+      .put(`/projects/${set}/repository`)
+      .send({ start: "empty", defaultBranch: "trunk" })
+      .expect(201);
+    expect((await branches(set)).production).toBe("release");
+  });
+
   it("starts again after a workspace that a crash left without its row", async () => {
     const id = await newProject();
     await executor.createWorkspace(id, { defaultBranch: "main" });

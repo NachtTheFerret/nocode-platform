@@ -150,6 +150,17 @@ describe("a new project", () => {
       );
   });
 
+  it("says Production follows the main branch typed (J7)", async () => {
+    const screen = await renderApp("/projects/new");
+    const branch = screen.getByRole("textbox", { name: "Branche principale" });
+    await branch.fill("trunk");
+    await expect
+      .element(branch)
+      .toHaveAccessibleDescription(
+        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production trunk : ils reçoivent le travail de dev quand vous le fusionnez dans ces branches, sur le dépôt distant.",
+      );
+  });
+
   it("says what is wrong under each field, the focus on the first, and sends nothing", async () => {
     const sent = serveCreation();
     const screen = await renderApp("/projects/new");

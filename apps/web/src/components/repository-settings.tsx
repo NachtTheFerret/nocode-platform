@@ -14,6 +14,7 @@ import {
   createRepositoryBranch,
   fetchRepository,
   getGetRepositoryQueryKey,
+  getListProjectsQueryKey,
   linkRemote,
   replaceRepositoryToken,
   useGetRepository,
@@ -373,6 +374,7 @@ function EnvironmentBranches({ project }: { project: Project }) {
 
 function StartRepository({ project }: { project: Project }) {
   const keep = useKeepRepository(project.id);
+  const queryClient = useQueryClient();
   const [value, setValue] = useState(NEW_START);
   const [errors, setErrors] = useState<StartErrors>({});
   const [failure, setFailure] = useState<string>();
@@ -390,6 +392,8 @@ function StartRepository({ project }: { project: Project }) {
         setSending(true);
         try {
           keep(await createRepository(project.id, createRepositorySchema.parse(startBody(value))));
+          // Production now follows the main branch of the repository (J7): its row says so.
+          void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
         } catch (error) {
           setFailure(repositoryRefusal(error));
         } finally {

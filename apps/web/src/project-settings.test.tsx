@@ -1116,6 +1116,34 @@ describe("the repository of a project", () => {
     expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
   });
 
+  it("reads again the branch of each environment once the repository is made: Production follows its main branch (J7)", async () => {
+    let made = false;
+    const production = (branch: string) => ({
+      ...boutique,
+      environments: boutique.environments.map((environment) =>
+        environment.slug === "production" ? { ...environment, branch } : environment,
+      ),
+    });
+    worker.use(
+      http.get("*/projects", () =>
+        HttpResponse.json({ projects: [production(made ? "trunk" : "main")] }),
+      ),
+      http.put("*/projects/:projectId/repository", () => {
+        made = true;
+        return HttpResponse.json(localRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    const table = section.getByRole("table", { name: "Branches des environnements" });
+    const productionRow = table.getByRole("row").filter({ hasText: "Production" });
+    await expect.element(productionRow.getByText("main", { exact: true })).toBeVisible();
+    await section.getByRole("textbox", { name: "Branche principale" }).fill("trunk");
+    await section.getByRole("button", { name: "Créer le dépôt" }).click();
+
+    await expect.element(productionRow.getByText("trunk", { exact: true })).toBeVisible();
+  });
+
   it("starts from a remote that exists, whatever the hidden branch field holds", async () => {
     const sent: unknown[] = [];
     worker.use(

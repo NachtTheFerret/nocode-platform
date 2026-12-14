@@ -148,6 +148,8 @@ function NewProjectPage() {
       const body = createRepositorySchema.parse(startBody(repository));
       const made = await createRepository(project.id, body);
       queryClient.setQueryData(getGetRepositoryQueryKey(project.id), made);
+      // Production now follows the main branch of the repository (J7).
+      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       // A repository that exists keeps its own default branch.
       const branch = made.workspace?.defaultBranch ?? body.defaultBranch;
       setStarted({ project, branch, from, took: performance.now() - asked });
@@ -335,9 +337,9 @@ function NewProjectPage() {
                       L'outil fait aussi la branche <code>{branchOf("dev")}</code> depuis celle-ci :
                       l'éditeur y travaille, Local et Dev la suivent. Staging suit{" "}
                       <code>{branchOf("staging")}</code> et Production{" "}
-                      <code>{branchOf("production")}</code> : ils reçoivent le travail de{" "}
-                      <code>{branchOf("dev")}</code> quand vous le fusionnez dans ces branches, sur
-                      le dépôt distant.
+                      <code>{repository.defaultBranch || branchOf("production")}</code> : ils
+                      reçoivent le travail de <code>{branchOf("dev")}</code> quand vous le fusionnez
+                      dans ces branches, sur le dépôt distant.
                     </FieldDescription>
                   </Field>
                   {created === undefined && (

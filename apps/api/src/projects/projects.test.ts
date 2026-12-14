@@ -6245,6 +6245,83 @@ describe("the protected branches of a project", () => {
     await saveFixed(api, id, { name: "Staging", branch: "-x" }, { slug: "staging", status: 400 });
   });
 
+  it("lists the drafts of a branch that is gone, and moves them to another branch or gives them up (ADR 0019)", async () => {
+    const { id, head } = await started();
+    const { text } = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    const sha = JSON.parse(text).sha as string;
+    await openMain(api, id);
+    const branches = executor.workspaces.get(id)!.branches;
+    branches.set("feature", head);
+    branches.set("spike", head);
+    const draft = (branch: string, path: string, content: string) =>
+      api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({ branch, path, content, base: head, baseSha: path === "README.md" ? sha : null });
+    await draft("feature", "README.md", "feature\n").expect(200);
+    await draft("feature", "notes.md", "notes\n").expect(200);
+    await draft("spike", "spike.md", "spike\n").expect(200);
+    await draft("main", "README.md", "main\n").expect(200);
+    const gone = () => api().get(`/projects/${id}/repository/drafts/gone`).expect(200);
+
+    // Every branch is there: none is gone.
+    expect((await gone()).body).toEqual({ branches: [] });
+
+    // Deleted in git, from a clone: the tool finds its drafts nowhere else.
+    branches.delete("feature");
+    branches.delete("spike");
+    expect((await gone()).body).toEqual({
+      branches: [
+        { branch: "feature", files: 2, updatedAt: expect.any(String) },
+        { branch: "spike", files: 1, updatedAt: expect.any(String) },
+      ],
+    });
+
+    const rebranch = (from: string, to: string) =>
+      api().post(`/projects/${id}/repository/drafts/rebranch`).send({ from, to });
+    // main has a draft of README.md: none moves.
+    const taken = await rebranch("feature", "main").expect(409);
+    expect(taken.body).toMatchObject({ problem: "file_exists" });
+    expect(taken.body.message).toContain("README.md");
+    await rebranch("feature", "nope").expect(404);
+    await rebranch("feature", "feature").expect(400);
+    await api()
+      .delete(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(204);
+
+    expect((await rebranch("feature", "main").expect(200)).body).toEqual({ moved: 2 });
+    const { body: onMain } = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(onMain.drafts.map((summary: { path: string }) => summary.path)).toEqual([
+      "README.md",
+      "notes.md",
+    ]);
+    const { body: moved } = await api()
+      .get(`/projects/${id}/repository/drafts/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    // Its text and the commit it was started from: merged there as any draft behind its branch.
+    expect(moved).toMatchObject({ content: "feature\n", base: head, baseSha: sha });
+
+    await api()
+      .delete(`/projects/${id}/repository/drafts/branch`)
+      .query({ branch: "spike" })
+      .expect(204);
+    expect((await gone()).body).toEqual({ branches: [] });
+
+    // Not onto the branch of a protected environment.
+    await draft("old", "old.md", "old\n").expect(200);
+    await saveFixed(api, id, { name: "Production", protected: true });
+    expect((await rebranch("old", "main").expect(409)).body).toMatchObject({
+      problem: "branch_protected",
+    });
+  });
+
   it("refuses drafts, merges and commits on the branch of a protected environment", async () => {
     const { id, head } = await started();
     const { text } = await api()

@@ -592,6 +592,77 @@ export class DraftsService {
     return saved;
   }
 
+  /**
+   * The branches drafts are kept on that the repository no longer has: deleted, or renamed, in git
+   * or in the tool (ADR 0019). Their drafts would be found nowhere else.
+   */
+  async gone(projectId: string) {
+    await this.repositories.existing(projectId);
+    const kept = await this.db
+      .select({
+        branch: draftsTable.branch,
+        files: sql<number>`count(*)::int`,
+        updatedAt: sql<Date>`max(${draftsTable.updatedAt})`.mapWith(draftsTable.updatedAt),
+      })
+      .from(draftsTable)
+      .where(eq(draftsTable.projectId, projectId))
+      .groupBy(draftsTable.branch);
+    if (kept.length === 0) return { branches: [] };
+    const workspace = await this.executor.describeWorkspace(projectId);
+    const branches = new Set(workspace.branches.map((branch) => branch.name));
+    return {
+      branches: kept
+        .filter((row) => !branches.has(row.branch))
+        .map((row) => ({ ...row, updatedAt: row.updatedAt.toISOString() }))
+        // By code point, as git sorts names.
+        .toSorted((a, b) => (a.branch < b.branch ? -1 : a.branch > b.branch ? 1 : 0)),
+    };
+  }
+
+  /**
+   * Moves every draft of a branch to another one the repository has, with the commit each was
+   * started from: those the branch changed since are merged there, as any draft behind its branch.
+   * None moves if the other branch has a draft of one of their files.
+   */
+  async rebranch(projectId: string, from: string, to: string) {
+    await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, to);
+    const workspace = await this.executor.describeWorkspace(projectId);
+    if (!workspace.branches.some((branch) => branch.name === to)) {
+      throw new ExecutorError(404, "not_found", `No branch ${to}`);
+    }
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select({ branch: draftsTable.branch, path: draftsTable.path })
+        .from(draftsTable)
+        .where(and(eq(draftsTable.projectId, projectId), inArray(draftsTable.branch, [from, to])))
+        .for("update");
+      const there = new Set(rows.filter((row) => row.branch === to).map((row) => row.path));
+      const both = rows.filter((row) => row.branch === from && there.has(row.path));
+      if (both.length > 0) {
+        throw new ExecutorError(
+          409,
+          "file_exists",
+          `${to} has a draft of ${both.map((row) => row.path).join(", ")} already`,
+        );
+      }
+      const moved = await tx
+        .update(draftsTable)
+        .set({ branch: to })
+        .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, from)))
+        .returning({ path: draftsTable.path });
+      return { moved: moved.length };
+    });
+  }
+
+  /** Gives up every draft of a branch: what « Abandonner » does for a branch that is gone. */
+  async discardBranch(projectId: string, branch: string) {
+    await this.repositories.existing(projectId);
+    await this.db
+      .delete(draftsTable)
+      .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, branch)));
+  }
+
   /** Gives up a draft: the file is as the branch has it. */
   async discard(projectId: string, branch: string, path: string) {
     await this.repositories.existing(projectId);

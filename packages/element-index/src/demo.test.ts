@@ -43,6 +43,8 @@ describe("a project written by hand", () => {
   it("has only the problems the demo makes on purpose", () => {
     expect(index.problems.map((problem) => [problem.code, problem.path])).toEqual([
       ["slug-not-literal", "apps/api/src/ops/workflows/promote-products.workflow.ts"],
+      // Checkout answers in the request, and a refund undoes its charge: allowed, with a warning.
+      ["undo-in-http", "apps/api/src/orders/workflows/checkout.workflow.ts"],
       ["workflow-in-no-module", "apps/api/src/ops/workflows/legacy-sync.workflow.ts"],
       ["declared-emits-unused", "apps/api/src/ops/workflows/promote-products.workflow.ts"],
     ]);

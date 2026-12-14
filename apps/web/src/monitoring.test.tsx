@@ -708,6 +708,63 @@ describe("what an API of the environment says of itself", () => {
     await expect.poll(measures).toContain("24h");
   });
 
+  it("measures and reads the API chosen when the environment deploys several", async () => {
+    const BACK_OFFICE = "0198f0b2-0000-7000-8000-0000000000e4";
+    listen();
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            applications: [
+              ...boutique.applications,
+              {
+                ...project.applications[0]!,
+                id: BACK_OFFICE,
+                slug: "back-office",
+                name: "Back-office",
+              },
+            ],
+            environments: boutique.environments.map((environment) =>
+              environment.id === LOCAL
+                ? {
+                    ...environment,
+                    deployments: [
+                      ...environment.deployments,
+                      { applicationId: BACK_OFFICE, url: "http://localhost:3001", keySetAt: null },
+                    ],
+                  }
+                : environment,
+            ),
+          },
+        ],
+      }),
+      getReadEnvironmentHealthMockHandler(({ params }) =>
+        params.environmentId === LOCAL
+          ? {
+              ...measured,
+              applications: [
+                ...measured.applications,
+                { ...measured.applications[0]!, applicationId: BACK_OFFICE },
+              ],
+            }
+          : healths[params.environmentId as string]!,
+      ),
+    );
+    const screen = await renderApp(pageOf("local"));
+    const asked = (what: "metrics" | "logs") =>
+      read
+        .filter((url) => url.pathname.endsWith(`/${what}`))
+        .map((url) => url.pathname.split("/applications/")[1]!.split("/")[0]);
+    // The first deployed, until another is chosen.
+    await expect.poll(() => asked("metrics")).toEqual([MAIN_API]);
+
+    await panelOf(screen, "Performances").getByLabelText("API").selectOptions("Back-office");
+
+    await expect.poll(() => asked("metrics")).toEqual([MAIN_API, BACK_OFFICE]);
+    await expect.poll(() => asked("logs").at(-1)).toBe(BACK_OFFICE);
+  });
+
   it("lists its routes by their requests, with their errors and durations", async () => {
     measuring();
     const screen = await renderApp(pageOf("local"));

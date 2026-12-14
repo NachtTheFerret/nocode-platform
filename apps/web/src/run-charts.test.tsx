@@ -353,6 +353,37 @@ describe("the charts of an environment", () => {
       .toBeVisible();
   });
 
+  it("keeps what a read again that fails had read, said old, in its panel alone", async () => {
+    const screen = await renderApp(page);
+    const durations = screen.getByRole("region", { name: "Durée" });
+    const chart = durations.getByRole("img", {
+      name: "Durée active des runs terminés sur les dernières 24 h : p50 1,2 s, p95 3,4 s, p99 5,1 s.",
+    });
+    await expect.element(chart).toBeVisible();
+
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/stats/durations", () =>
+        HttpResponse.json({ message: "down" }, { status: 500 }),
+      ),
+    );
+    await screen.queryClient.refetchQueries({
+      predicate: (query) => String(query.queryKey[0]).includes("/stats/durations"),
+    });
+
+    await expect
+      .element(
+        durations.getByText(
+          "Les durées n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    await expect.element(chart).toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "Lancements" }).getByText(/pas pu être relus/))
+      .not.toBeInTheDocument();
+  });
+
   it("says a project before revision 8 does not count its runs over time, and asks it nothing", async () => {
     asked = [];
     worker.use(getReadEnvironmentHealthMockHandler(healthFrom({ ...up, revision: 7 })));

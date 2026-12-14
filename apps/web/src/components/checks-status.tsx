@@ -38,6 +38,7 @@ export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
   checks: "Vérifications (types, lint)",
   build: "Construction",
   database: "Base et Valkey",
+  migrate: "Migrations de la base",
   start: "Démarrage des applications",
   generate: "Migrations (drizzle-kit)",
   commit: "Commit des migrations",

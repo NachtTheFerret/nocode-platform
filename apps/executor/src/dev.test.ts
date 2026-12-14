@@ -437,8 +437,9 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
    * A project with one application and no dependency: its build copies its source to dist,
    * unless state.txt says otherwise (`broken` fails, `slow` takes 4 s, `stuck` never ends,
    * `crashes` builds an application that stops as it starts). It answers with what Dev gave it.
+   * With `migrate`, its build has a dist/migrate.js, that source.
    */
-  const files = (version: string, state = "ok") => ({
+  const files = (version: string, state = "ok", migrate?: string) => ({
     "package.json": JSON.stringify({
       name: "essai",
       private: true,
@@ -455,6 +456,8 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       '  if (state === "crashes") fs.writeFileSync("apps/api/dist/main.js",\n' +
       "    'console.error(\"Le démarrage échoue\"); process.exit(1);\\n');\n" +
       '  else fs.copyFileSync("apps/api/src/main.js", "apps/api/dist/main.js");\n' +
+      '  if (fs.existsSync("apps/api/src/migrate.js"))\n' +
+      '    fs.copyFileSync("apps/api/src/migrate.js", "apps/api/dist/migrate.js");\n' +
       "};\n" +
       'console.log("La construction commence");\n' +
       'if (state === "slow") setTimeout(build, 4_000);\n' +
@@ -475,6 +478,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       "    test: process.env.ADMIN_TEST_MODE,\n" +
       "  }));\n" +
       "}).listen(Number(process.env.PORT));\n",
+    ...(migrate === undefined ? {} : { "apps/api/src/migrate.js": migrate }),
   });
 
   async function commit(id: string, branch: string, parent: string | null, changes: object) {
@@ -579,6 +583,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         "passed",
         "passed",
         "passed",
+        "passed",
       ]);
       expect(job.kind).toBe("dev");
       expect(job.commit).toBe(head);
@@ -638,6 +643,80 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     }
   });
 
+  it("migrates before the version running stops, which keeps running when a migration fails (test of 2026-12-14, J33)", async () => {
+    const { id, head } = await project();
+    try {
+      const deployed = async () => {
+        const { body } = await deploy(id);
+        return { port: body.apps[0].port as number, job: await ended(id, body.job.id) };
+      };
+      const first = await deployed();
+      expect(first.job.steps[4]).toEqual(
+        expect.objectContaining({
+          name: "migrate",
+          status: "passed",
+          output: "No dist/migrate.js: the applications migrate as they start\n",
+        }),
+      );
+
+      // Its migrate.js asks the version running what it is: still there while it migrates.
+      const second = await commit(
+        id,
+        "dev",
+        head,
+        files(
+          "v2",
+          "ok",
+          `fetch("http://127.0.0.1:${first.port}/").then((response) => response.json())\n` +
+            "  .then((running) => console.log(\n" +
+            "    `Applied 1 migration as ${new URL(process.env.DATABASE_URL).username}, ${running.version} running`,\n" +
+            "  ));\n",
+        ),
+      );
+      const next = await deployed();
+      expect(next.job.status).toBe("passed");
+      expect(next.job.steps[4].output).toBe(
+        `api: dist/migrate.js\nApplied 1 migration as ${projectUser(id)}, v1 running\n`,
+      );
+      expect((await answer(next.port)).version).toBe("v2");
+
+      await commit(
+        id,
+        "dev",
+        second,
+        files(
+          "v3",
+          "ok",
+          "console.error('Migration 20261214000000_reference failed: " +
+            'column "reference" of relation "chantiers" contains null values\');\n' +
+            "process.exitCode = 1;\n",
+        ),
+      );
+      const failed = await deployed();
+      expect(failed.job.status).toBe("failed");
+      expect(failed.job.steps.slice(4)).toEqual([
+        expect.objectContaining({
+          name: "migrate",
+          status: "failed",
+          exitCode: 1,
+          output: expect.stringContaining(
+            'column "reference" of relation "chantiers" contains null values',
+          ),
+        }),
+        expect.objectContaining({ name: "start", status: "skipped" }),
+      ]);
+      // Never stopped: the version before still answers, and Dev still says it runs.
+      expect((await answer(next.port)).version).toBe("v2");
+      const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
+      expect(dev.commit).toBe(second);
+      expect(dev.apps).toEqual([
+        expect.objectContaining({ id: "api", status: "running", restarts: 0 }),
+      ]);
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    }
+  });
+
   it("starts again an application that stops, and stops it with its Dev", async () => {
     const { id } = await project();
     const { body } = await call("put", `/v1/projects/${id}/dev`)
@@ -691,9 +770,9 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       const job = await ended(id, body.job.id);
 
       expect(job.status).toBe("failed");
-      expect(job.steps[4]).toMatchObject({ name: "start", status: "failed" });
-      expect(job.steps[4].output).toContain("stopped 3 times before it answered /health");
-      expect(job.steps[4].output).toContain("Le démarrage échoue");
+      expect(job.steps[5]).toMatchObject({ name: "start", status: "failed" });
+      expect(job.steps[5].output).toContain("stopped 3 times before it answered /health");
+      expect(job.steps[5].output).toContain("Le démarrage échoue");
       // Its stops say it before the wait of 20 s ends: 1 s, 2 s, then 4 s apart.
       expect(Date.now() - started).toBeLessThan(18_000);
       // Each stop is a warning in the logs of the tool: which project and application, how it
@@ -813,9 +892,11 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         "passed",
         "passed",
         "passed",
+        "passed",
       ]);
       expect(job.steps[1].output).toBe("No application to build\n");
       expect(job.steps[2].output).toBe("No application to build\n");
+      expect(job.steps[4].output).toBe("No application to migrate\n");
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
       expect(dev).toMatchObject({ commit: head, apps: [] });
       await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow(REFUSED);
@@ -880,7 +961,10 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
 
       const again = await deploy(id);
       // The job of the Dev removed starts nothing.
-      expect((await ended(id, first.body.job.id)).steps[4]).toMatchObject({ status: "failed" });
+      expect((await ended(id, first.body.job.id)).steps[5]).toMatchObject({
+        name: "start",
+        status: "failed",
+      });
       expect((await ended(id, again.body.job.id)).status).toBe("passed");
       expect((await answer(again.body.apps[0].port)).version).toBe("v1");
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
@@ -908,6 +992,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       "passed",
       "passed",
       "failed",
+      "skipped",
       "skipped",
       "skipped",
     ]);

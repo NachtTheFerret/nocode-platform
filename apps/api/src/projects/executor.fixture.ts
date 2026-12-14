@@ -45,7 +45,7 @@ const sha = () => randomBytes(20).toString("hex");
 /** The steps of each kind of job, as the real one runs them (apps/executor/src/jobs.ts). */
 const STEPS = {
   checks: ["checkout", "install", "checks"],
-  dev: ["checkout", "install", "build", "database", "start"],
+  dev: ["checkout", "install", "build", "database", "migrate", "start"],
   migrations: ["checkout", "install", "generate", "commit"],
 } satisfies Record<Job["kind"], Job["steps"][number]["name"][]>;
 

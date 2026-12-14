@@ -208,6 +208,13 @@ const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   ...draftHandlers,
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/files", ({ request }) =>
+    HttpResponse.json({
+      branch: new URL(request.url).searchParams.get("branch"),
+      paths: Object.keys(files).toSorted(),
+      truncated: false,
+    }),
+  ),
   http.get("*/projects/:projectId/repository/tree", ({ request }) => {
     const url = new URL(request.url);
     const path = url.searchParams.get("path") ?? "";
@@ -657,6 +664,40 @@ describe("the editor of a project", () => {
     await expect.poll(() => screen.router.state.location.search).toMatchObject({ path });
     // The branch the editor shows: the index of another would list other elements.
     expect(branches.at(-1)).toBe(screen.router.state.location.search.branch ?? "main");
+  });
+
+  it("finds a file of the project in Ctrl K by part of its path, and opens it (ADR 0020)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/files", () =>
+        HttpResponse.json({
+          branch: "main",
+          paths: ["README.md", "apps/api/src/app.module.ts", "docs/notes.md"],
+          truncated: false,
+        }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByRole("tree")).toBeVisible();
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+    const palette = screen.getByRole("dialog", { name: "Palette de commandes" });
+    // Nothing typed: no file, thousands of them would bury the pages.
+    await expect.element(palette.getByText("Aller à", { exact: true })).toBeVisible();
+    expect(palette.getByText("Fichiers", { exact: true }).elements()).toEqual([]);
+
+    await palette.getByRole("combobox").fill("app.mod");
+
+    const option = palette.getByText("apps/api/src/app.module.ts", { exact: true });
+    await expect.element(option).toBeVisible();
+    await expect.element(palette.getByText("Fichier", { exact: true })).toBeVisible();
+    expect(palette.getByText("docs/notes.md").elements()).toEqual([]);
+    await option.click();
+
+    await expect.element(palette).not.toBeInTheDocument();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toMatchObject({ path: "apps/api/src/app.module.ts" });
   });
 
   it("says a binary file does not open, and downloads it", async () => {

@@ -4,7 +4,12 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { useGetRepository, useListProjects, useReadElementIndex } from "#src/api/generated/api";
+import {
+  useGetRepository,
+  useListProjects,
+  useReadElementIndex,
+  useReadRepositoryFiles,
+} from "#src/api/generated/api";
 import type { ElementIndex } from "#src/api/generated/api.schemas";
 import { KIND_WORDS } from "#src/components/element-heading";
 import { LoadError, Loading } from "#src/components/load-state";
@@ -85,10 +90,13 @@ function nameOf(element: Element) {
   return element.kind === "workflow" && element.version > 1 ? `${name} v${element.version}` : name;
 }
 
+/** The most files the palette lists for what is typed: the rest is found by typing more. */
+const FILES_SHOWN = 50;
+
 /**
- * The elements of the project of the page (ADR 0020, « Une seule palette »), read on the branch
- * the editor shows, or opens on: each opens its file there. None outside a project, and none
- * until the palette opens.
+ * The elements and the files of the project of the page (ADR 0020, « Une seule palette »), read on
+ * the branch the editor shows, or opens on: each opens its file there. None outside a project,
+ * and none until the palette opens.
  */
 function useProjectElements(open: boolean, project: { id: string; slug: string } | undefined) {
   const navigate = useNavigate();
@@ -111,7 +119,14 @@ function useProjectElements(open: boolean, project: { id: string; slug: string }
       query: { enabled: open && project !== undefined && branch !== undefined, staleTime: 30_000 },
     },
   );
-  return useMemo<Item[]>(
+  const files = useReadRepositoryFiles(
+    project?.id ?? "",
+    { branch: branch ?? "" },
+    {
+      query: { enabled: open && project !== undefined && branch !== undefined, staleTime: 30_000 },
+    },
+  );
+  const elements = useMemo<Item[]>(
     () =>
       project && branch !== undefined
         ? (index.data?.elements ?? []).map((element) => ({
@@ -123,6 +138,21 @@ function useProjectElements(open: boolean, project: { id: string; slug: string }
         : [],
     [index.data, project, branch, navigate],
   );
+  // Thousands of paths: only those that hold what is typed, a few, once something is typed.
+  const filesFor = (typed: string): Item[] => {
+    const words = typed.toLowerCase();
+    if (!project || branch === undefined || words === "") return [];
+    return (files.data?.paths ?? [])
+      .filter((path) => path.toLowerCase().includes(words))
+      .slice(0, FILES_SHOWN)
+      .map((path) => ({
+        value: `file:${path}`,
+        label: path,
+        hint: "Fichier",
+        run: () => navigate(projectEditorLink(project.slug, { branch, path })),
+      }));
+  };
+  return { elements, filesFor };
 }
 
 /**
@@ -147,7 +177,7 @@ export function CommandPalette({
   const current = projects.data?.projects.find(
     (project) => project.slug === slug || project.id === slug,
   );
-  const elements = useProjectElements(open, current);
+  const { elements, filesFor } = useProjectElements(open, current);
   // Short enough for a phone of 320 px: the label of the field says it whole, elements included.
   const placeholder = here ? "Projet, action, id de run…" : "Projet, action…";
   const [query, setQuery] = useState("");
@@ -205,6 +235,7 @@ export function CommandPalette({
   // A run id typed, or pasted: its label is what was typed, so that the filter keeps it.
   const typed = query.trim();
   const runId = isId(typed) ? typed : undefined;
+  const files = filesFor(typed);
   const groups = useMemo<Group[]>(() => {
     const found: Item | undefined =
       runId === undefined
@@ -225,10 +256,11 @@ export function CommandPalette({
     return [
       ...(found ? [{ value: "Run", items: [found] }] : []),
       ...(elements.length > 0 ? [{ value: "Éléments", items: elements }] : []),
+      ...(files.length > 0 ? [{ value: "Fichiers", items: files }] : []),
       { value: "Aller à", items: places },
       { value: "Actions", items: ACTIONS },
     ];
-  }, [places, elements, runId, here, navigate]);
+  }, [places, elements, files, runId, here, navigate]);
 
   return (
     <DialogShell
@@ -260,9 +292,9 @@ export function CommandPalette({
             <Autocomplete.Input
               aria-label={
                 here
-                  ? "Chercher un projet, un environnement, un élément, une action, ou coller l'id d'un run"
+                  ? "Chercher un projet, un environnement, un élément, un fichier, une action, ou coller l'id d'un run"
                   : current
-                    ? "Chercher un projet, un environnement, un élément ou une action"
+                    ? "Chercher un projet, un environnement, un élément, un fichier ou une action"
                     : "Chercher un projet, un environnement ou une action"
               }
               placeholder={placeholder}

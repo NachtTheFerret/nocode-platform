@@ -293,6 +293,14 @@ export class FakeExecutor implements Public<ExecutorClient> {
     throw new ExecutorError(404, "not_found", `No commit has version ${version} of ${slug}`);
   }
 
+  async fileList(projectId: string, branch: string) {
+    this.record("fileList", projectId);
+    const paths = [...this.files(projectId, branch).keys()]
+      .filter((path) => !path.includes("node_modules/"))
+      .toSorted();
+    return { branch, paths, truncated: false };
+  }
+
   async index(projectId: string, branch: string) {
     this.record("index", projectId);
     const files = this.files(projectId, branch);

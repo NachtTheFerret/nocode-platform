@@ -13,6 +13,7 @@ import type {
   RepositoryProblem,
   RepositorySearch,
   RepositorySearchResult,
+  RepositoryFiles,
   RepositoryTree,
   VersionHistory,
   VersionSource,
@@ -243,6 +244,11 @@ export class ExecutorClient {
 
   tree(projectId: string, branch: string, path: string) {
     return this.call<RepositoryTree>("GET", projectId, "tree", { query: { branch, path } });
+  }
+
+  /** The paths of every file of a branch, for the palette. */
+  fileList(projectId: string, branch: string) {
+    return this.call<RepositoryFiles>("GET", projectId, "files", { query: { branch } });
   }
 
   file(projectId: string, branch: string, path: string, commit?: string) {

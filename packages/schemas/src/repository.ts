@@ -145,6 +145,16 @@ export const repositoryTreeSchema = z.object({
   ),
 });
 
+/**
+ * The paths of every file of a branch, never under `node_modules`, for the palette (ADR 0020);
+ * `truncated` past 20,000.
+ */
+export const repositoryFilesSchema = z.object({
+  branch: z.string(),
+  paths: z.array(z.string()),
+  truncated: z.boolean(),
+});
+
 export const repositoryFileSchema = z.object({
   branch: z.string(),
   path: z.string(),
@@ -204,6 +214,7 @@ export const repositoryErrorSchema = z.object({
 
 export type Repository = z.infer<typeof repositorySchema>;
 export type RepositoryTree = z.infer<typeof repositoryTreeSchema>;
+export type RepositoryFiles = z.infer<typeof repositoryFilesSchema>;
 export type RepositoryFile = z.infer<typeof repositoryFileSchema>;
 export type RepositoryProblem = z.infer<typeof repositoryProblemSchema>;
 

@@ -67,6 +67,8 @@ export const MAX_RAW_BYTES = 20 * 1024 * 1024;
 const MAX_MIGRATION_FILES = 1000;
 /** What the element index reads of a branch: its element files and modules, each this small. */
 const INDEX_LIMITS = { files: 2000, bytes: 512 * 1024 };
+/** The most paths the list of a branch's files gives: the palette's, not a copy of the repository. */
+const FILES_LIMIT = 20_000;
 /**
  * How far back the index looks for where the version of each workflow started (ADR 0022): the
  * last commits that touched a workflow file, and of those, the last ones of each file.
@@ -1291,6 +1293,15 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return { branch, path, entries: await repository.tree(branch, path) };
+    });
+  }
+
+  /** The paths of every file of a branch, for the palette of the console (ADR 0020). */
+  files(projectId: string, branch: string) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const { paths, truncated } = await repository.files(branchName(branch), FILES_LIMIT);
+      return { branch, paths, truncated };
     });
   }
 

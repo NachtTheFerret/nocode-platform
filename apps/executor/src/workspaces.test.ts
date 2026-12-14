@@ -204,6 +204,26 @@ describe("a workspace without a remote", () => {
     await api("put", "/v1/projects/ABC/workspace").send({ defaultBranch: "main" }).expect(400);
   });
 
+  it("lists every file of a branch, by path, none under node_modules", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [
+      { path: "apps/api/src/orders.workflow.ts", content: "export const a = 1;\n" },
+      { path: "README.md", content: "# Projet\n" },
+      { path: "node_modules/left-pad/index.js", content: "module.exports = 1;\n" },
+    ]).expect(201);
+
+    const listed = await api("get", `/v1/projects/${id}/files`)
+      .query({ branch: "main" })
+      .expect(200);
+
+    expect(listed.body).toEqual({
+      branch: "main",
+      paths: ["README.md", "apps/api/src/orders.workflow.ts"],
+      truncated: false,
+    });
+    await api("get", `/v1/projects/${id}/files`).query({ branch: "nope" }).expect(404);
+  });
+
   it("commits, then reads folders and files", async () => {
     const id = await newWorkspace();
     const first = await commit(id, null, [

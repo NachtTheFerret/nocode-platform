@@ -90,7 +90,7 @@ const DEV: Project["environments"][number] = {
   deployments: [],
 };
 
-mockApi(
+const worker = mockApi(
   http.get("*/projects", () => HttpResponse.json({ projects: [project] })),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/drafts", ({ request }) => {
@@ -467,5 +467,119 @@ describe("the state on the home of the editor", () => {
     const state = screen.getByRole("region", { name: "État" });
     await expect.element(state.getByText(/^Pas encore lancées/)).toBeVisible();
     expect(state.element().textContent).not.toContain("Dev");
+  });
+});
+
+describe("the drafts of a branch that is gone (ADR 0019)", () => {
+  const OLD = { branch: "feature/old", files: 2, updatedAt: "2026-12-07T10:00:00.000Z" };
+
+  it("moves them to a branch of the repository, after saying why one was refused", async () => {
+    let gone = [OLD];
+    const asked: object[] = [];
+    let refuse = true;
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/gone", () =>
+        HttpResponse.json({ branches: gone }),
+      ),
+      http.post("*/projects/:projectId/repository/drafts/rebranch", async ({ request }) => {
+        asked.push((await request.json()) as object);
+        if (refuse) {
+          refuse = false;
+          return HttpResponse.json(
+            { statusCode: 409, problem: "file_exists", message: "has a draft of README.md" },
+            { status: 409 },
+          );
+        }
+        gone = [];
+        return HttpResponse.json({ moved: 2 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    const card = screen.getByRole("region", { name: "Brouillons d'une branche disparue" });
+    await expect.element(card.getByText("feature/old")).toBeVisible();
+    await expect.element(card.getByText(/^2 fichiers · enregistré/)).toBeVisible();
+
+    await card.getByRole("button", { name: "Déplacer vers…" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Déplacer les brouillons de feature/old" });
+    await dialog.getByRole("combobox", { name: "Vers la branche" }).selectOptions("feature/notify");
+    await dialog.getByRole("button", { name: "Déplacer" }).click();
+    await expect
+      .element(
+        dialog
+          .getByRole("alert")
+          .getByText(/^La branche feature\/notify a déjà un brouillon d'un de ces fichiers/),
+      )
+      .toBeVisible();
+
+    await dialog.getByRole("button", { name: "Déplacer" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(asked).toEqual([
+      { from: "feature/old", to: "feature/notify" },
+      { from: "feature/old", to: "feature/notify" },
+    ]);
+    // The branch they went to opens, and the card goes with the last of them.
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({
+        branch: "feature/notify",
+      });
+    await expect.element(card).not.toBeInTheDocument();
+  });
+
+  it("offers no protected branch to move them to", async () => {
+    project = withProduction(true);
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/gone", () =>
+        HttpResponse.json({ branches: [OLD] }),
+      ),
+    );
+    const screen = await renderApp(`${editor}?branch=feature/notify`);
+    await screen
+      .getByRole("region", { name: "Brouillons d'une branche disparue" })
+      .getByRole("button", { name: "Déplacer vers…" })
+      .click();
+    const branch = screen.getByRole("combobox", { name: "Vers la branche" });
+    await expect.element(branch.getByRole("option", { name: "main (protégée)" })).toBeDisabled();
+    await expect.element(branch).toHaveValue("feature/notify");
+  });
+
+  it("gives them up once asked, and keeps them when not", async () => {
+    let gone = [OLD];
+    const given: string[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/gone", () =>
+        HttpResponse.json({ branches: gone }),
+      ),
+      http.delete("*/projects/:projectId/repository/drafts/branch", ({ request }) => {
+        given.push(new URL(request.url).searchParams.get("branch")!);
+        gone = [];
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    const card = screen.getByRole("region", { name: "Brouillons d'une branche disparue" });
+    await card.getByRole("button", { name: "Abandonner" }).click();
+    const asked = screen.getByRole("alertdialog", {
+      name: "Abandonner les brouillons de feature/old ?",
+    });
+    await asked.getByRole("button", { name: "Garder les brouillons" }).click();
+    await expect.element(asked).not.toBeInTheDocument();
+    expect(given).toEqual([]);
+
+    await card.getByRole("button", { name: "Abandonner" }).click();
+    await screen.getByRole("button", { name: "Abandonner les brouillons" }).click();
+    await expect.element(card).not.toBeInTheDocument();
+    expect(given).toEqual(["feature/old"]);
+  });
+
+  it("says they could not be read, rather than none", async () => {
+    worker.use(http.get("*/projects/:projectId/repository/drafts/gone", down));
+    const screen = await renderApp(editor);
+    await expect
+      .element(
+        screen.getByText(/^Les brouillons des branches disparues n'ont pas pu être lus/),
+        SOON,
+      )
+      .toBeVisible();
   });
 });

@@ -22,6 +22,7 @@ import { running, STEP_NAMES } from "#src/components/checks-status";
 import { KIND_WORDS } from "#src/components/element-heading";
 import { ElementIndexPanel } from "#src/components/element-index";
 import { fileIconOf } from "#src/components/file-explorer";
+import { GoneBranchDrafts } from "#src/components/gone-branch-drafts";
 import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
@@ -455,6 +456,12 @@ export function EditorHome({
                 </>
               )}
             </Card>
+
+            <GoneBranchDrafts
+              project={project}
+              branches={workspace.branches.map((known) => known.name)}
+              onBranch={onBranch}
+            />
 
             <Card title="Récemment ouverts">
               {recent.length === 0 ? (

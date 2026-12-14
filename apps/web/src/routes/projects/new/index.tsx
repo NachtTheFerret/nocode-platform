@@ -1,6 +1,6 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { createProjectSchema, createRepositorySchema } from "@repo/schemas";
+import { createProjectSchema, createRepositorySchema, FIXED_ENVIRONMENTS } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, FolderGit2, Sparkles, TriangleAlert } from "lucide-react";
@@ -323,11 +323,22 @@ function NewProjectPage() {
                       spellCheck={false}
                       className="font-mono"
                       aria-invalid={errors.defaultBranch !== undefined}
+                      aria-describedby={`${id}-branch-hint`}
                       onChange={(event) => set({ defaultBranch: event.target.value })}
                     />
                     {errors.defaultBranch !== undefined && (
                       <FieldError errors={[{ message: errors.defaultBranch }]} />
                     )}
+                    {/* The editor opens on the branch of Local, which the executor makes from
+                        this one when it first needs it (ADR 0020): said before it surprises. */}
+                    <FieldDescription id={`${id}-branch-hint`}>
+                      L'outil fait aussi la branche <code>{branchOf("dev")}</code> depuis celle-ci :
+                      l'éditeur y travaille, Local et Dev la suivent. Staging suit{" "}
+                      <code>{branchOf("staging")}</code> et Production{" "}
+                      <code>{branchOf("production")}</code> : ils reçoivent le travail de{" "}
+                      <code>{branchOf("dev")}</code> quand vous le fusionnez dans ces branches, sur
+                      le dépôt distant.
+                    </FieldDescription>
                   </Field>
                   {created === undefined && (
                     <Field data-invalid={errors.application !== undefined}>
@@ -493,4 +504,9 @@ function StartCard({
       </span>
     </Radio.Root>
   );
+}
+
+/** The branch an environment of a new project follows, as the project is made with them. */
+function branchOf(slug: (typeof FIXED_ENVIRONMENTS)[number]["slug"]) {
+  return FIXED_ENVIRONMENTS.find((environment) => environment.slug === slug)!.branch;
 }

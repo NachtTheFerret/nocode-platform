@@ -138,6 +138,18 @@ describe("a new project", () => {
     );
   });
 
+  // The editor opened on `dev`, which the form had not named, and nothing said how `main` gets
+  // the work (test of 2026-12-13, J7).
+  it("says the editor works on dev, made from its main branch, and how the work reaches main (J7)", async () => {
+    const screen = await renderApp("/projects/new");
+    const branch = screen.getByRole("textbox", { name: "Branche principale" });
+    await expect
+      .element(branch)
+      .toHaveAccessibleDescription(
+        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production main : ils reçoivent le travail de dev quand vous le fusionnez dans ces branches, sur le dépôt distant.",
+      );
+  });
+
   it("says what is wrong under each field, the focus on the first, and sends nothing", async () => {
     const sent = serveCreation();
     const screen = await renderApp("/projects/new");

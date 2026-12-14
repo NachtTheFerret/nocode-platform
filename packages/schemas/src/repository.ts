@@ -105,6 +105,17 @@ export const repositoryPathQuerySchema = z.object({
   path: z.string().max(1024).default(""),
 });
 
+/**
+ * A file the editor reads: of a branch, or of one of its commits (the code a version of a
+ * workflow started with, ADR 0022).
+ */
+export const repositoryFileQuerySchema = repositoryPathQuerySchema.extend({
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/, "Un identifiant de commit")
+    .optional(),
+});
+
 /** A file whose bytes the console reads: an image to show, or a file to download. */
 export const repositoryRawQuerySchema = repositoryPathQuerySchema.extend({
   /** As a file to save, even an image, rather than to show. */

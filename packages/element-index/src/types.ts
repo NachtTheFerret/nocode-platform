@@ -574,6 +574,11 @@ export interface Problem {
   message: string;
   path: string;
   at?: Location;
+  /**
+   * `breaking-without-version`: the commit where the version started, whose code « Créer la
+   * version N » keeps.
+   */
+  since?: string;
 }
 
 /** What one file holds. */

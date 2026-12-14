@@ -547,7 +547,7 @@ export function EditorHome({
           </div>
         </div>
 
-        <ElementIndexPanel project={project} branch={branch} />
+        <ElementIndexPanel project={project} branch={branch} readOnly={protectedBy !== undefined} />
       </div>
     </div>
   );

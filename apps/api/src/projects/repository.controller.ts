@@ -41,6 +41,7 @@ import {
   replaceTokenSchema,
   repositoryErrorSchema,
   repositoryFileSchema,
+  repositoryFileQuerySchema,
   repositoryPathQuerySchema,
   repositoryRawQuerySchema,
   repositorySchema,
@@ -241,10 +242,10 @@ export class RepositoryController {
   @ApiOkResponse({ standardSchema: repositoryFileSchema.meta({ id: "RepositoryFile" }) })
   readRepositoryFile(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Query({ schema: repositoryPathQuerySchema })
-    query: z.output<typeof repositoryPathQuerySchema>,
+    @Query({ schema: repositoryFileQuerySchema })
+    query: z.output<typeof repositoryFileQuerySchema>,
   ) {
-    return this.repositories.file(projectId, query.branch, query.path);
+    return this.repositories.file(projectId, query.branch, query.path, query.commit);
   }
 
   /**

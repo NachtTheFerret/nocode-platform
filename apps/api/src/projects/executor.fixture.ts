@@ -205,9 +205,14 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
-  async file(projectId: string, branch: string, path: string) {
+  async file(projectId: string, branch: string, path: string, commit?: string) {
     this.record("file", projectId);
-    const files = this.files(projectId, branch);
+    // At a commit given, as the executor reads it: the tree of that commit.
+    const files =
+      commit === undefined
+        ? this.files(projectId, branch)
+        : this.workspace(projectId).trees.get(commit);
+    if (files === undefined) throw new ExecutorError(404, "not_found", `No commit ${commit}`);
     const content = files.get(path);
     if (content === undefined) throw new ExecutorError(404, "not_found", `No file ${path}`);
     // As the executor: a file past what it reads is refused, text or bytes.
@@ -224,7 +229,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       path,
       sha: FakeExecutor.blob(content),
       size: Buffer.byteLength(content),
-      commit: this.workspace(projectId).branches.get(branch)!,
+      commit: commit ?? this.workspace(projectId).branches.get(branch)!,
     };
     return typeof content === "string"
       ? { ...read, encoding: "utf-8" as const, content }

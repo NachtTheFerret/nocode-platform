@@ -1358,10 +1358,10 @@ ${read}`,
     }
   }
 
-  file(projectId: string, branch: string, path: string) {
+  file(projectId: string, branch: string, path: string, commit?: string) {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      return { branch, ...(await repository.readFile(branch, path, MAX_FILE_BYTES)) };
+      return { branch, ...(await repository.readFile(branch, path, MAX_FILE_BYTES, commit)) };
     });
   }
 

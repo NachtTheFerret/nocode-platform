@@ -139,6 +139,7 @@ describe("breakingWithoutVersion", () => {
         "Changement cassant sans nouvelle version : étape label supprimée depuis le commit 2222222, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.",
       path: PATH,
       at: readFile(PATH, now).elements[0]!.at,
+      since: "2".repeat(40),
     });
   });
 

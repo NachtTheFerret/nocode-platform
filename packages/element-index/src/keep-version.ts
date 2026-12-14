@@ -177,5 +177,6 @@ export function breakingWithoutVersion(
     message: `Changement cassant sans nouvelle version : ${raise.reasons.join(", ")} depuis le commit ${started.commit.slice(0, 7)}, où la version ${raise.kept} a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ${raise.keptPath.slice(raise.keptPath.lastIndexOf("/") + 1)} et passez à la version ${raise.version}.`,
     path,
     at: now.at,
+    since: started.commit,
   };
 }

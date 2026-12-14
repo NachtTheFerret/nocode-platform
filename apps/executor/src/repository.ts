@@ -404,8 +404,8 @@ export class Repository {
    * a read, waits for the one before it (`Locks`). The project's own code could, its user owning
    * the repository in the image; the answers hold all the same.
    */
-  async readFile(branch: string, path: string, maxBytes: number) {
-    const { bytes, ...blob } = await this.readBlob(branch, path, maxBytes);
+  async readFile(branch: string, path: string, maxBytes: number, commit?: string) {
+    const { bytes, ...blob } = await this.readBlob(branch, path, maxBytes, commit);
     let content: string | null = null;
     if (!bytes.subarray(0, 8000).includes(0)) {
       try {
@@ -426,16 +426,21 @@ export class Repository {
    * The bytes of a file on a branch, whatever they hold, with its blob, its size and the head's
    * commit: read as `readFile` reads them, in one git process, never past `maxBytes`.
    */
-  async readBlob(branch: string, path: string, maxBytes: number) {
+  async readBlob(branch: string, path: string, maxBytes: number, commit?: string) {
     const file = repoPath(path);
-    const ref = `refs/heads/${branchName(branch)}^{commit}`;
+    // At a commit given, as it was there: the branch only names whose file it is.
+    const ref =
+      commit === undefined
+        ? `refs/heads/${branchName(branch)}^{commit}`
+        : `${objectId(commit)}^{commit}`;
     let read: { head: string; sha: string; size: number; bytes: Buffer } | undefined;
     // The bytes of the file, and three lines of an object id, a type and a size around them.
     await this.git(["cat-file", "--batch-command"], {
       maxOutput: maxBytes + 1024,
       converse: async (git) => {
         const head = await objectInfo(git, ref);
-        if (head === null) throw new NotFound(`No branch ${branch}`);
+        if (head === null)
+          throw new NotFound(commit ? `No commit ${commit}` : `No branch ${branch}`);
         const entry = await objectInfo(git, `${head.sha}:${file}`);
         // A path that names nothing, or a submodule's commit, which the repository lacks.
         if (entry === null) throw new NotFound(`No file ${file} on ${branch}`);

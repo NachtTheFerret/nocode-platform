@@ -166,4 +166,4 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - L'index d'une branche compare chaque workflow au commit où sa version a commencé : le plus ancien, en remontant les premiers parents, où le fichier a le même `version`.
   - Un changement cassant y est l'erreur « changement cassant sans nouvelle version », dans le panneau Problèmes, avec la raison et la version à créer.
   - L'historique lu est borné : les 500 derniers commits qui touchent un workflow, et 50 par fichier. Au-delà, la comparaison part du plus ancien lu.
-  - « Créer la version N » dans l'éditeur vient ensuite.
+  - « Créer la version N », dans le panneau Problèmes de l'accueil de l'éditeur, lit le fichier au commit où la version a commencé (le problème porte ce commit, `since`). Il écrit en brouillons le fichier gardé, le workflow à la version suivante et le module ; on les commite depuis Changements.

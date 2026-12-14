@@ -243,8 +243,10 @@ export class ExecutorClient {
     return this.call<RepositoryTree>("GET", projectId, "tree", { query: { branch, path } });
   }
 
-  file(projectId: string, branch: string, path: string) {
-    return this.call<RepositoryFile>("GET", projectId, "file", { query: { branch, path } });
+  file(projectId: string, branch: string, path: string, commit?: string) {
+    return this.call<RepositoryFile>("GET", projectId, "file", {
+      query: { branch, path, ...(commit === undefined ? {} : { commit }) },
+    });
   }
 
   /** The bytes of a file, whatever they hold: an image to show, a file to download. */

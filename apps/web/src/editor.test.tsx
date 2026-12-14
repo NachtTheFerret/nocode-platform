@@ -9,6 +9,7 @@ import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository, RepositoryTree } from "#src/api/generated/api.schemas";
 import { sizeOf } from "#src/lib/format";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
+import { TAB_ID } from "#src/lib/tab-id";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { giveUpDraft, mockApi, renderApp } from "#src/testing";
 
@@ -74,6 +75,8 @@ interface FakeDraft {
   stale?: boolean;
   /** When it was saved, by default the same for all: another tab saving it gives another one. */
   updatedAt?: string;
+  /** The tab whose typing saved it last; none by default. */
+  savedBy?: string;
 }
 
 const SAVED_AT = "2026-11-15T10:00:00.000Z";
@@ -110,6 +113,7 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   base: HEAD,
   baseSha: draft.kind === "added" ? null : SHA,
   updatedAt: draft.updatedAt ?? SAVED_AT,
+  savedBy: draft.savedBy ?? null,
 });
 
 /** The list of the drafts, as the fake API keeps them. */
@@ -126,6 +130,7 @@ const draftsList = () =>
         base: HEAD,
         baseSha: draft.kind === "added" ? null : SHA,
         updatedAt: draft.updatedAt ?? SAVED_AT,
+        savedBy: draft.savedBy ?? null,
         stale: draft.stale ?? false,
         conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
       })),
@@ -160,7 +165,11 @@ const draftHandlers = [
     }
     saves.push(body);
     writes.push(`PUT ${body.path}`);
-    const draft = { content: body.content, ...(body.encoding && { encoding: body.encoding }) };
+    const draft = {
+      content: body.content,
+      ...(body.encoding && { encoding: body.encoding }),
+      ...(body.savedBy && { savedBy: body.savedBy }),
+    };
     serverDrafts.set(body.path, draft);
     return HttpResponse.json(draftBody(body.path, draft));
   }),
@@ -1164,6 +1173,45 @@ describe("the drafts of the editor", () => {
     await userEvent.keyboard("{Control>}{End}{/Control}// repris");
     await expect.poll(() => serverDrafts.get(path)?.content).toContain("// repris");
     expect(saves.at(-1)).toMatchObject({ previous: "2026-11-15T10:10:00.000Z" });
+  });
+
+  it("says a file is being edited elsewhere before anything is typed here, not one this tab or long ago saved (ADR 0019)", async () => {
+    resetDrafts();
+    const path = "apps/api/app.module.ts";
+    const editing = /^Ce fichier est modifié ailleurs en ce moment/;
+    const lately = new Date(Date.now() - 60_000).toISOString();
+    serverDrafts.set(path, {
+      content: `${MODULE}// ailleurs\n`,
+      updatedAt: lately,
+      savedBy: "tab-b",
+    });
+    const screen = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("// ailleurs");
+    await expect.element(screen.getByText(editing)).toBeVisible();
+
+    // Typed here: saved as this tab's, and the notice goes with it.
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}{End}{/Control}// ici");
+    await expect.poll(() => saves.at(-1)).toMatchObject({ path, savedBy: TAB_ID });
+    await expect.element(screen.getByText(editing)).not.toBeInTheDocument();
+    await screen.unmount();
+
+    // This tab's own save, read again after a reload: nothing to say.
+    serverDrafts.set(path, { content: `${MODULE}// mien\n`, updatedAt: lately, savedBy: TAB_ID });
+    const mine = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("// mien");
+    await expect.element(mine.getByText(editing)).not.toBeInTheDocument();
+    await mine.unmount();
+
+    // Another tab's, ten minutes ago: done, or gone.
+    serverDrafts.set(path, {
+      content: `${MODULE}// ancien\n`,
+      updatedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+      savedBy: "tab-b",
+    });
+    const old = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("// ancien");
+    await expect.element(old.getByText(editing)).not.toBeInTheDocument();
   });
 
   it("asks once before it gives the draft up, and keeps it when told", async () => {

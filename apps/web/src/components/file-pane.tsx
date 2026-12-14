@@ -103,6 +103,7 @@ import {
 import { ReferencesPanel } from "#src/components/references-panel";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { keyOffset, TableForm, type TableFormEdits } from "#src/components/table-form";
+import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { InlineCode } from "#src/components/ui/inline-code";
@@ -135,6 +136,8 @@ import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { partAtLine } from "#src/lib/part-at";
 import { setPreferences, usePreference } from "#src/lib/preferences";
+import { TAB_ID } from "#src/lib/tab-id";
+import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 // The editor comes with the first file opened, in a chunk of its own.
@@ -144,6 +147,12 @@ const FileEditor = lazy(() => import("#src/components/file-editor"));
 const SAVE_DELAY_MS = 600;
 
 /** A notice above the tabs: one that warns, or one that informs. */
+/**
+ * How long a draft another tab typed in reads as being edited there: past it, that tab is taken to
+ * be done, or gone.
+ */
+const EDITED_LATELY_MS = 5 * 60_000;
+
 function Notice({ info = false, children }: { info?: boolean; children: ReactNode }) {
   return (
     <div
@@ -877,6 +886,7 @@ export function FilePane({
           base: now.base.base,
           baseSha: now.base.baseSha,
           ...previousOf(over),
+          savedBy: TAB_ID,
         });
         queue.moveOn(saved.updatedAt);
         queryClient.setQueryData(draftKey, saved);
@@ -941,6 +951,17 @@ export function FilePane({
   const refusedElsewhere =
     save.state === "failed" &&
     (save.error as { info?: { problem?: string } } | null)?.info?.problem === "draft_changed";
+  // The soft lock (ADR 0019): the draft was typed in another tab, or by someone else, a moment
+  // ago. Said before anything is typed here, as a save would then go over their text; nothing is
+  // refused. Once that notice above says more, it alone is shown.
+  const now = useNow();
+  const editedBy = wantsDraft ? summary.savedBy : null;
+  const editedElsewhere =
+    editedBy !== null &&
+    editedBy !== TAB_ID &&
+    !savedElsewhere &&
+    !refusedElsewhere &&
+    now - Date.parse(summary!.updatedAt) < EDITED_LATELY_MS;
 
   // The draft given up in Changements: what is typed, and waits, goes with it, and what was said of
   // its saves and its merge.
@@ -1709,6 +1730,13 @@ export function FilePane({
       {readOnly !== undefined && <Notice info>{`Lecture seule : ${readOnly}.`}</Notice>}
       {migrationNote(path) !== undefined && <Notice info>{migrationNote(path)}</Notice>}
       {why !== undefined && <Notice>{`Brouillon non enregistré : ${why}`}</Notice>}
+      {editedElsewhere && readOnly === undefined && (
+        <Notice key="editing">
+          Ce fichier est modifié ailleurs en ce moment (un autre onglet, ou une autre personne) :
+          son brouillon y a été enregistré <Time value={summary!.updatedAt} />. Ce que vous tapez
+          ici passera par-dessus son texte.
+        </Notice>
+      )}
       {(savedElsewhere || refusedElsewhere) && readOnly === undefined && (
         <Notice key="elsewhere">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

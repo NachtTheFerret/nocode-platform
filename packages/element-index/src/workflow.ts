@@ -351,6 +351,31 @@ function plainOrNot(node: OutlineNode, at: Location): OutlineNode {
   return node;
 }
 
+/** What `x = await f()` assigns: the call is read as a declaration's would be. */
+function assigned(node: SyntaxNode | null | undefined) {
+  return node?.name === "AssignmentExpression" && node.getChild("Equals") ? node.lastChild : node;
+}
+
+/**
+ * The condition of a `for` with its three parts: the expression before its last `;`, none when it
+ * has none (`for (;;)`, `for (let i = 0; ; i++)`). A declaration holds its own `;`.
+ */
+function forCondition(spec: SyntaxNode | null) {
+  const parts: SyntaxNode[] = [];
+  for (let part = spec?.firstChild; part; part = part.nextSibling) {
+    if (!part.name.endsWith("Comment")) parts.push(part);
+  }
+  const last = parts.findLastIndex((part) => part.name === ";");
+  const before = last > 0 ? parts[last - 1] : undefined;
+  return before && !["(", ";", "VariableDeclaration"].includes(before.name) ? before : undefined;
+}
+
+/** The condition of a `while` or a `do … while`: what its parentheses hold. */
+function parenthesized(node: SyntaxNode) {
+  const inner = node.getChild("ParenthesizedExpression")?.firstChild?.nextSibling;
+  return inner && inner.name !== ")" ? inner : undefined;
+}
+
 /** The text of a key a function of the arguments gives: `pick[*]` for `` (sku) => `pick[${sku}]` ``. */
 function keyPattern(fn: SyntaxNode | undefined, source: Source) {
   const body = functionParts(fn, source)?.body;
@@ -394,6 +419,8 @@ class OutlineReader {
       case "IfStatement":
         return [plainOrNot(this.condition(node, place), at)];
       case "ForStatement":
+      case "WhileStatement":
+      case "DoStatement":
         return [plainOrNot(this.loop(node, place), at)];
       case "TryStatement":
         return [plainOrNot(this.ordinaryTry(node, place), at)];
@@ -418,7 +445,7 @@ class OutlineReader {
         return this.call(awaited(initializerOf(node)), place) ?? [{ kind: "code", at }];
       }
       case "ExpressionStatement":
-        return this.call(awaited(node.firstChild), place) ?? [{ kind: "code", at }];
+        return this.call(awaited(assigned(node.firstChild)), place) ?? [{ kind: "code", at }];
       default:
         // An arrow function whose body is an expression: `group("x", () => this.ask(round))`.
         return this.call(awaited(node), place) ?? [{ kind: "code", at }];
@@ -784,18 +811,25 @@ class OutlineReader {
   }
 
   private loop(node: SyntaxNode, place: Place): OutlineNode {
-    const spec =
-      node.getChild("ForOfSpec") ?? node.getChild("ForInSpec") ?? node.getChild("ForSpec");
-    const over = spec
-      ? children(spec)
-          .filter((child) => child.name !== "const" && child.name !== "let")
-          .at(-1)
-      : undefined;
+    const at = this.source.at(node);
+    const body = this.block(node.getChild("Block"), place);
+    const each = node.getChild("ForOfSpec") ?? node.getChild("ForInSpec");
+    if (each) {
+      const over = children(each)
+        .filter((child) => child.name !== "const" && child.name !== "let")
+        .at(-1);
+      return { kind: "for", at, over: over ? this.source.of(over) : "", body };
+    }
+    // `for (let i = 0; i < n; i++)`, `while (…)`, `do … while (…)`: a loop that repeats while its
+    // condition holds, said by it. A `for` with no condition repeats until it is left: `true`.
+    const condition =
+      node.name === "ForStatement" ? forCondition(node.getChild("ForSpec")) : parenthesized(node);
     return {
       kind: "for",
-      at: this.source.at(node),
-      over: over ? this.source.of(over) : "",
-      body: this.block(node.getChild("Block"), place),
+      at,
+      over: "",
+      while: condition ? this.source.of(condition) : "true",
+      body,
     };
   }
 

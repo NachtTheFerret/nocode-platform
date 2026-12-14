@@ -203,6 +203,78 @@ export class PayOrderWorkflow {
     expect(answer).toMatchObject({ kind: "return", value: "invoice" });
   });
 
+  // The reminders of « Facturer un chantier » were one block of code in the Pile, and « Essayer »
+  // said « 1 étape »: the group was assigned, not declared, and the loop counted a turn (test of
+  // 2026-12-13, J36).
+  it("reads a loop that repeats while a condition holds, and a group whose result is assigned (J36)", () => {
+    const { outline } = workflowOf(
+      "apps/api/src/factures/facturer.workflow.ts",
+      `import { group, sleep, Step, waitFor } from "@repo/workflow";
+import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+
+const RELANCES = 2;
+
+@Workflow({ slug: "facturer", trigger: { type: "event", event: "chantier.termine" } })
+export class FacturerWorkflow implements WorkflowRun<unknown> {
+  async run(input: { chantier_id: string }) {
+    let validation: unknown = null;
+    try {
+      for (let tour = 1; validation === null && tour <= RELANCES; tour++) {
+        validation = await group(\`relance[\${tour}]\`, async () => {
+          await this.relancer(input.chantier_id);
+          return waitFor("facture.validee", { key: "validee", timeout: "2m" });
+        });
+      }
+      let reste = 2;
+      while (reste > 0) {
+        await sleep("1m", { key: "pause" });
+        reste -= 1;
+      }
+      do {
+        await sleep("1s", { key: "souffle" });
+      } while (validation === null);
+    } catch {
+      return null;
+    }
+  }
+
+  @Step()
+  async relancer(id: string) {
+    return id;
+  }
+}
+`,
+    );
+    const tried = outline[1]?.kind === "try" ? outline[1].try : [];
+    const [loop, , repeat, again] = tried;
+    expect(loop).toMatchObject({
+      kind: "for",
+      over: "",
+      while: "validation === null && tour <= RELANCES",
+      body: [
+        {
+          kind: "group",
+          fullKey: "relance[*]",
+          body: [
+            { kind: "step", fullKey: "relance[*].relancer" },
+            { kind: "wait", fullKey: "relance[*].validee", event: "facture.validee" },
+            { kind: "return" },
+          ],
+        },
+      ],
+    });
+    expect(repeat).toMatchObject({
+      kind: "for",
+      while: "reste > 0",
+      body: [{ kind: "sleep", key: "pause" }, { kind: "code" }],
+    });
+    expect(again).toMatchObject({
+      kind: "for",
+      while: "validation === null",
+      body: [{ kind: "sleep", key: "souffle" }],
+    });
+  });
+
   it("keeps the lines of each part, for the frames of the steps and the breakpoints", () => {
     const { outline } = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
     const shipping = outline[1];

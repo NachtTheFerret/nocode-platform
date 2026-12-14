@@ -337,6 +337,8 @@ export function statementOf(writer: Writer, at: number, node: OutlineNode): Synt
     "ThrowStatement",
     "IfStatement",
     "ForStatement",
+    "WhileStatement",
+    "DoStatement",
     "TryStatement",
     "ReturnStatement",
   );

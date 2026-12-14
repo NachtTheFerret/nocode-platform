@@ -263,7 +263,11 @@ export type OutlineNode =
       whenTrue: OutlineNode[];
       whenFalse: OutlineNode[];
     }
-  | { kind: "for"; at: Location; over: string; body: OutlineNode[] }
+  /**
+   * A loop: over a list (`for…of`, `for…in`: `over`), or while a condition holds (a `for` with
+   * its three parts, `while`, `do…while`: `while`, and `over` empty).
+   */
+  | { kind: "for"; at: Location; over: string; while?: string; body: OutlineNode[] }
   | { kind: "fail"; at: Location; status?: number; message?: string; asCode?: AsCode }
   /** `leaves`: the key of the group a return in its function leaves; the run goes on after it. */
   | { kind: "return"; at: Location; value: string; leaves?: string }

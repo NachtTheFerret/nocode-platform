@@ -118,8 +118,11 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
           id,
           block,
           name: "une boucle",
-          does: `for|${node.over}`,
-          changed: `éléments d'une boucle changés (${node.over})`,
+          does: node.while === undefined ? `for|${node.over}` : `while|${node.while}`,
+          changed:
+            node.while === undefined
+              ? `éléments d'une boucle changés (${node.over})`
+              : `condition d'une boucle changée (${node.while})`,
         });
         entriesOf(node.body, `${id}/body`, out);
         break;

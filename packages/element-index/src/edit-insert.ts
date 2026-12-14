@@ -380,7 +380,7 @@ function blockFor(
       return { block: body, outer: indentOf(writer.lineAt(call.from).text), scope: body };
     }
     case "for": {
-      const statement = writer.syntaxAt(at, "ForStatement");
+      const statement = writer.syntaxAt(at, "ForStatement", "WhileStatement", "DoStatement");
       const block = statement.getChild("Block") ?? refuse("Cette boucle n'a pas de bloc.");
       return { block, outer: indentOf(writer.lineAt(statement.from).text), scope: block };
     }

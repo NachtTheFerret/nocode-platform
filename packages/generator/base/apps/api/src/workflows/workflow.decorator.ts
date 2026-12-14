@@ -16,13 +16,20 @@ export interface WorkflowRoute {
 export interface WorkflowDescription {
   /** Its documentation as the definition writes it, in Markdown. */
   description?: string;
-  /** The module of the definition it is filed in: `orders/shipping`; none at the root. */
-  module?: string;
   route?: WorkflowRoute;
   /** The events its steps emit, however deep. */
   emits?: readonly string[];
   /** The events its steps wait for, however deep. */
   waits?: readonly string[];
+}
+
+/**
+ * What the admin API says of a workflow: what its decorator describes, and the NestJS module that
+ * declares it (`OrdersModule`), which the engine finds when the app starts; none in the root
+ * module of the app, `AppModule`. A decorator names no module: its place in the code says it.
+ */
+export interface DescribedWorkflow extends WorkflowDescription {
+  module?: string;
 }
 
 export interface WorkflowOptions extends WorkflowDescription {

@@ -64,7 +64,6 @@ class ChargeWorkflow implements WorkflowRun<{ order: number }> {
   slug: "admin-probe-quote",
   name: "Chiffrer",
   description: "# Chiffrer\n\nLe *prix* d'une commande.",
-  module: "orders/quotes",
   trigger: { type: "http" },
   route: { method: "POST", path: "/admin-probe/quote" },
   input: z.object({}),
@@ -75,11 +74,19 @@ class QuoteWorkflow implements WorkflowRun<object, number> {
   }
 }
 
+/**
+ * Named as the root module of an app: the workflows it declares are filed in no module. A class of
+ * its own, beside the real one, which declares no workflow.
+ */
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [pinged, charge, charged] })],
-  providers: [ShipWorkflow, ChargeWorkflow, QuoteWorkflow],
+  providers: [ShipWorkflow, ChargeWorkflow],
 })
-class ProbeModule {}
+class AppModule {}
+
+/** A module of the app: the admin API files its workflows under its name. */
+@Module({ providers: [QuoteWorkflow] })
+class OrdersQuotesModule {}
 
 describe("the admin API", () => {
   let app: INestApplication;
@@ -92,7 +99,10 @@ describe("the admin API", () => {
   const anonymous = (path: string) => request(app.getHttpServer()).get(path);
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY }, imports: [ProbeModule] });
+    app = await startApp({
+      env: { ADMIN_API_KEY: ADMIN_TEST_KEY },
+      imports: [AppModule, OrdersQuotesModule],
+    });
     // What an earlier pass on this database left of the probes: the counts start from nothing.
     const db = app.get<Db>(DB);
     await db.execute(
@@ -140,7 +150,7 @@ describe("the admin API", () => {
       slug: "admin-probe-charge",
       name: "admin-probe-charge",
       version: 1,
-      // Neither documentation nor module: at the root.
+      // No documentation, and declared by the root module: in no module.
       description: null,
       module: null,
       inRequest: false,
@@ -158,9 +168,9 @@ describe("the admin API", () => {
       slug: "admin-probe-quote",
       name: "Chiffrer",
       version: 1,
-      // As the decorator gives them.
+      // Its documentation as the decorator gives it; its module, the one that declares it.
       description: "# Chiffrer\n\nLe *prix* d'une commande.",
-      module: "orders/quotes",
+      module: "OrdersQuotesModule",
       inRequest: true,
       versions: [
         {

@@ -107,7 +107,7 @@ const EXPECTED: Record<
       {
         slug: "create-order",
         name: "Créer une commande",
-        module: "orders",
+        module: "OrdersModule",
         inRequest: true,
         versions: [
           {
@@ -120,7 +120,7 @@ const EXPECTED: Record<
       },
       {
         slug: "fulfill-order",
-        module: "orders",
+        module: "OrdersModule",
         inRequest: false,
         versions: [expect.objectContaining({ trigger: { type: "event", event: "order.created" } })],
       },
@@ -133,7 +133,7 @@ const EXPECTED: Record<
     workflows: [
       {
         slug: "ship-order",
-        module: "orders/shipping",
+        module: "OrdersShippingModule",
         inRequest: false,
         versions: [
           expect.objectContaining({
@@ -444,12 +444,13 @@ describe("the admin API, as the platform reads it", () => {
     for (const slug of expected?.elsewhere ?? []) {
       expect(slugs).not.toContain(slug);
     }
-    // Its documentation as the decorator gives it; at the root, no module.
+    // Its documentation as the decorator gives it; its module, the NestJS module of the test that
+    // declares it.
     expect(described.workflows).toContainEqual(
       expect.objectContaining({
         slug: "contract-probe",
         description: "# Sonde\n\nUne étape, un *échec* passé, une attente.",
-        module: null,
+        module: "ProbeModule",
       }),
     );
   });

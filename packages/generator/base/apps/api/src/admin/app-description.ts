@@ -1,6 +1,6 @@
 import type { EventDefinition, WorkflowDefinition, WorkflowTrigger } from "@repo/workflow";
 
-import type { WorkflowDescription, WorkflowRoute } from "#src/workflows/workflow.decorator";
+import type { DescribedWorkflow, WorkflowRoute } from "#src/workflows/workflow.decorator";
 
 /**
  * Which app of the project this is, as its definition says: `src/identity.ts`, which the
@@ -49,7 +49,7 @@ const names = (list: readonly string[] | undefined) => [...new Set(list ?? [])].
 export function describeApp(
   identity: Identity,
   catalog: {
-    descriptions: ReadonlyMap<WorkflowDefinition, WorkflowDescription>;
+    descriptions: ReadonlyMap<WorkflowDefinition, DescribedWorkflow>;
     events: readonly EventDefinition[];
   },
 ) {
@@ -64,7 +64,7 @@ export function describeApp(
       version: current.version,
       /** Its documentation, as its current version gives it. */
       description: catalog.descriptions.get(current)?.description ?? null,
-      /** The module it is filed in; none at the root. */
+      /** The NestJS module that declares it (`OrdersModule`); none in the root module. */
       module: catalog.descriptions.get(current)?.module ?? null,
       /** Run in the request that triggers it: it keeps no run. */
       inRequest: current.trigger.type === "http",

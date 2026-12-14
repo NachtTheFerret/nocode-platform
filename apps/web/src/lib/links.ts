@@ -36,6 +36,9 @@ export const homeLink = () => linkOptions({ to: "/" });
 
 export const settingsLink = () => linkOptions({ to: "/settings" });
 
+/** The help page on the versions of a workflow (ADR 0022). */
+export const versionsHelpLink = () => linkOptions({ to: "/help/versions" });
+
 /** The guided page of a new project. */
 export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 

@@ -1467,3 +1467,39 @@ export class OrdersModule {}
     expect(saved).toEqual([]);
   });
 });
+
+describe("a run of an older version than its workflow's", () => {
+  it("says it keeps the code it started with, and links how the versions work (ADR 0022)", async () => {
+    const waiting: AdminRun = { ...run, status: "waiting", finishedAt: null, error: null };
+    worker.use(
+      http.get(runPath, () => HttpResponse.json(waiting)),
+      getListEnvironmentWorkflowsMockHandler(workflows),
+    );
+    const screen = await renderApp(page);
+
+    // fulfill-order is at version 2 in the database; this run started on version 1.
+    const note = screen.getByText(/^v1 · ancienne version/);
+    await expect
+      .element(note)
+      .toHaveTextContent(
+        "v1 · ancienne version : ce run garde le code avec lequel il a démarré. La version courante est la v2. Comment marchent les versions",
+      );
+    await expect
+      .element(screen.getByRole("link", { name: "Comment marchent les versions" }))
+      .toHaveAttribute("href", "/help/versions");
+  });
+
+  it("says it kept it once finished, and nothing for a run of the current version", async () => {
+    worker.use(getListEnvironmentWorkflowsMockHandler(workflows));
+    const screen = await renderApp(page);
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("v1 · ancienne version : ce run a gardé le code avec lequel il a démarré.");
+    await screen.unmount();
+
+    worker.use(http.get(runPath, () => HttpResponse.json({ ...run, version: 2 })));
+    const current = await renderApp(page);
+    await expect.poll(() => document.body.textContent).toContain("fulfill-order · v2");
+    expect(current.getByText(/ancienne version/).elements()).toEqual([]);
+  });
+});

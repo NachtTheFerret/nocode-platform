@@ -179,3 +179,6 @@ Cette partie suit ce qui est construit ; elle ne change pas la décision.
   - L'exécuteur lit, dans l'historique du fichier d'un workflow sur une branche, quand chaque version a commencé : le plus ancien commit, en remontant les premiers parents, où le fichier a ce `version`, avec sa date. Il dit aussi pourquoi : les changements cassants depuis le dernier code de la version d'avant. L'historique lu est celui de l'index : 50 commits par fichier.
   - La page d'un workflow durable dit « v4 · abc1234 » sous son nom, sur la branche que déploie l'environnement (sa branche par défaut s'il n'en nomme pas). L'onglet Versions gagne « Pourquoi » et « Commit », avec sa date.
   - Sans dépôt dans l'outil, ou si la branche n'a pas ce workflow, la page garde le numéro seul.
+- **14 décembre 2026 : l'ancienne version d'un run, et l'aide.**
+  - La page d'un run d'une version plus ancienne que la courante dit « v3 · ancienne version : ce run garde le code avec lequel il a démarré », avec la version courante (« a gardé » une fois fini).
+  - Une page d'aide, « Comment marchent les versions » (`/help/versions`), est la première de la console. L'onglet Versions, la fenêtre de commit (dans un nouvel onglet) et cette ligne y mènent.

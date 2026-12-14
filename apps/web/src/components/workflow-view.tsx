@@ -42,6 +42,7 @@ import {
   projectEditorLink,
   runLink,
   runsLink,
+  versionsHelpLink,
   workflowLink,
 } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -399,6 +400,11 @@ export function WorkflowView({
           Versions
         </h2>
         <Versions numbers={numbers} described={described} read={read} history={history.data} />
+        <p className="text-sm">
+          <Link {...versionsHelpLink()} className={textLink}>
+            Comment marchent les versions
+          </Link>
+        </p>
       </section>
     ),
   });

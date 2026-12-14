@@ -592,6 +592,26 @@ export class Repository {
   }
 
   /**
+   * The files of the head of a branch as a zip, each under `prefix/`: the code of a project with
+   * no remote, which no clone can get. Its commits only: drafts are the API's, not git's.
+   */
+  async archive(branch: string, prefix: string, maxBytes: number) {
+    const commit = await this.requireHead(branch);
+    try {
+      const { stdout } = await this.git(
+        ["archive", "--format=zip", `--prefix=${prefix}/`, commit],
+        { maxOutput: maxBytes },
+      );
+      return { commit, bytes: stdout };
+    } catch (error) {
+      if (error instanceof CommandError && error.reason === "output") {
+        throw new TooLarge(`The archive of ${branch} is over ${maxBytes} bytes`);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Commits changes on a branch without a checkout, from the head they were made on. The branch
    * moves only if it still points to that head: a branch that moved meanwhile is a conflict, and
    * nothing is written.

@@ -39,6 +39,7 @@ import {
   newBranchSchema,
   remoteSchema,
   replaceTokenSchema,
+  repositoryArchiveQuerySchema,
   repositoryErrorSchema,
   repositoryFileSchema,
   repositoryFileQuerySchema,
@@ -338,6 +339,36 @@ export class RepositoryController {
         name,
       ),
       length: raw.bytes.length,
+    });
+  }
+
+  /**
+   * The committed files of a branch as a zip (« Télécharger le code »): the code of a project with
+   * no remote, which no clone can get. Its drafts are not in it: they are not committed yet.
+   */
+  @Get("archive")
+  @OnTheRepository()
+  @ApiProduces("application/zip")
+  @ApiOkResponse({
+    description:
+      "The zip of the branch, its files in a folder named for the project and the branch",
+    schema: { type: "string", format: "binary" },
+  })
+  @ApiPayloadTooLargeResponse({ description: "An archive over 50 MB", standardSchema: error })
+  async readRepositoryArchive(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: repositoryArchiveQuerySchema })
+    query: z.output<typeof repositoryArchiveQuerySchema>,
+    @Res({ passthrough: true }) answer: RawAnswer,
+  ) {
+    const archive = await this.repositories.archive(projectId, query.branch);
+    // Its head moves with each commit: nothing keeps an older one.
+    answer.setHeader("Cache-Control", "private, no-store");
+    answer.setHeader("X-Content-Type-Options", "nosniff");
+    return new StreamableFile(archive.bytes, {
+      type: "application/zip",
+      disposition: disposition("attachment", `${archive.name}.zip`),
+      length: archive.bytes.length,
     });
   }
 

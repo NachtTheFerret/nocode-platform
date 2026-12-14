@@ -145,6 +145,32 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+// « Télécharger le code » of a project with no remote: no clone can get its code.
+describe("the archive of a branch", () => {
+  it("is a zip of the files of its head, each under the folder asked", async () => {
+    const { repository } = watched();
+    const archive = await repository.archive("main", "boutique-main", 50 * MAX);
+    expect(archive.commit).toBe(await repository.head("main"));
+    // A zip: its first local header, and the path of each file in its directory.
+    expect(archive.bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    for (const path of ["src/a.ts", "logo.png", "exact.txt", "link"]) {
+      expect(archive.bytes.includes(`boutique-main/${path}`)).toBe(true);
+    }
+    // README.md is in the first commit of main only.
+    expect(archive.bytes.includes("README.md")).toBe(false);
+  });
+
+  it("says when the branch is not there, and refuses an archive over the limit", async () => {
+    const { repository } = watched();
+    await expect(repository.archive("nope", "boutique-nope", MAX)).rejects.toThrow(
+      new NotFound("No branch nope"),
+    );
+    const error = await repository.archive("main", "boutique-main", 1024).catch((caught) => caught);
+    expect(error).toBeInstanceOf(TooLarge);
+    expect(error.message).toBe("The archive of main is over 1024 bytes");
+  });
+});
+
 describe("a file of a branch", () => {
   it("reads with its blob, its size and the head's commit, in one git process", async () => {
     const { repository, seen } = watched();

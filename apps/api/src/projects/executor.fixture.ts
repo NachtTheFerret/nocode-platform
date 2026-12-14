@@ -252,6 +252,15 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
+  /** A zip that says which branch it is of and the folder of its files: the API only relays it. */
+  async archive(projectId: string, branch: string, prefix: string) {
+    this.record("archive", projectId);
+    const commit = this.workspace(projectId).branches.get(branch);
+    if (commit === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    const content = Buffer.from(`zip of ${branch} under ${prefix}/`);
+    return { branch, commit, size: content.length, content: content.toString("base64") };
+  }
+
   /** The index as the executor gives it: read from the files of the branch, without outlines. */
   /**
    * When each version of a workflow started: answered from `versionHistories`, set by a test,

@@ -116,6 +116,9 @@ export const repositoryFileQuerySchema = repositoryPathQuerySchema.extend({
     .optional(),
 });
 
+/** A branch whose committed files the console downloads as a zip (« Télécharger le code »). */
+export const repositoryArchiveQuerySchema = z.object({ branch: branchNameSchema });
+
 /** A file whose bytes the console reads: an image to show, or a file to download. */
 export const repositoryRawQuerySchema = repositoryPathQuerySchema.extend({
   /** As a file to save, even an image, rather than to show. */

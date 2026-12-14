@@ -167,6 +167,14 @@ describe("Local, read by this browser", () => {
       .element(card.getByRole("link", { name: "Relier un dépôt distant" }))
       .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
     await expect.element(card.getByText("pnpm install && pnpm dev")).toBeVisible();
+    // Or its code at once, as it is committed: Local has no branch here, the main one is taken
+    // (owner's yes of 2026-12-14).
+    const download = card.getByRole("link", { name: "Télécharger le code de main (.zip)" });
+    await expect
+      .element(download)
+      .toHaveAttribute("href", `/api/projects/${PROJECT}/repository/archive?branch=main`);
+    await expect.element(download).toHaveAttribute("download");
+    await expect.element(card.getByText(/sans les changements pas encore commités/)).toBeVisible();
     // The other steps keep their place.
     await expect
       .element(card.getByLabelText("3. Collez la clé d'administration locale"))
@@ -183,6 +191,7 @@ describe("Local, read by this browser", () => {
     await expect.element(card.getByText("1. Lancez votre projet sur votre machine")).toBeVisible();
     await expect.element(card.getByText("pnpm dev", { exact: true })).toBeVisible();
     expect(card.getByRole("link", { name: "Relier un dépôt distant" }).query()).toBeNull();
+    expect(card.getByRole("link", { name: /^Télécharger le code/ }).query()).toBeNull();
   });
 
   it("reads Local as up as soon as its key is linked, never with what it read without it", async () => {

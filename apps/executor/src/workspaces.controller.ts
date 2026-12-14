@@ -90,6 +90,15 @@ const readSchema = z.object({
   path: z.string().max(1024).default(""),
 });
 
+/**
+ * A branch to download as a zip, and the folder its files go in, which the API names after the
+ * project: never read by git as an option, nor as a path out of the archive's folder.
+ */
+const archiveSchema = z.object({
+  branch: z.string().min(1).max(200),
+  prefix: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/),
+});
+
 /** A file of a branch, or of a commit given (the code a version started with, ADR 0022). */
 const fileSchema = readSchema.extend({
   commit: z
@@ -315,6 +324,15 @@ export class WorkspacesController {
     @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
   ) {
     return this.workspaces.raw(projectId, query.branch, query.path);
+  }
+
+  /** The committed files of a branch as a zip, in base64: the code of a project with no remote. */
+  @Get("archive")
+  readArchive(
+    @Param("projectId") projectId: string,
+    @Query({ schema: archiveSchema }) query: z.output<typeof archiveSchema>,
+  ) {
+    return this.workspaces.archive(projectId, query.branch, query.prefix);
   }
 
   @Post("commits")

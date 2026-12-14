@@ -121,6 +121,7 @@ function EnvironmentPage() {
             projectId={place.projectId}
             projectSlug={project.slug}
             environmentId={place.environmentId}
+            branch={environment.branch}
             applications={environment.deployments.flatMap((deployment) => {
               const application = project.applications.find(
                 (candidate) => candidate.id === deployment.applicationId,

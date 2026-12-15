@@ -9156,12 +9156,14 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
   });
 
   it("keeps none for a host that has its own, and asks a host it does not know yet", async () => {
-    // GitLab's are its own until its mirror is built (ADR 0029, step 5): GitHub's are mirrored.
-    const gitlab = await project("https://gitlab.com/equipe/boutique.git");
-    const refused = await open(gitlab, "dev", "main").expect(409);
+    // Gitea's are its own until its mirror is built (ADR 0029, step 6): GitHub's and GitLab's are
+    // mirrored.
+    const gitea = await project("https://gitea.example.com/equipe/boutique.git");
+    await api().put(`/projects/${gitea}/repository/host`).send({ host: "gitea" }).expect(200);
+    const refused = await open(gitea, "dev", "main").expect(409);
     expect(refused.body.problem).toBe("host_requests");
-    expect(refused.body.message).toContain("GitLab");
-    const listed = await api().get(`/projects/${gitlab}/merge-requests`).expect(409);
+    expect(refused.body.message).toContain("Gitea");
+    const listed = await api().get(`/projects/${gitea}/merge-requests`).expect(409);
     expect(listed.body.problem).toBe("host_requests");
 
     // Not recognized at the link, and out of reach still: not taken for a git server.
@@ -9174,7 +9176,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     expect(repository.body.remote.host).toEqual({ kind: "git", chosen: false });
 
     // A host chosen by hand.
-    await api().put(`/projects/${far}/repository/host`).send({ host: "gitlab" }).expect(200);
+    await api().put(`/projects/${far}/repository/host`).send({ host: "forgejo" }).expect(200);
     await open(far, "dev", "staging").expect(409);
     const merged = await api()
       .post(`/projects/${far}/merge-requests/1/merge`)
@@ -9750,6 +9752,514 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
       message: "GitHub refused the request: Resource not accessible by personal access token",
       said: "Resource not accessible by personal access token",
     });
+    forced = undefined;
+    reachable = false;
+    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(far.body.problem).toBe("remote_unreachable");
+  });
+});
+
+describe("the merge requests of GitLab, mirrored (ADR 0029)", () => {
+  const executor = new FakeExecutor();
+  const REMOTE = "https://gitlab.com/equipe/boutique.git";
+  const TOKEN = "jeton-de-test";
+  const API = "https://gitlab.com/api/v4/projects/equipe%2Fboutique/";
+  /** The project of the repository, and the one a fork's branch is in. */
+  const PROJECT = 7;
+  const FORK = 9;
+
+  /** A merge request of the GitLab of the tests, on the branches of the fake remote. */
+  interface FakeRequest {
+    iid: number;
+    title: string;
+    source: string;
+    target: string;
+    state: "opened" | "closed" | "locked" | "merged";
+    author: string;
+    created: string;
+    closed: string | null;
+    merged: string | null;
+    mergeCommit: string | null;
+    mergeUser: string | null;
+    sourceProject?: number;
+  }
+  let requests: FakeRequest[] = [];
+  /** The project's merge method: `ff` refuses to merge two branches that went apart. */
+  let method: "merge" | "ff" = "merge";
+  /** An answer GitLab gives to any call: a refused token, a scope it lacks, a limit. */
+  let forced: { status: number; text: string } | undefined;
+  /** An answer GitLab gives to the merge alone: a role that may not merge. */
+  let mergeForced: { status: number; text: string } | undefined;
+  let reachable = true;
+  const asked: { method: string; path: string; token?: string; body?: unknown }[] = [];
+  let projectId = "";
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const ada = { name: "Ada", email: "ada@example.com" };
+  const grace = { name: "Grace", email: "grace@example.com" };
+  const now = () => new Date().toISOString();
+  const remote = () => executor.remotes.get(REMOTE)!;
+
+  const json = (one: FakeRequest) => ({
+    iid: one.iid,
+    title: one.title,
+    state: one.state,
+    web_url: `https://gitlab.com/equipe/boutique/-/merge_requests/${one.iid}`,
+    author: { username: one.author },
+    created_at: one.created,
+    closed_at: one.closed,
+    merged_at: one.merged,
+    merge_user: one.mergeUser === null ? null : { username: one.mergeUser },
+    merge_commit_sha: one.mergeCommit,
+    squash_commit_sha: null,
+    sha: remote().branches.get(one.source) ?? "0".repeat(40),
+    source_branch: one.source,
+    target_branch: one.target,
+    source_project_id: one.sourceProject ?? PROJECT,
+    target_project_id: PROJECT,
+  });
+
+  /** As GitLab sees a merge request merged once its target holds its source: after a push. */
+  function settle() {
+    for (const one of requests) {
+      const target = remote().branches.get(one.target);
+      const source = remote().branches.get(one.source);
+      if (one.state !== "opened" || one.sourceProject || !target || !source) continue;
+      if (executor.reaches(target, source)) {
+        // A fast-forward makes no merge commit.
+        Object.assign(one, {
+          state: "merged",
+          merged: now(),
+          mergeCommit: null,
+          mergeUser: "jeton",
+        });
+      }
+    }
+  }
+
+  const reply = (status: number, value: unknown): HostAnswer => ({
+    status,
+    headers: new Headers(),
+    text: JSON.stringify(value),
+  });
+
+  /** GitLab, in memory: the routes of its merge requests the tool calls. */
+  const hosts: Pick<HostClient, "get" | "send"> = {
+    async get() {
+      return { status: 404, headers: new Headers(), text: "" };
+    },
+    async send(verb, url, headers, body) {
+      if (!reachable) {
+        throw new TypeError("fetch failed", {
+          cause: new Error(`connect ECONNREFUSED ${url.host}`),
+        });
+      }
+      expect(url.href.startsWith(API), url.href).toBe(true);
+      const path = url.href.slice(API.length);
+      asked.push({ method: verb, path, token: headers["private-token"], body });
+      if (forced) return { status: forced.status, headers: new Headers(), text: forced.text };
+      settle();
+      const [route, query] = path.split("?") as [string, string | undefined];
+      const params = new URLSearchParams(query);
+      if (verb === "GET" && route === "merge_requests") {
+        let listed = requests.toReversed();
+        const state = params.get("state");
+        if (state && state !== "all") listed = listed.filter((one) => one.state === state);
+        const source = params.get("source_branch");
+        if (source) listed = listed.filter((one) => one.source === source);
+        const target = params.get("target_branch");
+        if (target) listed = listed.filter((one) => one.target === target);
+        return reply(200, listed.map(json));
+      }
+      if (verb === "POST" && route === "merge_requests") {
+        const input = body as { title: string; source_branch: string; target_branch: string };
+        if (!remote().branches.has(input.source_branch)) {
+          return reply(400, {
+            message: [`Source branch "${input.source_branch}" does not exist`],
+          });
+        }
+        if (!remote().branches.has(input.target_branch)) {
+          return reply(400, {
+            message: [`Target branch "${input.target_branch}" does not exist`],
+          });
+        }
+        const open = requests.find(
+          (one) =>
+            one.state === "opened" &&
+            one.source === input.source_branch &&
+            one.target === input.target_branch,
+        );
+        if (open) {
+          return reply(409, {
+            message: [
+              `Another open merge request already exists for this source branch: !${open.iid}`,
+            ],
+          });
+        }
+        const one: FakeRequest = {
+          iid: requests.length + 1,
+          title: input.title,
+          source: input.source_branch,
+          target: input.target_branch,
+          state: "opened",
+          author: "jeton",
+          created: now(),
+          closed: null,
+          merged: null,
+          mergeCommit: null,
+          mergeUser: null,
+        };
+        requests.push(one);
+        return reply(201, json(one));
+      }
+      const single = /^merge_requests\/(\d+)(\/merge)?$/.exec(route);
+      const one = single
+        ? requests.find((candidate) => candidate.iid === Number(single[1]))
+        : undefined;
+      if (!single || !one) return reply(404, { message: "404 Not found" });
+      if (verb === "GET" && !single[2]) return reply(200, json(one));
+      if (verb === "PUT" && !single[2]) {
+        expect(body).toEqual({ state_event: "close" });
+        Object.assign(one, { state: "closed", closed: now() });
+        return reply(200, json(one));
+      }
+      if (verb === "PUT" && single[2]) {
+        if (mergeForced) {
+          return { status: mergeForced.status, headers: new Headers(), text: mergeForced.text };
+        }
+        const { sha, squash } = body as { sha: string; squash: boolean };
+        expect(squash).toBe(false);
+        if (one.state !== "opened") return reply(405, { message: "405 Method Not Allowed" });
+        if (sha !== remote().branches.get(one.source)) {
+          return reply(409, { message: "SHA does not match HEAD of source branch" });
+        }
+        const target = remote().branches.get(one.target)!;
+        if (method === "ff" && !executor.reaches(remote().branches.get(one.source)!, target)) {
+          return reply(422, { message: "Branch cannot be merged" });
+        }
+        const commit = executor.hostMergeCommit(
+          projectId,
+          REMOTE,
+          one.source,
+          one.target,
+          `Merge branch '${one.source}' into '${one.target}'`,
+        );
+        Object.assign(one, {
+          state: "merged",
+          merged: now(),
+          mergeCommit: commit,
+          mergeUser: "jeton",
+        });
+        return reply(200, json(one));
+      }
+      return reply(404, { message: "404 Not found" });
+    },
+  };
+
+  /** A project whose repository is on GitLab, `main` and `dev` at the same commit. */
+  async function project() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Boutique", applications: [{ slug: "shop", name: "Boutique", type: "api" }] })
+      .expect(201);
+    projectId = body.id as string;
+    await api()
+      .put(`/projects/${projectId}/repository`)
+      .send({ start: "empty", defaultBranch: "main" })
+      .expect(201);
+    executor.remotes.set(REMOTE, { defaultBranch: "main", branches: new Map(), token: TOKEN });
+    await api()
+      .put(`/projects/${projectId}/repository/remote`)
+      .send({ url: REMOTE, token: TOKEN })
+      .expect(200);
+    return projectId;
+  }
+
+  const head = (branch: string) => executor.workspaces.get(projectId)!.branches.get(branch) ?? null;
+
+  /** A commit of `files` on `branch`, pushed to GitLab as a commit of the console is. */
+  const change = (branch: string, files: Record<string, string>, message: string) =>
+    executor.commit(projectId, {
+      branch,
+      parent: head(branch),
+      message,
+      author: ada,
+      token: TOKEN,
+      changes: Object.entries(files).map(([path, content]) => ({ path, content })),
+    });
+
+  const open = (source: string, target: string, title = `${source} vers ${target}`) =>
+    api()
+      .post(`/projects/${projectId}/merge-requests`)
+      .send({ title, source, target, author: ada });
+
+  /** Merges request `iid` on the heads given, or on GitLab's now. */
+  function merge(iid: number, expected?: { source: string | null; target: string | null }) {
+    const one = requests.find((candidate) => candidate.iid === iid)!;
+    const heads = expected ?? {
+      source: remote().branches.get(one.source) ?? null,
+      target: remote().branches.get(one.target) ?? null,
+    };
+    return api()
+      .post(`/projects/${projectId}/merge-requests/${iid}/merge`)
+      .send({ expected: heads, author: grace });
+  }
+
+  function answered(response: { status: number; body: unknown }, status: number) {
+    expect(response.status, JSON.stringify(response.body)).toBe(status);
+    // oxlint-disable-next-line typescript/no-explicit-any -- a body as the tests read it
+    return response.body as Record<string, any>;
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) =>
+        builder
+          .overrideProvider(ExecutorClient)
+          .useValue(executor)
+          .overrideProvider(HostClient)
+          .useValue(hosts),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    requests = [];
+    method = "merge";
+    forced = undefined;
+    mergeForced = undefined;
+    reachable = true;
+    asked.length = 0;
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("lists the merge requests of GitLab as the project's, the open ones first, and keeps none", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    const base = {
+      title: "",
+      author: "ada",
+      created: "2026-12-15T07:00:00Z",
+      closed: null,
+      merged: null,
+      mergeCommit: null,
+      mergeUser: null,
+    };
+    requests = [
+      {
+        ...base,
+        iid: 1,
+        title: "Abandonnée",
+        source: "dev",
+        target: "main",
+        state: "closed",
+        closed: "2026-12-15T08:00:00Z",
+      },
+      { ...base, iid: 2, title: "Les commandes", source: "dev", target: "main", state: "opened" },
+      {
+        ...base,
+        iid: 3,
+        title: "Depuis un fork",
+        source: "panier",
+        target: "main",
+        state: "opened",
+        sourceProject: FORK,
+      },
+      {
+        ...base,
+        iid: 4,
+        title: "Fusionnée",
+        source: "dev",
+        target: "main",
+        state: "merged",
+        merged: "2026-12-15T09:00:00Z",
+        mergeCommit: "c".repeat(40),
+        mergeUser: "grace",
+      },
+      // A merge under way, for a moment: still open.
+      { ...base, iid: 5, title: "En cours", source: "dev", target: "main", state: "locked" },
+    ];
+    const { body } = await api().get(`/projects/${projectId}/merge-requests`).expect(200);
+    expect(body.requests.map((one: { number: number }) => one.number)).toEqual([5, 3, 2, 4, 1]);
+    expect(body.requests[2]).toEqual({
+      number: 2,
+      title: "Les commandes",
+      source: "dev",
+      target: "main",
+      state: "open",
+      author: { name: "ada", email: "" },
+      createdAt: "2026-12-15T07:00:00.000Z",
+      mergedAt: null,
+      closedAt: null,
+      merge: null,
+      url: "https://gitlab.com/equipe/boutique/-/merge_requests/2",
+    });
+    // From a fork: its project's number, and a colon no branch of the repository has.
+    expect(body.requests[1].source).toBe(`${FORK}:panier`);
+    expect(body.requests[3]).toMatchObject({
+      state: "merged",
+      mergedAt: "2026-12-15T09:00:00.000Z",
+      closedAt: null,
+      merge: { by: { name: "grace", email: "" }, commit: "c".repeat(40), method: "host" },
+    });
+    expect(body.requests[4]).toMatchObject({
+      state: "closed",
+      closedAt: "2026-12-15T08:00:00.000Z",
+    });
+    expect(asked[0]).toEqual({
+      method: "GET",
+      path: "merge_requests?state=all&order_by=created_at&sort=desc&per_page=100",
+      token: TOKEN,
+      body: undefined,
+    });
+
+    await api()
+      .get(`/projects/${projectId}/merge-requests/2`)
+      .expect(200)
+      .then(({ body: one }) => expect(one).toEqual(body.requests[2]));
+    const missing = await api().get(`/projects/${projectId}/merge-requests/99`).expect(404);
+    expect(missing.body.problem).toBe("not_found");
+    // GitLab is their reference: the tool keeps none of them.
+    expect(await db.select().from(mergeRequestsTable)).toEqual([]);
+  });
+
+  it("opens and closes a merge request on GitLab, and says why GitLab refuses one", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    const opened = answered(await open("dev", "main", "Les commandes"), 201);
+    expect(opened).toMatchObject({
+      number: 1,
+      title: "Les commandes",
+      source: "dev",
+      target: "main",
+      state: "open",
+      author: { name: "jeton", email: "" },
+      url: "https://gitlab.com/equipe/boutique/-/merge_requests/1",
+    });
+    expect(asked.at(-1)).toMatchObject({
+      method: "POST",
+      path: "merge_requests",
+      body: { title: "Les commandes", source_branch: "dev", target_branch: "main" },
+    });
+
+    const again = answered(await open("dev", "main"), 409);
+    expect(again.problem).toBe("merge_request_exists");
+    expect(again.message).toContain("#1");
+    // `staging` before its first promotion: GitLab opens no merge request into it.
+    expect(answered(await open("dev", "staging"), 409).problem).toBe("target_absent");
+    expect(answered(await open("ailleurs", "main"), 404).problem).toBe("not_found");
+
+    const closed = answered(await api().post(`/projects/${projectId}/merge-requests/1/close`), 200);
+    expect(closed).toMatchObject({ state: "closed" });
+    expect(asked.at(-1)).toMatchObject({ method: "PUT", path: "merge_requests/1" });
+    expect(
+      answered(await api().post(`/projects/${projectId}/merge-requests/1/close`), 409).problem,
+    ).toBe("merge_request_closed");
+    expect(await db.select().from(mergeRequestsTable)).toEqual([]);
+  });
+
+  it("merges by moving the target on GitLab when it can, else by GitLab's merge, and compares after taking its branches", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    answered(await open("dev", "main"), 201);
+    const dev = head("dev");
+    const compared = await api()
+      .get(`/projects/${projectId}/merge-requests/1/comparison`)
+      .expect(200);
+    expect(compared.body.state).toBe("fast_forward");
+
+    const pushed = answered(await merge(1), 200);
+    expect(pushed).toMatchObject({
+      number: 1,
+      state: "merged",
+      merge: { by: grace, commit: dev, method: "fast_forward" },
+    });
+    expect(remote().branches.get("main")).toBe(dev);
+    // Pushed, never asked of GitLab's merge.
+    expect(asked.some((call) => call.path.endsWith("/merge"))).toBe(false);
+    const read = await api().get(`/projects/${projectId}/merge-requests/1`).expect(200);
+    expect(read.body).toMatchObject({ state: "merged", merge: { commit: dev, method: "host" } });
+
+    // A protected `main` refuses the push: GitLab's merge, on the head read.
+    await change("dev", { "b.ts": "b\n" }, "feat: b");
+    answered(await open("dev", "main"), 201);
+    remote().refuses = ["main"];
+    const source = head("dev")!;
+    const merged = answered(await merge(2), 200);
+    expect(merged.merge.method).toBe("merge_commit");
+    expect(merged.merge.commit).toBe(remote().branches.get("main"));
+    expect(executor.reaches(merged.merge.commit, source)).toBe(true);
+    expect(asked.filter((call) => call.path.endsWith("/merge"))).toEqual([
+      expect.objectContaining({
+        method: "PUT",
+        path: "merge_requests/2/merge",
+        body: { sha: source, squash: false, should_remove_source_branch: false },
+      }),
+    ]);
+    expect(head("main")).toBe(merged.merge.commit);
+
+    // From a fork: neither compared nor merged.
+    requests.push({
+      ...requests[0]!,
+      iid: 3,
+      state: "opened",
+      source: "panier",
+      sourceProject: FORK,
+    });
+    const fork = await api().get(`/projects/${projectId}/merge-requests/3/comparison`).expect(409);
+    expect(fork.body.problem).toBe("fork_request");
+    expect(fork.body.message).toContain(`${FORK}:panier`);
+  });
+
+  it("says GitLab's refusals as it gives them, and moves nothing", async () => {
+    await project();
+    await change("main", { "b.ts": "b\n" }, "fix: b");
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    answered(await open("dev", "main"), 201);
+    const main = remote().branches.get("main");
+
+    // A project that fast-forwards only: two branches that went apart are not merged.
+    method = "ff";
+    const refused = answered(await merge(1), 409);
+    expect(refused).toMatchObject({ problem: "host_refused", said: "Branch cannot be merged" });
+    expect(remote().branches.get("main")).toBe(main);
+    expect(requests[0]!.state).toBe("opened");
+
+    // A role that may not merge: its token serves the rest.
+    method = "merge";
+    mergeForced = { status: 401, text: '{"message":"401 Unauthorized"}' };
+    const role = answered(await merge(1), 502);
+    expect(role).toMatchObject({ problem: "host_forbidden", said: "401 Unauthorized" });
+    mergeForced = undefined;
+
+    forced = { status: 401, text: '{"message":"401 Unauthorized"}' };
+    const auth = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(auth.body.problem).toBe("remote_auth");
+    forced = {
+      status: 403,
+      text: JSON.stringify({
+        error: "insufficient_scope",
+        error_description:
+          "The request requires higher privileges than provided by the access token.",
+        scope: "api read_api",
+      }),
+    };
+    const scope = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(scope.body).toMatchObject({
+      problem: "host_forbidden",
+      said: "The request requires higher privileges than provided by the access token.",
+    });
+    forced = { status: 429, text: '{"message":"Retry later"}' };
+    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(limit.body).toMatchObject({ problem: "host_forbidden", said: "Retry later" });
     forced = undefined;
     reachable = false;
     const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);

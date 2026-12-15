@@ -593,7 +593,7 @@ const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
 type MigrationWarning = NonNullable<Job["warnings"]>[number];
 
 /** What a statement of the migration may do to the rows already there, as the list says it. */
-const WARNING_TEXT: Record<
+export const WARNING_TEXT: Record<
   MigrationWarning["kind"],
   (table: string, constraint?: string) => string
 > = {

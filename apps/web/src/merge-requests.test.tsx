@@ -1,0 +1,582 @@
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type {
+  BranchComparison,
+  MergeRequest,
+  Project,
+  Repository,
+} from "#src/api/generated/api.schemas";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
+import { linkedRepository, localRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const [local, production] = project.environments as [
+  Project["environments"][number],
+  Project["environments"][number],
+];
+
+/** The four environments of a project (ADR 0020), `staging` not made yet. */
+const boutique: Project = {
+  ...project,
+  environments: [
+    { ...local, branch: "dev" },
+    {
+      ...production,
+      id: "0198f0b2-0000-7000-8000-0000000000d1",
+      slug: "dev",
+      name: "Dev",
+      branch: "dev",
+      deployedByTool: true,
+    },
+    {
+      ...production,
+      id: "0198f0b2-0000-7000-8000-0000000000d2",
+      slug: "staging",
+      name: "Staging",
+      branch: "staging",
+      protected: true,
+    },
+    { ...production, branch: "main", protected: true },
+  ],
+};
+
+const MAIN_HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const DEV_HEAD = "aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00";
+const FEATURE_HEAD = "bb11cc22dd33ee44ff55aa66bb77cc88dd99ee00";
+const ADA = { name: "Ada Lovelace", email: "ada@example.com" };
+
+const repository: Repository = {
+  ...localRepository,
+  workspace: {
+    defaultBranch: "main",
+    branches: [
+      { name: "main", head: MAIN_HEAD },
+      { name: "dev", head: DEV_HEAD },
+      { name: "feature/panier", head: FEATURE_HEAD },
+    ],
+  },
+};
+
+const request = (number: number, more: Partial<MergeRequest> = {}): MergeRequest => ({
+  number,
+  title: "Promouvoir dev vers Staging",
+  source: "dev",
+  target: "staging",
+  state: "open",
+  author: ADA,
+  createdAt: "2026-12-15T08:00:00.000Z",
+  mergedAt: null,
+  closedAt: null,
+  merge: null,
+  ...more,
+});
+
+const comparison = (more: Partial<BranchComparison> = {}): BranchComparison => ({
+  source: { name: "dev", head: DEV_HEAD },
+  target: { name: "staging", head: null },
+  base: null,
+  state: "absent",
+  conflicts: [],
+  commits: {
+    total: 2,
+    items: [
+      {
+        sha: DEV_HEAD,
+        parents: [MAIN_HEAD],
+        author: ADA,
+        date: "2026-12-15T07:00:00.000Z",
+        subject: "feat: les commandes",
+      },
+      {
+        sha: MAIN_HEAD,
+        parents: [],
+        author: ADA,
+        date: "2026-12-14T07:00:00.000Z",
+        subject: "chore: le socle",
+      },
+    ],
+  },
+  files: {
+    total: 3,
+    items: [
+      { path: "apps/api/src/orders.ts", status: "added" },
+      { path: "README.md", status: "modified" },
+      { path: "apps/api/src/old.ts", status: "deleted" },
+    ],
+  },
+  migrations: [
+    {
+      path: "packages/db/migrations/20261215080000_orders/migration.sql",
+      warnings: [
+        {
+          kind: "drop_column",
+          path: "packages/db/migrations/20261215080000_orders/migration.sql",
+          table: "orders",
+          column: "note",
+        },
+      ],
+    },
+    {
+      path: "packages/db/migrations/20261215090000_seed/migration.sql",
+      warnings: [],
+      unread: true,
+    },
+  ],
+  ...more,
+});
+
+const refused = (status: number, problem: string) =>
+  HttpResponse.json({ statusCode: status, problem, message: problem }, { status });
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [boutique] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+);
+
+const LIST = "/projects/boutique/merge-requests";
+
+describe("the merge requests of a project (ADR 0029)", () => {
+  it("lists them under the overview of the project, the open ones first", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json({
+          requests: [
+            request(3),
+            request(2, {
+              title: "Corriger le panier",
+              source: "feature/panier",
+              target: "dev",
+              state: "merged",
+              mergedAt: "2026-12-14T10:00:00.000Z",
+              merge: { by: ADA, commit: DEV_HEAD, method: "fast_forward" },
+            }),
+            request(1, { title: "Essai", state: "closed", closedAt: "2026-12-13T10:00:00.000Z" }),
+          ],
+        }),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique");
+    await screen
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("link", { name: "Demandes de fusion" })
+      .click();
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Demandes de fusion", level: 1 }))
+      .toBeVisible();
+    const items = screen.getByRole("list", { name: "Demandes de fusion" }).getByRole("listitem");
+    await expect.element(items.nth(0)).toMatchTextContent(/^Ouverte/);
+    await expect
+      .element(items.nth(0).getByRole("link", { name: "#3 Promouvoir dev vers Staging" }))
+      .toHaveAttribute("href", "/projects/boutique/merge-requests/3");
+    await expect
+      .element(items.nth(0))
+      .toMatchTextContent(/dev → staging · ouverte par Ada Lovelace/);
+    await expect.element(items.nth(1)).toMatchTextContent(/^Fusionnée.*feature\/panier → dev/);
+    await expect.element(items.nth(2)).toMatchTextContent(/^Fermée.*#1 Essai/);
+    expect(items.elements()).toHaveLength(3);
+  });
+
+  it("says the project has no repository yet, or that its host keeps its merge requests", async () => {
+    let read: Repository = { ...localRepository, createdAt: null, workspace: null };
+    let listed = 0;
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(read)),
+      http.get("*/projects/:projectId/merge-requests", () => {
+        listed += 1;
+        return HttpResponse.json({ requests: [] });
+      }),
+    );
+    const none = await renderApp(LIST);
+    await expect
+      .element(none.getByText("Ce projet n'a pas encore de dépôt", { exact: false }))
+      .toBeVisible();
+    await expect
+      .element(none.getByRole("link", { name: "Créer le dépôt" }))
+      .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
+    await none.unmount();
+
+    read = linkedRepository;
+    const github = await renderApp(LIST);
+    await expect
+      .element(
+        github.getByText("Les demandes de fusion de ce dépôt se font sur GitHub", { exact: false }),
+      )
+      .toBeVisible();
+    await expect
+      .element(github.getByRole("link", { name: "Ouvrir sur GitHub" }))
+      .toHaveAttribute("href", "https://github.com/equipe/boutique/pulls");
+    expect(github.getByRole("button", { name: "Nouvelle demande" }).query()).toBeNull();
+    await github.unmount();
+
+    read = {
+      ...linkedRepository,
+      remote: {
+        ...linkedRepository.remote!,
+        url: "https://git.example.com/equipe/boutique.git",
+        host: { kind: "gitlab", chosen: false },
+      },
+    };
+    const gitlab = await renderApp(LIST);
+    await expect
+      .element(gitlab.getByRole("link", { name: "Ouvrir sur GitLab" }))
+      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/-/merge_requests");
+    expect(listed).toBe(0);
+  });
+
+  it("opens one filled as the promotion of dev, by the author of the console, then shows it", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+      http.post("*/projects/:projectId/merge-requests", async ({ request: posted }) => {
+        sent.push(await posted.json());
+        return HttpResponse.json(request(3), { status: 201 });
+      }),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(LIST, { keepPreferences: true });
+    await expect
+      .element(screen.getByText("Aucune demande de fusion", { exact: false }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    await expect.element(dialog.getByRole("combobox", { name: "Source" })).toHaveValue("dev");
+    const target = dialog.getByRole("combobox", { name: "Cible" });
+    await expect.element(target).toHaveValue("staging");
+    // The branch of Staging is not made yet: the merge makes it.
+    await expect
+      .element(target.getByRole("option", { name: "staging (absente : la fusion la crée)" }))
+      .toBeInTheDocument();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Titre" }))
+      .toHaveValue("Promouvoir dev vers Staging");
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Auteur" }))
+      .toHaveValue("Ada Lovelace");
+    await dialog.getByRole("button", { name: "Ouvrir la demande" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Promouvoir dev vers Staging #3", level: 1 }))
+      .toBeVisible();
+    expect(screen.router.state.location.pathname).toBe("/projects/boutique/merge-requests/3");
+    expect(sent).toEqual([
+      { title: "Promouvoir dev vers Staging", source: "dev", target: "staging", author: ADA },
+    ]);
+  });
+
+  it("refuses a branch into itself, and links the request that already merges the same branches", async () => {
+    let posts = 0;
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json({
+          requests: [request(1, { title: "Livrer", source: "feature/panier", target: "main" })],
+        }),
+      ),
+      http.post("*/projects/:projectId/merge-requests", () => {
+        posts += 1;
+        return refused(409, "merge_request_exists");
+      }),
+    );
+    const screen = await renderApp(LIST);
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    await dialog.getByRole("combobox", { name: "Source" }).selectOptions("feature/panier");
+    await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("feature/panier");
+    await dialog.getByRole("textbox", { name: "Titre" }).fill("Livrer le panier");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada Lovelace");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Ouvrir la demande" }).click();
+    await expect
+      .element(dialog.getByText("La source et la cible sont deux branches différentes"))
+      .toBeVisible();
+    expect(posts).toBe(0);
+
+    await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("main");
+    await dialog.getByRole("button", { name: "Ouvrir la demande" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("Une demande ouverte fait déjà entrer feature/panier dans main : #1.");
+    await expect
+      .element(dialog.getByRole("link", { name: "#1" }))
+      .toHaveAttribute("href", "/projects/boutique/merge-requests/1");
+    // What the author typed is kept for the next commit or request.
+    expect(getPreferences().author).toEqual(ADA);
+  });
+
+  it("sends people to the host once opening a request finds it has its own", async () => {
+    let read: Repository = {
+      ...repository,
+      remote: {
+        url: "https://git.example.com/equipe/boutique.git",
+        tokenHint: "3f9a",
+        tokenSetAt: null,
+        host: null,
+      },
+    };
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(read)),
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+      http.post("*/projects/:projectId/merge-requests", () => {
+        // Recognized on the way: a GitLab.
+        read = { ...read, remote: { ...read.remote!, host: { kind: "gitlab", chosen: false } } };
+        return refused(409, "host_requests");
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(LIST, { keepPreferences: true });
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+    await screen
+      .getByRole("dialog", { name: "Nouvelle demande de fusion" })
+      .getByRole("button", { name: "Ouvrir la demande" })
+      .click();
+
+    await expect
+      .element(
+        screen.getByText("Les demandes de fusion de ce dépôt se font sur GitLab", { exact: false }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir sur GitLab" }))
+      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/-/merge_requests");
+  });
+});
+
+describe("a merge request (ADR 0029)", () => {
+  const PAGE = "/projects/boutique/merge-requests/3";
+
+  it("shows what it brings: its commits, its files and its migrations, each in a tab", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+    );
+    const screen = await renderApp(PAGE);
+    await expect
+      .element(screen.getByRole("heading", { name: "Promouvoir dev vers Staging #3", level: 1 }))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "La cible n'existe pas encore : la fusion la crée au dernier commit de la source.",
+        ),
+      )
+      .toBeVisible();
+
+    const commits = screen.getByRole("tab", { name: "Commits 2" });
+    await expect.element(commits).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel");
+    await expect.element(panel.getByText("feat: les commandes")).toBeVisible();
+    await expect.element(panel.getByText("aa11bb2")).toBeVisible();
+
+    await screen.getByRole("tab", { name: "Fichiers 3" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ tab: "files" });
+    await expect
+      .element(screen.getByRole("tabpanel").getByRole("link", { name: "apps/api/src/orders.ts" }))
+      .toHaveAttribute(
+        "href",
+        "/projects/boutique/editor?branch=dev&path=apps%2Fapi%2Fsrc%2Forders.ts",
+      );
+    await expect
+      .element(screen.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "old.ts" }))
+      .toHaveTextContent("Supprimé apps/api/src/old.ts");
+    expect(
+      screen.getByRole("tabpanel").getByRole("link", { name: "apps/api/src/old.ts" }).query(),
+    ).toBeNull();
+
+    await screen.getByRole("tab", { name: "Migrations 2" }).click();
+    const migrations = screen.getByRole("tabpanel");
+    await expect.element(migrations.getByText("orders.note", { exact: true })).toBeVisible();
+    await expect
+      .element(migrations.getByText(": supprimée, avec ses valeurs", { exact: false }))
+      .toBeVisible();
+    await expect
+      .element(migrations.getByText("Trop grande pour être lue : ouvrez-la avant de fusionner."))
+      .toBeVisible();
+  });
+
+  it("merges into Staging once its name is typed, recalling the migrations that touch its rows", async () => {
+    const sent: unknown[] = [];
+    let read = request(3);
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(read)),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(
+          read.state === "open" ? comparison() : comparison({ state: "up_to_date" }),
+        ),
+      ),
+      http.post("*/projects/:projectId/merge-requests/3/merge", async ({ request: posted }) => {
+        sent.push(await posted.json());
+        read = request(3, {
+          state: "merged",
+          mergedAt: "2026-12-15T09:00:00.000Z",
+          merge: { by: ADA, commit: DEV_HEAD, method: "created" },
+        });
+        return HttpResponse.json(read);
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(PAGE, { keepPreferences: true });
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+
+    const dialog = screen.getByRole("alertdialog", { name: "Fusionner dev dans staging ?" });
+    await expect.element(dialog).toMatchTextContent(/orders\.note : supprimée, avec ses valeurs/);
+    const confirm = dialog.getByRole("button", { name: "Fusionner", exact: true });
+    await expect.element(confirm).toBeDisabled();
+    await dialog.getByRole("textbox", { name: /tapez le nom de l'environnement/ }).fill("staging");
+    await expect.element(confirm).toBeDisabled();
+    await dialog.getByRole("textbox", { name: /tapez le nom de l'environnement/ }).fill("Staging");
+    await confirm.click();
+
+    await expect.element(screen.getByText("Fusionnée", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText(/^Fusionnée par Ada Lovelace/))
+      .toMatchTextContent(/la branche staging a été créée à son commit · aa11bb2/);
+    expect(screen.getByRole("button", { name: "Fusionner", exact: true }).query()).toBeNull();
+    expect(sent).toEqual([{ expected: { source: DEV_HEAD, target: null }, author: ADA }]);
+  });
+
+  it("reads the branches again when one moved, and merges a branch of no environment on a plain yes", async () => {
+    let compared = 0;
+    let merges = 0;
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/4", () =>
+        HttpResponse.json(
+          request(4, { title: "Le panier", source: "feature/panier", target: "dev" }),
+        ),
+      ),
+      http.get("*/projects/:projectId/merge-requests/4/comparison", () => {
+        compared += 1;
+        return HttpResponse.json(
+          comparison({
+            source: { name: "feature/panier", head: FEATURE_HEAD },
+            target: { name: "dev", head: DEV_HEAD },
+            base: MAIN_HEAD,
+            state: "merge",
+            migrations: [],
+          }),
+        );
+      }),
+      http.post("*/projects/:projectId/merge-requests/4/merge", () => {
+        merges += 1;
+        return merges === 1
+          ? refused(409, "branch_moved")
+          : HttpResponse.json(
+              request(4, {
+                title: "Le panier",
+                source: "feature/panier",
+                target: "dev",
+                state: "merged",
+                mergedAt: "2026-12-15T09:00:00.000Z",
+                merge: {
+                  by: ADA,
+                  commit: "cc11dd22ee33ff44aa55bb66cc77dd88ee99ff00",
+                  method: "merge_commit",
+                },
+              }),
+            );
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/merge-requests/4", {
+      keepPreferences: true,
+    });
+    await expect
+      .element(screen.getByText("Un commit de fusion réunit les deux branches", { exact: false }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = screen.getByRole("dialog", { name: "Fusionner feature/panier dans dev ?" });
+    expect(dialog.getByRole("textbox", { name: /tapez le nom/ }).query()).toBeNull();
+    await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Une des branches a changé depuis la lecture : la page les a relues, vérifiez avant de fusionner de nouveau.",
+      );
+    await expect.poll(() => compared).toBe(2);
+
+    await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect
+      .element(screen.getByText(/^Fusionnée par Ada Lovelace/))
+      .toMatchTextContent(/un commit de fusion · cc11dd2/);
+  });
+
+  it("cannot merge a conflict or what the target already has, and closes", async () => {
+    let state: BranchComparison["state"] = "conflicts";
+    let read = request(3);
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(read)),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(
+          comparison({
+            target: { name: "staging", head: MAIN_HEAD },
+            base: MAIN_HEAD,
+            state,
+            conflicts: state === "conflicts" ? ["apps/api/src/orders.ts"] : [],
+          }),
+        ),
+      ),
+      http.post("*/projects/:projectId/merge-requests/3/close", () => {
+        read = request(3, { state: "closed", closedAt: "2026-12-15T09:00:00.000Z" });
+        return HttpResponse.json(read);
+      }),
+    );
+    const screen = await renderApp(PAGE);
+    await expect
+      .element(screen.getByText("Des fichiers changent des deux côtés", { exact: false }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("list", { name: "Fichiers en conflit" }))
+      .toHaveTextContent("apps/api/src/orders.ts");
+    await expect
+      .element(screen.getByRole("button", { name: "Fusionner", exact: true }))
+      .toBeDisabled();
+    await screen.unmount();
+
+    state = "up_to_date";
+    const again = await renderApp(PAGE);
+    await expect
+      .element(again.getByText("La cible a déjà tout ce que la source apporte : rien à fusionner."))
+      .toBeVisible();
+    await expect
+      .element(again.getByRole("button", { name: "Fusionner", exact: true }))
+      .toBeDisabled();
+
+    await again.getByRole("button", { name: "Fermer", exact: true }).click();
+    await again
+      .getByRole("dialog", { name: "Fermer la demande #3 ?" })
+      .getByRole("button", { name: "Fermer la demande" })
+      .click();
+    await expect.element(again.getByText("Fermée", { exact: true })).toBeVisible();
+    expect(again.getByRole("button", { name: "Fermer", exact: true }).query()).toBeNull();
+  });
+
+  it("says a request the project does not have", async () => {
+    let read = 0;
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/:number", () => {
+        read += 1;
+        return refused(404, "not_found");
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/merge-requests/9");
+    await expect
+      .element(screen.getByText("Cette demande de fusion n'existe pas dans ce projet."))
+      .toBeVisible();
+    await screen.unmount();
+
+    const forged = await renderApp("/projects/boutique/merge-requests/abc");
+    await expect
+      .element(forged.getByText("Cette demande de fusion n'existe pas dans ce projet."))
+      .toBeVisible();
+    expect(read).toBe(1);
+  });
+});

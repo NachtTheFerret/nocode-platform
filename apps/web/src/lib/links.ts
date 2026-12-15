@@ -45,6 +45,22 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
+/** The merge requests of a project (ADR 0029). */
+export const mergeRequestsLink = (project: string) =>
+  linkOptions({ to: "/projects/$project/merge-requests", params: { project } });
+
+/** A merge request of a project, at a tab of what it brings. */
+export const mergeRequestLink = (
+  project: string,
+  number: number,
+  search: { tab?: "commits" | "files" | "migrations" } = {},
+) =>
+  linkOptions({
+    to: "/projects/$project/merge-requests/$number",
+    params: { project, number: String(number) },
+    search,
+  });
+
 /** How an environment is doing: its applications, its runs of the last 24 hours. */
 export const monitoringLink = ({ project, environment }: EnvironmentSlugs) =>
   linkOptions({

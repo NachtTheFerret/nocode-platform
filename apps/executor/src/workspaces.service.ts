@@ -146,6 +146,14 @@ export type DevInput = {
   token?: string | undefined;
 };
 
+/** What the API asks of a job that commits what it wrote: on its branch, as whom, pushed how. */
+export type LockfileInput = {
+  branch: string;
+  message: string;
+  author: { name: string; email: string };
+  token?: string | undefined;
+};
+
 /** What the API asks of a migrations job: the commit it makes of what drizzle-kit wrote. */
 export type MigrationsInput = {
   branch: string;
@@ -162,6 +170,11 @@ export type MigrationsInput = {
 const GENERATE = ["--filter", "@repo/db", "db:generate"];
 /** drizzle-kit generate reads the schema only: the address it is given is never reached. */
 const GENERATE_ENV = { DATABASE_URL: "postgres://generate@127.0.0.1:1/generate" };
+
+/** What pnpm resolved of the packages of a project: its installs take nothing else. */
+const LOCKFILE = "pnpm-lock.yaml";
+/** The files it resolves them from. Drafts of one leave the lockfile behind until their commit. */
+const MANIFESTS = /(?:^|\/)package\.json$|^pnpm-workspace\.yaml$/;
 
 /** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
 const MIGRATIONS = "packages/db/migrations";
@@ -493,10 +506,13 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     if (drafts) job.drafts = { count: drafts.changes.length, savedAt: drafts.savedAt };
     this.board.add(projectId, job);
     const work = drafts ? this.draftsFolder(projectId, branch) : this.workFolder(projectId, branch);
+    // A commit of these drafts has its lockfile written after it: these checks resolve it as well.
+    const resolves = drafts?.changes.some((change) => MANIFESTS.test(change.path)) ?? false;
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work, drafts?.changes),
-        install: (live) => this.install(projectId, work, live),
+        install: (live) =>
+          this.install(projectId, work, live, resolves ? ["--no-frozen-lockfile"] : []),
         checks: (live) =>
           this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean), {}, live),
       }),
@@ -591,12 +607,15 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
-  /** `pnpm install` in a folder, with the project's own store. */
-  private install(projectId: string, folder: string, live?: Live) {
+  /**
+   * `pnpm install` in a folder, with the project's own store. Under CI, as here, it refuses a
+   * lockfile that does not have what the manifests ask.
+   */
+  private install(projectId: string, folder: string, live?: Live, options: string[] = []) {
     return this.pnpm(
       projectId,
       folder,
-      ["install", "--store-dir", join(this.home(projectId), ".pnpm-store")],
+      ["install", ...options, "--store-dir", join(this.home(projectId), ".pnpm-store")],
       {},
       live,
     );
@@ -638,6 +657,44 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       },
     );
     return { exitCode, output: tail(`${stdout.toString()}${stderr}`) };
+  }
+
+  /**
+   * Writes `pnpm-lock.yaml` again from the manifests of a branch, and commits it there: after a
+   * commit that changed one (a library added, an application made or removed), every install
+   * refuses the branch until it is done, and its author may have no terminal to do it (test of
+   * 2026-12-15, L13 and L14). It resolves the versions and installs nothing: no script of a
+   * package runs. A project with no lockfile keeps none.
+   */
+  async startLockfile(projectId: string, input: LockfileInput) {
+    const branch = branchName(input.branch);
+    await this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      await repository.requireHead(branch);
+    });
+    const job = newJob(branch, "lockfile");
+    this.board.add(projectId, job);
+    const work = this.workFolder(projectId, branch);
+    void this.locks.run(`${projectId}#work`, () =>
+      this.runJob(projectId, job, {
+        checkout: () => this.checkout(projectId, job, work),
+        lock: async (live) => {
+          const { files } = await this.status(projectId, { branch, paths: [LOCKFILE] });
+          if (files[0]?.sha == null) {
+            return { exitCode: 0, output: `The project has no ${LOCKFILE}\n` };
+          }
+          return this.install(projectId, work, live, ["--lockfile-only", "--no-frozen-lockfile"]);
+        },
+        commit: () =>
+          this.commitWritten(projectId, job, work, input, {
+            folder: LOCKFILE,
+            files: 1,
+            none: "The lockfile was up to date",
+            absent: `The project has no ${LOCKFILE}`,
+          }),
+      }),
+    );
+    return job;
   }
 
   /**
@@ -714,27 +771,53 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  /** Commits the migrations drizzle-kit wrote, and says what they may do to the rows there. */
+  private commitMigrations(projectId: string, job: Job, work: string, input: MigrationsInput) {
+    return this.commitWritten(projectId, job, work, input, {
+      folder: MIGRATIONS,
+      files: MAX_MIGRATION_FILES,
+      none: "No new migration",
+      absent: "No migration: the project has no packages/db",
+      committed: (changes) => {
+        // Said once it is committed: the console shows them beside the deploy that applies them.
+        const warnings = changes
+          .filter((change) => change.path.endsWith("/migration.sql"))
+          .flatMap((change) => migrationWarnings(change.path, change.content));
+        if (warnings.length > 0) job.warnings = warnings;
+        return warningLines(warnings);
+      },
+    });
+  }
+
   /**
-   * Commits the files of the migrations that the head of the branch lacks or has otherwise. Git
-   * lists and reads them, as the project's user: the executor never opens a file the project's
-   * code wrote, nor a link it put there.
+   * Commits the files under `folder`, or the file of that path, that a job wrote and that the head
+   * of the branch lacks or has otherwise. Git lists and reads them, as the project's user: the
+   * executor never opens a file the project's code wrote, nor a link it put there.
    */
-  private async commitMigrations(
+  private async commitWritten(
     projectId: string,
     job: Job,
     work: string,
-    input: MigrationsInput,
+    input: LockfileInput,
+    written: {
+      folder: string;
+      /** The most files it commits. */
+      files: number;
+      /** What the step says when there is nothing to commit, and when `folder` has no file. */
+      none: string;
+      absent: string;
+      /** What it says more of what it committed. */
+      committed?: (changes: { path: string; content: string }[]) => string;
+    },
   ) {
     const files = await this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      return repository.changedFiles(work, indexFile(work), MIGRATIONS, {
-        files: MAX_MIGRATION_FILES,
+      return repository.changedFiles(work, indexFile(work), written.folder, {
+        files: written.files,
         bytes: MAX_FILE_BYTES,
       });
     });
-    if (files === null) {
-      return { exitCode: 0, output: "No migration: the project has no packages/db\n" };
-    }
+    if (files === null) return { exitCode: 0, output: `${written.absent}\n` };
     const { files: atHead } = await this.status(projectId, {
       branch: job.branch,
       paths: files.map((file) => file.path),
@@ -743,7 +826,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     const changes = files
       .filter((file) => known.get(file.path) !== file.sha)
       .map((file) => ({ path: file.path, content: file.content.toString("utf8") }));
-    if (changes.length === 0) return { exitCode: 0, output: "No new migration\n" };
+    if (changes.length === 0) return { exitCode: 0, output: `${written.none}\n` };
     // On the commit it was written from: a branch that moved meanwhile refuses it.
     const result = await this.commit(projectId, {
       branch: job.branch,
@@ -753,14 +836,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       changes,
       token: input.token,
     });
-    // Said once it is committed: the console shows them beside the deploy that applies them.
-    const warnings = changes
-      .filter((change) => change.path.endsWith("/migration.sql"))
-      .flatMap((change) => migrationWarnings(change.path, change.content));
-    if (warnings.length > 0) job.warnings = warnings;
     return {
       exitCode: 0,
-      output: `${changes.map((change) => change.path).join("\n")}\nCommit ${result.commit}${result.pushed ? ", pushed" : ""}\n${warningLines(warnings)}`,
+      output: `${changes.map((change) => change.path).join("\n")}\nCommit ${result.commit}${result.pushed ? ", pushed" : ""}\n${written.committed?.(changes) ?? ""}`,
     };
   }
 

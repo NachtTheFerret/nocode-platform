@@ -316,10 +316,21 @@ const jobSchema = z.discriminatedUnion("kind", [
     // The answers to drizzle-kit's questions, given to it as an argument: names only, checked.
     hints: z.array(hintSchema).max(200).optional(),
   }),
+  // pnpm-lock.yaml written again from the manifests of the branch, committed by the author given.
+  z.object({
+    kind: z.literal("lockfile"),
+    branch: z.string().min(1).max(200),
+    message: z.string().trim().min(1).max(10_000),
+    author: z.object({
+      name: z.string().trim().min(1).max(200),
+      email: z.string().trim().min(3).max(320),
+    }),
+    token: z.string().min(1).max(4096).optional(),
+  }),
 ]);
 const jobsQuery = z.object({
   branch: z.string().min(1).max(200).optional(),
-  kind: z.enum(["checks", "dev", "migrations"]).optional(),
+  kind: z.enum(["checks", "dev", "migrations", "lockfile"]).optional(),
 });
 
 const devSchema = z.object({
@@ -610,9 +621,14 @@ export class WorkspacesController {
     @Param("projectId") projectId: string,
     @Body({ schema: jobSchema }) body: z.output<typeof jobSchema>,
   ) {
-    return body.kind === "checks"
-      ? this.workspaces.startChecks(projectId, body)
-      : this.workspaces.startMigrations(projectId, body);
+    switch (body.kind) {
+      case "checks":
+        return this.workspaces.startChecks(projectId, body);
+      case "migrations":
+        return this.workspaces.startMigrations(projectId, body);
+      case "lockfile":
+        return this.workspaces.startLockfile(projectId, body);
+    }
   }
 
   /** The latest jobs of a project, of a branch if asked, the latest first. */

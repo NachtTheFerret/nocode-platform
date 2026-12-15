@@ -1774,6 +1774,101 @@ describe("the drafts of the editor", () => {
       .toBeVisible();
   });
 
+  // Three new tables, one left out: the checks and the migration of the commit failed, and nothing
+  // had said it (test of 2026-12-15, K8).
+  it("says in Changements the file left out that the others need, and adds it (K8)", async () => {
+    resetDrafts();
+    const tables = "packages/db/src/tables";
+    serverDrafts.set(`${tables}/chantiers.table.ts`, {
+      kind: "added",
+      content: "export const chantiers = 1;\n",
+    });
+    serverDrafts.set(`${tables}/reservations.table.ts`, {
+      kind: "added",
+      content: 'import { chantiers } from "./chantiers.table";\nexport const rows = chantiers;\n',
+    });
+    serverDrafts.set("packages/db/src/schema.ts", {
+      kind: "added",
+      content: 'export * from "./tables/chantiers.table";\nexport * from "./tables/other.table";\n',
+    });
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 4" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect
+      .element(dialog.getByRole("button", { name: "Commiter 4 fichiers", exact: true }))
+      .toBeVisible();
+
+    // A file nothing imports is left out without a word.
+    await dialog.getByRole("checkbox", { name: "Commiter package.json" }).click();
+    await expect
+      .element(dialog.getByRole("button", { name: "Commiter 3 fichiers", exact: true }))
+      .toBeVisible();
+    const missing = dialog.getByRole("list", { name: "Fichiers qui manquent" });
+    expect(missing.query()).toBeNull();
+
+    const left = dialog.getByRole("checkbox", { name: `Commiter ${tables}/chantiers.table.ts` });
+    await left.click();
+    await expect
+      .element(
+        missing.getByText(
+          "chantiers.table.ts n'est pas coché : schema.ts et reservations.table.ts en ont besoin.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Commiter 2 fichiers quand même" }))
+      .toBeEnabled();
+    await missing.getByRole("button", { name: `L'ajouter : ${tables}/chantiers.table.ts` }).click();
+    await expect.element(left).toBeChecked();
+    await expect.element(left).toHaveFocus();
+    await expect.element(missing).not.toBeInTheDocument();
+  });
+
+  it("says in Changements a file left out that still imports one deleted, and forgets the choice once committed (K8)", async () => {
+    resetDrafts();
+    serverDrafts.set("apps/api/app.module.ts", { content: "export class AppModule {}\n" });
+    serverDrafts.set("apps/api/clock.ts", { content: null });
+    worker.use(
+      http.get("*/projects/:projectId/repository/file", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path");
+        return path === "apps/api/app.module.ts"
+          ? HttpResponse.json({
+              branch: "main",
+              path,
+              sha: SHA,
+              commit: HEAD,
+              size: 20,
+              encoding: "utf-8",
+              content: 'import { clock } from "./clock";\nexport class AppModule {}\n',
+            })
+          : undefined;
+      }),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 2" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    const left = dialog.getByRole("checkbox", { name: "Commiter apps/api/app.module.ts" });
+    await left.click();
+    await expect
+      .element(
+        dialog.getByText(
+          "app.module.ts n'est pas coché : il importe encore clock.ts, que ce commit supprime.",
+        ),
+      )
+      .toBeVisible();
+
+    await dialog.getByRole("textbox", { name: "Message du commit" }).fill("chore: sans horloge");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier quand même" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    // The file left waits for the next commit, checked: it said « Commiter 0 fichier ».
+    await screen.getByRole("button", { name: /^Changements · / }).click();
+    await expect.element(left).toBeChecked();
+  });
+
   it("says in Changements a draft that could not be read, and reads it again", async () => {
     resetDrafts();
     serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });

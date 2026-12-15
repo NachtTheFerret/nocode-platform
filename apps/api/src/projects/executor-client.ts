@@ -580,6 +580,8 @@ export class ExecutorClient {
       branch: string;
       apps: { id: string; adminKey: string }[];
       token?: string | undefined;
+      /** Even though the migration of the branch could not be written. */
+      anyway: boolean;
     },
   ) {
     return this.call<{ apps: { id: string; port: number }[]; job: Job }>("PUT", projectId, "dev", {

@@ -720,6 +720,130 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     }
   });
 
+  describe("after a commit whose migration could not be written (test of 2026-12-15, L2 and L4)", () => {
+    /** The same application, whose @repo/db writes the migration of its schema, or cannot. */
+    const withDb = (version: string, schema: string) => ({
+      ...files(version),
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+      "packages/db/package.json": JSON.stringify({
+        name: "@repo/db",
+        private: true,
+        scripts: { "db:generate": "node generate.cjs" },
+      }),
+      "packages/db/schema.txt": `${schema}\n`,
+      "packages/db/generate.cjs":
+        'const fs = require("node:fs");\n' +
+        'const schema = fs.readFileSync("schema.txt", "utf8").trim();\n' +
+        'if (schema === "renamed") { console.error("Conflicting migrations"); process.exit(1); }\n' +
+        "fs.mkdirSync(`migrations/${schema}`, { recursive: true });\n" +
+        "fs.writeFileSync(`migrations/${schema}/migration.sql`, `-- ${schema}\\n`);\n",
+    });
+    const migrate = async (id: string) => {
+      const { body } = await request(app.getHttpServer())
+        .post(`/v1/projects/${id}/jobs`)
+        .set("Authorization", `Bearer ${SECRET}`)
+        .send({ kind: "migrations", branch: "dev", message: "chore: migration", author })
+        .expect(202);
+      return ended(id, body.id);
+    };
+    const redeploy = async (id: string, anyway?: boolean) => {
+      const { body } = await call("put", `/v1/projects/${id}/dev`)
+        .send({ branch: "dev", apps: [{ id: "api", adminKey }], ...(anyway ? { anyway } : {}) })
+        .expect(202);
+      return { port: body.apps[0].port as number, job: await ended(id, body.job.id) };
+    };
+    const dev = async (id: string) =>
+      (await call("get", `/v1/projects/${id}/dev`).expect(200)).body as { commit: string };
+
+    /** Dev runs v1; v2 changed a table, and its migration could not be written. */
+    async function stuck() {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      const first = await commit(id, "dev", null, withDb("v1", "first"));
+      const running = await redeploy(id);
+      expect(running.job.status).toBe("passed");
+      const second = await commit(id, "dev", first, withDb("v2", "renamed"));
+      expect((await migrate(id)).status).toBe("failed");
+      return { id, first, second, port: running.port };
+    }
+
+    it("keeps the version running, and says what holds the new one", async () => {
+      const { id, first, second, port } = await stuck();
+      try {
+        const { job } = await redeploy(id);
+
+        expect(job).toMatchObject({ status: "failed", held: "migration", commit: second });
+        expect(job.steps.map((step: { status: string }) => step.status)).toEqual(
+          Array.from({ length: 6 }, () => "skipped"),
+        );
+        expect((await answer(port)).version).toBe("v1");
+        expect((await dev(id)).commit).toBe(first);
+
+        // A commit of something else since: its code still reads what the database lacks.
+        await commit(id, "dev", second, { "README.md": "# Essai\n" });
+        expect((await redeploy(id)).job.held).toBe("migration");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    it("deploys once the migration is written, by the tool or by a commit of someone", async () => {
+      const { id, second, port } = await stuck();
+      try {
+        const third = await commit(id, "dev", second, withDb("v3", "third"));
+        expect((await migrate(id)).status).toBe("passed");
+        expect((await redeploy(id)).job).toMatchObject({ status: "passed" });
+        expect((await answer(port)).version).toBe("v3");
+
+        const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+        const head = workspace.branches.find(
+          (known: { name: string }) => known.name === "dev",
+        ).head;
+        expect(head).not.toBe(third);
+        const again = await commit(id, "dev", head, withDb("v4", "renamed"));
+        expect((await migrate(id)).status).toBe("failed");
+        expect((await redeploy(id)).job.held).toBe("migration");
+        // Written by hand, on a clone: no job of the tool says so.
+        await commit(id, "dev", again, {
+          "packages/db/migrations/by-hand/migration.sql": "-- by hand\n",
+        });
+        expect((await redeploy(id)).job).toMatchObject({ status: "passed" });
+        expect((await answer(port)).version).toBe("v4");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    it("deploys it when asked all the same, and what comes after it, which no longer protects anything", async () => {
+      const { id, second, port } = await stuck();
+      try {
+        const asked = await redeploy(id, true);
+        expect(asked.job).toMatchObject({ status: "passed", commit: second });
+        expect(asked.job.held).toBeUndefined();
+        expect((await answer(port)).version).toBe("v2");
+
+        await commit(id, "dev", second, { "README.md": "# Essai\n" });
+        expect((await redeploy(id)).job.status).toBe("passed");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    it("holds nothing back from a Dev that runs nothing yet", async () => {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      await commit(id, "dev", null, withDb("v1", "renamed"));
+      expect((await migrate(id)).status).toBe("failed");
+      try {
+        const { port, job } = await redeploy(id);
+        expect(job.status).toBe("passed");
+        expect((await answer(port)).version).toBe("v1");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+  });
+
   it("starts the version before again when the new one does not answer (test of 2026-12-14, J33)", async () => {
     const { id, head } = await project();
     try {

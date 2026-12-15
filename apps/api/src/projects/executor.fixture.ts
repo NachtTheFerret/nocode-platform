@@ -95,6 +95,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.commits.length = 0;
     this.jobsOf.clear();
     this.devs.clear();
+    this.deploysAnyway.length = 0;
     this.migrations.length = 0;
     this.checks.length = 0;
     this.down = false;
@@ -1029,12 +1030,21 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return { jobs: branch === undefined ? jobs : jobs.filter((job) => job.branch === branch) };
   }
 
+  /** Whether each deploy of Dev was asked even without the migration of its branch. */
+  readonly deploysAnyway: boolean[] = [];
+
   /** Ports from 4100, each application keeping its own, as the real one gives them. */
   async deployDev(
     projectId: string,
-    input: { branch: string; apps: { id: string; adminKey: string }[]; token?: string | undefined },
+    input: {
+      branch: string;
+      apps: { id: string; adminKey: string }[];
+      token?: string | undefined;
+      anyway: boolean;
+    },
   ) {
     this.record("deployDev", projectId, input.token);
+    this.deploysAnyway.push(input.anyway);
     if (this.devUnavailable) {
       throw new ExecutorError(
         503,

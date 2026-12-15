@@ -173,6 +173,8 @@
     "seeChecks": "See the checks",
     "checksOf": "Checks of <code>{{commit}}</code>",
     "deploying": "Deploying: {{step}}",
+    "deployAnyway": "Deploy anyway",
+    "held": "Deployment put on hold <when/>: the database migration could not be written, and this code would read columns the database does not have. Dev runs the previous code; the new one starts as soon as the migration is written. <to>See the migration in the editor</to>",
     "succeeded": "Last deployment succeeded <when/>",
     "failed": "Last deployment failed.",
     "failedAt": "Last deployment failed: {{step}}.",

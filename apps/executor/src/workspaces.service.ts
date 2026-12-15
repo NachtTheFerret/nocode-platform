@@ -138,12 +138,14 @@ type LanguageServerSlot = { server: ChildProcess | undefined };
 
 /**
  * What the API asks of a project's Dev: its branch, and the admin key of each application. A
- * branch the repository lacks is made from its default branch, pushed with the token.
+ * branch the repository lacks is made from its default branch, pushed with the token. `anyway`:
+ * deployed though the migration of the branch could not be written, as someone asks by hand.
  */
 export type DevInput = {
   branch: string;
   apps: { id: string; adminKey: string }[];
   token?: string | undefined;
+  anyway?: boolean;
 };
 
 /** What the API asks of a job that commits what it wrote: on its branch, as whom, pushed how. */
@@ -984,7 +986,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       return next;
     });
     const job = this.board.add(projectId, newJob(branch, "dev"));
-    void this.locks.run(`${projectId}#work`, () => this.runDeploy(projectId, job, input.token));
+    void this.locks.run(`${projectId}#work`, () => this.runDeploy(projectId, job, input));
     return { apps: config.apps.map(({ id, port }) => ({ id, port })), job };
   }
 
@@ -1065,7 +1067,42 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     await rm(join(this.home(projectId), "dev"), { recursive: true, force: true });
   }
 
-  private async runDeploy(projectId: string, job: Job, token?: string) {
+  /**
+   * The head of a branch Dev is not to run yet, if any: the migration of its tables could not be
+   * written (a rename to settle, migrations in conflict), and its code would read columns the
+   * database does not have, every route of those tables down (test of 2026-12-15, L2 and L4).
+   * Read from the last migrations job that ended: one asked for meanwhile has its own deploy after
+   * it. Nothing to hold for a Dev that runs nothing yet, one that runs the code of that job
+   * already, or a migration written since by someone else. A restart forgets the jobs, and holds
+   * nothing.
+   */
+  private async heldBack(projectId: string, { branch, commit: running, slot }: DevConfig) {
+    const [latest] = this.board
+      .list(projectId, branch, "migrations")
+      .filter((job) => job.status === "passed" || job.status === "failed");
+    if (latest?.status !== "failed" || latest.commit === null) return undefined;
+    if (running === null || slot === null) return undefined;
+    const failed = latest.commit;
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const head = await repository.head(branch);
+      if (head === null) return undefined;
+      try {
+        if (await repository.isAncestor(failed, running)) return undefined;
+        return (await repository.sameFolder(failed, head, MIGRATIONS)) ? head : undefined;
+      } catch (error) {
+        // A commit the repository no longer has, its history rewritten: that job says nothing of it.
+        if (error instanceof CommandError && error.reason === "exit") return undefined;
+        throw error;
+      }
+    });
+  }
+
+  private async runDeploy(
+    projectId: string,
+    job: Job,
+    { token, anyway = false }: Pick<DevInput, "token" | "anyway">,
+  ) {
     // The configuration as it is now: a later deploy may have changed it while this one waited.
     let config: DevConfig | undefined;
     let unreadable = "";
@@ -1084,6 +1121,22 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     const built = config;
+    let held: string | undefined;
+    try {
+      held = anyway ? undefined : await this.heldBack(projectId, built);
+    } catch (error) {
+      // What git could not say here, the checkout says as its own failure.
+      this.logger.warn(`Migrations of ${projectId} not read: ${(error as Error).message}`);
+    }
+    if (held !== undefined) {
+      for (const step of job.steps) step.status = "skipped";
+      job.commit = held;
+      job.held = "migration";
+      job.startedAt = new Date().toISOString();
+      job.endedAt = job.startedAt;
+      job.status = "failed";
+      return;
+    }
     const slot = built.slot === "a" ? "b" : "a";
     const folder = join(this.home(projectId), "dev", slot);
     // Without an application, nothing to install or build: `turbo run build` would build all.

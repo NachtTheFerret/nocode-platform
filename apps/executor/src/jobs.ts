@@ -63,6 +63,11 @@ export interface Job {
   questions?: MigrationQuestion[];
   /** A migrations job that committed a migration: what its statements may do to the rows there. */
   warnings?: MigrationWarning[];
+  /**
+   * A deploy of Dev not made, the version before kept running: the migration of its branch could
+   * not be written, and its code reads what the database does not have.
+   */
+  held?: "migration";
 }
 
 /** The most of a step's output a job keeps: its end, where the errors are. */

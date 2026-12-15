@@ -1,14 +1,14 @@
 # 0029. Les demandes de fusion et les promotions
 
-Date : 15 décembre 2026. Statut : proposée.
+Date : 15 décembre 2026. Statut : accepté le 15 décembre 2026 (« Oui, acceptée »).
 
 Le propriétaire a choisi, pour J42 du test de jardinage du 13 décembre, une action qui promeut
 `dev` vers `staging` puis vers `main` dans l'outil (option a). La demande allait plus loin : « tout
 un système de merge, PR, etc. qui mirror git s'il y en a un ». La base décrite ici a été présentée au
 propriétaire le 14 décembre, et acceptée (« okok »). Ses deux questions ouvertes ont reçu leur
 réponse le 15 décembre : les hébergeurs autres que GitHub, et la façon de fusionner (voir
-« Questions tranchées »). Cette ADR fixe le tout avant de construire. Elle reste proposée tant que le
-propriétaire ne l'a pas acceptée telle qu'écrite.
+« Questions tranchées »). Cette ADR fixe le tout avant de construire. Le propriétaire l'a acceptée
+telle qu'écrite le 15 décembre.
 
 ## Contexte
 

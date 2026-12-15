@@ -1,6 +1,12 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
-import { keepVersion, versionRaise } from "@repo/element-index";
+import {
+  importTargets,
+  keepVersion,
+  namesFile,
+  readsImports,
+  versionRaise,
+} from "@repo/element-index";
 import {
   bytesOfBase64,
   type CommitConvention,
@@ -70,6 +76,19 @@ function compare(draft: Draft, before: string, make: boolean) {
   compared.set(draft, made);
   return made;
 }
+
+/** What the files read import, by the read itself: parsed once, not at each letter of the message. */
+const imported = new WeakMap<object, string[]>();
+
+/** Whether a file, as it was read, imports the one at `target`. */
+function importsFile(path: string, file: { content: string | null } | undefined, target: string) {
+  if (!file || file.content === null || !readsImports(path)) return false;
+  const targets = imported.get(file) ?? importTargets(path, file.content);
+  imported.set(file, targets);
+  return targets.some((named) => namesFile(named, target));
+}
+
+const names = new Intl.ListFormat("fr", { type: "conjunction" });
 
 /** What the dialog shows of a draft: never « reading » for what will not come. */
 type Changes =
@@ -202,6 +221,25 @@ export function ChangesDialog({
     return made ? { state: "diff", ...made } : { state: "loading" };
   });
 
+  // The files left out that those checked cannot do without: a new one they import, or one that
+  // still imports a file deleted here. The commit would break the branch (test of 2026-12-15, K8).
+  const missing = drafts.drafts.flatMap((draft, position) => {
+    if (checked.includes(draft)) return [];
+    const isNew = draft.kind === "added";
+    const before = fileTexts[position]?.data;
+    const others = drafts.drafts.flatMap((other, at) => {
+      if (!checked.includes(other)) return [];
+      const needs = isNew
+        ? draftTexts[at]?.data?.encoding === "utf-8" &&
+          importsFile(other.path, draftTexts[at].data, draft.path)
+        : other.kind === "deleted" &&
+          before?.encoding === "utf-8" &&
+          importsFile(draft.path, before, other.path);
+      return needs ? [fileName(other.path)] : [];
+    });
+    return others.length > 0 ? [{ path: draft.path, position, isNew, others, draft }] : [];
+  });
+
   // The durable workflows whose change breaks their runs under way (ADR 0022): the commit keeps
   // their old code beside them and raises their version, as said before it is made.
   const raises = drafts.drafts.flatMap((draft, position) => {
@@ -327,6 +365,8 @@ export function ChangesDialog({
         `${countOf(done.committed.length, "fichier commité", "fichiers commités")} sur ${branch} : ${done.commit.slice(0, 7)}${done.pushed ? ", poussé" : ""}.`,
       );
       setMessage("");
+      // What was left out of this commit is what the next one is for.
+      setUnchecked(new Set());
       refresh();
       onOpenChange(false);
     } catch (error) {
@@ -373,6 +413,7 @@ export function ChangesDialog({
                 )}
               >
                 <Checkbox.Root
+                  id={`${id}-file-${position}`}
                   aria-label={`Commiter ${draft.path}`}
                   checked={isReady && !unchecked.has(draft.path)}
                   disabled={!isReady}
@@ -572,6 +613,44 @@ export function ChangesDialog({
             </p>
           </div>
         )}
+        {missing.length > 0 && (
+          <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
+            <ul aria-label="Fichiers qui manquent" className="flex flex-col gap-1">
+              {missing.map(({ path, position, isNew, others, draft }) => (
+                <li key={path} className="flex flex-wrap items-center gap-x-2">
+                  <span>
+                    <span className="font-medium">{fileName(path)}</span> n'est pas coché :{" "}
+                    {isNew
+                      ? `${names.format(others)} ${others.length > 1 ? "en ont" : "en a"} besoin.`
+                      : `il importe encore ${names.format(others)}, que ce commit supprime.`}
+                  </span>
+                  {ready(draft) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      aria-label={`L'ajouter : ${path}`}
+                      onClick={() => {
+                        setUnchecked((current) => {
+                          const next = new Set(current);
+                          next.delete(path);
+                          return next;
+                        });
+                        // This button goes: the focus stays in the dialog, on what it checked.
+                        document.getElementById(`${id}-file-${position}`)?.focus();
+                      }}
+                    >
+                      L'ajouter
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Les vérifications de ce commit échoueront, et Dev gardera le code d'avant.
+            </p>
+          </div>
+        )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
@@ -581,7 +660,7 @@ export function ChangesDialog({
             <GitCommitHorizontal aria-hidden />
             {sending
               ? "Commit…"
-              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length > 0 ? " quand même" : ""}`}
+              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length > 0 || missing.length > 0 ? " quand même" : ""}`}
           </Button>
         </div>
       </form>

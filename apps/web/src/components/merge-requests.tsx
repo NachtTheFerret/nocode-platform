@@ -1547,6 +1547,11 @@ export function PromotionCard({
   const { source, origin } = promotion;
   const names = read.workspace?.branches.map((branch) => branch.name);
   const absent = names !== undefined && !names.includes(target);
+  const headOf = (name: string) =>
+    read.workspace?.branches.find((branch) => branch.name === name)?.head;
+  // Only both at one commit: a target ahead by its own merge commits is known by comparing the
+  // two, which the page of a request does.
+  const same = headOf(source) !== undefined && headOf(source) === headOf(target);
   const open = list.data?.requests.find(
     (request) => request.state === "open" && request.source === source && request.target === target,
   );
@@ -1593,6 +1598,11 @@ export function PromotionCard({
           y fait entrer <code className="font-mono">{source}</code>, la branche de {origin.name},
           par une demande de fusion. Elle ne déploie rien.
         </p>
+        {same && (
+          <p className="text-sm">
+            Rien à promouvoir pour l'instant : {target} est au même commit que {source}.
+          </p>
+        )}
       </div>
       {action !== null && <div className="shrink-0">{action}</div>}
       {read.workspace !== null && (

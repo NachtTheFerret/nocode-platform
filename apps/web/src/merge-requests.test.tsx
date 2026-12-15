@@ -763,6 +763,32 @@ describe("the promotion of an environment (ADR 0029)", () => {
     expect(card.getByRole("button").query()).toBeNull();
   });
 
+  it("says there is nothing to promote once both branches are at one commit (K28)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({
+          ...repository,
+          workspace: {
+            defaultBranch: "main",
+            branches: [
+              { name: "dev", head: DEV_HEAD },
+              { name: "main", head: MAIN_HEAD },
+              { name: "staging", head: DEV_HEAD },
+            ],
+          },
+        }),
+      ),
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+    );
+    const screen = await renderApp("/projects/boutique/environments/staging");
+    const card = screen.getByRole("region", { name: "Promotion" });
+    await expect
+      .element(
+        card.getByText("Rien à promouvoir pour l'instant : staging est au même commit que dev."),
+      )
+      .toBeVisible();
+  });
+
   it("offers none on Dev", async () => {
     // What the dashboard of Dev reads besides (its deploy, its runs): not this test's.
     worker.use(

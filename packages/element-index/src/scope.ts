@@ -278,6 +278,47 @@ function moduleNames(source: Source): { name: string; from: number }[] {
     .map((node) => ({ name: source.of(node), from: node.from }));
 }
 
+/**
+ * The names of a file's top no value of a part reads, which a list of values leaves out (K13):
+ * what a package gives (`Step`, `z`, the engine, the tables), a class, a function, a schema, a
+ * workflow or a module of another file, and what only a decorator is given (a token to inject).
+ * What is left is data: a constant of the file, or one the project shares; and the events it
+ * imports, which a value may name. Typed, any of them still is a reference.
+ */
+export function toolNames(text: string): Set<string> {
+  const source = sourceOf(text);
+  const { top } = source;
+  const tools = new Set<string>();
+  for (const declaration of top.getChildren("ImportDeclaration")) {
+    const module = source.string(declaration.getChild("String")) ?? "";
+    if (/^(?:[.#])/.test(module) && !/\.(?:workflow|functions|module|service)$/.test(module)) {
+      continue;
+    }
+    for (const name of importedBy(declaration)) tools.add(source.of(name));
+  }
+  for (const { declared, names } of topDeclarations(source)) {
+    // `z.object({ … })`, `defineWorkflow({ … })`: what the code is made of, not what it handles.
+    const made =
+      declared.name === "VariableDeclaration" &&
+      declarators(declared).some(({ value }) => {
+        let node: SyntaxNode | null | undefined = value;
+        while (node?.name === "CallExpression" || node?.name === "MemberExpression") {
+          node = node.firstChild;
+        }
+        return node?.name === "VariableName" && /^(?:z|define[A-Z]\w*)$/.test(source.of(node));
+      });
+    if (made || declared.name === "ClassDeclaration" || declared.name === "FunctionDeclaration") {
+      for (const name of names) tools.add(name);
+    }
+  }
+  for (const decorator of findAll(top, (node) => node.name === "Decorator")) {
+    for (const name of findAll(decorator, (node) => node.name === "VariableName")) {
+      tools.add(source.of(name));
+    }
+  }
+  return tools;
+}
+
 /** What a declaration holds: the result of a step, an event waited for, or any value. */
 function originOf(value: SyntaxNode | undefined, source: Source): ScopeName["origin"] {
   const call = awaited(value);

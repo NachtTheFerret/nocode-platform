@@ -142,6 +142,6 @@ export {
 export { kindOfPath, readFile } from "./read-file";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";
 export { UNIQUE_TYPES } from "./schema-fields";
-export { namesAt } from "./scope";
+export { namesAt, toolNames } from "./scope";
 export type * from "./types";
 export { walkOutline } from "./workflow";

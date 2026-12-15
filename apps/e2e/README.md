@@ -19,7 +19,8 @@ elles laissaient plus de sockets en attente (`TIME_WAIT`, 2 min) que Windows n'a
 `pnpm turbo run e2e` construit l'API et le front, puis lance les tests. Il faut que
 l'infrastructure tourne (`pnpm infra:up`), que les navigateurs de Playwright soient installés
 (`pnpm --filter @repo/e2e exec playwright install chromium webkit firefox`) et que `apps/api/.env`
-existe (`pnpm bootstrap`). Les autres ports peuvent rester pris : 3000, 3002, 5173.
+existe (`pnpm bootstrap`). Les autres ports peuvent rester pris : 3000, 3002, 5173. La CI de GitHub
+les répartit sur six machines (`--shard`, `.github/workflows/ci.yml`).
 
 À lancer **après** les tests de l'API, jamais en même temps : les deux écrivent dans la même base
 `_test`, que les tests de l'API vident avant chacun de leurs tests. Lancés ensemble (par exemple

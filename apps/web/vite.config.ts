@@ -53,7 +53,7 @@ export default defineConfig({
   server: { proxy },
   preview: { proxy },
   test: {
-    // No CI runs here: a stray `.only` would skip the rest of its file without a word.
+    // Off the CI too: a stray `.only` would skip the rest of its file without a word.
     allowOnly: false,
     setupFiles: ["./src/test-setup.ts"],
     // How long `expect.poll` and `expect.element` look: a second by default, which a page takes to

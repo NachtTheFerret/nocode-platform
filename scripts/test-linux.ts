@@ -1,9 +1,9 @@
 /**
  * The tests of the executor and the supervisor on Linux, from any machine with Docker:
  * `pnpm test:linux`. Some of them run only there (file modes, process groups, links, two renames
- * onto one file at once), and the CI that would run them does not run here. They run in the Node
- * of devEngines, in a copy of the working tree without its node_modules (built for this machine),
- * against the infrastructure of `pnpm infra:up`, whose network the container joins.
+ * onto one file at once): this runs them before the CI does. They run in the Node of devEngines,
+ * in a copy of the working tree without its node_modules (built for this machine), against the
+ * infrastructure of `pnpm infra:up`, whose network the container joins.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

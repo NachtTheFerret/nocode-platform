@@ -140,6 +140,16 @@ const worker = mockApi(
 
 const LIST = "/projects/boutique/merge-requests";
 
+/** A repository at GitLab, whose merge requests the tool does not mirror yet. */
+const gitlabRepository: Repository = {
+  ...linkedRepository,
+  remote: {
+    ...linkedRepository.remote!,
+    url: "https://gitlab.com/equipe/boutique.git",
+    host: { kind: "gitlab", chosen: false },
+  },
+};
+
 describe("the merge requests of a project (ADR 0029)", () => {
   it("lists them under the overview of the project, the open ones first", async () => {
     worker.use(
@@ -201,31 +211,32 @@ describe("the merge requests of a project (ADR 0029)", () => {
       .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
     await none.unmount();
 
-    read = linkedRepository;
-    const github = await renderApp(LIST);
+    // A host the tool does not mirror yet (ADR 0029, steps 5 and 6).
+    read = gitlabRepository;
+    const gitlab = await renderApp(LIST);
     await expect
       .element(
-        github.getByText("Les demandes de fusion de ce dépôt se font sur GitHub", { exact: false }),
+        gitlab.getByText("Les demandes de fusion de ce dépôt se font sur GitLab", { exact: false }),
       )
       .toBeVisible();
     await expect
-      .element(github.getByRole("link", { name: "Ouvrir sur GitHub" }))
-      .toHaveAttribute("href", "https://github.com/equipe/boutique/pulls");
-    expect(github.getByRole("button", { name: "Nouvelle demande" }).query()).toBeNull();
-    await github.unmount();
+      .element(gitlab.getByRole("link", { name: "Ouvrir sur GitLab" }))
+      .toHaveAttribute("href", "https://gitlab.com/equipe/boutique/-/merge_requests");
+    expect(gitlab.getByRole("button", { name: "Nouvelle demande" }).query()).toBeNull();
+    await gitlab.unmount();
 
     read = {
       ...linkedRepository,
       remote: {
         ...linkedRepository.remote!,
         url: "https://git.example.com/equipe/boutique.git",
-        host: { kind: "gitlab", chosen: false },
+        host: { kind: "gitea", chosen: false },
       },
     };
-    const gitlab = await renderApp(LIST);
+    const gitea = await renderApp(LIST);
     await expect
-      .element(gitlab.getByRole("link", { name: "Ouvrir sur GitLab" }))
-      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/-/merge_requests");
+      .element(gitea.getByRole("link", { name: "Ouvrir sur Gitea" }))
+      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/pulls");
     expect(listed).toBe(0);
   });
 
@@ -750,7 +761,7 @@ describe("the promotion of an environment (ADR 0029)", () => {
   it("sends a promotion to the host that has its own, and offers none on Dev", async () => {
     worker.use(
       http.get("*/projects/:projectId/repository", () =>
-        HttpResponse.json({ ...linkedRepository, workspace: repository.workspace }),
+        HttpResponse.json({ ...gitlabRepository, workspace: repository.workspace }),
       ),
     );
     const staging = await renderApp("/projects/boutique/environments/staging");
@@ -758,9 +769,9 @@ describe("the promotion of an environment (ADR 0029)", () => {
       .element(
         staging
           .getByRole("region", { name: "Promotion" })
-          .getByRole("link", { name: "Promouvoir sur GitHub" }),
+          .getByRole("link", { name: "Promouvoir sur GitLab" }),
       )
-      .toHaveAttribute("href", "https://github.com/equipe/boutique/pulls");
+      .toHaveAttribute("href", "https://gitlab.com/equipe/boutique/-/merge_requests");
     await staging.unmount();
 
     // What the dashboard of Dev reads besides (its deploy, its runs): not this test's.
@@ -945,5 +956,202 @@ describe("the changes of a merge request's files (ADR 0029)", () => {
     await expect
       .element(panel.getByRole("table", { name: "Différences de apps/api/src/orders.ts" }))
       .toMatchTextContent(/export const orders = \[\];/);
+  });
+});
+
+describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
+  /** The repository at GitHub, with the branches of the executor: no `staging` yet. */
+  const github: Repository = { ...linkedRepository, workspace: repository.workspace };
+  const OCTOCAT = { name: "octocat", email: "" };
+  const pull = (number: number, more: Partial<MergeRequest> = {}) =>
+    request(number, {
+      title: "Le panier",
+      source: "feature/panier",
+      target: "dev",
+      author: OCTOCAT,
+      url: `https://github.com/equipe/boutique/pull/${number}`,
+      ...more,
+    });
+
+  it("lists them, sends reviews to GitHub, and offers no target GitHub lacks", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(github)),
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json({ requests: [pull(7)] }),
+      ),
+    );
+    const screen = await renderApp(LIST);
+    await expect
+      .element(
+        screen.getByText(
+          "Ce sont celles de GitHub, relues à chaque ouverture : les relectures et les commentaires se font là-bas.",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir sur GitHub" }))
+      .toHaveAttribute("href", "https://github.com/equipe/boutique/pulls");
+    await expect
+      .element(screen.getByRole("link", { name: "#7 Le panier" }))
+      .toHaveAttribute("href", "/projects/boutique/merge-requests/7");
+    await expect
+      .element(screen.getByRole("list", { name: "Demandes de fusion" }))
+      .toMatchTextContent(/feature\/panier → dev · ouverte par octocat/);
+
+    // A pull request needs its target: `staging`, absent, is not one, nor the promotion into it.
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    await expect.element(dialog.getByRole("combobox", { name: "Source" })).toHaveValue("dev");
+    await expect.element(dialog.getByRole("combobox", { name: "Cible" })).toHaveValue("main");
+    expect(dialog.getByRole("option", { name: /absente/ }).query()).toBeNull();
+  });
+
+  it("shows one with its page at GitHub, merged there by its own button", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(github)),
+      http.get("*/projects/:projectId/merge-requests/8", () =>
+        HttpResponse.json(
+          pull(8, {
+            state: "merged",
+            mergedAt: "2026-12-15T09:00:00.000Z",
+            merge: { by: OCTOCAT, commit: DEV_HEAD, method: "host" },
+          }),
+        ),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique/merge-requests/8");
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir sur GitHub" }))
+      .toHaveAttribute("href", "https://github.com/equipe/boutique/pull/8");
+    await expect
+      .element(screen.getByText(/^Fusionnée par octocat/))
+      .toMatchTextContent(/ : sur GitHub · aa11bb2$/);
+  });
+
+  it("says GitHub's refusal of a merge in its words, and sends a fork's request to GitHub", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(github)),
+      http.get("*/projects/:projectId/merge-requests/7", () => HttpResponse.json(pull(7))),
+      http.get("*/projects/:projectId/merge-requests/7/comparison", () =>
+        HttpResponse.json(
+          comparison({
+            source: { name: "feature/panier", head: FEATURE_HEAD },
+            target: { name: "dev", head: DEV_HEAD },
+            base: MAIN_HEAD,
+            state: "merge",
+            migrations: [],
+          }),
+        ),
+      ),
+      http.post("*/projects/:projectId/merge-requests/7/merge", () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            problem: "host_refused",
+            message: "GitHub refused: Merge commits are not allowed on this repository.",
+            said: "Merge commits are not allowed on this repository.",
+          },
+          { status: 409 },
+        ),
+      ),
+      http.get("*/projects/:projectId/merge-requests/9", () =>
+        HttpResponse.json(pull(9, { source: "contributeur:panier" })),
+      ),
+      http.get("*/projects/:projectId/merge-requests/9/comparison", () =>
+        refused(409, "fork_request"),
+      ),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/merge-requests/7", {
+      keepPreferences: true,
+    });
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = screen.getByRole("dialog", { name: "Fusionner feature/panier dans dev ?" });
+    await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "L'hébergeur a refusé la fusion : « Merge commits are not allowed on this repository. ». Rien n'est fusionné : ses règles (protection de la branche, façons de fusionner permises) se changent dans les réglages du dépôt chez lui, ou la demande s'y fusionne.",
+      );
+    await screen.unmount();
+
+    const fork = await renderApp("/projects/boutique/merge-requests/9");
+    await expect
+      .element(
+        fork.getByText(
+          "Cette demande vient d'un fork : contributeur:panier est la branche d'un autre dépôt, que l'outil n'a pas. Relisez-la et fusionnez-la sur GitHub.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(fork.getByRole("button", { name: "Fusionner", exact: true }))
+      .toBeDisabled();
+  });
+
+  it("says what GitHub refuses the token, in its words", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(github)),
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json(
+          {
+            statusCode: 502,
+            problem: "host_forbidden",
+            message: "GitHub refused the request: Resource not accessible by personal access token",
+            said: "Resource not accessible by personal access token",
+          },
+          { status: 502 },
+        ),
+      ),
+    );
+    const screen = await renderApp(LIST);
+    await expect
+      .element(
+        screen.getByText(
+          "L'hébergeur refuse : « Resource not accessible by personal access token ». Le jeton doit pouvoir lire, ouvrir et fusionner ses demandes de fusion : remplacez-le s'il ne le peut pas.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("makes at GitHub the branch Staging lacks, at the commit of dev, then offers the promotion", async () => {
+    let read = github;
+    const created: unknown[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(read)),
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+      http.post("*/projects/:projectId/repository/branches", async ({ request: posted }) => {
+        created.push(await posted.json());
+        if (created.length === 1) return refused(502, "remote_auth");
+        read = {
+          ...read,
+          workspace: {
+            ...read.workspace!,
+            branches: [...read.workspace!.branches, { name: "staging", head: DEV_HEAD }],
+          },
+        };
+        return HttpResponse.json(
+          { name: "staging", head: DEV_HEAD, pushed: true },
+          { status: 201 },
+        );
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/staging");
+    const card = screen.getByRole("region", { name: "Promotion" });
+    await card.getByRole("button", { name: "Créer staging au commit de dev" }).click();
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent(
+        "Le dépôt distant refuse le jeton : il doit pouvoir lire et pousser sur ce dépôt.",
+      );
+
+    await card.getByRole("button", { name: "Créer staging au commit de dev" }).click();
+    await expect
+      .element(card.getByRole("button", { name: "Promouvoir dev vers Staging" }))
+      .toBeVisible();
+    expect(created).toEqual([
+      { name: "staging", from: "dev" },
+      { name: "staging", from: "dev" },
+    ]);
   });
 });

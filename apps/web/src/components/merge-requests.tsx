@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ExternalLink,
   FolderGit2,
+  GitBranch,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
@@ -16,6 +17,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import {
   closeMergeRequest,
   createMergeRequest,
+  createRepositoryBranch,
   getCompareMergeRequestQueryKey,
   getGetMergeRequestQueryKey,
   getGetRepositoryQueryKey,
@@ -43,7 +45,7 @@ import { LoadError, QueryState, StateBlock } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import {
   HOST_NAMES,
-  keepsMergeRequests,
+  mergeRequestsOf,
   repositoryRefusal,
 } from "#src/components/repository-settings";
 import { statusClass } from "#src/components/status";
@@ -85,6 +87,34 @@ export function hostRequestsUrl(url: string, host: Host) {
   } catch {
     return null;
   }
+}
+
+/** The host whose requests the tool mirrors for a repository (ADR 0029): its kind and its name. */
+function mirrorOf(repository: Repository | undefined) {
+  const kind = repository?.remote?.host?.kind;
+  return repository === undefined ||
+    mergeRequestsOf(repository) !== "mirror" ||
+    kind === undefined ||
+    kind === "git"
+    ? undefined
+    : { kind, name: HOST_NAMES[kind] };
+}
+
+/** The problems of a host or a remote, which a read says as they are rather than as the tool's. */
+const REMOTE_PROBLEMS = new Set([
+  "host_forbidden",
+  "host_refused",
+  "remote_auth",
+  "remote_unreachable",
+  "remote_failed",
+]);
+
+/** What a failed read says: the problem of the host or of the remote, or `fallback`. */
+function readFailure(error: unknown, fallback: string) {
+  const problem = (error as { info?: { problem?: string } } | null)?.info?.problem;
+  return problem !== undefined && REMOTE_PROBLEMS.has(problem)
+    ? repositoryRefusal(error)
+    : fallback;
 }
 
 /** A promotion: the branch of an environment into the branch of the next (ADR 0029). */
@@ -191,7 +221,7 @@ function MergeRequestsOf({ project, repository }: { project: Project; repository
       </StateBlock>
     );
   }
-  if (keepsMergeRequests(repository) === false) {
+  if (mergeRequestsOf(repository) === "host") {
     const remote = repository.remote!;
     const host = remote.host!.kind as Host;
     const url = hostRequestsUrl(remote.url, host);
@@ -226,17 +256,33 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
   const query = useListMergeRequests(project.id);
   const [creating, setCreating] = useState(false);
   const workspace = repository.workspace;
+  const mirror = mirrorOf(repository);
+  const hostUrl = mirror && hostRequestsUrl(repository.remote!.url, mirror.kind);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
           Une demande fait entrer une branche dans une autre, après avoir montré ce qu'elle apporte.
+          {mirror &&
+            ` Ce sont celles de ${mirror.name}, relues à chaque ouverture : les relectures et les commentaires se font là-bas.`}
         </p>
-        {workspace !== null && (
-          <Button onClick={() => setCreating(true)}>
-            <Plus aria-hidden /> Nouvelle demande
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {mirror && hostUrl && (
+            <a
+              href={hostUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Ouvrir sur {mirror.name} <ExternalLink aria-hidden />
+            </a>
+          )}
+          {workspace !== null && (
+            <Button onClick={() => setCreating(true)}>
+              <Plus aria-hidden /> Nouvelle demande
+            </Button>
+          )}
+        </div>
       </div>
       {workspace === null && (
         <p className="text-sm">
@@ -247,7 +293,10 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
       <QueryState
         query={query}
         loading="Chargement des demandes…"
-        error="Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu."
+        error={readFailure(
+          query.error,
+          "Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu.",
+        )}
       >
         {({ requests }) =>
           requests.length === 0 ? (
@@ -285,6 +334,7 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
           project={project}
           workspace={workspace}
           requests={query.data?.requests ?? []}
+          createsTargets={mirror === undefined}
         />
       )}
     </div>
@@ -309,14 +359,16 @@ function newRequest(
   project: Project,
   workspace: NonNullable<Repository["workspace"]>,
   author: NewRequest["author"],
+  createsTargets: boolean,
   initial?: Pair,
 ): NewRequest {
   const names = workspace.branches.map((branch) => branch.name);
   const source = initial?.source ?? (names.includes("dev") ? "dev" : workspace.defaultBranch);
   const promotion = promotionOf(project, source);
+  const offered = promotion && (createsTargets || names.includes(promotion.target));
   const target =
     initial?.target ??
-    promotion?.target ??
+    (offered ? promotion.target : undefined) ??
     (source === workspace.defaultBranch ? "" : workspace.defaultBranch);
   return {
     title:
@@ -341,7 +393,7 @@ function Failure({ children }: { children: ReactNode }) {
 /**
  * A new request, by the author kept in this browser (ADR 0020): its source among the branches,
  * its target among them or among the branches of the environments that the repository lacks,
- * which the merge makes.
+ * which the merge makes. Not at a host: a request there needs its target.
  */
 function NewMergeRequest({
   open,
@@ -349,6 +401,7 @@ function NewMergeRequest({
   project,
   workspace,
   requests,
+  createsTargets,
   initial,
 }: {
   open: boolean;
@@ -356,6 +409,8 @@ function NewMergeRequest({
   project: Project;
   workspace: NonNullable<Repository["workspace"]>;
   requests: MergeRequest[];
+  /** Whether a merge makes an absent target: in the tool, not at a host it mirrors. */
+  createsTargets: boolean;
   /** The pair it starts from: a promotion's, from the dashboard of its environment. */
   initial?: Pair;
 }) {
@@ -363,7 +418,9 @@ function NewMergeRequest({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const savedAuthor = usePreference((preferences) => preferences.author);
-  const [value, setValue] = useState(() => newRequest(project, workspace, savedAuthor, initial));
+  const [value, setValue] = useState(() =>
+    newRequest(project, workspace, savedAuthor, createsTargets, initial),
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<ReactNode>();
   const [sending, setSending] = useState(false);
@@ -371,22 +428,24 @@ function NewMergeRequest({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setValue(newRequest(project, workspace, savedAuthor, initial));
+      setValue(newRequest(project, workspace, savedAuthor, createsTargets, initial));
       setErrors({});
       setFailure(undefined);
     }
   }
   const names = workspace.branches.map((branch) => branch.name);
   // The branches of the environments the repository lacks: a first promotion makes them.
-  const absent = [
-    ...new Set(
-      project.environments.flatMap((environment) =>
-        environment.branch !== null && !names.includes(environment.branch)
-          ? [environment.branch]
-          : [],
-      ),
-    ),
-  ];
+  const absent = createsTargets
+    ? [
+        ...new Set(
+          project.environments.flatMap((environment) =>
+            environment.branch !== null && !names.includes(environment.branch)
+              ? [environment.branch]
+              : [],
+          ),
+        ),
+      ]
+    : [];
   const change = (part: Partial<NewRequest>) => setValue((previous) => ({ ...previous, ...part }));
   const error = (key: string) => errors[key];
 
@@ -588,7 +647,10 @@ export function MergeRequestPage({
       <QueryState
         query={query}
         loading="Chargement de la demande…"
-        error="La demande n'a pas pu se lire : le serveur de l'outil n'a pas répondu."
+        error={readFailure(
+          query.error,
+          "La demande n'a pas pu se lire : le serveur de l'outil n'a pas répondu.",
+        )}
         missing={(error) =>
           (error as { info?: { problem?: string } } | null)?.info?.problem === "not_found"
             ? missing
@@ -603,11 +665,15 @@ export function MergeRequestPage({
   );
 }
 
-const METHODS: Record<NonNullable<MergeRequest["merge"]>["method"], (target: string) => string> = {
+const METHODS: Record<
+  NonNullable<MergeRequest["merge"]>["method"],
+  (target: string, host: string) => string
+> = {
   fast_forward: (target) => `${target} a avancé jusqu'à la source`,
   merge_commit: () => "un commit de fusion",
   created: (target) => `la branche ${target} a été créée à son commit`,
-  host: () => "par son hébergeur",
+  // How the host merged it (a squash, a rebase…) is the host's to say.
+  host: (_target, host) => `sur ${host}`,
 };
 
 function MergeRequestDetails({
@@ -621,6 +687,8 @@ function MergeRequestDetails({
   tab: MergeRequestTab;
   onTab: (tab: MergeRequestTab) => void;
 }) {
+  const repository = useGetRepository(project.id);
+  const hostName = mirrorOf(repository.data)?.name;
   return (
     <>
       <div className="flex flex-col gap-2">
@@ -634,11 +702,23 @@ function MergeRequestDetails({
           <span className="text-muted-foreground">
             · ouverte par {request.author.name} <Time value={request.createdAt} />
           </span>
+          {request.url !== undefined && (
+            // Its reviews, its comments and its approvals are made there (ADR 0029).
+            <a
+              href={request.url}
+              target="_blank"
+              rel="noreferrer"
+              className={cn("inline-flex items-center gap-1", textLink)}
+            >
+              Ouvrir sur {hostName ?? "l'hébergeur"}{" "}
+              <ExternalLink aria-hidden className="size-3.5" />
+            </a>
+          )}
         </div>
         {request.merge !== null && (
           <p className="text-sm">
             Fusionnée par {request.merge.by.name} <Time value={request.mergedAt} /> :{" "}
-            {METHODS[request.merge.method](request.target)} ·{" "}
+            {METHODS[request.merge.method](request.target, hostName ?? "son hébergeur")} ·{" "}
             <code className="font-mono" title={request.merge.commit}>
               {short(request.merge.commit)}
             </code>
@@ -651,7 +731,13 @@ function MergeRequestDetails({
         )}
       </div>
       {request.state === "open" && (
-        <OpenRequest project={project} request={request} tab={tab} onTab={onTab} />
+        <OpenRequest
+          project={project}
+          request={request}
+          tab={tab}
+          onTab={onTab}
+          hostName={hostName}
+        />
       )}
     </>
   );
@@ -677,13 +763,17 @@ function OpenRequest({
   request,
   tab,
   onTab,
+  hostName,
 }: {
   project: Project;
   request: MergeRequest;
   tab: MergeRequestTab;
   onTab: (tab: MergeRequestTab) => void;
+  /** The name of the host the request is mirrored from, if it is. */
+  hostName: string | undefined;
 }) {
   const comparison = useCompareMergeRequest(project.id, request.number);
+  const host = hostName ?? "l'hébergeur";
   const read = comparison.data;
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   return (
@@ -701,12 +791,20 @@ function OpenRequest({
       <QueryState
         query={comparison}
         loading="Lecture des deux branches…"
-        error="Les deux branches n'ont pas pu se comparer : le serveur d'exécution n'a pas répondu."
-        missing={(error) =>
-          (error as { info?: { problem?: string } } | null)?.info?.problem === "not_found"
-            ? `La branche ${request.source} n'existe plus : la demande ne peut que se fermer.`
-            : undefined
-        }
+        error={readFailure(
+          comparison.error,
+          "Les deux branches n'ont pas pu se comparer : le serveur d'exécution n'a pas répondu.",
+        )}
+        missing={(error) => {
+          switch ((error as { info?: { problem?: string } } | null)?.info?.problem) {
+            case "not_found":
+              return `La branche ${request.source} n'existe plus : la demande ne peut que se fermer.`;
+            case "fork_request":
+              return `Cette demande vient d'un fork : ${request.source} est la branche d'un autre dépôt, que l'outil n'a pas. Relisez-la et fusionnez-la sur ${host}.`;
+            default:
+              return undefined;
+          }
+        }}
       >
         {(compared) => (
           <>
@@ -1123,6 +1221,11 @@ function mergeRefusal(error: unknown) {
       return "Des fichiers changent des deux côtés : la fusion n'a rien écrit.";
     case "merge_request_closed":
       return "Cette demande est déjà fusionnée ou fermée : la page l'a relue.";
+    case "host_refused": {
+      // Merge commits not allowed, a review required…: its words, and where to change its rules.
+      const said = (error as { info?: { said?: string } }).info?.said;
+      return `L'hébergeur a refusé la fusion${said ? ` : « ${said} »` : ""}. Rien n'est fusionné : ses règles (protection de la branche, façons de fusionner permises) se changent dans les réglages du dépôt chez lui, ou la demande s'y fusionne.`;
+    }
     default:
       return repositoryRefusal(error);
   }
@@ -1411,9 +1514,9 @@ export function PromotionCard({
   const promotion = promotionInto(project, environment);
   const repository = useGetRepository(project.id, { query: { enabled: promotion !== null } });
   const read = repository.data;
-  const keeps = read === undefined || read.createdAt === null ? false : keepsMergeRequests(read);
+  const held = read === undefined || read.createdAt === null ? undefined : mergeRequestsOf(read);
   const list = useListMergeRequests(project.id, {
-    query: { enabled: promotion !== null && keeps !== false },
+    query: { enabled: promotion !== null && held !== undefined && held !== "host" },
   });
   const [creating, setCreating] = useState(false);
   if (promotion === null || read === undefined || read.createdAt === null) return null;
@@ -1425,7 +1528,7 @@ export function PromotionCard({
     (request) => request.state === "open" && request.source === source && request.target === target,
   );
   let action: ReactNode = null;
-  if (keeps === false) {
+  if (held === "host") {
     const host = read.remote!.host!.kind as Host;
     const url = hostRequestsUrl(read.remote!.url, host);
     action =
@@ -1459,6 +1562,8 @@ export function PromotionCard({
         {before === null ? "." : ` : promouvez d'abord ${before.source} vers ${origin.name}.`}
       </p>
     );
+  } else if (held === "mirror" && absent) {
+    action = <CreateTarget project={project} source={source} target={target} />;
   } else if (names !== undefined) {
     action = (
       <Button onClick={() => setCreating(true)}>
@@ -1483,16 +1588,59 @@ export function PromotionCard({
         </p>
       </div>
       {action !== null && <div className="shrink-0">{action}</div>}
-      {keeps !== false && read.workspace !== null && (
+      {held !== "host" && read.workspace !== null && (
         <NewMergeRequest
           open={creating}
           onOpenChange={setCreating}
           project={project}
           workspace={read.workspace}
           requests={list.data?.requests ?? []}
+          createsTargets={held !== "mirror"}
           initial={{ source, target }}
         />
       )}
     </section>
+  );
+}
+
+/**
+ * The first promotion at a host the tool mirrors (ADR 0029): a request there needs its target, so
+ * the branch is made at the source's commit, as a first promotion makes it in the tool, and pushed.
+ */
+function CreateTarget({
+  project,
+  source,
+  target,
+}: {
+  project: Project;
+  source: string;
+  target: string;
+}) {
+  const queryClient = useQueryClient();
+  const [failure, setFailure] = useState<string>();
+  const [sending, setSending] = useState(false);
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button
+        disabled={sending}
+        onClick={async () => {
+          setFailure(undefined);
+          setSending(true);
+          try {
+            await createRepositoryBranch(project.id, { name: target, from: source });
+            await queryClient.invalidateQueries({
+              queryKey: getGetRepositoryQueryKey(project.id),
+            });
+          } catch (failed) {
+            setFailure(repositoryRefusal(failed));
+          } finally {
+            setSending(false);
+          }
+        }}
+      >
+        <GitBranch aria-hidden /> Créer {target} au commit de {source}
+      </Button>
+      {failure !== undefined && <Failure>{failure}</Failure>}
+    </div>
   );
 }

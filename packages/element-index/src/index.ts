@@ -124,7 +124,14 @@ export {
   versionsSaid,
 } from "./old-versions";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
-export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";
+export {
+  type FileMove,
+  importPattern,
+  importsAfterMove,
+  importTargets,
+  namesFile,
+  readsImports,
+} from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";
 export { UNIQUE_TYPES } from "./schema-fields";

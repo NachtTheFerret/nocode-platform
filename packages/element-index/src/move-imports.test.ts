@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { importPattern, importsAfterMove, readsImports } from "./move-imports";
+import {
+  importPattern,
+  importsAfterMove,
+  importTargets,
+  namesFile,
+  readsImports,
+} from "./move-imports";
 
 const SHIP = "apps/api/src/orders/ship-order.workflow.ts";
 const MOVED = { from: SHIP, to: "apps/api/src/orders/workflows/ship-order.workflow.ts" };
@@ -163,6 +169,27 @@ import { RISK } from "../../api/src/orders/risk";
       expect(index.test(line), line).toBe(true);
     }
     expect(index.test('import { x } from "./other";')).toBe(false);
+  });
+
+  it("says which files a file imports, however it names them (K8)", () => {
+    const targets = importTargets(
+      "packages/db/src/schema.ts",
+      [
+        'import { z } from "zod";',
+        'import { clock } from "#src/clock";',
+        'export * from "./tables/chantiers.table";',
+        'export * from "./tables/chantiers.table.ts";',
+        'const lazy = () => import("./seeds");',
+        'const said = "./tables/never.table";',
+      ].join("\n"),
+    );
+    const imports = (file: string) => targets.some((target) => namesFile(target, file));
+    expect(imports("packages/db/src/tables/chantiers.table.ts")).toBe(true);
+    expect(imports("packages/db/src/clock.ts")).toBe(true);
+    expect(imports("packages/db/src/seeds/index.ts")).toBe(true);
+    expect(imports("packages/db/src/tables/never.table.ts")).toBe(false);
+    expect(imports("packages/db/src/tables/chantiers.ts")).toBe(false);
+    expect(new Set(targets).size).toBe(targets.length);
   });
 
   it("reads the imports of code only", () => {

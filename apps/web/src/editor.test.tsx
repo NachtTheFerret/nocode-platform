@@ -1896,7 +1896,12 @@ describe("the drafts of the editor", () => {
           tables: [
             {
               name: "fournisseurs",
-              columns: [column("id", "uuid"), column("telephone"), column("nom"), column("rayon")],
+              columns: [
+                column("id", "uuid"),
+                ...["telephone", "nom", "rayon", "prix", "ville", "vide"].map((name) =>
+                  column(name),
+                ),
+              ],
               primaryKey: ["id"],
               foreignKeys: [],
             },
@@ -1988,6 +1993,72 @@ describe("the drafts of the editor", () => {
       await submit.click();
       await expect.element(dialog).not.toBeInTheDocument();
       expect(commits).toEqual([expect.objectContaining({ paths: [TABLE] })]);
+    });
+
+    // Rounded and cut for good, where the tool said the migration might fail (test of 2026-12-16,
+    // N2).
+    it("says the values a new type rounds or cuts, and asks for the same agreement (N2)", async () => {
+      const dialog = await openChanges({
+        before: code(
+          "  prix: numeric({ precision: 12, scale: 2 }),\n  ville: text(),\n  vide: text(),\n",
+        ),
+        after: code(
+          "  prix: integer(),\n  ville: varchar({ length: 3 }),\n  vide: varchar({ length: 3 }),\n",
+        ),
+        rows: { [NOT_NULL("prix")]: 5, [NOT_NULL("ville")]: 1 },
+      });
+      const said = dialog.getByRole("list", { name: inDev });
+      await expect
+        .element(
+          said.getByText(
+            "fournisseurs.prix devient un nombre entier : 5 lignes de Dev ont une valeur, qui sera arrondie à l'unité.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          said.getByText(
+            "fournisseurs.ville est plus courte (caractères gardés : 3) : 1 ligne de Dev a une valeur, qui sera coupée si elle est plus longue.",
+          ),
+        )
+        .toBeVisible();
+      // No row of Dev has a value there.
+      expect(said.getByText("fournisseurs.vide", { exact: false }).query()).toBeNull();
+
+      const submit = dialog.getByRole("button", { name: "Commiter 1 fichier quand même" });
+      await submit.click();
+      await expect.element(dialog.getByText("Cochez cette case", { exact: false })).toBeVisible();
+      expect(commits).toEqual([]);
+      await dialog
+        .getByRole("checkbox", {
+          name: "J'ai compris : ces valeurs seront changées pour de bon dans Dev dès ce commit.",
+        })
+        .click();
+      await submit.click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(commits).toEqual([expect.objectContaining({ paths: [TABLE] })]);
+    });
+
+    it("says both when a column goes too, and that a text may stop the migration (N2)", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n  prix: text(),\n"),
+        after: code("  prix: numeric({ precision: 12, scale: 2 }),\n"),
+        rows: { [NOT_NULL("telephone")]: 1, [NOT_NULL("prix")]: 2 },
+      });
+      await expect
+        .element(
+          dialog.getByText(
+            "fournisseurs.prix garde moins de chiffres après la virgule (2) : 2 lignes de Dev ont une valeur, qui sera arrondie si elle en a plus. La migration échoue si une valeur ne se convertit pas.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          dialog.getByRole("checkbox", {
+            name: "J'ai compris : ces données seront effacées ou changées pour de bon dans Dev dès ce commit.",
+          }),
+        )
+        .toBeVisible();
     });
 
     it("asks nothing when no row of Dev has a value there", async () => {
@@ -3222,7 +3293,7 @@ describe("the migration of the tables", () => {
     await expect
       .element(said.nth(2))
       .toHaveTextContent(
-        "chantiers.surface : type changé : la migration échoue si une valeur ne se convertit pas",
+        "chantiers.surface : type changé : la migration échoue si une valeur ne se convertit pas, et peut arrondir ou couper les autres",
       );
     await expect
       .element(said.nth(3))

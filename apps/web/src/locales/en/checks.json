@@ -122,7 +122,7 @@
     "title": "What it may do to the rows already there:",
     "notNullWithoutDefault": "added as required, without a default value: the migration fails if “{{table}}” has rows",
     "setNotNull": "made required: the migration fails if a row of “{{table}}” has none",
-    "typeChange": "type changed: the migration fails if a value cannot be converted",
+    "typeChange": "type changed: the migration fails if a value cannot be converted, and may round or cut the others",
     "dropColumn": "deleted, with its values",
     "dropTable": "deleted, with its rows",
     "addCheck": "rule “{{constraint}}” added: the migration fails if a row of “{{table}}” breaks it",

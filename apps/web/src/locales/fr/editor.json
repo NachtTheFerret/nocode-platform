@@ -374,6 +374,8 @@
       "inDev": "Ce que ce commit fait aux données de Dev :",
       "later": "Ce que la migration de ce commit fera aux données, une fois appliquée :",
       "agree": "J'ai compris : ces données seront effacées de Dev dès ce commit.",
+      "agreeAltered": "J'ai compris : ces valeurs seront changées pour de bon dans Dev dès ce commit.",
+      "agreeBoth": "J'ai compris : ces données seront effacées ou changées pour de bon dans Dev dès ce commit.",
       "agreeFirst": "Cochez cette case pour confirmer, ou abandonnez le changement de la table.",
       "dropTable": {
         "said": "La table <code>{{name}}</code> est supprimée, avec ses lignes.",
@@ -414,6 +416,45 @@
         "counted_one": "<code>{{name}}</code> change de type : {{count, number}} ligne de Dev a une valeur, et la migration échoue si elle ne se convertit pas.",
         "counted_many": "<code>{{name}}</code> change de type : {{count, number}} lignes de Dev ont une valeur, et la migration échoue si l'une d'elles ne se convertit pas.",
         "counted_other": "<code>{{name}}</code> change de type : {{count, number}} lignes de Dev ont une valeur, et la migration échoue si l'une d'elles ne se convertit pas."
+      },
+      "typeLoss": {
+        "fails": "La migration échoue si une valeur ne se convertit pas.",
+        "integer": {
+          "said": "<code>{{name}}</code> devient un nombre entier : ses valeurs seront arrondies à l'unité.",
+          "counted_one": "<code>{{name}}</code> devient un nombre entier : {{count, number}} ligne de Dev a une valeur, qui sera arrondie à l'unité.",
+          "counted_many": "<code>{{name}}</code> devient un nombre entier : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie à l'unité.",
+          "counted_other": "<code>{{name}}</code> devient un nombre entier : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie à l'unité."
+        },
+        "decimals": {
+          "said": "<code>{{name}}</code> garde moins de chiffres après la virgule ({{size}}) : une valeur qui en a plus sera arrondie.",
+          "counted_one": "<code>{{name}}</code> garde moins de chiffres après la virgule ({{size}}) : {{count, number}} ligne de Dev a une valeur, qui sera arrondie si elle en a plus.",
+          "counted_many": "<code>{{name}}</code> garde moins de chiffres après la virgule ({{size}}) : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie si elle en a plus.",
+          "counted_other": "<code>{{name}}</code> garde moins de chiffres après la virgule ({{size}}) : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie si elle en a plus."
+        },
+        "digits": {
+          "said": "<code>{{name}}</code> ne garde qu'environ {{size}} chiffres par nombre : une valeur qui en a plus sera arrondie.",
+          "counted_one": "<code>{{name}}</code> ne garde qu'environ {{size}} chiffres par nombre : {{count, number}} ligne de Dev a une valeur, qui sera arrondie si elle en a plus.",
+          "counted_many": "<code>{{name}}</code> ne garde qu'environ {{size}} chiffres par nombre : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie si elle en a plus.",
+          "counted_other": "<code>{{name}}</code> ne garde qu'environ {{size}} chiffres par nombre : {{count, number}} lignes de Dev ont une valeur, qui sera arrondie si elle en a plus."
+        },
+        "length": {
+          "said": "<code>{{name}}</code> est plus courte (caractères gardés : {{size}}) : une valeur plus longue sera coupée.",
+          "counted_one": "<code>{{name}}</code> est plus courte (caractères gardés : {{size}}) : {{count, number}} ligne de Dev a une valeur, qui sera coupée si elle est plus longue.",
+          "counted_many": "<code>{{name}}</code> est plus courte (caractères gardés : {{size}}) : {{count, number}} lignes de Dev ont une valeur, qui sera coupée si elle est plus longue.",
+          "counted_other": "<code>{{name}}</code> est plus courte (caractères gardés : {{size}}) : {{count, number}} lignes de Dev ont une valeur, qui sera coupée si elle est plus longue."
+        },
+        "date": {
+          "said": "<code>{{name}}</code> ne garde que la date : l'heure de ses valeurs sera effacée.",
+          "counted_one": "<code>{{name}}</code> ne garde que la date : {{count, number}} ligne de Dev a une valeur, dont l'heure sera effacée.",
+          "counted_many": "<code>{{name}}</code> ne garde que la date : {{count, number}} lignes de Dev ont une valeur, dont l'heure sera effacée.",
+          "counted_other": "<code>{{name}}</code> ne garde que la date : {{count, number}} lignes de Dev ont une valeur, dont l'heure sera effacée."
+        },
+        "time": {
+          "said": "<code>{{name}}</code> ne garde que l'heure : la date de ses valeurs sera effacée.",
+          "counted_one": "<code>{{name}}</code> ne garde que l'heure : {{count, number}} ligne de Dev a une valeur, dont la date sera effacée.",
+          "counted_many": "<code>{{name}}</code> ne garde que l'heure : {{count, number}} lignes de Dev ont une valeur, dont la date sera effacée.",
+          "counted_other": "<code>{{name}}</code> ne garde que l'heure : {{count, number}} lignes de Dev ont une valeur, dont la date sera effacée."
+        }
       },
       "addUnique": {
         "said": "<code>{{name}}</code> devient sans doublon : la migration échoue si deux lignes ont la même valeur."

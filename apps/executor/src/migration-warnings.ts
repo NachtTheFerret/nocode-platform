@@ -143,7 +143,8 @@ const SAID: Record<MigrationWarningKind, (table: string, constraint?: string) =>
   not_null_without_default: (table) =>
     `NOT NULL without a default, which fails when "${table}" has rows`,
   set_not_null: (table) => `set NOT NULL, which fails when a row of "${table}" has none`,
-  type_change: () => "type changed, which fails when a value does not convert",
+  type_change: () =>
+    "type changed, which fails when a value does not convert, and may round or cut the others",
   drop_column: () => "dropped, with its values",
   drop_table: () => "dropped, with its rows",
   add_check: (table, constraint) =>

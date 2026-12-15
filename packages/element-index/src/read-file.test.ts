@@ -418,7 +418,7 @@ export class OddWorkflow {}`,
     });
   });
 
-  it("reads the values a text column lists and the mode a column is given (P15)", () => {
+  it("reads the values a text column lists, the mode and the size a column is given (P15)", () => {
     const [table] = readFile(
       "packages/db/src/tables/orders.table.ts",
       `const orderStatus = pgEnum("order_status", ["pending", "paid"]);
@@ -432,6 +432,7 @@ export const ordersTable = snakeCase.table("orders", {
   shipped_on: date({ mode: "date" }),
   paid_at: timestamp({ withTimezone: true, mode: "string" }),
   paid: boolean().notNull(),
+  total: numeric({ precision: 12, scale: 2 }),
   tags: text({ enum: ["gift", "fragile"] }).array(),
 });`,
     ).elements;
@@ -442,7 +443,7 @@ export const ordersTable = snakeCase.table("orders", {
     ).toEqual([
       { name: "state", type: "text", values: ["new", "sent"], required: true, notNull: true },
       // After its name too.
-      { name: "priority", type: "varchar", values: ["low", "high"] },
+      { name: "priority", type: "varchar", values: ["low", "high"], size: { length: 8 } },
       // A pgEnum of its file gives its values.
       {
         name: "status",
@@ -456,6 +457,7 @@ export const ordersTable = snakeCase.table("orders", {
       { name: "shipped_on", type: "date", mode: "date" },
       { name: "paid_at", type: "timestamp", mode: "string" },
       { name: "paid", type: "boolean", required: true, notNull: true },
+      { name: "total", type: "numeric", size: { precision: 12, scale: 2 } },
       // A list of them: what a value of it is not.
       { name: "tags", type: "text", values: ["gift", "fragile"], array: true },
     ]);

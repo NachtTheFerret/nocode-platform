@@ -598,9 +598,9 @@ const SERIALS = new Set(["serial", "smallserial", "bigserial"]);
 /**
  * A column as its definition says it: the function it starts from (`uuid().primaryKey()` is a
  * `uuid`), the values of a text that lists them, of its own or by a `pgEnum` of the file, and its
- * `mode`, and whether it holds a list (`.array()`). The options are the object given to that
- * function, after its name or without it. The methods after it say whether an insert must give it
- * a value (`.notNull()`, `.primaryKey()`) or may leave it to what fills it (`.defaultNow()`…).
+ * `mode`, its size, and whether it holds a list (`.array()`). The options are the object given to
+ * that function, after its name or without it. The methods after it say whether an insert must give
+ * it a value (`.notNull()`, `.primaryKey()`) or may leave it to what fills it (`.defaultNow()`…).
  */
 function columnOf(
   node: SyntaxNode,
@@ -633,6 +633,12 @@ function columnOf(
   );
   const values = enums.get(type) ?? stringsOf(options.get("enum"), source);
   const mode = source.string(options.get("mode"));
+  const size = Object.fromEntries(
+    (["length", "precision", "scale"] as const).flatMap((name) => {
+      const value = source.literal(options.get(name));
+      return typeof value === "number" ? [[name, value]] : [];
+    }),
+  );
   const filled = SERIALS.has(type) || [...methods].some((method) => FILLS.has(method));
   const required = !filled && (methods.has("notNull") || methods.has("primaryKey"));
   const fallback = given.get("default");
@@ -641,6 +647,7 @@ function columnOf(
     type,
     ...(values === undefined ? {} : { values }),
     ...(mode === undefined ? {} : { mode }),
+    ...(Object.keys(size).length === 0 ? {} : { size }),
     ...(array ? { array: true as const } : {}),
     ...(required ? { required: true as const } : {}),
     ...(filled ? { filled: true as const } : {}),

@@ -125,7 +125,7 @@
     "title": "Ce qu'elle peut faire aux lignes déjà là :",
     "notNullWithoutDefault": "ajoutée obligatoire, sans valeur par défaut : la migration échoue si « {{table}} » a des lignes",
     "setNotNull": "rendue obligatoire : la migration échoue si une ligne de « {{table}} » n'en a pas",
-    "typeChange": "type changé : la migration échoue si une valeur ne se convertit pas",
+    "typeChange": "type changé : la migration échoue si une valeur ne se convertit pas, et peut arrondir ou couper les autres",
     "dropColumn": "supprimée, avec ses valeurs",
     "dropTable": "supprimée, avec ses lignes",
     "addCheck": "règle « {{constraint}} » ajoutée : la migration échoue si une ligne de « {{table}} » ne la respecte pas",

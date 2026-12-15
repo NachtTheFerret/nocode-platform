@@ -29,7 +29,7 @@ import {
   useReadElementIndex,
 } from "#src/api/generated/api";
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
-import { DataChanges, loses, useDataChanges } from "#src/components/data-changes";
+import { agreementTo, DataChanges, loses, useDataChanges } from "#src/components/data-changes";
 import { DiffTable } from "#src/components/diff-table";
 import { FormError } from "#src/components/form";
 import { LoadError } from "#src/components/load-state";
@@ -291,7 +291,7 @@ export function ChangesDialog({
   );
   // On another branch nothing is lost yet: its merge says it again, before it is made.
   const lost = dev ? data.filter(loses) : [];
-  const lostNow = JSON.stringify(lost.map(({ table, column }) => [table, column]));
+  const lostNow = JSON.stringify(lost.map(({ table, column, loss }) => [table, column, loss]));
 
   /**
    * Writes, as drafts, what each raise keeps: the old code, the new number, the module. Gives the
@@ -758,7 +758,7 @@ export function ChangesDialog({
                   <Check aria-hidden className="size-3" />
                 </Checkbox.Indicator>
               </Checkbox.Root>
-              <label htmlFor={`${id}-lost`}>{t("commit.data.agree")}</label>
+              <label htmlFor={`${id}-lost`}>{t(agreementTo(lost))}</label>
             </div>
             {errors.lost !== undefined && (
               <FieldError id={`${id}-lost-error`} errors={[{ message: errors.lost }]} />

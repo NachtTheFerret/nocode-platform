@@ -581,6 +581,13 @@ export interface IndexedTable {
   checks?: TableCheck[];
 }
 
+/** The numbers given to the type of a column, as written. */
+export interface ColumnSize {
+  length?: number;
+  precision?: number;
+  scale?: number;
+}
+
 /**
  * A column of a table: the function it starts from (`uuid`, `text`, `timestamp`), the values a
  * text takes when it lists them (`text({ enum: ["paid", "sent"] })`, or a `pgEnum` of its file),
@@ -595,6 +602,8 @@ export interface TableColumn {
   at: Location;
   values?: string[];
   mode?: string;
+  /** What its type is held to: `varchar({ length: 8 })`, `numeric({ precision: 12, scale: 2 })`. */
+  size?: ColumnSize;
   array?: true;
   required?: true;
   filled?: true;

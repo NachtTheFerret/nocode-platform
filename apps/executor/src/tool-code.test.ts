@@ -19,9 +19,9 @@ import { appEnv, ENV } from "#src/env";
 
 const SECRET = "ab".repeat(32);
 const ada = { name: "Ada", email: "ada@example.com" };
-const tool = { name: "Outil no-code", email: "nocode@localhost" };
-const STARTER = "chore: monorepo de départ";
-const UPDATE = "chore: code de l'outil";
+const tool = { name: "No-code tool", email: "nocode@localhost" };
+const STARTER = "chore: starter monorepo";
+const UPDATE = "chore: code of the tool";
 const SHA = /^[0-9a-f]{40}$/;
 
 let root: string;
@@ -152,7 +152,7 @@ async function prepare(id: string, version: number, apps: string[], first = "api
       files: filesOf(Object.assign(shared(version), ...apps.map((name) => model(name, version)))),
       model: { app: first, files: filesOf(model(first, version)) },
       message: UPDATE,
-      baseMessage: "chore: code de l'outil d'avant",
+      baseMessage: "chore: code of the tool d'avant",
       author: tool,
     })
     .expect(200);
@@ -173,7 +173,7 @@ const apply = (
     base,
     update,
     files,
-    message: "chore: mettre à jour le code de l'outil",
+    message: "chore: update the code of the tool",
     author: ada,
   });
 
@@ -253,7 +253,7 @@ describe("the code of the tool, brought up to date (K2)", { timeout: 60_000 }, (
     expect(await text(id, "main", "README.md")).toBe("# La boutique");
     expect(await text(id, "main", "apps/api/src/orders.ts")).toBe("orders");
     expect(await inRepository(id, ["log", "-1", "--format=%an|%s", "main"])).toBe(
-      "Ada|chore: mettre à jour le code de l'outil",
+      "Ada|chore: update the code of the tool",
     );
 
     // The next one starts from there: what the project wrote itself is no conflict.

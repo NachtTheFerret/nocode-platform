@@ -966,7 +966,7 @@ describe("the projects of the platform and their environments", () => {
         .send(environmentBody(projectId, { url }))
         .expect(400);
 
-      expect(body.message).toEqual(["deployments.0.url: Une adresse en http:// ou https://"]);
+      expect(body.message).toEqual(["deployments.0.url: An address in http:// or https://"]);
     },
   );
 
@@ -1601,9 +1601,7 @@ describe("the projects of the platform and their environments", () => {
       .send({})
       .expect(400);
 
-    expect(body.message).toEqual([
-      expect.stringContaining("Donnez un nom ou des conditions à la vue"),
-    ]);
+    expect(body.message).toEqual([expect.stringContaining("Give the view a name or conditions")]);
     const { body: listed } = await api().get(`/projects/${projectId}/views`).expect(200);
     expect(listed.views).toEqual([view]);
   });
@@ -2056,7 +2054,7 @@ describe("the projects of the platform and their environments", () => {
       await api().post("/projects").send({ name: "Autre", slug: "Shop" }).expect(400);
 
       expect(reserved.body.message).toEqual([
-        "slug: Cet identifiant est pris par une page de la console",
+        "slug: This identifier is taken by a page of the console",
       ]);
     });
 
@@ -3835,7 +3833,7 @@ describe("the repository of a project", () => {
       .get(`/projects/${id}/repository/file`)
       .query({ branch: "main", path: "pnpm-workspace.yaml", commit: "HEAD~1" })
       .expect(400);
-    expect(JSON.stringify(invalid.body)).toContain("Un identifiant de commit");
+    expect(JSON.stringify(invalid.body)).toContain("The identifier of a commit");
   });
 
   it("says when each version of a workflow started, as the executor reads it (ADR 0022)", async () => {
@@ -4353,8 +4351,7 @@ export const parcelsTable = snakeCase.table("parcels", {
       .post(`/projects/${id}/repository/format`)
       .send({ branch: "main", path, content: "const = ;\n" })
       .expect(400);
-    expect(broken.body).toMatchObject({ problem: "invalid" });
-    expect(broken.body.message).toMatch(/^Ce code ne se formate pas : /);
+    expect(broken.body).toMatchObject({ problem: "unformatted", said: expect.stringMatching(/./) });
     await api()
       .post(`/projects/${id}/repository/format`)
       .send({ branch: "main", path: "../x.ts", content: "" })
@@ -4393,7 +4390,7 @@ export const parcelsTable = snakeCase.table("parcels", {
       .post(`/projects/${id}/repository/format`)
       .send({ branch: "main", path, content: "\u0001".repeat(MAX_DRAFT_LENGTH + 1) })
       .expect(400);
-    expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+    expect(over.body.message).toEqual(["content: 2 MB at most"]);
   });
 
   describe("the applications read in apps/* (lot 3)", () => {
@@ -4459,15 +4456,14 @@ export const parcelsTable = snakeCase.table("parcels", {
       expect(first.unrecognised).toEqual([
         {
           folder: "Bad_Name",
-          reason: expect.stringMatching(/^Son nom ne peut pas être un identifiant/),
+          reason: "name",
         },
-        { folder: "broken", reason: "Son package.json n'est pas un objet JSON." },
-        { folder: "docs", reason: "Pas de package.json : ce dossier n'est pas une application." },
-        { folder: "list", reason: "Son package.json n'est pas un objet JSON." },
+        { folder: "broken", reason: "not_json" },
+        { folder: "docs", reason: "no_package" },
+        { folder: "list", reason: "not_json" },
         {
           folder: "plain",
-          reason:
-            "Ni une API (@nestjs/core et @repo/workflow dans ses dépendances), ni un site (vite).",
+          reason: "neither",
         },
       ]);
       // The branch has not moved: nothing is read again, nothing changes.
@@ -4528,9 +4524,7 @@ export const parcelsTable = snakeCase.table("parcels", {
         "The default branch has its folder apps/shop: delete the folder first",
       );
       expect(after.applications).toEqual([]);
-      expect(after.unrecognised).toEqual([
-        { folder: "shop", reason: "Son package.json n'est pas un objet JSON." },
-      ]);
+      expect(after.unrecognised).toEqual([{ folder: "shop", reason: "not_json" }]);
     });
 
     it("keeps the applications as last read without a repository, or with no executor answering", async () => {
@@ -4572,8 +4566,7 @@ export const parcelsTable = snakeCase.table("parcels", {
       expect(refused.unrecognised).toEqual([
         {
           folder: "extra",
-          reason:
-            "Le projet a déjà 12 applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.",
+          reason: "full",
         },
       ]);
       for (const answer of both) {
@@ -4840,8 +4833,8 @@ export const parcelsTable = snakeCase.table("parcels", {
         else expect([200, 400]).toContain(status);
         if (status === 400) {
           expect(body).toMatchObject({
-            problem: "invalid",
-            message: "Ce code est trop imbriqué pour être formaté.",
+            problem: "too_nested",
+            message: "Code nested too deep to be formatted",
           });
         }
         await api().get(`/projects/${id}/repository`).expect(200);
@@ -4884,8 +4877,8 @@ export const parcelsTable = snakeCase.table("parcels", {
       );
       expect(answers.map(({ status }) => status)).toEqual([200, 400, 200]);
       expect(answers[1]!.body).toMatchObject({
-        problem: "invalid",
-        message: "Ce code est trop imbriqué pour être formaté.",
+        problem: "too_nested",
+        message: "Code nested too deep to be formatted",
       });
       expect(answers[2]!.body).toEqual({ content: "const b = 2\n" });
     });
@@ -4964,7 +4957,7 @@ export const parcelsTable = snakeCase.table("parcels", {
           .post(`/projects/${id}/repository/format`)
           .send({ branch: "main", path, content: unsorted })
           .expect(503);
-        expect(body.problem).toBe("executor_unavailable");
+        expect(body.problem).toBe("formatter_unavailable");
         spy.mockRestore();
         expect(await formatted(id, "const  y = 1\n")).toBe("const y = 1;\n");
       }
@@ -5261,7 +5254,7 @@ describe("the drafts of a project", () => {
       base: head,
       baseSha: null,
     }).expect(400);
-    expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+    expect(over.body.message).toEqual(["content: 2 MB at most"]);
   });
 
   it("commits the drafts checked, with the author given, and keeps the others", async () => {
@@ -5403,7 +5396,7 @@ describe("the drafts of a project", () => {
       .send({ branch: "main", path: "README.md" })
       .expect(200);
     expect(merged.body).toMatchObject({ conflicts: 1, deleted: false });
-    expect(merged.body.draft.content).toContain("<<<<<<< Votre brouillon");
+    expect(merged.body.draft.content).toContain("<<<<<<< Your draft");
     const conflicted = await api()
       .post(`/projects/${id}/repository/commits`)
       .send({ branch: "main", message: "Mine", author, paths: ["README.md"] })
@@ -6273,11 +6266,11 @@ describe("the drafts of a project", () => {
         save(id, { path: "a.png", content, encoding: "base64", base: head, baseSha: null });
       for (const content of ["pas du base64", "QUJD=A==", "QUJ"]) {
         const refused = await draft(content).expect(400);
-        expect(refused.body.message).toEqual(["content: Des octets en base64"]);
+        expect(refused.body.message).toEqual(["content: Bytes in base64"]);
       }
       await draft(base64(Buffer.alloc(MAX_DRAFT_LENGTH, 1))).expect(200);
       const over = await draft(base64(Buffer.alloc(MAX_DRAFT_LENGTH + 1, 1))).expect(400);
-      expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+      expect(over.body.message).toEqual(["content: 2 MB at most"]);
       await save(id, {
         path: "a.png",
         content: "AA==",
@@ -6388,7 +6381,7 @@ describe("the drafts of a project", () => {
       const refused = await move("big.bin", "data/big.bin").expect(413);
       expect(refused.body).toMatchObject({
         problem: "too_large",
-        message: "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
+        message: expect.stringMatching(/ is too large for a draft: more than 2 MB$/),
       });
       expect((await listed(id)).drafts).toEqual([]);
       expect(executor.workspaces.get(id)!.branches.get("main")).toBe(commit);
@@ -6408,7 +6401,7 @@ describe("the drafts of a project", () => {
       const refused = await move("big.txt", "data/big.txt").expect(413);
       expect(refused.body).toMatchObject({
         problem: "too_large",
-        message: "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
+        message: expect.stringMatching(/ is too large for a draft: more than 2 MB$/),
       });
       expect((await listed(id)).drafts).toEqual([]);
     });
@@ -6588,7 +6581,7 @@ describe("the protected branches of a project", () => {
     // A regular expression of its own; one that does not read is refused, the convention kept.
     expect(
       JSON.stringify((await convention({ kind: "pattern", pattern: "(" }).expect(400)).body),
-    ).toContain("ne se lit pas");
+    ).toContain("cannot be read");
     await convention({ kind: "pattern", pattern: "^\\[[A-Z]+-\\d+\\] " }).expect(200);
     const { body: read } = await api().get(`/projects/${id}/repository`).expect(200);
     expect(read.commitConvention).toEqual({ kind: "pattern", pattern: "^\\[[A-Z]+-\\d+\\] " });
@@ -6608,7 +6601,9 @@ describe("the protected branches of a project", () => {
         baseSha: JSON.parse(again).sha,
       })
       .expect(200);
-    expect((await commit("feat: b").expect(400)).body.message).toContain("^\\[[A-Z]+-\\d+\\] ");
+    // The expression goes apart, for the console to say it in its own language.
+    const unlike = await commit("feat: b").expect(400);
+    expect(unlike.body.said).toBe("^\\[[A-Z]+-\\d+\\] ");
     await commit("[SHOP-12] Met à jour le README").expect(201);
 
     await convention({ kind: "none" }).expect(200);
@@ -6879,8 +6874,8 @@ describe("the checks of a project", () => {
     );
     expect(asked).toHaveBeenCalledWith(id, {
       branch: "main",
-      message: `chore: migration de la base (${commit.slice(0, 7)})`,
-      author: { name: "Outil no-code", email: "nocode@localhost" },
+      message: `chore: database migration (${commit.slice(0, 7)})`,
+      author: { name: "No-code tool", email: "nocode@localhost" },
       token: undefined,
     });
     expect(executor.migrations.slice(before)).toEqual([{ projectId: id, branch: "main" }]);
@@ -6963,8 +6958,8 @@ describe("the checks of a project", () => {
     await vi.waitFor(() => expect(jobsAsked(before)).toEqual(["startLockfile", "startChecks"]));
     expect(asked).toHaveBeenCalledExactlyOnceWith(id, {
       branch: "main",
-      message: `chore: versions des paquets (${commit.slice(0, 7)})`,
-      author: { name: "Outil no-code", email: "nocode@localhost" },
+      message: `chore: package versions (${commit.slice(0, 7)})`,
+      author: { name: "No-code tool", email: "nocode@localhost" },
       token: undefined,
     });
     // Listed apart from the checks, as the migrations are.
@@ -7039,8 +7034,8 @@ describe("the checks of a project", () => {
     expect(asked).toHaveBeenLastCalledWith(id, {
       branch: "main",
       message:
-        "chore: migration de la base\n\nRenommages : shipments.shipper → shipments.carrier, parcels → packages\nAjouts : shipments.memo",
-      author: { name: "Outil no-code", email: "nocode@localhost" },
+        "chore: database migration\n\nRenamed: shipments.shipper → shipments.carrier, parcels → packages\nAdded: shipments.memo",
+      author: { name: "No-code tool", email: "nocode@localhost" },
       token: undefined,
       hints,
     });
@@ -7068,8 +7063,8 @@ describe("the checks of a project", () => {
     expect(again.body.hints).toBeUndefined();
     expect(asked).toHaveBeenLastCalledWith(id, {
       branch: "main",
-      message: "chore: migration de la base",
-      author: { name: "Outil no-code", email: "nocode@localhost" },
+      message: "chore: database migration",
+      author: { name: "No-code tool", email: "nocode@localhost" },
       token: undefined,
     });
   });
@@ -7078,8 +7073,8 @@ describe("the checks of a project", () => {
     const { id } = await started();
     const job = await executor.startMigrations(id, {
       branch: "main",
-      message: "chore: migration de la base",
-      author: { name: "Outil no-code", email: "nocode@localhost" },
+      message: "chore: database migration",
+      author: { name: "No-code tool", email: "nocode@localhost" },
     });
     const path = "packages/db/migrations/20261214120000_reference/migration.sql";
     const warnings = [
@@ -9748,6 +9743,14 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     const textOf = async (id: string, branch: string, path: string) =>
       (await executor.file(id, branch, path)).content;
 
+    it("knows the code of the tool in a project made when it wrote its commits in French", async () => {
+      const id = await project();
+      const starter = executor.history.get(head(id, "main")!)!;
+      expect(starter.subject).toBe("chore: starter monorepo");
+      starter.subject = "chore: monorepo de départ";
+      expect(await read(id)).toMatchObject({ state: "up_to_date" });
+    });
+
     it("finds nothing to take in a project the tool just made, nor in an application it just added", async () => {
       const id = await project();
       expect(await read(id)).toEqual({
@@ -9804,8 +9807,8 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
       executor.calls.length = 0;
       const { body } = await update(id, code).expect(201);
       expect(body).toEqual({
-        branch: "mise-a-jour-outil",
-        commit: head(id, "mise-a-jour-outil"),
+        branch: "tool-update",
+        commit: head(id, "tool-update"),
         request: 1,
         refusal: null,
       });
@@ -9819,8 +9822,8 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
         .toEqual(expect.arrayContaining(["startMigrations", "startChecks"]));
       const { body: opened } = await api().get(`/projects/${id}/merge-requests/1`).expect(200);
       expect(opened).toMatchObject({
-        title: "Mettre à jour le code de l'outil",
-        source: "mise-a-jour-outil",
+        title: "Update the code of the tool",
+        source: "tool-update",
         target: "main",
         state: "open",
         author: grace,
@@ -9854,13 +9857,13 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
         target: engine,
       });
       expect(texts.merged).toContain("<<<<<<< main\n");
-      expect(texts.merged).toContain(">>>>>>> outil\n");
+      expect(texts.merged).toContain(">>>>>>> tool\n");
 
       const left = await update(id, code).expect(409);
       expect(left.body).toMatchObject({ problem: "merge_conflict", paths: [ENGINE] });
       const marked = await update(id, code, [{ path: ENGINE, content: texts.merged }]).expect(409);
       expect(marked.body).toMatchObject({ problem: "merge_conflict", paths: [ENGINE] });
-      expect(head(id, "mise-a-jour-outil")).toBeNull();
+      expect(head(id, "tool-update")).toBeNull();
 
       const { body } = await update(id, code, [{ path: ENGINE, keep: "target" }]).expect(201);
       expect(await textOf(id, body.branch, ENGINE)).toBe(engine);
@@ -9870,9 +9873,9 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
       const id = await project();
       older(id, { [ENGINE]: "old engine\n" });
       const code = await read(id);
-      await executor.createBranch(id, { name: "mise-a-jour-outil", from: "main" });
+      await executor.createBranch(id, { name: "tool-update", from: "main" });
       const { body } = await update(id, code).expect(201);
-      expect(body.branch).toBe("mise-a-jour-outil-2");
+      expect(body.branch).toBe("tool-update-2");
 
       await change(id, "main", { "a.ts": "a\n" }, "feat: a");
       expect((await update(id, code).expect(409)).body.problem).toBe("branch_moved");
@@ -10301,19 +10304,19 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     forced = { status: 403, text: '{"message":"Resource not accessible"}' };
     const { body: refused } = await send().expect(201);
     expect(refused).toMatchObject({
-      branch: "mise-a-jour-outil",
+      branch: "tool-update",
       request: null,
       refusal: { problem: "host_forbidden", said: "Resource not accessible" },
     });
-    expect(remote().branches.get("mise-a-jour-outil")).toBe(refused.commit);
+    expect(remote().branches.get("tool-update")).toBe(refused.commit);
     // Nor does a host that says no more hide what there is to take.
     const { body: again } = await api().get(url).query({ branch: "main" }).expect(200);
     expect(again).toMatchObject({ state: "outdated", request: null });
 
     forced = undefined;
     const { body: opened } = await send().expect(201);
-    expect(opened).toMatchObject({ branch: "mise-a-jour-outil-2", request: 41, refusal: null });
-    expect(pulls).toMatchObject([{ head: "mise-a-jour-outil-2", base: "main" }]);
+    expect(opened).toMatchObject({ branch: "tool-update-2", request: 41, refusal: null });
+    expect(pulls).toMatchObject([{ head: "tool-update-2", base: "main" }]);
   });
 
   it("lists the pull requests of GitHub as its merge requests, the open ones first, and keeps none", async () => {

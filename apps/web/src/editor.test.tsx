@@ -132,7 +132,7 @@ const draftsList = () =>
         updatedAt: draft.updatedAt ?? SAVED_AT,
         savedBy: draft.savedBy ?? null,
         stale: draft.stale ?? false,
-        conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
+        conflicted: draft.content?.includes("<<<<<<< Your draft") ?? false,
       })),
   });
 
@@ -1949,7 +1949,7 @@ describe("the drafts of the editor", () => {
     mergeAnswer = {
       conflicts: 1,
       deleted: false,
-      content: "<<<<<<< Votre brouillon\nmine\n=======\ntheirs\n>>>>>>> Le dépôt\n",
+      content: "<<<<<<< Your draft\nmine\n=======\ntheirs\n>>>>>>> The repository\n",
     };
     const screen = await renderApp(`${editor}?path=package.json`);
     await expect
@@ -1957,7 +1957,7 @@ describe("the drafts of the editor", () => {
       .toBeVisible();
     await screen.getByRole("button", { name: "Fusionner" }).click();
 
-    await expect.poll(editorText).toContain("<<<<<<< Votre brouillon");
+    await expect.poll(editorText).toContain("<<<<<<< Your draft");
     await expect.element(screen.getByText(/^1 conflit à résoudre/)).toBeVisible();
     expect(merges).toEqual(["package.json"]);
   });

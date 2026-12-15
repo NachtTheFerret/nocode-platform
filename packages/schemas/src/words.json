@@ -1,0 +1,94 @@
+{
+  "common": {
+    "maxCharacters": "{{max}} characters at most",
+    "port": "A port from 1024 to 65535",
+    "commas": "Values separated by commas",
+    "version": "A version number",
+    "milliseconds": "Milliseconds",
+    "tableName": "The name of a table of the code",
+    "rowKey": "The values of the primary key of a row",
+    "rows": "A number of rows",
+    "workflowSlug": "The slug of a workflow",
+    "commit": "The identifier of a commit",
+    "maxSize": "2 MB at most",
+    "base64": "Bytes in base64",
+    "email": "An e-mail address",
+    "author": "Your name, for the author",
+    "maxRows": "{{max}} rows at most"
+  },
+  "tags": {
+    "tooLong": "{{max}} characters at most per tag",
+    "tooMany": "{{max}} tags at most",
+    "empty": "An empty tag",
+    "twice": "Two identical tags"
+  },
+  "applications": {
+    "tooMany": "{{max}} applications at most",
+    "once": "One application at a time",
+    "sameSlug": "Two applications have the same identifier",
+    "sameName": "Two applications have the same name"
+  },
+  "name": {
+    "group": "Give the group a name",
+    "environment": "Give the environment a name",
+    "application": "Give the application a name",
+    "view": "Give the view a name",
+    "project": "Give the project a name"
+  },
+  "branch": {
+    "workingDev": "“{{name}}” is already the branch of Local and Dev: Production, which is protected, would make it read-only. Choose another one, “main” for example.",
+    "workingStaging": "“{{name}}” is already the branch of Staging: Production, which is protected, would make it read-only. Choose another one, “main” for example.",
+    "required": "A branch name is needed",
+    "characters": "Letters without accents, digits, “.”, “_”, “-” and “/”",
+    "parts": "No “..”, no part that is empty or starts with “.” or “-”, no part that ends with “.lock”, and no “.” at the end",
+    "otherThanDrafts": "Another branch than that of the drafts"
+  },
+  "commit": {
+    "conventional": "The title follows Conventional Commits: type(scope): description, like “feat(orders): notify the customer”.",
+    "followsPattern": "The title follows the regular expression of the project: {{pattern}}",
+    "pattern": "A regular expression",
+    "patternUnreadable": "This regular expression cannot be read",
+    "message": "Write a commit message",
+    "author": "Your name, for the author of the commit",
+    "files": "Tick at least one file"
+  },
+  "url": {
+    "http": "An address in http:// or https://",
+    "noCredentials": "Without a username or a password: the tool identifies itself with the key",
+    "noQuery": "Without ? or #: only the address of the API",
+    "remote": "An https address, without a username or a password: the token is given apart"
+  },
+  "adminKey": {
+    "short": "The key ADMIN_API_KEY from the .env of the API, at least 32 characters",
+    "characters": "Without spaces, accents or line breaks: the key as it is in the .env"
+  },
+  "slug": {
+    "format": "Lowercase letters, digits and hyphens, a letter first",
+    "reserved": "This identifier is taken by a page of the console"
+  },
+  "view": {
+    "nothing": "Give the view a name or conditions"
+  },
+  "remote": {
+    "token": "A token is needed",
+    "address": "The address of the repository is needed"
+  },
+  "path": {
+    "format": "A path of the repository, without “..”, “.”, “.git”, or “/” at the start or the end",
+    "typescript": "A TypeScript file (.ts)",
+    "other": "Another path"
+  },
+  "files": {
+    "once": "Each file once",
+    "onceMoved": "Each file once, without the one moved",
+    "onceDeleted": "Each file once, without the one deleted",
+    "tooMany": "{{max}} files at most"
+  },
+  "search": {
+    "text": "A text to search for"
+  },
+  "request": {
+    "title": "A title",
+    "sameBranch": "The source and the target are two different branches"
+  }
+}

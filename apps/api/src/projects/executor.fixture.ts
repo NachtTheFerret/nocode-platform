@@ -460,7 +460,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
   readonly merges: (ExecutorMergeInput & { projectId: string })[] = [];
 
   /** The parents of the commits the fake made, and what they say: what a comparison reads. */
-  private readonly history = new Map<
+  readonly history = new Map<
     string,
     { parents: string[]; subject: string; author: { name: string; email: string }; date: string }
   >();
@@ -1279,7 +1279,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return {
       head,
       sha,
-      content: `${CONFLICT_MARKER}\n${input.content}=======\n${theirs}>>>>>>> Le dépôt\n`,
+      content: `${CONFLICT_MARKER}\n${input.content}=======\n${theirs}>>>>>>> The repository\n`,
       conflicts: 1,
       deleted: false,
     };

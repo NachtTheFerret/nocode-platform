@@ -1,0 +1,94 @@
+{
+  "common": {
+    "maxCharacters": "{{max}} caractères au plus",
+    "port": "Un port de 1024 à 65535",
+    "commas": "Des valeurs séparées par des virgules",
+    "version": "Un numéro de version",
+    "milliseconds": "Des millisecondes",
+    "tableName": "Le nom d'une table du code",
+    "rowKey": "Les valeurs de la clé primaire d'une ligne",
+    "rows": "Un nombre de lignes",
+    "workflowSlug": "Le slug d'un workflow",
+    "commit": "Un identifiant de commit",
+    "maxSize": "2 Mo au plus",
+    "base64": "Des octets en base64",
+    "email": "Une adresse e-mail",
+    "author": "Votre nom, pour l'auteur",
+    "maxRows": "{{max}} lignes au plus"
+  },
+  "tags": {
+    "tooLong": "{{max}} caractères au plus par tag",
+    "tooMany": "{{max}} tags au plus",
+    "empty": "Un tag vide",
+    "twice": "Deux tags identiques"
+  },
+  "applications": {
+    "tooMany": "{{max}} applications au plus",
+    "once": "Une application à la fois",
+    "sameSlug": "Deux applications ont le même identifiant",
+    "sameName": "Deux applications ont le même nom"
+  },
+  "name": {
+    "group": "Donnez un nom au groupe",
+    "environment": "Donnez un nom à l'environnement",
+    "application": "Donnez un nom à l'application",
+    "view": "Donnez un nom à la vue",
+    "project": "Donnez un nom au projet"
+  },
+  "branch": {
+    "workingDev": "« {{name}} » est déjà la branche de Local et de Dev : Production, protégée, la rendrait en lecture seule. Choisissez-en une autre, « main » par exemple.",
+    "workingStaging": "« {{name}} » est déjà la branche de Staging : Production, protégée, la rendrait en lecture seule. Choisissez-en une autre, « main » par exemple.",
+    "required": "Nom de branche requis",
+    "characters": "Lettres sans accent, chiffres, « . », « _ », « - » et « / »",
+    "parts": "Pas de « .. », de partie vide ou qui commence par « . » ou « - », ni de partie qui finit par « .lock », ni de « . » à la fin",
+    "otherThanDrafts": "Une autre branche que celle des brouillons"
+  },
+  "commit": {
+    "conventional": "Le titre suit Conventional Commits : type(portée): description, comme « feat(commandes): prévenir le client ».",
+    "followsPattern": "Le titre suit l'expression régulière du projet : {{pattern}}",
+    "pattern": "Une expression régulière",
+    "patternUnreadable": "Cette expression régulière ne se lit pas",
+    "message": "Écrivez un message de commit",
+    "author": "Votre nom, pour l'auteur du commit",
+    "files": "Cochez au moins un fichier"
+  },
+  "url": {
+    "http": "Une adresse en http:// ou https://",
+    "noCredentials": "Sans identifiant ni mot de passe : l'outil s'annonce avec la clé",
+    "noQuery": "Sans ? ni # : l'adresse de l'API seulement",
+    "remote": "Une adresse https, sans identifiant ni mot de passe : le jeton se donne à part"
+  },
+  "adminKey": {
+    "short": "La clé ADMIN_API_KEY du .env de l'API, 32 caractères au moins",
+    "characters": "Sans espace, accent ni retour à la ligne : la clé telle que dans le .env"
+  },
+  "slug": {
+    "format": "Des minuscules, des chiffres et des tirets, une lettre d'abord",
+    "reserved": "Cet identifiant est pris par une page de la console"
+  },
+  "view": {
+    "nothing": "Donnez un nom ou des conditions à la vue"
+  },
+  "remote": {
+    "token": "Jeton requis",
+    "address": "Adresse du dépôt requise"
+  },
+  "path": {
+    "format": "Un chemin du dépôt, sans « .. », « . », « .git » ni « / » au début ou à la fin",
+    "typescript": "Un fichier TypeScript (.ts)",
+    "other": "Un autre chemin"
+  },
+  "files": {
+    "once": "Chaque fichier une fois",
+    "onceMoved": "Chaque fichier une fois, sans celui déplacé",
+    "onceDeleted": "Chaque fichier une fois, sans celui supprimé",
+    "tooMany": "{{max}} fichiers au plus"
+  },
+  "search": {
+    "text": "Un texte à chercher"
+  },
+  "request": {
+    "title": "Un titre",
+    "sameBranch": "La source et la cible sont deux branches différentes"
+  }
+}

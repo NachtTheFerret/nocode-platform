@@ -102,7 +102,7 @@ export class Formatter implements OnApplicationShutdown {
       };
       const unavailable = (reason: string) => {
         done();
-        reject(new ExecutorError(503, "executor_unavailable", `Le formateur ${reason}.`));
+        reject(new ExecutorError(503, "formatter_unavailable", `The formatter ${reason}`));
       };
       const ask = () => {
         try {
@@ -111,7 +111,7 @@ export class Formatter implements OnApplicationShutdown {
           // A worker that stopped since its last file, not yet known to: the next file starts
           // another.
           if (this.child === child) this.child = undefined;
-          unavailable("ne répond pas");
+          unavailable("does not answer");
         }
       };
       const onMessage = (message: WorkerMessage) => {
@@ -125,21 +125,21 @@ export class Formatter implements OnApplicationShutdown {
         else resolve(message);
       };
       const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-        if (!ready) return unavailable("ne démarre pas");
+        if (!ready) return unavailable("does not start");
         done();
         this.logger.warn(`The formatter stopped (${signal ?? code}) on ${request.path}`);
-        reject(new ExecutorError(400, "invalid", "Ce code est trop imbriqué pour être formaté."));
+        reject(new ExecutorError(400, "too_nested", "Code nested too deep to be formatted"));
       };
       const onError = () => {
         child.kill();
-        unavailable("ne répond pas");
+        unavailable("does not answer");
       };
       // A file it does not finish, or a worker that does not start: stopped, and the next file
       // starts another.
       const timer = setTimeout(() => {
         child.kill();
         if (this.child === child) this.child = undefined;
-        unavailable("ne répond pas");
+        unavailable("does not answer");
       }, this.timeout);
       child.on("message", onMessage);
       child.on("exit", onExit);

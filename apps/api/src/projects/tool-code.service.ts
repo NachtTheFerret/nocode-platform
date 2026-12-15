@@ -21,15 +21,27 @@ import {
 } from "#src/projects/repository.service";
 
 /** The commit of what the tool writes: the next update is known by it in the history. */
-export const TOOL_MESSAGE = "chore: code de l'outil";
+export const TOOL_MESSAGE = "chore: code of the tool";
 /** Of what it wrote before, for the applications added since the last one. */
-const BEFORE_MESSAGE = "chore: code de l'outil, avant sa mise à jour";
-const UPDATE_MESSAGE = "chore: mettre à jour le code de l'outil";
-const REQUEST_TITLE = "Mettre à jour le code de l'outil";
+const BEFORE_MESSAGE = "chore: code of the tool, before its update";
+const UPDATE_MESSAGE = "chore: update the code of the tool";
+const REQUEST_TITLE = "Update the code of the tool";
 
-/** Flat: `outil/…` has no place in a repository with a branch named `outil`. */
-const UPDATE_BRANCH = "mise-a-jour-outil";
-const UPDATE_BRANCHES = new RegExp(`^${UPDATE_BRANCH}(-\\d+)?$`);
+/**
+ * The subjects that tell the code of the tool in the history of a project: the French ones are
+ * those of the projects made before the tool spoke English.
+ */
+const SUBJECTS = [
+  TOOL_MESSAGE,
+  STARTER_MESSAGE,
+  "chore: code de l'outil",
+  "chore: monorepo de départ",
+];
+
+/** Flat: `tool/…` has no place in a repository with a branch named `tool`. */
+const UPDATE_BRANCH = "tool-update";
+/** An update still open may have the name it had in French. */
+const UPDATE_BRANCHES = new RegExp(`^(?:${UPDATE_BRANCH}|mise-a-jour-outil)(-\\d+)?$`);
 /** The names tried, for a branch made meanwhile under the one that was free. */
 const NAME_ATTEMPTS = 5;
 
@@ -64,7 +76,7 @@ export class ToolCodeService {
     const found = await this.executor.toolCode(projectId, {
       branch,
       email: PLATFORM_AUTHOR.email,
-      subjects: [TOOL_MESSAGE, STARTER_MESSAGE],
+      subjects: SUBJECTS,
     });
     if (found.commit === null) {
       return {

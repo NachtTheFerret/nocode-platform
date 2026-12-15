@@ -197,7 +197,25 @@
     "noFolders": "Le dépôt n'a encore aucun dossier dans apps/ : chaque application du projet y sera un dossier.",
     "stale": "Le dépôt n'a pas pu être relu : voici les applications telles que lues la dernière fois.",
     "unrecognisedTitle": "Pas reconnues",
-    "folderBack": "Son dossier est revenu dans le dépôt : elle n'est plus à supprimer."
+    "folderBack": "Son dossier est revenu dans le dépôt : elle n'est plus à supprimer.",
+    "reason": {
+      "name": "Son nom ne peut pas être un identifiant : des minuscules, des chiffres et des tirets, une lettre d'abord, 50 caractères au plus.",
+      "no_package": "Pas de package.json : ce dossier n'est pas une application.",
+      "not_json": "Son package.json n'est pas un objet JSON.",
+      "neither": "Ni une API (@nestjs/core et @repo/workflow dans ses dépendances), ni un site (vite).",
+      "submodule": "Un sous-module : l'outil ne lit pas son code.",
+      "symlink": "Un lien, pas un dossier.",
+      "full": "Le projet a déjà 12 applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier."
+    },
+    "reasonInList": {
+      "name": "son nom ne peut pas être un identifiant",
+      "no_package": "pas de package.json",
+      "not_json": "son package.json n'est pas un objet JSON",
+      "neither": "ni une API, ni un site",
+      "submodule": "un sous-module",
+      "symlink": "un lien, pas un dossier",
+      "full": "le projet a déjà 12 applications"
+    }
   },
   "newApplication": {
     "nameTaken": "Ce projet a déjà une application de ce nom.",

@@ -189,7 +189,25 @@
     "noFolders": "The repository has no folders in apps/ yet: each application of the project will be a folder there.",
     "stale": "The repository could not be refreshed: these are the applications as they were last read.",
     "unrecognisedTitle": "Not recognised",
-    "folderBack": "Its folder is back in the repository: it no longer needs to be deleted."
+    "folderBack": "Its folder is back in the repository: it no longer needs to be deleted.",
+    "reason": {
+      "name": "Its name cannot be an identifier: lowercase letters, digits and hyphens, a letter first, 50 characters at most.",
+      "no_package": "No package.json: this folder is not an application.",
+      "not_json": "Its package.json is not a JSON object.",
+      "neither": "Neither an API (@nestjs/core and @repo/workflow in its dependencies) nor a site (vite).",
+      "submodule": "A submodule: the tool does not read its code.",
+      "symlink": "A link, not a folder.",
+      "full": "The project already has 12 applications, the most the tool holds: delete one that no longer has a folder."
+    },
+    "reasonInList": {
+      "name": "its name cannot be an identifier",
+      "no_package": "no package.json",
+      "not_json": "its package.json is not a JSON object",
+      "neither": "neither an API nor a site",
+      "submodule": "a submodule",
+      "symlink": "a link, not a folder",
+      "full": "the project already has 12 applications"
+    }
   },
   "newApplication": {
     "nameTaken": "This project already has an application with this name.",

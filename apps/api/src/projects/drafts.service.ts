@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { type Db, draftsTable } from "@repo/db";
 import {
-  CONFLICT_MARKER,
   type commitDraftsSchema,
   commitTitleProblem,
   type Draft,
   type DraftSummary,
+  draftConflicts,
   MAX_DRAFT_LENGTH,
   type MigrationHint,
   type deleteFileSchema,
@@ -127,7 +127,7 @@ export class DraftsService {
         updatedAt: row.updatedAt.toISOString(),
         savedBy: row.savedBy,
         stale: (current.get(row.path) ?? null) !== row.baseSha,
-        conflicted: row.encoding === "utf-8" && (row.content?.includes(CONFLICT_MARKER) ?? false),
+        conflicted: row.encoding === "utf-8" && draftConflicts(row.content ?? ""),
       })),
     };
   }
@@ -379,11 +379,10 @@ export class DraftsService {
         ({ content, encoding } = fromRow);
       } else if (onBranch) {
         if (onBranch.content === null) {
-          // Said as it is in the console, as the formatter's refusals are.
           throw new ExecutorError(
             413,
             "too_large",
-            "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
+            `${from} is too large for a draft: more than 2 MB`,
           );
         }
         ({ content, encoding } = onBranch);
@@ -719,11 +718,12 @@ export class DraftsService {
   async commit(projectId: string, body: z.output<typeof commitDraftsSchema>) {
     await this.repositories.existing(projectId);
     await this.branchCommits.refuseProtected(projectId, body.branch);
-    const problem = commitTitleProblem(
-      body.message,
-      await this.repositories.commitConvention(projectId),
-    );
-    if (problem !== undefined) throw new ExecutorError(400, "commit_convention", problem);
+    const convention = await this.repositories.commitConvention(projectId);
+    const problem = commitTitleProblem(body.message, convention);
+    if (problem !== undefined) {
+      const said = convention.kind === "pattern" ? convention.pattern : undefined;
+      throw new ExecutorError(400, "commit_convention", problem, undefined, said);
+    }
     const paths = [...new Set(body.paths)];
     const rows = await this.db
       .select()
@@ -744,7 +744,7 @@ export class DraftsService {
       );
     }
     const conflicted = rows.filter(
-      (row) => row.encoding === "utf-8" && row.content?.includes(CONFLICT_MARKER),
+      (row) => row.encoding === "utf-8" && draftConflicts(row.content ?? ""),
     );
     if (conflicted.length > 0) {
       throw new ExecutorError(
@@ -819,11 +819,7 @@ export class DraftsService {
   async lock(projectId: string, { branch }: z.output<typeof startLockfileSchema>) {
     await this.repositories.existing(projectId);
     await this.branchCommits.refuseProtected(projectId, branch);
-    const job = await this.repositories.startLockfile(
-      projectId,
-      branch,
-      "chore: versions des paquets",
-    );
+    const job = await this.repositories.startLockfile(projectId, branch, "chore: package versions");
     this.checkAndDeploy(projectId, branch);
     return job;
   }
@@ -849,10 +845,10 @@ function migrationMessage(hints: MigrationHint[]) {
     hint.type === "create" ? [schemaName(hint.entity)] : [],
   );
   return [
-    "chore: migration de la base",
+    "chore: database migration",
     ...(hints.length > 0 ? [""] : []),
-    ...(renamed.length > 0 ? [`Renommages : ${renamed.join(", ")}`] : []),
-    ...(created.length > 0 ? [`Ajouts : ${created.join(", ")}`] : []),
+    ...(renamed.length > 0 ? [`Renamed: ${renamed.join(", ")}`] : []),
+    ...(created.length > 0 ? [`Added: ${created.join(", ")}`] : []),
   ].join("\n");
 }
 

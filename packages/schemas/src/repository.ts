@@ -1,11 +1,13 @@
 import { z } from "zod";
 
+import { say } from "./say";
+
 // The git repository of a project, which the executor holds (ADR 0020), as the API and the pages
 // share it.
 
 const datetime = z.iso.datetime({ offset: true });
 
-const commitSha = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/, { error: () => say("common.commit") });
 
 /**
  * A branch name the executor takes: letters, digits, `.`, `_`, `-`, and `/` between parts, none
@@ -15,9 +17,9 @@ const commitSha = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit")
 export const branchNameSchema = z
   .string()
   .trim()
-  .min(1, "Nom de branche requis")
-  .max(200, "200 caractères au plus")
-  .regex(/^[A-Za-z0-9._/-]+$/, "Lettres sans accent, chiffres, « . », « _ », « - » et « / »")
+  .min(1, { error: () => say("branch.required") })
+  .max(200, { error: () => say("common.maxCharacters", { max: "200" }) })
+  .regex(/^[A-Za-z0-9._/-]+$/, { error: () => say("branch.characters") })
   .refine(
     (name) =>
       !name.includes("..") &&
@@ -31,7 +33,7 @@ export const branchNameSchema = z
             !part.startsWith("-") &&
             !part.endsWith(".lock"),
         ),
-    "Pas de « .. », de partie vide ou qui commence par « . » ou « - », ni de partie qui finit par « .lock », ni de « . » à la fin",
+    { error: () => say("branch.parts") },
   );
 
 /** The address of a remote: https, without credentials, which the token carries instead. */
@@ -39,17 +41,24 @@ export const remoteUrlSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine((url) => {
-    try {
-      const parsed = new URL(url);
-      return parsed.protocol === "https:" && !parsed.username && !parsed.password;
-    } catch {
-      return false;
-    }
-  }, "Une adresse https, sans identifiant ni mot de passe : le jeton se donne à part");
+  .refine(
+    (url) => {
+      try {
+        const parsed = new URL(url);
+        return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+      } catch {
+        return false;
+      }
+    },
+    { error: () => say("url.remote") },
+  );
 
 /** A token that reads and pushes the remote; it never comes back from the API. */
-export const repositoryTokenSchema = z.string().trim().min(1, "Jeton requis").max(4096);
+export const repositoryTokenSchema = z
+  .string()
+  .trim()
+  .min(1, { error: () => say("remote.token") })
+  .max(4096);
 
 export const remoteSchema = z.object({
   url: remoteUrlSchema,
@@ -62,10 +71,11 @@ export const remoteSchema = z.object({
  * holds to this): never its main branch, that Production follows. Protected, Production would
  * leave the editor of the new project read only (test of 2026-12-15, L7).
  */
-const WORKING_BRANCHES: ReadonlyMap<string, string> = new Map([
-  ["dev", "de Local et de Dev"],
-  ["staging", "de Staging"],
-]);
+const WORKING_BRANCHES: ReadonlyMap<string, "branch.workingDev" | "branch.workingStaging"> =
+  new Map([
+    ["dev", "branch.workingDev"],
+    ["staging", "branch.workingStaging"],
+  ]);
 
 /**
  * How a project gets its repository: `empty`, a new monorepo committed by the platform, pushed to
@@ -79,13 +89,13 @@ export const createRepositorySchema = z
     remote: remoteSchema.optional(),
   })
   .refine((body) => body.start === "empty" || body.remote !== undefined, {
-    message: "Adresse du dépôt requise",
+    error: () => say("remote.address"),
     path: ["remote"],
   })
   .refine((body) => body.start === "remote" || !WORKING_BRANCHES.has(body.defaultBranch), {
     error: ({ input }) => {
       const { defaultBranch } = input as { defaultBranch: string };
-      return `« ${defaultBranch} » est déjà la branche ${WORKING_BRANCHES.get(defaultBranch)} : Production, protégée, la rendrait en lecture seule. Choisissez-en une autre, « main » par exemple.`;
+      return say(WORKING_BRANCHES.get(defaultBranch)!, { name: defaultBranch });
     },
     path: ["defaultBranch"],
   });
@@ -157,9 +167,11 @@ export const commitConventionSchema = z.discriminatedUnion("kind", [
     // Not trimmed: a space it ends with is part of what it asks.
     pattern: z
       .string()
-      .min(1, "Une expression régulière")
-      .max(MAX_COMMIT_PATTERN, `${MAX_COMMIT_PATTERN} caractères au plus`)
-      .refine(compiles, "Cette expression régulière ne se lit pas"),
+      .min(1, { error: () => say("commit.pattern") })
+      .max(MAX_COMMIT_PATTERN, {
+        error: () => say("common.maxCharacters", { max: MAX_COMMIT_PATTERN }),
+      })
+      .refine(compiles, { error: () => say("commit.patternUnreadable") }),
   }),
 ]);
 
@@ -179,14 +191,12 @@ export function commitTitleProblem(
 ): string | undefined {
   const title = commitTitleOf(message);
   if (convention.kind === "conventional") {
-    return CONVENTIONAL_TITLE.test(title)
-      ? undefined
-      : "Le titre suit Conventional Commits : type(portée): description, comme « feat(commandes): prévenir le client ».";
+    return CONVENTIONAL_TITLE.test(title) ? undefined : say("commit.conventional");
   }
   if (convention.kind === "pattern") {
     return new RegExp(convention.pattern, "u").test(title)
       ? undefined
-      : `Le titre suit l'expression régulière du projet : ${convention.pattern}`;
+      : say("commit.followsPattern", { pattern: convention.pattern });
   }
   return undefined;
 }
@@ -242,7 +252,7 @@ export const repositoryPathQuerySchema = z.object({
 export const repositoryFileQuerySchema = repositoryPathQuerySchema.extend({
   commit: z
     .string()
-    .regex(/^[0-9a-f]{40}$/, "Un identifiant de commit")
+    .regex(/^[0-9a-f]{40}$/, { error: () => say("common.commit") })
     .optional(),
 });
 
@@ -370,6 +380,12 @@ export const REPOSITORY_PROBLEMS = [
   "target_absent",
   /** A request from a branch of another repository (a fork): the tool has not its branch. */
   "fork_request",
+  /** The formatter cannot read the code: `said` is why, in its own words. */
+  "unformatted",
+  /** Code nested too deep for the formatter. */
+  "too_nested",
+  /** The formatter did not start, or did not answer in time. */
+  "formatter_unavailable",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);
@@ -381,8 +397,9 @@ export const repositoryErrorSchema = z.object({
   /** The files a merge conflicts in (`merge_conflict`). */
   paths: z.array(z.string()).optional(),
   /**
-   * What the host said when it refused (`host_forbidden`, `host_refused`), in its own words, to be
-   * shown as they are (ADR 0029).
+   * The words of another, shown as they are: of the host that refused (`host_forbidden`,
+   * `host_refused`, ADR 0029), or of the formatter (`unformatted`). Of `commit_convention`, the
+   * regular expression of the project, when it has one.
    */
   said: z.string().optional(),
 });
@@ -403,18 +420,21 @@ export const repositoryPathSchema = z
   .string()
   .min(1)
   .max(1024)
-  .refine((path) => {
-    const parts = path.split("/");
-    return (
-      !path.includes("\\") &&
-      // oxlint-disable-next-line no-control-regex -- control characters are what it refuses
-      !/[\u0000-\u001f\u007f]/.test(path) &&
-      !path.startsWith("-") &&
-      parts.every((part) => part !== "" && part !== "." && part !== ".." && part !== ".git")
-    );
-  }, "Un chemin du dépôt, sans « .. », « . », « .git » ni « / » au début ou à la fin");
+  .refine(
+    (path) => {
+      const parts = path.split("/");
+      return (
+        !path.includes("\\") &&
+        // oxlint-disable-next-line no-control-regex -- control characters are what it refuses
+        !/[\u0000-\u001f\u007f]/.test(path) &&
+        !path.startsWith("-") &&
+        parts.every((part) => part !== "" && part !== "." && part !== ".." && part !== ".git")
+      );
+    },
+    { error: () => say("path.format") },
+  );
 
-const objectIdSchema = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
+const objectIdSchema = z.string().regex(/^[0-9a-f]{40}$/, { error: () => say("common.commit") });
 
 /** The text a draft holds at most: the most the editor reads of a file. */
 export const MAX_DRAFT_LENGTH = 2 * 1024 * 1024;
@@ -426,8 +446,10 @@ export const MAX_DRAFT_LENGTH = 2 * 1024 * 1024;
  */
 export const formatFileSchema = z.object({
   branch: branchNameSchema,
-  path: repositoryPathSchema.refine((path) => path.endsWith(".ts"), "Un fichier TypeScript (.ts)"),
-  content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+  path: repositoryPathSchema.refine((path) => path.endsWith(".ts"), {
+    error: () => say("path.typescript"),
+  }),
+  content: z.string().max(MAX_DRAFT_LENGTH, { error: () => say("common.maxSize") }),
 });
 
 export const formattedFileSchema = z.object({ content: z.string() });
@@ -465,7 +487,10 @@ export const saveDraftSchema = z
   .object({
     branch: branchNameSchema,
     path: repositoryPathSchema,
-    content: z.string().max(MAX_BASE64_LENGTH, "2 Mo au plus").nullable(),
+    content: z
+      .string()
+      .max(MAX_BASE64_LENGTH, { error: () => say("common.maxSize") })
+      .nullable(),
     encoding: draftEncodingSchema.default("utf-8"),
     /** The commit of the branch the file was read at. */
     base: objectIdSchema,
@@ -483,12 +508,12 @@ export const saveDraftSchema = z
     const issue = (message: string) =>
       context.addIssue({ code: "custom", message, path: ["content"] });
     if (draft.encoding === "utf-8") {
-      if (draft.content.length > MAX_DRAFT_LENGTH) issue("2 Mo au plus");
+      if (draft.content.length > MAX_DRAFT_LENGTH) issue(say("common.maxSize"));
     } else if (draft.content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(draft.content)) {
       // A plain class, never a repeated group: a regular expression on megabytes stays linear.
-      issue("Des octets en base64");
+      issue(say("common.base64"));
     } else if (bytesOfBase64(draft.content) > MAX_DRAFT_LENGTH) {
-      issue("2 Mo au plus");
+      issue(say("common.maxSize"));
     }
   });
 
@@ -511,18 +536,17 @@ export const saveDraftsSchema = z.object({
     .array(
       z.object({
         path: repositoryPathSchema,
-        content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+        content: z.string().max(MAX_DRAFT_LENGTH, { error: () => say("common.maxSize") }),
         base: objectIdSchema,
         baseSha: objectIdSchema.nullable(),
         previous: previousDraftSchema,
       }),
     )
     .min(1)
-    .max(MAX_DRAFTS_TOGETHER, `${MAX_DRAFTS_TOGETHER} fichiers au plus`)
-    .refine(
-      (drafts) => new Set(drafts.map((draft) => draft.path)).size === drafts.length,
-      "Chaque fichier une fois",
-    ),
+    .max(MAX_DRAFTS_TOGETHER, { error: () => say("files.tooMany", { max: MAX_DRAFTS_TOGETHER }) })
+    .refine((drafts) => new Set(drafts.map((draft) => draft.path)).size === drafts.length, {
+      error: () => say("files.once"),
+    }),
 });
 
 export const draftRefSchema = z.object({ branch: branchNameSchema, path: repositoryPathSchema });
@@ -541,12 +565,12 @@ const rewritesSchema = z
   .array(
     z.object({
       path: repositoryPathSchema,
-      content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+      content: z.string().max(MAX_DRAFT_LENGTH, { error: () => say("common.maxSize") }),
       base: objectIdSchema,
       baseSha: objectIdSchema.nullable(),
     }),
   )
-  .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
+  .max(MAX_REWRITES, { error: () => say("files.tooMany", { max: MAX_REWRITES }) })
   .default([]);
 
 /**
@@ -562,7 +586,10 @@ export const moveDraftSchema = z
      * The text `to` gets in place of the one of `from`: its imports named from its new place.
      * None, the text moves as it is; a binary file has no text to give.
      */
-    content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus").optional(),
+    content: z
+      .string()
+      .max(MAX_DRAFT_LENGTH, { error: () => say("common.maxSize") })
+      .optional(),
     /**
      * The other files whose imports name the file moved, named again at its new place: saved
      * with the move, all or none, each from what it was read at. One that comes back to the text
@@ -570,13 +597,13 @@ export const moveDraftSchema = z
      */
     rewrites: rewritesSchema,
   })
-  .refine((move) => move.from !== move.to, { message: "Un autre chemin", path: ["to"] })
+  .refine((move) => move.from !== move.to, { error: () => say("path.other"), path: ["to"] })
   .refine(
     ({ from, to, rewrites }) => {
       const paths = rewrites.map((rewrite) => rewrite.path);
       return new Set([from, to, ...paths]).size === paths.length + 2;
     },
-    { message: "Chaque fichier une fois, sans celui déplacé", path: ["rewrites"] },
+    { error: () => say("files.onceMoved"), path: ["rewrites"] },
   );
 
 /**
@@ -600,7 +627,7 @@ export const deleteFileSchema = z
      */
     deletes: z
       .array(repositoryPathSchema)
-      .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
+      .max(MAX_REWRITES, { error: () => say("files.tooMany", { max: MAX_REWRITES }) })
       .default([]),
   })
   .refine(
@@ -608,7 +635,7 @@ export const deleteFileSchema = z
       const paths = [...rewrites.map((rewrite) => rewrite.path), ...deletes];
       return new Set([path, ...paths]).size === paths.length + 1;
     },
-    { message: "Chaque fichier une fois, sans celui supprimé", path: ["rewrites"] },
+    { error: () => say("files.onceDeleted"), path: ["rewrites"] },
   );
 
 export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
@@ -669,7 +696,7 @@ export const goneDraftBranchesSchema = z.object({
 export const rebranchDraftsSchema = z
   .object({ from: branchNameSchema, to: branchNameSchema })
   .refine((body) => body.from !== body.to, {
-    message: "Une autre branche que celle des brouillons",
+    error: () => say("branch.otherThanDrafts"),
     path: ["to"],
   });
 
@@ -709,22 +736,35 @@ export const mergedDraftSchema = z.object({
   draft: draftSchema,
 });
 
-/** The markers a merge leaves where both sides changed the same lines. */
-export const CONFLICT_MARKER = "<<<<<<< Votre brouillon";
+/** The marker a merge of the executor leaves where both sides changed the same lines. */
+export const CONFLICT_MARKER = "<<<<<<< Your draft";
+/** The mark of a draft merged before the tool spoke English, still to settle. */
+const CONFLICT_MARKERS = [CONFLICT_MARKER, "<<<<<<< Votre brouillon"];
+
+/** Whether a draft still has conflicts to settle. */
+export const draftConflicts = (text: string) =>
+  CONFLICT_MARKERS.some((marker) => text.includes(marker));
 
 export const commitDraftsSchema = z.object({
   branch: branchNameSchema,
   message: z
     .string()
     .trim()
-    .min(1, "Écrivez un message de commit")
-    .max(10_000, "10 000 caractères au plus"),
+    .min(1, { error: () => say("commit.message") })
+    .max(10_000, { error: () => say("common.maxCharacters", { max: "10 000" }) }),
   author: z.object({
-    name: z.string().trim().min(1, "Votre nom, pour l'auteur du commit").max(200),
-    email: z.email("Une adresse e-mail").max(320),
+    name: z
+      .string()
+      .trim()
+      .min(1, { error: () => say("commit.author") })
+      .max(200),
+    email: z.email({ error: () => say("common.email") }).max(320),
   }),
   /** The drafts to commit, by path: the others stay. */
-  paths: z.array(repositoryPathSchema).min(1, "Cochez au moins un fichier").max(1000),
+  paths: z
+    .array(repositoryPathSchema)
+    .min(1, { error: () => say("commit.files") })
+    .max(1000),
 });
 
 export const committedSchema = z.object({
@@ -745,7 +785,10 @@ export type DraftSummary = z.infer<typeof draftSummarySchema>;
  */
 export const repositorySearchSchema = z.object({
   branch: branchNameSchema,
-  query: z.string().min(1, "Un texte à chercher").max(200, "200 caractères au plus"),
+  query: z
+    .string()
+    .min(1, { error: () => say("search.text") })
+    .max(200, { error: () => say("common.maxCharacters", { max: "200" }) }),
   /** « Aa »: the case counts. */
   caseSensitive: z.boolean().default(false),
   /** « ab »: only a whole word, which letters, digits, `_` and `$` continue. */
@@ -995,8 +1038,12 @@ export type DevState = z.infer<typeof devStateSchema>;
 /** A commit as the executor names it. */
 /** Who opens or merges: as the commits of the tool are signed, from the settings of the console. */
 const authorSchema = z.object({
-  name: z.string().trim().min(1, "Votre nom, pour l'auteur").max(200),
-  email: z.email("Une adresse e-mail").max(320),
+  name: z
+    .string()
+    .trim()
+    .min(1, { error: () => say("common.author") })
+    .max(200),
+  email: z.email({ error: () => say("common.email") }).max(320),
 });
 
 /**
@@ -1099,13 +1146,17 @@ export const mergeRequestsSchema = z.object({ requests: z.array(mergeRequestSche
 
 export const newMergeRequestSchema = z
   .object({
-    title: z.string().trim().min(1, "Un titre").max(200, "200 caractères au plus"),
+    title: z
+      .string()
+      .trim()
+      .min(1, { error: () => say("request.title") })
+      .max(200, { error: () => say("common.maxCharacters", { max: "200" }) }),
     source: branchNameSchema,
     target: branchNameSchema,
     author: authorSchema,
   })
   .refine((request) => request.source !== request.target, {
-    message: "La source et la cible sont deux branches différentes",
+    error: () => say("request.sameBranch"),
     path: ["target"],
   });
 
@@ -1165,7 +1216,7 @@ export const resolveConflictsSchema = z.object({
         z.strictObject({ path: repositoryPathSchema, keep: z.enum(["source", "target"]) }),
         z.strictObject({
           path: repositoryPathSchema,
-          content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+          content: z.string().max(MAX_DRAFT_LENGTH, { error: () => say("common.maxSize") }),
         }),
       ]),
     )
@@ -1183,7 +1234,7 @@ export function hasConflictMarks(text: string, source: string, target: string) {
 }
 
 /** The name of the tool's side in the conflicts of an update of its code, git's marks included. */
-export const TOOL_SIDE = "outil";
+export const TOOL_SIDE = "tool";
 
 /**
  * The code the tool wrote in a project, against what it writes today (ADR 0030, K2): what an update

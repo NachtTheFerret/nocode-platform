@@ -771,7 +771,7 @@ describe("the first start of a repository that exists, once linked", () => {
         upcoming: false,
       },
     ],
-    unrecognised: [{ folder: "docs", reason: "pas de package.json" }],
+    unrecognised: [{ folder: "docs", reason: "no_package" }],
   };
 
   async function link() {

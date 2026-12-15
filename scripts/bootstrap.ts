@@ -405,7 +405,7 @@ async function bootstrap() {
       mkdirSync(migrations, { recursive: true });
       writeFileSync(
         join(migrations, "README.md"),
-        "Migrations du projet, écrites par `pnpm --filter @repo/db db:generate`.\n",
+        "Migrations of the project, written by `pnpm --filter @repo/db db:generate`.\n",
       );
     }
   }

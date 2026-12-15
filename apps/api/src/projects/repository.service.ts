@@ -63,9 +63,9 @@ const PRODUCTION_BRANCH = FIXED_ENVIRONMENTS.find(
 )!.branch;
 
 /** Who commits what the platform writes itself, such as the monorepo a project starts from. */
-export const PLATFORM_AUTHOR = { name: "Outil no-code", email: "nocode@localhost" };
-export const STARTER_MESSAGE = "chore: monorepo de départ";
-const MIGRATION_MESSAGE = "chore: première migration de la base";
+export const PLATFORM_AUTHOR = { name: "No-code tool", email: "nocode@localhost" };
+export const STARTER_MESSAGE = "chore: starter monorepo";
+const MIGRATION_MESSAGE = "chore: first database migration";
 
 type Row = typeof repositoriesTable.$inferSelect;
 
@@ -660,7 +660,13 @@ export class RepositoryService {
     }
     const [first] = errors;
     if (first) {
-      throw new ExecutorError(400, "invalid", `Ce code ne se formate pas : ${first}`);
+      throw new ExecutorError(
+        400,
+        "unformatted",
+        `The code cannot be formatted: ${first}`,
+        undefined,
+        first,
+      );
     }
     return { content: code };
   }

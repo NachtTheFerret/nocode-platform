@@ -891,7 +891,7 @@ describe("a refusal without a message (test of 2026-12-13, J20)", () => {
 
     expect(run.error).toMatchObject({
       status: 404,
-      message: "Le workflow a refusé la demande (statut 404).",
+      message: "The workflow refused the request (status 404).",
     });
   });
 });

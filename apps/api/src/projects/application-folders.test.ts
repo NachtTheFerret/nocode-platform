@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  NEITHER,
-  NO_PACKAGE,
-  NOT_A_SLUG,
-  NOT_JSON,
-  readFolder,
-} from "#src/projects/application-folders";
+import { readFolder } from "#src/projects/application-folders";
 
 const manifest = (dependencies: object, devDependencies: object = {}) =>
   JSON.stringify({ name: "app", dependencies, devDependencies });
@@ -32,29 +26,29 @@ describe("a folder of apps/, read as an application", () => {
   it("is neither without both packages of an API or Vite, and says so", () => {
     expect(readFolder("shop", manifest({ "@nestjs/core": "1" }))).toEqual({
       folder: "shop",
-      reason: NEITHER,
+      reason: "neither",
     });
     expect(readFolder("shop", JSON.stringify({ name: "shop" }))).toEqual({
       folder: "shop",
-      reason: NEITHER,
+      reason: "neither",
     });
     expect(readFolder("shop", JSON.stringify({ dependencies: ["vite"] }))).toEqual({
       folder: "shop",
-      reason: NEITHER,
+      reason: "neither",
     });
   });
 
   it("needs a package.json that is a JSON object", () => {
-    expect(readFolder("shop", null)).toEqual({ folder: "shop", reason: NO_PACKAGE });
+    expect(readFolder("shop", null)).toEqual({ folder: "shop", reason: "no_package" });
     for (const text of ["{", "", "[]", "null", "42"]) {
-      expect(readFolder("shop", text)).toEqual({ folder: "shop", reason: NOT_JSON });
+      expect(readFolder("shop", text)).toEqual({ folder: "shop", reason: "not_json" });
     }
   });
 
   it("needs a name that is an identifier of the console, whatever it holds", () => {
     const api = manifest({ "@nestjs/core": "1", "@repo/workflow": "1" });
     for (const folder of ["Shop", "my_app", "2shop", "shop-", "a".repeat(51)]) {
-      expect(readFolder(folder, api)).toEqual({ folder, reason: NOT_A_SLUG });
+      expect(readFolder(folder, api)).toEqual({ folder, reason: "name" });
     }
     expect(readFolder("a".repeat(50), api)).toEqual({ folder: "a".repeat(50), type: "api" });
     expect(readFolder("my-shop-2", api)).toEqual({ folder: "my-shop-2", type: "api" });

@@ -348,7 +348,7 @@ describe("the workflow engine of the API", () => {
 
     expect(body).toMatchObject({
       statusCode: 404,
-      message: "Le workflow a refusé la demande (statut 404).",
+      message: "The workflow refused the request (status 404).",
     });
   });
 });

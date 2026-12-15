@@ -120,25 +120,23 @@ describe("a statement Postgres refuses in a request (test of 2026-12-13, J21)", 
     const { body } = await get(`visit?site=${NOWHERE}`).expect(422);
     expect(body).toEqual({
       statusCode: 422,
-      message: "site_id ne renvoie à aucune ligne de refusal_probe_sites.",
+      message: "site_id points to no row of refusal_probe_sites.",
     });
 
     const inWorkflow = await get(`visit-in-workflow?site=${NOWHERE}`).expect(422);
-    expect(inWorkflow.body.message).toBe(
-      "site_id ne renvoie à aucune ligne de refusal_probe_sites.",
-    );
+    expect(inWorkflow.body.message).toBe("site_id points to no row of refusal_probe_sites.");
   });
 
   it("answers 422 for a missing value and one a check refuses", async () => {
     const missing = await get("site").expect(422);
     expect(missing.body).toEqual({
       statusCode: 422,
-      message: "name est obligatoire dans refusal_probe_sites.",
+      message: "name is required in refusal_probe_sites.",
     });
 
     const negative = await get("site?name=Parc&size=-1").expect(422);
     expect(negative.body.message).toBe(
-      "Une valeur ne respecte pas la règle refusal_probe_sites_size_check de refusal_probe_sites.",
+      "A value breaks the rule refusal_probe_sites_size_check of refusal_probe_sites.",
     );
   });
 
@@ -148,13 +146,13 @@ describe("a statement Postgres refuses in a request (test of 2026-12-13, J21)", 
     const taken = await get(`site?name=Parc&id=${NOWHERE}`).expect(409);
     expect(taken.body).toEqual({
       statusCode: 409,
-      message: "Valeur déjà prise pour name : une autre ligne de refusal_probe_sites l'a déjà.",
+      message: "Value already taken for name: another row of refusal_probe_sites has it.",
     });
 
     await get(`visit?site=${SITE}`).expect(200);
     const pointed = await get("delete-site").expect(409);
     expect(pointed.body.message).toBe(
-      "Des lignes de refusal_probe_visits renvoient encore à cette ligne de refusal_probe_sites.",
+      "Rows of refusal_probe_visits still point to this row of refusal_probe_sites.",
     );
   });
 

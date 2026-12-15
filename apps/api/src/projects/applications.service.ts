@@ -6,6 +6,7 @@ import {
   type createApplicationSchema,
   type CreatedApplication,
   MAX_APPLICATIONS,
+  type UnrecognisedFolder,
   type RepositoryTree,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
@@ -13,7 +14,7 @@ import type { z } from "zod";
 
 import { DB } from "#src/database";
 import { isUniqueViolation } from "#src/postgres-errors";
-import { type FolderRead, readFolder, SUBMODULE, SYMLINK } from "#src/projects/application-folders";
+import { type FolderRead, readFolder } from "#src/projects/application-folders";
 import { DevService } from "#src/projects/dev.service";
 import { DraftsService } from "#src/projects/drafts.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
@@ -21,8 +22,6 @@ import { RepositoryService } from "#src/projects/repository.service";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Row = typeof applicationsTable.$inferSelect;
-
-const FULL = `Le projet a déjà ${MAX_APPLICATIONS} applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.`;
 
 export function applicationOf(row: Row): Application {
   return {
@@ -88,8 +87,8 @@ export class ApplicationsService {
     }
     const folders = await Promise.all(
       tree.entries.map(async (entry): Promise<FolderRead | undefined> => {
-        if (entry.type === "submodule") return { folder: entry.name, reason: SUBMODULE };
-        if (entry.type === "symlink") return { folder: entry.name, reason: SYMLINK };
+        if (entry.type === "submodule") return { folder: entry.name, reason: "submodule" };
+        if (entry.type === "symlink") return { folder: entry.name, reason: "symlink" };
         if (entry.type !== "folder") return undefined;
         let manifest: string | null = null;
         try {
@@ -128,7 +127,7 @@ export class ApplicationsService {
     const rows = await this.rows(tx, projectId);
     const bySlug = new Map(rows.map((row) => [row.slug, row]));
     const names = new Set(rows.map((row) => row.name));
-    const unrecognised: { folder: string; reason: string }[] = [];
+    const unrecognised: UnrecognisedFolder[] = [];
     const found = new Set<string>();
     let count = rows.length;
     let changed = false;
@@ -154,7 +153,7 @@ export class ApplicationsService {
         continue;
       }
       if (count >= MAX_APPLICATIONS) {
-        unrecognised.push({ folder: folder.folder, reason: FULL });
+        unrecognised.push({ folder: folder.folder, reason: "full" });
         continue;
       }
       const name = freeName(folder.folder, names);

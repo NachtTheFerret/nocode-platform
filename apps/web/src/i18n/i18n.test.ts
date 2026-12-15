@@ -11,8 +11,9 @@ const files: Record<string, Record<string, unknown> | undefined> = {
     eager: true,
     import: "default",
   }),
-  // Kept with the index of the code, which says them.
+  // Kept with the packages that say them.
   "../locales/en/code.json": SOURCE_WORDS.code,
+  "../locales/en/forms.json": SOURCE_WORDS.forms,
 };
 
 const PLURAL = /_(?:zero|one|two|few|many|other)$/;

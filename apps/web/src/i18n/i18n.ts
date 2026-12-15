@@ -1,4 +1,5 @@
-import { speakWith } from "@repo/element-index/say";
+import { speakWith as speakOfCode } from "@repo/element-index/say";
+import { speakWith as speakOfForms } from "@repo/schemas/say";
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 
@@ -35,8 +36,10 @@ void i18n.use(initReactI18next).init({
 // `{{name, of}}`, for the languages that join the two (formats.ts).
 i18n.services.formatter?.add("of", (name: unknown) => ofName(String(name)));
 
-// What the index of the code and its edits say, in the language shown.
-speakWith((key, values) => i18n.t(`code:${key}`, values ?? {}));
+// What the packages say, in the language shown: the index of the code and its edits, the checks of
+// what is typed.
+speakOfCode((key, values) => i18n.t(`code:${key}`, values ?? {}));
+speakOfForms((key, values) => i18n.t(`forms:${key}`, values ?? {}));
 
 async function load(language: Language) {
   const folder = `../locales/${language}/`;

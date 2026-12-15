@@ -394,7 +394,10 @@ export function FollowLink({
             <p className="text-sm text-muted-foreground">
               {t("firstStart.ignored", {
                 list: apps.unrecognised
-                  .map(({ folder, reason }) => `${folder} (${reason})`)
+                  .map(
+                    ({ folder, reason }) =>
+                      `${folder} (${t(`projects:applications.reasonInList.${reason}`)})`,
+                  )
                   .join(", "),
               })}
             </p>

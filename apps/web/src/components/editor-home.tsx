@@ -141,6 +141,7 @@ function JobLine({
   job: Job;
   words: { running: string; passed: string; failed: string };
 }) {
+  const { t } = useTranslation("editor");
   if (running(job)) {
     return (
       <p className="flex items-start gap-1.5">
@@ -149,7 +150,10 @@ function JobLine({
           className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground"
         />
         <span role="status">
-          {words.running} : {stepOf(job, "running") ?? STEP_NAMES.checkout.toLowerCase()}
+          {t("home.job.atStep", {
+            state: words.running,
+            step: stepOf(job, "running") ?? STEP_NAMES.checkout.toLowerCase(),
+          })}
         </span>
       </p>
     );
@@ -169,8 +173,11 @@ function JobLine({
       <p className="flex items-start gap-1.5">
         <CirclePause aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
         <span>
-          Déploiement retenu, <Time value={job.endedAt} /> : la migration de la base n'a pas pu
-          s'écrire.
+          <Trans
+            t={t}
+            i18nKey="home.job.held"
+            components={{ when: <Time value={job.endedAt} /> }}
+          />
         </span>
       </p>
     );
@@ -180,8 +187,8 @@ function JobLine({
     <p className="flex items-start gap-1.5">
       <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
       <span>
-        {words.failed}
-        {step ? ` : ${step}` : ""}, <Time value={job.endedAt} />
+        {step ? t("home.job.atStep", { state: words.failed, step }) : words.failed},{" "}
+        <Time value={job.endedAt} />
       </span>
     </p>
   );

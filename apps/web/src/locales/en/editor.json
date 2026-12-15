@@ -53,6 +53,10 @@
       "explorer": "Go back to the explorer",
       "save": "Save the draft",
       "all": "All the shortcuts"
+    },
+    "job": {
+      "atStep": "{{state}}: {{step}}",
+      "held": "Deployment held, <when/>: the migration of the database could not be written."
     }
   },
   "branch": {

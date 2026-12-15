@@ -484,14 +484,19 @@ function CutWorkflow({
   workflow: TestWorkflow;
   onEnabled: () => void;
 }) {
-  const enable = useTestAction(tested, "La réactivation a échoué.");
+  const { t } = useTranslation("testMode");
+  const enable = useTestAction(tested, t("disabled.failed"));
   return (
     <div className="flex flex-col gap-2 rounded-md border px-3 py-2 text-sm">
       <p role="status" className="flex items-start gap-2">
         <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
         <span>
-          <code className="font-mono">{workflow.slug}</code> est coupé dans {tested.name} : aucun
-          run ne partira, même si son événement est émis.
+          <Trans
+            t={t}
+            i18nKey="disabled.hint"
+            values={{ workflow: workflow.slug, environment: tested.name }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         </span>
       </p>
       <div>
@@ -512,7 +517,7 @@ function CutWorkflow({
             })
           }
         >
-          Réactiver
+          {t("disabled.enable")}
         </Button>
       </div>
       <FormError message={enable.failure} />

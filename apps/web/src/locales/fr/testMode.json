@@ -111,5 +111,11 @@
   },
   "nothingToTest": "{{environment}} ne déploie aucune API : rien à tester.",
   "openDashboard": "Ouvrir le tableau de bord de {{environment}}",
-  "noApi": "{{environment}} ne déploie aucune API."
+  "noApi": "{{environment}} ne déploie aucune API.",
+  "disabled": {
+    "failed": "La réactivation a échoué.",
+    "hint": "<code>{{workflow}}</code> est coupé dans {{environment}} : aucun run ne partira, même si son événement est émis.",
+    "enable": "Réactiver",
+    "refused": "{{workflow}} est coupé dans {{environment}} : réactivez-le pour qu'il prenne de nouveaux runs."
+  }
 }

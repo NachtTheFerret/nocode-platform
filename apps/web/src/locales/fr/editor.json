@@ -54,6 +54,10 @@
       "explorer": "Revenir à l'explorateur",
       "save": "Enregistrer le brouillon",
       "all": "Tous les raccourcis"
+    },
+    "job": {
+      "atStep": "{{state}} : {{step}}",
+      "held": "Déploiement retenu, <when/> : la migration de la base n'a pas pu s'écrire."
     }
   },
   "branch": {

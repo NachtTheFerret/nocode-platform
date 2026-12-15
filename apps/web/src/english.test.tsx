@@ -535,6 +535,19 @@ const entries: Record<string, { name: string; path: string; type: string; size: 
       size: 12,
     })),
   };
+const FAILED_CHECKS = {
+  id: "0198f0b2-0000-7000-8000-0000000000d2",
+  kind: "checks",
+  branch: "main",
+  commit: HEAD,
+  status: "failed",
+  createdAt: FROM,
+  startedAt: FROM,
+  endedAt: TO,
+  steps: [
+    { name: "install", status: "failed", startedAt: FROM, endedAt: TO, exitCode: 1, output: "" },
+  ],
+};
 const branched = () => {
   const at = "*/projects/:projectId/repository";
   worker.use(
@@ -574,7 +587,7 @@ const branched = () => {
         problems: [],
       }),
     ),
-    http.get(`${at}/jobs`, () => HttpResponse.json({ jobs: [] })),
+    http.get(`${at}/jobs`, () => HttpResponse.json({ jobs: [FAILED_CHECKS] })),
     http.get(`${at}/tree`, ({ request: asked }) => {
       const path = new URL(asked.url).searchParams.get("path") ?? "";
       return HttpResponse.json({ branch: "main", path, entries: entries[path] ?? [] });

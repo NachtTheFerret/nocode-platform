@@ -183,7 +183,10 @@ export function testFailure(
   }
   const cut = status === 409 ? /^The workflow (.+) is disabled$/.exec(said)?.[1] : undefined;
   if (cut !== undefined) {
-    return `${cut} est coupé dans ${environment.name} : réactivez-le pour qu'il prenne de nouveaux runs.`;
+    return i18n.t("testMode:disabled.refused", {
+      workflow: cut,
+      environment: environment.name,
+    });
   }
   if (status === 404 || status === 409) {
     return said === ""

@@ -628,7 +628,7 @@ export function ExpressionField({
           ref={listbox}
           role="listbox"
           id={`${id}-propositions`}
-          aria-label={`${label} : propositions`}
+          aria-label={t("expression.suggestions", { label })}
           // The focus stays in the field: a click takes a proposition, and nothing more.
           onMouseDown={(event) => event.preventDefault()}
           style={{ maxHeight: placement.maxHeight, left }}

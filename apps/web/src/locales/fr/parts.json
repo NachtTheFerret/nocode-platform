@@ -662,7 +662,8 @@
   "expression": {
     "none": "Aucune proposition ici.",
     "openAtValue": "Ouvrir la vue Code à cette valeur",
-    "open": "Ouvrir dans le code"
+    "open": "Ouvrir dans le code",
+    "suggestions": "{{label}} : propositions"
   },
   "writeFailed": "Cette modification n'a pas pu s'écrire : faites-la dans la vue Code."
 }

@@ -110,5 +110,11 @@
   },
   "nothingToTest": "{{environment}} deploys no API: nothing to test.",
   "openDashboard": "Open the dashboard of {{environment}}",
-  "noApi": "{{environment}} deploys no API."
+  "noApi": "{{environment}} deploys no API.",
+  "disabled": {
+    "failed": "The workflow could not be enabled again.",
+    "hint": "<code>{{workflow}}</code> is disabled in {{environment}}: no run will start, even if its event is emitted.",
+    "enable": "Enable again",
+    "refused": "{{workflow}} is disabled in {{environment}}: enable it again for it to take new runs."
+  }
 }

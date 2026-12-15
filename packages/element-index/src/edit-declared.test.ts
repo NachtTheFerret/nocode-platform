@@ -114,6 +114,23 @@ describe("what a workflow's decorator declares it emits and waits for", () => {
     expect(once).toContain('emits: ["order.paid"]');
   });
 
+  it("keeps in step a declaration that names its events by their definition (K31)", () => {
+    const declaring = (emits: string) =>
+      PAY_ORDER.replace(
+        'trigger: { type: "manual" } })',
+        `trigger: { type: "manual" }, emits: ${emits} })`,
+      );
+    // Declared already: not a second time, by its name.
+    const same = edited(declaring("[orderPaidEvent.name]"), emitPaid);
+    expect(same).toContain("emits: [orderPaidEvent.name] })");
+    // Beside another, which stays as it is written, known of the index or not.
+    const beside = edited(declaring("[orderLostEvent.name, otherEvent.name]"), emitPaid);
+    expect(beside).toContain('emits: [orderLostEvent.name, otherEvent.name, "order.paid"] })');
+    // Taken out with the step that emitted it.
+    const removed = edited(same, { kind: "remove", at: at(same, "emit") });
+    expect(removed).toContain('@Workflow({ slug: "pay-order", trigger: { type: "manual" } })');
+  });
+
   it("leaves a declaration written in code, and one it cannot name, as they are", () => {
     const inCode = PAY_ORDER.replace(
       'trigger: { type: "manual" } })',

@@ -900,6 +900,25 @@ export function outlineOf(
   return new OutlineReader(source, klass, imports).block(body, rootPlace());
 }
 
+/**
+ * The event a setting names: by its name, or by that of its definition (`orderCreatedEvent.name`),
+ * found with the project. Empty for anything else.
+ */
+export function eventNamed(
+  node: SyntaxNode | undefined,
+  source: Source,
+  imports: Record<string, string>,
+): { event?: string; reference?: Reference } {
+  const literal = source.string(node);
+  if (literal !== undefined) return { event: literal };
+  const path = source.path(node);
+  const local = path?.[0];
+  if (path?.length !== 2 || path[1] !== "name" || !local) return {};
+  return {
+    reference: { local, ...(imports[local] === undefined ? {} : { from: imports[local] }) },
+  };
+}
+
 /** What `trigger` says, and the route of an HTTP workflow. */
 export function triggerOf(
   settings: Map<string, SyntaxNode>,
@@ -917,19 +936,7 @@ export function triggerOf(
     };
   }
   if (type === "event") {
-    const event = trigger.get("event");
-    const literal = source.string(event);
-    if (literal !== undefined) return { type: "event", event: literal };
-    // `orderCreatedEvent.name`: the event of that variable, found with the project.
-    const path = source.path(event);
-    const local = path?.[0];
-    if (path?.length === 2 && path[1] === "name" && local) {
-      return {
-        type: "event",
-        reference: { local, ...(imports[local] === undefined ? {} : { from: imports[local] }) },
-      };
-    }
-    return { type: "event" };
+    return { type: "event", ...eventNamed(trigger.get("event"), source, imports) };
   }
   if (type === "manual") return { type: "manual" };
   return { type: "unknown" };

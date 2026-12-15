@@ -23,6 +23,7 @@ import {
   asCodeOf,
   calleeOf,
   type ClassInfo,
+  eventNamed,
   outlineOf,
   parametersOf,
   type StepMethod,
@@ -345,13 +346,44 @@ function workflowFrom(
     ...(inCodeOnly.length > 0 ? { inCodeOnly } : {}),
     ...(inputOf ? { inputOf: "event" as const } : {}),
     ...(ownInput ? { input: ownInput } : {}),
-    declared: {
-      emits: source.strings(settings.get("emits")),
-      waits: source.strings(settings.get("waits")),
-    },
+    declared: declaredIn(settings, source, imports),
     emits: [...emits],
     waits: [...waits],
     outline,
+  };
+}
+
+/** What the decorator of a workflow says it emits and waits for. */
+function declaredIn(
+  settings: Map<string, SyntaxNode>,
+  source: Source,
+  imports: Record<string, string>,
+): IndexedWorkflow["declared"] {
+  const read = (field: "emits" | "waits") => {
+    const list = settings.get(field);
+    const items =
+      list?.name === "ArrayExpression"
+        ? children(list).map((item) => eventNamed(item, source, imports))
+        : [];
+    return {
+      names: items.flatMap((item) => (item.event === undefined ? [] : [item.event])),
+      references: items.flatMap((item) => (item.reference ? [item.reference] : [])),
+      inCode:
+        (list !== undefined && list.name !== "ArrayExpression") ||
+        items.some((item) => item.event === undefined && !item.reference),
+    };
+  };
+  const [emits, waits] = [read("emits"), read("waits")];
+  const inCode = [
+    ...(emits.inCode ? (["emits"] as const) : []),
+    ...(waits.inCode ? (["waits"] as const) : []),
+  ];
+  return {
+    emits: emits.names,
+    waits: waits.names,
+    ...(emits.references.length > 0 ? { emitReferences: emits.references } : {}),
+    ...(waits.references.length > 0 ? { waitReferences: waits.references } : {}),
+    ...(inCode.length > 0 ? { inCode } : {}),
   };
 }
 

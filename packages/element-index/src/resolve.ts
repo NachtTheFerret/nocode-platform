@@ -66,28 +66,35 @@ export function tableOf<Element extends KnownElement>(
   return inPackage.length === 1 ? inPackage[0] : undefined;
 }
 
+/** The elements of a kind, by where their class or their constant stands (`placeOf`). */
+const byPlace = (elements: readonly KnownElement[], kind: string) =>
+  new Map<string, KnownElement>(
+    elements.flatMap((element) =>
+      element.kind === kind && element.declaredAs
+        ? [[`${withoutExtension(element.path)}#${element.declaredAs}`, element] as const]
+        : [],
+    ),
+  );
+
+/** What gives the name of an event the file at `path` reads by its definition. */
+export function eventNamer(path: string, elements: readonly KnownElement[]) {
+  const events = byPlace(elements, "event");
+  return (reference: Reference | undefined) =>
+    reference ? events.get(placeOf(path, reference))?.name : undefined;
+}
+
 /**
  * Names in the outline of a workflow what only the project knows (ADR 0023): the events given by
- * their definition (`waitFor(orderDelivered, …)`), the slug of a function whose step it calls
- * (`this.invoices.send(…)` is under `invoices.send`), and the table of a database step. The
- * workflow given is left as it is.
+ * their definition (`waitFor(orderDelivered, …)`, or in its decorator), the slug of a function
+ * whose step it calls (`this.invoices.send(…)` is under `invoices.send`), and the table of a
+ * database step. The workflow given is left as it is.
  */
 export function resolveWorkflow<Workflow extends IndexedWorkflow>(
   workflow: Workflow,
   elements: readonly KnownElement[],
 ): Workflow {
-  const byPlace = (kind: string) =>
-    new Map<string, KnownElement>(
-      elements.flatMap((element) =>
-        element.kind === kind && element.declaredAs
-          ? [[`${withoutExtension(element.path)}#${element.declaredAs}`, element] as const]
-          : [],
-      ),
-    );
-  const events = byPlace("event");
-  const functions = byPlace("function");
-  const eventOf = (reference: Reference | undefined) =>
-    reference ? events.get(placeOf(workflow.path, reference))?.name : undefined;
+  const functions = byPlace(elements, "function");
+  const eventOf = eventNamer(workflow.path, elements);
 
   const resolve = (nodes: OutlineNode[]): OutlineNode[] =>
     nodes.map((node): OutlineNode => {
@@ -198,7 +205,35 @@ export function resolveWorkflow<Workflow extends IndexedWorkflow>(
     ...workflow,
     ...(triggered === undefined ? {} : { trigger: { ...trigger, event: triggered } }),
     outline,
+    declared: declaredNamed(workflow.declared, eventOf),
     emits: [...emits],
     waits: [...waits],
+  };
+}
+
+/** What a decorator declares, its references named; a list with one it cannot name is not all known. */
+function declaredNamed(
+  declared: IndexedWorkflow["declared"],
+  eventOf: (reference: Reference) => string | undefined,
+): IndexedWorkflow["declared"] {
+  const { emitReferences = [], waitReferences = [] } = declared;
+  if (emitReferences.length + waitReferences.length === 0) return declared;
+  const named = (names: readonly string[], references: readonly Reference[]) => {
+    const found = references.map(eventOf);
+    return {
+      names: [...new Set([...names, ...found.filter((name) => name !== undefined)])],
+      whole: !found.includes(undefined),
+    };
+  };
+  const emits = named(declared.emits, emitReferences);
+  const waits = named(declared.waits, waitReferences);
+  const inCode = new Set(declared.inCode);
+  if (!emits.whole) inCode.add("emits");
+  if (!waits.whole) inCode.add("waits");
+  return {
+    ...declared,
+    emits: emits.names,
+    waits: waits.names,
+    ...(inCode.size > 0 ? { inCode: [...inCode] } : {}),
   };
 }

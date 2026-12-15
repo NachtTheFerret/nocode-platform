@@ -1,0 +1,53 @@
+# Projects and repositories
+
+A project is one git repository. The tool keeps its own copy of it, with or without a remote.
+
+## Applications
+
+Each folder of `apps/` is an application. An **API** runs NestJS and the workflow engine; a
+**website** is built with Vite. A project holds 12 at most.
+
+Add an API from the project page: it goes into your changes, as drafts, and exists once committed.
+The tool also finds the applications that you add to the repository yourself. When it does not
+recognise a folder, it says why in the project settings.
+
+## With or without a remote
+
+Without a remote, the code lives only in the tool: [back up its volume](installation.md#back-up),
+or download the code from **Project settings › Repository**.
+
+To link a remote, create an empty repository at your host, and a token that can read and push. Give
+both in the settings. The address is `https`, without credentials: the token is encrypted and never
+shown again. To use merge requests, the token must also be able to read, open and merge them.
+
+You can also start a project from an existing repository, made by the tool or written by hand with
+its [conventions](your-code.md#conventions).
+
+## Branches
+
+| Branch    | Followed by   | Where its changes come from |
+| --------- | ------------- | --------------------------- |
+| `dev`     | Local and Dev | Your commits                |
+| `staging` | Staging       | A promotion of `dev`        |
+| `main`    | Production    | A promotion of `staging`    |
+
+This is the default. Change the branch of an environment in its settings. The branch of a
+**protected** environment is read-only in the editor.
+
+## Merge requests
+
+A merge request brings a branch into another. Before you merge, its page shows the commits, the
+files, the checks, and the migrations, which it tries on an empty database. Conflicts can be settled
+there.
+
+A **promotion** is a merge request from the branch of one environment to that of the next. It
+deploys nothing by itself: your hosting does, as it follows the branch.
+
+When the project has a remote at GitHub, GitLab, Gitea or Forgejo, the requests are those of the
+host. Reviews and comments stay there.
+
+## Updating the code of the tool
+
+A project holds its own copy of the workflow engine and of the admin API. When the tool brings a new
+version of them, **Project settings › Repository** offers the update. It comes as a merge request,
+and keeps what you changed.

@@ -71,7 +71,7 @@ docker run -d --name nocode -p 80:80 -p 443:443 -v nocode-data:/data \
 ## Conséquences
 
 - L'ADR 0020 renvoie ici pour l'infrastructure ; la conception suit.
-- `docs/deploiement.md` décrit la commande unique.
+- `docs/user/installation.md` décrit la commande unique.
 - L'ordre du lot 1 devient : l'image unique, puis Dev dans l'exécuteur (PR 5b), puis le serveur
   de langage (PR 5c).
 - Les tests de l'image couvrent le premier démarrage, la génération des secrets, le redémarrage

@@ -5,7 +5,6 @@ import type {
   MergeRequest,
   mergeMergeRequestSchema,
   newMergeRequestSchema,
-  RepositoryHost,
 } from "@repo/schemas";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -15,6 +14,7 @@ import { isUniqueViolation } from "#src/postgres-errors";
 import { bestEffort, inBackground } from "#src/projects/background";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
+import { GiteaRequests, giteaRepository } from "#src/projects/gitea-requests";
 import { gitHubRepository, GitHubRequests } from "#src/projects/github-requests";
 import { gitLabProject, GitLabRequests } from "#src/projects/gitlab-requests";
 import type { HostRequest, HostRequests } from "#src/projects/host-requests";
@@ -28,12 +28,6 @@ const OPEN_PAIR_INDEX = "merge_requests_open_pair_index";
 
 /** How many times a number taken by another request meanwhile is taken again. */
 const NUMBER_ATTEMPTS = 5;
-
-/** The hosts whose own requests the tool will mirror, their mirror not built yet. */
-const HOST_NAMES: Record<Exclude<RepositoryHost, "git" | "github" | "gitlab">, string> = {
-  gitea: "Gitea",
-  forgejo: "Forgejo",
-};
 
 /** Two branches that merge into nothing: refused as the executor refuses their merge. */
 const NOT_MERGEABLE: Record<
@@ -81,9 +75,8 @@ const viewOf = (row: Row): MergeRequest => ({
 /**
  * The merge requests of a project (ADR 0029). The tool keeps those of a project without a remote,
  * or whose remote is a git server with none. A host it mirrors has its own, read there each time and
- * kept nowhere else: GitHub's pull requests, GitLab's merge requests. Gitea and Forgejo have theirs
- * too: until their mirror is built, the console sends people to them, and the tool never merges in
- * their place.
+ * kept nowhere else: the pull requests of GitHub, Gitea and Forgejo, the merge requests of
+ * GitLab.
  */
 @Injectable()
 export class MergeRequestsService {
@@ -99,27 +92,23 @@ export class MergeRequestsService {
 
   /**
    * Where the requests of a project are: those of the host the tool mirrors, asked with the token of
-   * the remote, or undefined for those the tool keeps. 409 `host_requests` for a host whose mirror
-   * is not built yet; the host recognized first when it is not yet (502 when it cannot be asked).
+   * the remote, or undefined for those the tool keeps. The host is recognized first when it is not
+   * yet (502 when it cannot be asked).
    */
   private async mirror(projectId: string): Promise<HostRequests | undefined> {
     const host = await this.repositories.hostOf(projectId);
-    if (host === "github") {
-      const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
-      return new GitHubRequests(this.hosts, gitHubRepository(remoteUrl), token);
+    if (host === null || host === "git") return undefined;
+    const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
+    switch (host) {
+      case "github":
+        return new GitHubRequests(this.hosts, gitHubRepository(remoteUrl), token);
+      case "gitlab":
+        return new GitLabRequests(this.hosts, gitLabProject(remoteUrl), token);
+      case "gitea":
+        return new GiteaRequests(this.hosts, "Gitea", giteaRepository(remoteUrl), token);
+      case "forgejo":
+        return new GiteaRequests(this.hosts, "Forgejo", giteaRepository(remoteUrl), token);
     }
-    if (host === "gitlab") {
-      const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
-      return new GitLabRequests(this.hosts, gitLabProject(remoteUrl), token);
-    }
-    if (host !== null && host !== "git") {
-      throw new ExecutorError(
-        409,
-        "host_requests",
-        `The merge requests of this repository are those of ${HOST_NAMES[host]}: open them there`,
-      );
-    }
-    return undefined;
   }
 
   /** A request of the host whose branch is one of the repository: a fork's is refused. */
@@ -303,11 +292,12 @@ export class MergeRequestsService {
   }
 
   /**
-   * Merges a request of a host as ADR 0029 says: a fast-forward is a push of the target to the
-   * source's commit, never forced, which the host then sees merged (GitHub's « Rebase and merge »
-   * would make new commits). A push its protections refuse, or two branches that went apart, go
-   * through the host's merge commit, its checks and protections applied; its refusal is said as it
-   * gives it. On the heads the page read: taken from the host first, and refused if either moved.
+   * Merges a request of a host as ADR 0029 says: a fast-forward by the host's own method, or, for a
+   * host that has none, by a push of the target to the source's commit, never forced, which the host
+   * then sees merged (GitHub's « Rebase and merge » would make new commits). A fast-forward the host
+   * refuses, or two branches that went apart, go through its merge commit, its checks and
+   * protections applied; its refusal is said as it gives it. On the heads the page read: taken from
+   * the host first, and refused if either moved.
    */
   private async mergeOnHost(
     projectId: string,
@@ -332,16 +322,17 @@ export class MergeRequestsService {
     let merged: { commit: string; method: "fast_forward" | "merge_commit" };
     if (compared.state === "fast_forward") {
       try {
-        const pushed = await this.repositories.mergeBranches(projectId, {
-          source,
-          target,
-          expected: body.expected,
-          message: `Merge branch '${source}' into ${target}`,
-          author: body.author,
-        });
-        merged = { commit: pushed.commit, method: "fast_forward" };
+        const commit = mirror.fastForward
+          ? await mirror.fastForward(number, compared.source.head)
+          : await this.pushFastForward(projectId, source, target, body);
+        merged = { commit, method: "fast_forward" };
       } catch (error) {
-        if (!(error instanceof ExecutorError) || !REMOTE_REFUSALS.has(error.problem)) throw error;
+        if (
+          !(error instanceof ExecutorError) ||
+          !(REMOTE_REFUSALS.has(error.problem) || error.problem === "host_refused")
+        ) {
+          throw error;
+        }
         // The tool's branches back to the host's, then the host's merge: refused if it moved.
         await this.repositories.fetch(projectId);
         if (error.problem === "remote_moved") throw error;
@@ -364,6 +355,23 @@ export class MergeRequestsService {
       closedAt: null,
       merge: { by: body.author, ...merged },
     };
+  }
+
+  /** Moves `target` to the head of `source` and pushes it, never forced. Gives the commit. */
+  private async pushFastForward(
+    projectId: string,
+    source: string,
+    target: string,
+    body: z.output<typeof mergeMergeRequestSchema>,
+  ) {
+    const pushed = await this.repositories.mergeBranches(projectId, {
+      source,
+      target,
+      expected: body.expected,
+      message: `Merge branch '${source}' into ${target}`,
+      author: body.author,
+    });
+    return pushed.commit;
   }
 
   /** Closes it without merging: 409 for one merged or closed already. */

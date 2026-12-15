@@ -8814,7 +8814,9 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
   const executor = new FakeExecutor();
   /** Its servers answer none of the routes of a host (a git server), or none at all. */
   let reachable = true;
-  const hosts: Pick<HostClient, "get"> = {
+  /** What is asked of a host chosen by hand, which has no pull request. */
+  const sent: string[] = [];
+  const hosts: Pick<HostClient, "get" | "send"> = {
     async get(url) {
       if (!reachable) {
         throw new TypeError("fetch failed", {
@@ -8822,6 +8824,11 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
         });
       }
       return { status: 404, headers: new Headers(), text: "Not Found" };
+    },
+    async send(method, url) {
+      sent.push(`${method} ${url.href}`);
+      const list = url.pathname.endsWith("/pulls");
+      return { status: list ? 200 : 404, headers: new Headers(), text: list ? "[]" : "{}" };
     },
   };
   let app: INestApplication;
@@ -9155,17 +9162,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     expect(numbers.toSorted((a, b) => a - b)).toEqual([2, 3]);
   });
 
-  it("keeps none for a host that has its own, and asks a host it does not know yet", async () => {
-    // Gitea's are its own until its mirror is built (ADR 0029, step 6): GitHub's and GitLab's are
-    // mirrored.
-    const gitea = await project("https://gitea.example.com/equipe/boutique.git");
-    await api().put(`/projects/${gitea}/repository/host`).send({ host: "gitea" }).expect(200);
-    const refused = await open(gitea, "dev", "main").expect(409);
-    expect(refused.body.problem).toBe("host_requests");
-    expect(refused.body.message).toContain("Gitea");
-    const listed = await api().get(`/projects/${gitea}/merge-requests`).expect(409);
-    expect(listed.body.problem).toBe("host_requests");
-
+  it("asks a host it does not know yet, and reads none of its own once the host has them", async () => {
     // Not recognized at the link, and out of reach still: not taken for a git server.
     reachable = false;
     const far = await project("https://far.example.com/equipe/boutique.git");
@@ -9175,16 +9172,19 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     const repository = await api().get(`/projects/${far}/repository`).expect(200);
     expect(repository.body.remote.host).toEqual({ kind: "git", chosen: false });
 
-    // A host chosen by hand.
+    // A host chosen by hand: the requests are its own now.
     await api().put(`/projects/${far}/repository/host`).send({ host: "forgejo" }).expect(200);
-    await open(far, "dev", "staging").expect(409);
+    const listed = await api().get(`/projects/${far}/merge-requests`).expect(200);
+    expect(listed.body.requests).toEqual([]);
     const merged = await api()
       .post(`/projects/${far}/merge-requests/1/merge`)
       .send({ expected: { source: head(far, "dev"), target: head(far, "main") }, author: grace });
-    expect(answered(merged, 409).problem).toBe("host_requests");
-    // Its requests are its host's now: the tool reads none of its own either.
-    const read = await api().get(`/projects/${far}/merge-requests/1`).expect(409);
-    expect(read.body.problem).toBe("host_requests");
+    // The tool's own number 1 is not the host's.
+    expect(answered(merged, 404).problem).toBe("not_found");
+    expect(sent).toEqual([
+      "GET https://far.example.com/api/v1/repos/equipe/boutique/pulls?state=all&page=1&limit=50",
+      "GET https://far.example.com/api/v1/repos/equipe/boutique/pulls/1",
+    ]);
   });
 
   it("pushes the target to a git server, and takes its branches when it refuses or moved", async () => {
@@ -10271,5 +10271,495 @@ describe("the merge requests of GitLab, mirrored (ADR 0029)", () => {
     reachable = false;
     const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
     expect(far.body.problem).toBe("remote_unreachable");
+  });
+});
+
+describe.each([
+  { name: "Gitea", origin: "https://gitea.example.com" },
+  { name: "Forgejo", origin: "https://codeberg.example.org" },
+])("the pull requests of $name, mirrored (ADR 0029)", ({ name, origin }) => {
+  const executor = new FakeExecutor();
+  const REMOTE = `${origin}/equipe/boutique.git`;
+  const TOKEN = "jeton-de-test";
+  const API = `${origin}/api/v1/repos/equipe/boutique/`;
+
+  /** A pull request of the host of the tests, on the branches of the fake remote. */
+  interface FakePull {
+    number: number;
+    title: string;
+    head: string;
+    base: string;
+    state: "open" | "closed";
+    user: string;
+    created: string;
+    closed: string | null;
+    merged: string | null;
+    mergeCommit: string | null;
+    mergedBy: string | null;
+    /** The owner of the repository its branch is in, when it is not `equipe`. */
+    fork?: string;
+  }
+  let pulls: FakePull[] = [];
+  /** The merge styles the repository takes (its settings may refuse some). */
+  let styles = new Set(["merge", "fast-forward-only"]);
+  /** What a protected branch answers to any merge. */
+  let notReady: string | undefined;
+  /** An answer the host gives to any call: a refused token, a scope it lacks. */
+  let forced: { status: number; text: string } | undefined;
+  let reachable = true;
+  const asked: { method: string; path: string; authorization?: string; body?: unknown }[] = [];
+  let projectId = "";
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const ada = { name: "Ada", email: "ada@example.com" };
+  const grace = { name: "Grace", email: "grace@example.com" };
+  const now = () => new Date().toISOString();
+  const remote = () => executor.remotes.get(REMOTE)!;
+
+  const json = (pull: FakePull) => ({
+    number: pull.number,
+    title: pull.title,
+    state: pull.state,
+    html_url: `${origin}/equipe/boutique/pulls/${pull.number}`,
+    user: { login: pull.user },
+    created_at: pull.created,
+    closed_at: pull.closed,
+    merged: pull.merged !== null,
+    merged_at: pull.merged,
+    merge_commit_sha: pull.mergeCommit,
+    merged_by: pull.mergedBy === null ? null : { login: pull.mergedBy },
+    head: {
+      label: pull.head,
+      // Its branch gone, the host names its own ref of the pull request.
+      ref: remote().branches.has(pull.head) ? pull.head : `refs/pull/${pull.number}/head`,
+      sha: remote().branches.get(pull.head) ?? "0".repeat(40),
+      repo_id: pull.fork ? 9 : 7,
+      repo: { full_name: `${pull.fork ?? "equipe"}/boutique` },
+    },
+    base: {
+      label: pull.base,
+      ref: pull.base,
+      sha: remote().branches.get(pull.base) ?? "0".repeat(40),
+      repo_id: 7,
+      repo: { full_name: "equipe/boutique" },
+    },
+  });
+
+  const reply = (status: number, value: unknown): HostAnswer => ({
+    status,
+    headers: new Headers(),
+    text: value === undefined ? "" : JSON.stringify(value),
+  });
+  const refusal = (status: number, message: string) =>
+    reply(status, { message, url: `${origin}/api/swagger` });
+
+  /** The host, in memory: its version routes, and those of its pull requests the tool calls. */
+  const hosts: Pick<HostClient, "get" | "send"> = {
+    async get(url) {
+      const path = url.pathname;
+      // Forgejo answers Gitea's version route too.
+      if (path === "/api/v1/version") return reply(200, { version: "1.26.0" });
+      if (path === "/api/forgejo/v1/version" && name === "Forgejo") {
+        return reply(200, { version: "14.0.0" });
+      }
+      return { status: 404, headers: new Headers(), text: "" };
+    },
+    async send(method, url, headers, body) {
+      if (!reachable) {
+        throw new TypeError("fetch failed", {
+          cause: new Error(`connect ECONNREFUSED ${url.host}`),
+        });
+      }
+      expect(url.href.startsWith(API), url.href).toBe(true);
+      const path = url.href.slice(API.length);
+      asked.push({ method, path, authorization: headers["authorization"], body });
+      if (forced) return { status: forced.status, headers: new Headers(), text: forced.text };
+      const [route, query] = path.split("?") as [string, string | undefined];
+      const params = new URLSearchParams(query);
+      if (method === "GET" && route === "pulls") {
+        const state = params.get("state");
+        const listed = pulls
+          .filter((pull) => state === "all" || pull.state === state)
+          .toSorted((one, other) => other.number - one.number);
+        const limit = Math.min(Number(params.get("limit")), 50);
+        const from = (Number(params.get("page")) - 1) * limit;
+        return reply(200, listed.slice(from, from + limit).map(json));
+      }
+      const branch = /^branches\/(.+)$/.exec(route);
+      if (method === "GET" && branch) {
+        return remote().branches.has(decodeURIComponent(branch[1]!))
+          ? reply(200, { name: branch[1] })
+          : refusal(404, "The target couldn't be found.");
+      }
+      if (method === "POST" && route === "pulls") {
+        const { title, head, base } = body as { title: string; head: string; base: string };
+        // Which of the two is absent, its words do not say.
+        if (!remote().branches.has(base) || !remote().branches.has(head)) {
+          return refusal(404, "The target couldn't be found.");
+        }
+        const open = pulls.find(
+          (pull) => pull.state === "open" && pull.head === head && pull.base === base,
+        );
+        if (open) {
+          // Ids of its database, never the number.
+          return refusal(
+            409,
+            `pull request already exists for these targets [id: 901, issue_id: 902, head_repo_id: 7, base_repo_id: 7, head_branch: ${head}, base_branch: ${base}]`,
+          );
+        }
+        const pull: FakePull = {
+          number: 41 + pulls.length,
+          title,
+          head,
+          base,
+          state: "open",
+          user: "jeton",
+          created: now(),
+          closed: null,
+          merged: null,
+          mergeCommit: null,
+          mergedBy: null,
+        };
+        pulls.push(pull);
+        return reply(201, json(pull));
+      }
+      const one = /^pulls\/(\d+)(\/merge)?$/.exec(route);
+      const pull = one ? pulls.find((candidate) => candidate.number === Number(one[1])) : undefined;
+      if (!one || !pull) return refusal(404, "The target couldn't be found.");
+      if (method === "GET" && !one[2]) return reply(200, json(pull));
+      if (method === "PATCH" && !one[2]) {
+        expect(body).toEqual({ state: "closed" });
+        Object.assign(pull, { state: "closed", closed: now() });
+        return reply(201, json(pull));
+      }
+      if (method === "POST" && one[2]) {
+        const { Do: style, head_commit_id: sha } = body as { Do: string; head_commit_id: string };
+        if (pull.state !== "open") return refusal(404, "The target couldn't be found.");
+        if (notReady) return refusal(405, notReady);
+        if (!styles.has(style)) {
+          return refusal(405, `${style} is not an allowed merge style for this repository`);
+        }
+        const source = remote().branches.get(pull.head)!;
+        if (sha !== source) return refusal(409, "head out of date");
+        let commit = source;
+        if (style === "fast-forward-only") {
+          expect(executor.reaches(source, remote().branches.get(pull.base)!)).toBe(true);
+          remote().branches.set(pull.base, source);
+        } else {
+          commit = executor.hostMergeCommit(
+            projectId,
+            REMOTE,
+            pull.head,
+            pull.base,
+            `Merge pull request '${pull.title}' (#${pull.number}) from ${pull.head} into ${pull.base}`,
+          );
+        }
+        const at = now();
+        Object.assign(pull, {
+          state: "closed",
+          closed: at,
+          merged: at,
+          mergeCommit: commit,
+          mergedBy: "jeton",
+        });
+        return reply(200, undefined);
+      }
+      return refusal(404, "The target couldn't be found.");
+    },
+  };
+
+  /** A project whose repository is on the host, recognized by its API, `main` and `dev` alike. */
+  async function project() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Boutique", applications: [{ slug: "shop", name: "Boutique", type: "api" }] })
+      .expect(201);
+    projectId = body.id as string;
+    await api()
+      .put(`/projects/${projectId}/repository`)
+      .send({ start: "empty", defaultBranch: "main" })
+      .expect(201);
+    executor.remotes.set(REMOTE, { defaultBranch: "main", branches: new Map(), token: TOKEN });
+    const linked = await api()
+      .put(`/projects/${projectId}/repository/remote`)
+      .send({ url: REMOTE, token: TOKEN })
+      .expect(200);
+    expect(linked.body.remote.host).toEqual({ kind: name.toLowerCase(), chosen: false });
+    return projectId;
+  }
+
+  const head = (branch: string) => executor.workspaces.get(projectId)!.branches.get(branch) ?? null;
+
+  /** A commit of `files` on `branch`, pushed to the host as a commit of the console is. */
+  const change = (branch: string, files: Record<string, string>, message: string) =>
+    executor.commit(projectId, {
+      branch,
+      parent: head(branch),
+      message,
+      author: ada,
+      token: TOKEN,
+      changes: Object.entries(files).map(([path, content]) => ({ path, content })),
+    });
+
+  const open = (source: string, target: string, title = `${source} vers ${target}`) =>
+    api()
+      .post(`/projects/${projectId}/merge-requests`)
+      .send({ title, source, target, author: ada });
+
+  /** Merges pull request `number` on the heads given, or on the host's now. */
+  function merge(number: number, expected?: { source: string | null; target: string | null }) {
+    const pull = pulls.find((candidate) => candidate.number === number)!;
+    const heads = expected ?? {
+      source: remote().branches.get(pull.head) ?? null,
+      target: remote().branches.get(pull.base) ?? null,
+    };
+    return api()
+      .post(`/projects/${projectId}/merge-requests/${number}/merge`)
+      .send({ expected: heads, author: grace });
+  }
+
+  function answered(response: { status: number; body: unknown }, status: number) {
+    expect(response.status, JSON.stringify(response.body)).toBe(status);
+    // oxlint-disable-next-line typescript/no-explicit-any -- a body as the tests read it
+    return response.body as Record<string, any>;
+  }
+
+  /** The merges asked of the host, by their style. */
+  const styled = () =>
+    asked
+      .filter((call) => call.path.endsWith("/merge"))
+      .map((call) => (call.body as { Do: string }).Do);
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) =>
+        builder
+          .overrideProvider(ExecutorClient)
+          .useValue(executor)
+          .overrideProvider(HostClient)
+          .useValue(hosts),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    pulls = [];
+    styles = new Set(["merge", "fast-forward-only"]);
+    notReady = undefined;
+    forced = undefined;
+    reachable = true;
+    asked.length = 0;
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("lists the pull requests of the host as the project's, the open ones first, over two pages, and keeps none", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    const base = {
+      title: "",
+      head: "dev",
+      base: "main",
+      user: "ada",
+      created: "2026-12-15T07:00:00Z",
+      closed: null,
+      merged: null,
+      mergeCommit: null,
+      mergedBy: null,
+    };
+    const at = "2026-12-15T09:00:00Z";
+    pulls = [
+      ...Array.from({ length: 60 }, (_, index) => ({
+        ...base,
+        number: index + 1,
+        state: "closed" as const,
+        closed: "2026-12-15T08:00:00Z",
+      })),
+      { ...base, number: 61, title: "Les commandes", state: "open" },
+      { ...base, number: 62, title: "Un fork", head: "panier", state: "open", fork: "ada" },
+      {
+        ...base,
+        number: 63,
+        title: "Fusionnée",
+        state: "closed",
+        closed: at,
+        merged: at,
+        mergeCommit: "c".repeat(40),
+        mergedBy: "grace",
+      },
+    ];
+    const { body } = await api().get(`/projects/${projectId}/merge-requests`).expect(200);
+    const numbers = body.requests.map((one: { number: number }) => one.number);
+    expect(numbers.slice(0, 4)).toEqual([62, 61, 63, 60]);
+    expect(numbers).toHaveLength(63);
+    expect(body.requests[1]).toEqual({
+      number: 61,
+      title: "Les commandes",
+      source: "dev",
+      target: "main",
+      state: "open",
+      author: { name: "ada", email: "" },
+      createdAt: "2026-12-15T07:00:00.000Z",
+      mergedAt: null,
+      closedAt: null,
+      merge: null,
+      url: `${origin}/equipe/boutique/pulls/61`,
+    });
+    // From a fork: its branch is not one of the repository.
+    expect(body.requests[0].source).toBe("ada:panier");
+    expect(body.requests[2]).toMatchObject({
+      state: "merged",
+      mergedAt: "2026-12-15T09:00:00.000Z",
+      closedAt: null,
+      merge: { by: { name: "grace", email: "" }, commit: "c".repeat(40), method: "host" },
+    });
+    expect(body.requests[3]).toMatchObject({
+      state: "closed",
+      closedAt: "2026-12-15T08:00:00.000Z",
+    });
+    expect(asked.map((call) => call.path)).toEqual([
+      "pulls?state=all&page=1&limit=50",
+      "pulls?state=all&page=2&limit=50",
+    ]);
+    expect(asked[0]!.authorization).toBe(`token ${TOKEN}`);
+
+    const missing = await api().get(`/projects/${projectId}/merge-requests/99`).expect(404);
+    expect(missing.body.problem).toBe("not_found");
+    // The host is their reference: the tool keeps none of them.
+    expect(await db.select().from(mergeRequestsTable)).toEqual([]);
+  });
+
+  it("opens and closes a pull request on the host, and says why it refuses one", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    const opened = answered(await open("dev", "main", "Les commandes"), 201);
+    expect(opened).toMatchObject({
+      number: 41,
+      title: "Les commandes",
+      source: "dev",
+      target: "main",
+      state: "open",
+      author: { name: "jeton", email: "" },
+      url: `${origin}/equipe/boutique/pulls/41`,
+    });
+    expect(asked.at(-1)).toMatchObject({
+      method: "POST",
+      path: "pulls",
+      body: { title: "Les commandes", head: "dev", base: "main" },
+    });
+
+    const again = answered(await open("dev", "main"), 409);
+    expect(again.problem).toBe("merge_request_exists");
+    // The number of the pull request, not the ids of the host's words.
+    expect(again.message).toContain("#41");
+    // `staging` before its first promotion: the host opens no pull request into it.
+    expect(answered(await open("dev", "staging"), 409).problem).toBe("target_absent");
+    expect(answered(await open("ailleurs", "main"), 404).problem).toBe("not_found");
+
+    const closed = answered(
+      await api().post(`/projects/${projectId}/merge-requests/41/close`),
+      200,
+    );
+    expect(closed).toMatchObject({ state: "closed" });
+    expect(await db.select().from(mergeRequestsTable)).toEqual([]);
+  });
+
+  it("merges by the host's own fast-forward when it can, else by its merge commit, and never by a push", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    answered(await open("dev", "main"), 201);
+    const dev = head("dev")!;
+    const pushes = executor.merges.length;
+
+    const forwarded = answered(await merge(41), 200);
+    expect(forwarded).toMatchObject({
+      number: 41,
+      state: "merged",
+      merge: { by: grace, commit: dev, method: "fast_forward" },
+    });
+    expect(asked.find((call) => call.path.endsWith("/merge"))?.body).toEqual({
+      Do: "fast-forward-only",
+      head_commit_id: dev,
+      delete_branch_after_merge: false,
+    });
+    expect(remote().branches.get("main")).toBe(dev);
+    expect(head("main")).toBe(dev);
+    // The host sees it merged: a push would have left it open.
+    const read = await api().get(`/projects/${projectId}/merge-requests/41`).expect(200);
+    expect(read.body).toMatchObject({ state: "merged", merge: { commit: dev, method: "host" } });
+
+    // A repository whose settings refuse the style: the host's merge commit.
+    styles = new Set(["merge"]);
+    asked.length = 0;
+    await change("dev", { "b.ts": "b\n" }, "feat: b");
+    answered(await open("dev", "main"), 201);
+    const merged = answered(await merge(42), 200);
+    expect(styled()).toEqual(["fast-forward-only", "merge"]);
+    expect(merged.merge.method).toBe("merge_commit");
+    expect(merged.merge.commit).toBe(remote().branches.get("main"));
+    expect(executor.reaches(merged.merge.commit, head("dev")!)).toBe(true);
+    expect(head("main")).toBe(merged.merge.commit);
+
+    // Two branches that went apart: the merge commit at once.
+    styles = new Set(["merge", "fast-forward-only"]);
+    asked.length = 0;
+    await change("dev", { "c.ts": "c\n" }, "feat: c");
+    answered(await open("dev", "main"), 201);
+    expect(answered(await merge(43), 200).merge.method).toBe("merge_commit");
+    expect(styled()).toEqual(["merge"]);
+    expect(executor.merges.length).toBe(pushes);
+
+    // From a fork: neither compared nor merged.
+    pulls.push({ ...pulls[0]!, number: 50, state: "open", merged: null, head: "x", fork: "ada" });
+    const fork = await api().get(`/projects/${projectId}/merge-requests/50/comparison`).expect(409);
+    expect(fork.body.problem).toBe("fork_request");
+    expect(fork.body.message).toContain("ada:x");
+  });
+
+  it("says the host's refusals as it gives them, and moves nothing", async () => {
+    await project();
+    await change("dev", { "a.ts": "a\n" }, "feat: a");
+    answered(await open("dev", "main"), 201);
+    const main = remote().branches.get("main");
+
+    notReady = "Does not have enough approvals";
+    const refused = answered(await merge(41), 409);
+    expect(refused).toMatchObject({
+      problem: "host_refused",
+      said: "Does not have enough approvals",
+    });
+    expect(remote().branches.get("main")).toBe(main);
+    expect(pulls[0]!.state).toBe("open");
+    notReady = undefined;
+
+    const refusals: [number, string, string, string | undefined][] = [
+      [401, "invalid username, password or token", "remote_auth", undefined],
+      [
+        403,
+        "token does not have at least one of required scope(s)",
+        "host_forbidden",
+        "token does not have at least one of required scope(s)",
+      ],
+      [404, "The target couldn't be found.", "host_forbidden", undefined],
+      [500, "", "remote_failed", undefined],
+    ];
+    for (const [status, message, problem, said] of refusals) {
+      forced = { status, text: JSON.stringify({ message }) };
+      const answer = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+      expect(answer.body.problem).toBe(problem);
+      expect(answer.body.said).toBe(said);
+    }
+    forced = undefined;
+    reachable = false;
+    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(far.body.problem).toBe("remote_unreachable");
+    expect(far.body.message).toContain(name);
   });
 });

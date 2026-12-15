@@ -236,7 +236,7 @@ export const versionSourceSchema = z.object({
 export type VersionSource = z.infer<typeof versionSourceSchema>;
 
 /**
- * A column a query of an old version of a workflow reads or writes (step 9 of the conception):
+ * A column a query of an old version of a workflow reads or writes (step 9 of the design):
  * the table form refuses to remove it while that version is in the code.
  */
 export const oldVersionColumnSchema = z.object({

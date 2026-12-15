@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 
 import { cn } from "#src/lib/utils";
 
-// ECharts, as the conception picked it for the charts of the console (section 7), cut to what
+// ECharts, as the design picked it for the charts of the console (section 7), cut to what
 // they draw: bars and lines on a grid, with a tooltip, in SVG, which stays sharp when zoomed and
 // is read by the browser tests as elements.
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, SVGRenderer]);

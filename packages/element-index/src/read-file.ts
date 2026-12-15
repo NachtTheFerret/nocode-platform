@@ -290,7 +290,7 @@ function workflowFrom(
     (key) => nodes[key]?.name === "Property",
   );
   const trigger = triggerOf(settings, source, imports);
-  // A workflow HTTP runs in the request (conception, section 4): a pause there would hold it.
+  // A workflow HTTP runs in the request (design, section 4): a pause there would hold it.
   if (trigger.type === "http") {
     walkOutline(outline, (node) => {
       if (node.kind !== "sleep" && node.kind !== "wait") return;
@@ -302,7 +302,7 @@ function workflowFrom(
         at: node.at,
       });
     });
-    // Allowed, with a warning (conception, section 4.7): nothing is durable in the request.
+    // Allowed, with a warning (design, section 4.7): nothing is durable in the request.
     walkOutline(outline, (node) => {
       if (node.kind !== "step" || node.undo.length === 0) return;
       problems.push({

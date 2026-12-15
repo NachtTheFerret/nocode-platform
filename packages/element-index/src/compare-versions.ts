@@ -3,7 +3,7 @@ import type { IndexedWorkflow, OutlineNode, Reference, Trigger } from "./types";
 
 /**
  * Whether the new code of a durable workflow can take over the runs under way of the old one
- * (conception, section 3, « Versioning des workflows »), and why not, in words for the commit
+ * (design, section 3, "Versioning of the workflows"), and why not, in words for the commit
  * window: « step label removed ».
  */
 export interface VersionChange {
@@ -165,7 +165,7 @@ function triggerText(trigger: Trigger) {
 }
 
 /**
- * Compares the code of a workflow before and after a change, by the rules of the conception:
+ * Compares the code of a workflow before and after a change, by the rules of the design:
  * adding steps at the end of the workflow, or changing a setting, is compatible; removing,
  * reordering or replacing a step, adding one in a block, changing what it does, its block or its
  * event, the condition of an if, what a loop goes over, or the trigger, is breaking. A workflow

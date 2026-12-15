@@ -1,21 +1,21 @@
-# 0001 — `skipLibCheck` dans le preset de base
+# 0001 — `skipLibCheck` in the base preset
 
-- Date : 3 novembre 2026
-- Statut : acceptée
+- Date: 3 November 2026
+- Status: accepted
 
-## Contexte
+## Context
 
-Les déclarations de Drizzle 1.0 RC importent les types de tous ses drivers, y compris des
-dépendances optionnelles jamais installées ici (`mysql2`, `@electric-sql/pglite`). `tsc` échoue
-alors dans tout package qui importe `drizzle-orm`. Le même genre d'erreur était apparu avec
-`thread-stream` (dépendance de pino) face à `@types/node` 26.
+The declarations of Drizzle 1.0 RC import the types of all its drivers, including optional
+dependencies never installed here (`mysql2`, `@electric-sql/pglite`). `tsc` then fails in every
+package that imports `drizzle-orm`. The same kind of error had appeared with `thread-stream` (a
+dependency of pino) against `@types/node` 26.
 
-## Décision
+## Decision
 
-`skipLibCheck: true` dans `tooling/tsconfig/base.json`, comme le fait `tsc --init`.
+`skipLibCheck: true` in `tooling/tsconfig/base.json`, as `tsc --init` does.
 
-## Conséquences
+## Consequences
 
-- Notre code reste vérifié intégralement ; seules les incohérences internes aux `.d.ts` des
-  dépendances sont ignorées.
-- Un `.d.ts` tiers cassé ne bloque plus le typecheck, mais il ne sera plus signalé non plus.
+- Our code is still checked in full; only the inconsistencies inside the `.d.ts` files of the
+  dependencies are ignored.
+- A broken third-party `.d.ts` no longer blocks the typecheck, but it is no longer reported either.

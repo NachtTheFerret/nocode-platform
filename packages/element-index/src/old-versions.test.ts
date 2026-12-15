@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { indexProject, oldVersionsUsing } from "./index";
 
-// Step 9 of the conception: a column an old version of a workflow still uses, removed from its
+// Step 9 of the design: a column an old version of a workflow still uses, removed from its
 // table, would fail the runs left on that version.
 
 const TABLE = "packages/db/src/tables/orders.table.ts";

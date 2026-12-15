@@ -4,8 +4,8 @@ This package runs **durable workflows**: sequences of steps that survive crashes
 worker dies in the middle of a workflow, another one resumes where it stopped, without doing again
 what is already finished.
 
-It runs only on Node. `docs/decisions/0016-workflows-durables.md` explains the design, and
-`docs/decisions/0023-etapes-en-methodes.md` why workflows are ordinary code.
+It runs only on Node. `docs/decisions/0016-durable-workflows.md` explains the design, and
+`docs/decisions/0023-steps-as-methods.md` why workflows are ordinary code.
 
 ## Example
 
@@ -420,7 +420,7 @@ The tables are imported from `@repo/workflow/tables`. Their migrations are in
 `packages/db/migrations`.
 
 An app bundled by Rspack must also declare the external dependencies of this package (see
-`docs/decisions/0004-dependances-des-apps-bundlees.md`).
+`docs/decisions/0004-dependencies-of-bundled-apps.md`).
 
 ## Tests
 

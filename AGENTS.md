@@ -33,7 +33,7 @@ environments and runs (`apps/api/src/projects`).
 - `packages/*` Just-in-Time packages (`exports` → `src/*.ts`, no build): `schemas` (zod,
   browser-safe), `env` (t3-env), `logger` (pino), `db` (Drizzle, one file per table).
 - `packages/definition` the format of a no-code definition, in Zod, and its validation
-  (`docs/nocode/conception.md`, section 3). Browser-safe.
+  (`docs/nocode/design.md`, section 3). Browser-safe.
 - `packages/environment-reader` what reads the admin API of an environment: the reader, the
   health, the routes. The API reads the environments through it with undici; the console reads
   Local through it from the browser (ADR 0020). Browser-safe, the network given by its caller.

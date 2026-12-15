@@ -18,6 +18,31 @@
   "loading": "Loading the requests…",
   "failed": "The requests could not be read: the tool's server did not respond.",
   "none": "No merge requests for now.",
+  "stale": "The requests could not be refreshed: they are shown as they were.",
+  "search": "Search for a merge request",
+  "searchHint": "state:open target:…, or words of the title",
+  "keyHints": {
+    "state": "Where it stands",
+    "target": "Branch it is merged into"
+  },
+  "which": "Which merge requests",
+  "filters": {
+    "all": "All",
+    "open": "Open",
+    "merged": "Merged",
+    "closed": "Closed"
+  },
+  "allTargets": "All targets",
+  "shown_one": "{{count, number}} merge request shown",
+  "shown_other": "{{count, number}} merge requests shown",
+  "noMatch": "No merge request matches these filters.",
+  "clearFilters": "Remove the filters",
+  "columns": {
+    "request": "Request",
+    "branches": "Branches",
+    "opened": "Opened",
+    "ended": "Merged or closed"
+  },
   "author": "Author",
   "email": "Author's email",
   "one": {

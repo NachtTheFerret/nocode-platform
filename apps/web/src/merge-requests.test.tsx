@@ -1,7 +1,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { page, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type {
@@ -174,17 +174,125 @@ describe("the merge requests of a project (ADR 0029)", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Demandes de fusion", level: 1 }))
       .toBeVisible();
-    const items = screen.getByRole("list", { name: "Demandes de fusion" }).getByRole("listitem");
-    await expect.element(items.nth(0)).toMatchTextContent(/^Ouverte/);
+    const rows = screen.getByRole("table", { name: "Demandes de fusion" }).getByRole("row");
     await expect
-      .element(items.nth(0).getByRole("link", { name: "#3 Promouvoir dev vers Staging" }))
+      .element(rows.nth(1).getByRole("link", { name: "#3 Promouvoir dev vers Staging" }))
       .toHaveAttribute("href", "/projects/boutique/merge-requests/3");
+    await expect.element(rows.nth(1)).toMatchTextContent(/dev → staging.*Ada Lovelace.*Ouverte$/);
+    await expect.element(rows.nth(2)).toMatchTextContent(/feature\/panier → dev.*Fusionnée$/);
+    await expect.element(rows.nth(3)).toMatchTextContent(/^#1 Essai.*Fermée$/);
+    expect(rows.elements()).toHaveLength(4);
+  });
+
+  describe("its filters", () => {
+    const three = [
+      request(3),
+      request(2, {
+        title: "Corriger le panier",
+        source: "feature/panier",
+        target: "dev",
+        state: "merged",
+        mergedAt: "2026-12-14T10:00:00.000Z",
+        merge: { by: ADA, commit: DEV_HEAD, method: "fast_forward" },
+      }),
+      request(1, {
+        title: "Essai",
+        state: "closed",
+        author: { name: "Grace Hopper", email: "grace@example.com" },
+        closedAt: "2026-12-13T10:00:00.000Z",
+      }),
+    ];
+    const listed = (requests: MergeRequest[]) =>
+      worker.use(
+        http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests })),
+      );
+    type Screen = Awaited<ReturnType<typeof renderApp>>;
+    const titles = (screen: Screen) =>
+      screen
+        .getByRole("table", { name: "Demandes de fusion" })
+        .getByRole("rowheader")
+        .elements()
+        .map((cell) => cell.textContent);
+
+    it("keeps a state, a target and words, and says them in the address", async () => {
+      listed(three);
+      const screen = await renderApp(LIST);
+      await screen.getByRole("button", { name: "Fusionnées 1" }).click();
+      await expect.poll(() => titles(screen)).toEqual(["#2 Corriger le panier"]);
+      expect(screen.router.state.location.search).toEqual({ state: "merged" });
+
+      await screen.getByRole("button", { name: "Toutes 3" }).click();
+      await screen.getByRole("combobox", { name: "Cible" }).selectOptions("staging");
+      await expect
+        .poll(() => titles(screen))
+        .toEqual(["#3 Promouvoir dev vers Staging", "#1 Essai"]);
+
+      const bar = screen.getByRole("combobox", { name: "Chercher une demande de fusion" });
+      await bar.fill("grace");
+      await expect.poll(() => titles(screen)).toEqual(["#1 Essai"]);
+      expect(screen.router.state.location.search).toEqual({ target: "staging", q: "grace" });
+
+      await bar.fill("#3");
+      await expect.poll(() => titles(screen)).toEqual(["#3 Promouvoir dev vers Staging"]);
+    });
+
+    it("reads a state typed in the bar, in either language, and says one it does not know", async () => {
+      listed(three);
+      const screen = await renderApp(LIST);
+      const bar = screen.getByRole("combobox", { name: "Chercher une demande de fusion" });
+      await bar.fill("state:closed");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => titles(screen)).toEqual(["#1 Essai"]);
+      await expect
+        .element(screen.getByRole("list", { name: "Conditions" }))
+        .toMatchTextContent("état:fermée");
+
+      await bar.fill("état:perdue");
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByRole("alert")).toMatchTextContent(/perdue/);
+    });
+
+    it("opens on those of its address, and takes them away when nothing matches", async () => {
+      listed(three);
+      const screen = await renderApp(`${LIST}?state=open&target=main`);
+      await expect
+        .element(screen.getByText("Aucune demande ne répond à ces filtres", { exact: false }))
+        .toBeVisible();
+      // A branch no request goes into keeps its option, to be let go.
+      await expect.element(screen.getByRole("combobox", { name: "Cible" })).toHaveValue("main");
+      await screen.getByRole("button", { name: "Retirer les filtres" }).click();
+      await expect.poll(() => titles(screen)).toHaveLength(3);
+      expect(screen.router.state.location.search).toEqual({});
+    });
+
+    it("shows a card for each on a phone", async () => {
+      await page.viewport(390, 800);
+      onTestFinished(() => page.viewport(1280, 800));
+      listed(three);
+      const screen = await renderApp(LIST);
+      const cards = screen.getByRole("list", { name: "Demandes de fusion" }).getByRole("listitem");
+      await expect
+        .element(cards.nth(0))
+        .toMatchTextContent(/^#3 Promouvoir dev vers StagingOuvertedev → stagingouverte par Ada/);
+      expect(cards.elements()).toHaveLength(3);
+      expect(screen.getByRole("table").query()).toBeNull();
+    });
+  });
+
+  it("says a list that could not be read, and reads it again", async () => {
+    let down = true;
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () =>
+        down ? refused(503, "unavailable") : HttpResponse.json({ requests: [request(3)] }),
+      ),
+    );
+    const screen = await renderApp(LIST);
     await expect
-      .element(items.nth(0))
-      .toMatchTextContent(/dev → staging · ouverte par Ada Lovelace/);
-    await expect.element(items.nth(1)).toMatchTextContent(/^Fusionnée.*feature\/panier → dev/);
-    await expect.element(items.nth(2)).toMatchTextContent(/^Fermée.*#1 Essai/);
-    expect(items.elements()).toHaveLength(3);
+      .element(screen.getByRole("alert"))
+      .toMatchTextContent(/Les demandes n'ont pas pu se lire/);
+    down = false;
+    await screen.getByRole("button", { name: "Réessayer" }).click();
+    await expect.element(screen.getByRole("table", { name: "Demandes de fusion" })).toBeVisible();
   });
 
   it("says the project has no repository yet", async () => {
@@ -1519,8 +1627,8 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
       .element(screen.getByRole("link", { name: "#7 Le panier" }))
       .toHaveAttribute("href", "/projects/boutique/merge-requests/7");
     await expect
-      .element(screen.getByRole("list", { name: "Demandes de fusion" }))
-      .toMatchTextContent(/feature\/panier → dev · ouverte par octocat/);
+      .element(screen.getByRole("table", { name: "Demandes de fusion" }))
+      .toMatchTextContent(/feature\/panier → devoctocat/);
 
     // A pull request needs its target: `staging`, absent, is not one, nor the promotion into it.
     await screen.getByRole("button", { name: "Nouvelle demande" }).click();

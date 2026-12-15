@@ -2,16 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { newMergeRequestSchema, type RepositoryHost } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  ExternalLink,
-  FolderGit2,
-  GitBranch,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  type LucideIcon,
-  Plus,
-} from "lucide-react";
+import { ExternalLink, FolderGit2, GitBranch, GitMerge, GitPullRequest, Plus } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 
@@ -46,21 +37,29 @@ import type {
 import { DeleteBranch } from "#src/components/branch-deletion";
 import { JobDialog, running, STEP_NAMES, WARNING_TEXT } from "#src/components/checks-status";
 import { DiffTable } from "#src/components/diff-table";
-import { LoadError, QueryState, StateBlock } from "#src/components/load-state";
+import {
+  LoadError,
+  QueryState,
+  StaleNotice,
+  StateBlock,
+  toolFailed,
+} from "#src/components/load-state";
 import { ResolveConflicts } from "#src/components/merge-conflicts";
+import { BranchPair, MergeRequestRows, StatePill } from "#src/components/merge-request-rows";
 import { PageHeading } from "#src/components/page-heading";
+import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import {
   HOST_NAMES,
   mergeRequestsOf,
   repositoryRefusal,
 } from "#src/components/repository-settings";
-import { statusClass } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
@@ -71,6 +70,14 @@ import { sizeOf } from "#src/lib/format";
 import { mergeRequestLink, projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { setPreferences, usePreference } from "#src/lib/preferences";
+import { barWords, plain } from "#src/lib/query-words";
+import {
+  keepsRequest,
+  parseRequestQuery,
+  requestKeyOf,
+  requestQueryParts,
+  type RequestsSearch,
+} from "#src/lib/request-query";
 import { cn } from "#src/lib/utils";
 
 type Host = Exclude<RepositoryHost, "git">;
@@ -159,149 +166,123 @@ export function promotionInto(
   return { source: origin.branch, origin };
 }
 
-const STATES: Record<MergeRequest["state"], { status: string; icon: LucideIcon }> = {
-  open: { status: "running", icon: GitPullRequest },
-  merged: { status: "completed", icon: GitMerge },
-  closed: { status: "cancelled", icon: GitPullRequestClosed },
-};
-
-function StatePill({ state }: { state: MergeRequest["state"] }) {
-  const { t } = useTranslation("requests");
-  const { status, icon: Icon } = STATES[state];
-  const { text, tint } = statusClass(status);
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-1.5 text-xs font-medium whitespace-nowrap",
-        text,
-        tint,
-      )}
-    >
-      <Icon aria-hidden className="size-3.5" />
-      {t(`states.${state}`)}
-    </span>
-  );
-}
-
-/** Two branches, the source into the target. */
-function BranchPair({ source, target }: { source: string; target: string }) {
-  return (
-    <span className="font-mono">
-      {source} → {target}
-    </span>
-  );
-}
-
 const short = (sha: string) => sha.slice(0, 7);
 
+const FILTERS = ["all", "open", "merged", "closed"] as const;
+
+/** The words of the bar of the page: a state, the branch merged into, and the words of a request. */
+function requestBar(targets: string[]): BarLanguage<RequestsSearch> {
+  return {
+    keys: [
+      {
+        word: barWords("requestKeys").state,
+        icon: GitPullRequest,
+        hint: i18n.t("requests:keyHints.state"),
+      },
+      {
+        word: barWords("requestKeys").target,
+        icon: GitBranch,
+        hint: i18n.t("requests:keyHints.target"),
+      },
+    ],
+    values: (key) =>
+      requestKeyOf().get(plain(key)) === "target"
+        ? targets.map((target) => ({ word: target }))
+        : FILTERS.filter((filter) => filter !== "all").map((filter) => ({
+            word: barWords("requestStates")[filter],
+            hint: i18n.t(`requests:states.${filter}`),
+          })),
+    parse: parseRequestQuery,
+    parts: requestQueryParts,
+  };
+}
+
 /**
- * The merge requests of a project (ADR 0029): those the tool keeps, with no remote or a git server
- * with none of its own; or, for a host that has its own, the way there, since the tool does not
- * mirror them yet and never merges in their place.
+ * The merge requests of a project (ADR 0029), those the tool keeps or those of a host it mirrors:
+ * its heading with the bar on its line, the filters, then the table, as the workflows and the runs.
  */
-export function MergeRequests({ project }: { project: Project }) {
-  const { t } = useTranslation(["requests", "repository"]);
+export function MergeRequests({
+  project,
+  search,
+  onSearch,
+}: {
+  project: Project;
+  search: RequestsSearch;
+  onSearch: (change: RequestsSearch) => void;
+}) {
+  const { t } = useTranslation(["requests", "repository", "common"]);
   const repository = useGetRepository(project.id);
-  return (
-    <QueryState query={repository} loading={t("repository:loading")} error={t("repository:failed")}>
-      {(read) => <MergeRequestsOf project={project} repository={read} />}
-    </QueryState>
-  );
-}
-
-function MergeRequestsOf({ project, repository }: { project: Project; repository: Repository }) {
-  const { t } = useTranslation("requests");
-  if (repository.createdAt === null) {
-    return (
-      <StateBlock
-        icon={FolderGit2}
-        className="py-8"
-        actions={
-          <Link
-            {...projectSettingsLink(project.slug, "repository")}
-            className={buttonVariants({ variant: "outline" })}
-          >
-            {t("createRepository")}
-          </Link>
-        }
-      >
-        <p>{t("noRepository")}</p>
-      </StateBlock>
-    );
-  }
-  return <MergeRequestList project={project} repository={repository} />;
-}
-
-function MergeRequestList({ project, repository }: { project: Project; repository: Repository }) {
-  const { t } = useTranslation(["requests", "common"]);
-  const query = useListMergeRequests(project.id);
+  const made = repository.data !== undefined && repository.data.createdAt !== null;
+  const query = useListMergeRequests(project.id, { query: { enabled: made } });
   const [creating, setCreating] = useState(false);
-  const workspace = repository.workspace;
-  const mirror = mirrorOf(repository);
-  const hostUrl = mirror && hostRequestsUrl(repository.remote!.url, mirror.kind);
+  const all = query.data?.requests ?? [];
+  const targets = [...new Set(all.map((request) => request.target))].toSorted();
+  const workspace = repository.data?.workspace ?? null;
+  const mirror = mirrorOf(repository.data);
+  const hostUrl = mirror && hostRequestsUrl(repository.data!.remote!.url, mirror.kind);
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          {t("hint")}
-          {mirror && ` ${t("mirrored", { host: mirror.name })}`}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {mirror && hostUrl && (
-            <a
-              href={hostUrl}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonVariants({ variant: "outline" })}
-            >
-              {t("openOn", { host: mirror.name })} <ExternalLink aria-hidden />
-            </a>
-          )}
-          {workspace !== null && (
-            <Button onClick={() => setCreating(true)}>
-              <Plus aria-hidden /> {t("new.open")}
-            </Button>
-          )}
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="flex items-center self-start max-md:basis-full">
+          <PageHeading className="mr-2">{t("common:nav.mergeRequests")}</PageHeading>
         </div>
+        {made && (
+          <QueryBar
+            label={t("search")}
+            placeholder={t("searchHint")}
+            language={requestBar(targets)}
+            query={search}
+            live
+            onApply={(next) => onSearch({ state: next.state, target: next.target, q: next.q })}
+          />
+        )}
+        {mirror && hostUrl && (
+          <a
+            href={hostUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            {t("openOn", { host: mirror.name })} <ExternalLink aria-hidden />
+          </a>
+        )}
+        {workspace !== null && (
+          <Button onClick={() => setCreating(true)}>
+            <Plus aria-hidden /> {t("new.open")}
+          </Button>
+        )}
       </div>
-      {workspace === null && <p className="text-sm">{t("executorDown")}</p>}
       <QueryState
-        query={query}
-        loading={t("loading")}
-        error={readFailure(query.error, t("failed"))}
+        query={repository}
+        loading={t("repository:loading")}
+        error={t("repository:failed")}
       >
-        {({ requests }) =>
-          requests.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("none")}</p>
+        {() =>
+          made ? (
+            <>
+              {mirror && (
+                <p className="text-sm text-muted-foreground">
+                  {t("mirrored", { host: mirror.name })}
+                </p>
+              )}
+              {workspace === null && <p className="text-sm">{t("executorDown")}</p>}
+              <QueryState
+                query={query}
+                loading={t("loading")}
+                error={readFailure(query.error, t("failed"))}
+              >
+                {() => (
+                  <>
+                    <StaleNotice query={query} why={readFailure(query.error, toolFailed())}>
+                      {t("stale")}
+                    </StaleNotice>
+                    {list()}
+                  </>
+                )}
+              </QueryState>
+            </>
           ) : (
-            <ul
-              aria-label={t("common:nav.mergeRequests")}
-              className="divide-y rounded-xl border bg-card"
-            >
-              {requests.map((request) => (
-                <li key={request.number} className="flex flex-col gap-1 px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatePill state={request.state} />
-                    <Link
-                      {...mergeRequestLink(project.slug, request.number)}
-                      className={cn("min-w-0 font-medium break-words", textLink)}
-                    >
-                      <span className="text-muted-foreground">#{request.number}</span>{" "}
-                      {request.title}
-                    </Link>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    <BranchPair source={request.source} target={request.target} /> ·{" "}
-                    <Trans
-                      t={t}
-                      i18nKey="openedBy"
-                      values={{ name: request.author.name }}
-                      components={{ when: <Time value={request.createdAt} /> }}
-                    />
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <NoRepository project={project} />
           )
         }
       </QueryState>
@@ -311,11 +292,98 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
           onOpenChange={setCreating}
           project={project}
           workspace={workspace}
-          requests={query.data?.requests ?? []}
+          requests={all}
           createsTargets={mirror === undefined}
         />
       )}
     </div>
+  );
+
+  /** The filters and the rows they keep, or why there is none. */
+  function list() {
+    if (all.length === 0) {
+      return (
+        <div className={EMPTY}>
+          {t("none")} {t("hint")}
+        </div>
+      );
+    }
+    const shown = all.filter((request) => keepsRequest(search, request));
+    // A branch of the address that no request goes into: an option of its own, to let it go.
+    const options =
+      search.target === undefined || targets.includes(search.target)
+        ? targets
+        : [...targets, search.target];
+    return (
+      <>
+        {/* The menus of the conditions: they and the chips of the bar say the same query. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            aria-label={t("new.target")}
+            value={search.target ?? ""}
+            onChange={(event) => onSearch({ target: event.target.value || undefined })}
+          >
+            <option value="">{t("allTargets")}</option>
+            {options.map((target) => (
+              <option key={target} value={target}>
+                {target}
+              </option>
+            ))}
+          </Select>
+          <Segmented
+            label={t("which")}
+            value={search.state ?? "all"}
+            options={FILTERS.map((value) => ({
+              value,
+              label: `${t(`filters.${value}`)} ${
+                all.filter((request) => value === "all" || request.state === value).length
+              }`,
+            }))}
+            onChange={(value) => onSearch({ state: value === "all" ? undefined : value })}
+          />
+        </div>
+        <p role="status" className="sr-only">
+          {t("shown", { count: shown.length })}
+        </p>
+        {shown.length === 0 ? (
+          <div className={EMPTY}>
+            {t("noMatch")}{" "}
+            <Button
+              variant="link"
+              onClick={() => onSearch({ state: undefined, target: undefined, q: undefined })}
+              className="hit-area h-auto p-0 align-baseline underline hover:decoration-2 pointer-coarse:h-auto"
+            >
+              {t("clearFilters")}
+            </Button>
+          </div>
+        ) : (
+          <MergeRequestRows project={project.slug} requests={shown} />
+        )}
+      </>
+    );
+  }
+}
+
+/** The frame of an empty list, as that of the runs. */
+const EMPTY = "rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground";
+
+function NoRepository({ project }: { project: Project }) {
+  const { t } = useTranslation("requests");
+  return (
+    <StateBlock
+      icon={FolderGit2}
+      className="py-8"
+      actions={
+        <Link
+          {...projectSettingsLink(project.slug, "repository")}
+          className={buttonVariants({ variant: "outline" })}
+        >
+          {t("createRepository")}
+        </Link>
+      }
+    >
+      <p>{t("noRepository")}</p>
+    </StateBlock>
   );
 }
 

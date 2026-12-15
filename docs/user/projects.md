@@ -36,7 +36,11 @@ This is the default. Change the branch of an environment in its settings. The br
 
 ## Merge requests
 
-A merge request brings a branch into another. Before you merge, its page shows the commits, the
+A merge request brings a branch into another. The **Merge requests** page lists them in a table. Filter
+it by state, by target branch, or by words of the title, the branches or the author; the address keeps
+the filters, so you can share them.
+
+Before you merge, its page shows the commits, the
 files, the checks, and the migrations, which it tries on an empty database. Conflicts can be settled
 there. The page refreshes on its own when a branch changes, for example while the tool still writes
 the migration of the last commit.

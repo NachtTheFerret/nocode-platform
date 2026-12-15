@@ -150,7 +150,7 @@ export class GitHubRequests implements HostRequests {
     if (answer.status === 401) {
       throw new ExecutorError(502, "remote_auth", "GitHub refused the token of the repository");
     }
-    if (answer.status === 403) {
+    if (answer.status === 403 || answer.status === 429) {
       // A token that may push but not open requests, or the limit of calls reached: its words
       // tell them apart.
       const said = messageOf(answer).message;

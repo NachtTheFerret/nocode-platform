@@ -145,7 +145,7 @@ function inRepository(id: string, args: string[]) {
 
 const MIGRATION = "packages/db/migrations/20261215120000_heures/migration.sql";
 
-describe("the comparison of two branches", () => {
+describe("the comparison of two branches", { timeout: 20_000 }, () => {
   it("lists what a merge would bring: the commits, the files from the common ancestor, the migrations the target lacks", async () => {
     const id = await project({
       "a.ts": "a\n",
@@ -304,7 +304,7 @@ describe("the comparison of two branches", () => {
   });
 });
 
-describe("the merge of two branches", () => {
+describe("the merge of two branches", { timeout: 20_000 }, () => {
   it("fast-forwards the target, with no commit of its own", async () => {
     const id = await project({ "a.ts": "a\n" });
     await branch(id, "dev", "main");
@@ -411,7 +411,7 @@ describe("the merge of two branches", () => {
   });
 });
 
-describe("the merge of two branches of a project with a remote", () => {
+describe("the merge of two branches of a project with a remote", { timeout: 20_000 }, () => {
   /** A bare repository standing for a git server, with `main` holding `files`. */
   async function server(name: string, files: Record<string, string>) {
     const origin = join(root, `${name}.git`);

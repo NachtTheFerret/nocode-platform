@@ -4,7 +4,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./say": "./src/say.ts",
+    "./words.json": "./src/words.json"
   },
   "scripts": {
     "lint": "oxlint",
@@ -12,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@repo/words": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

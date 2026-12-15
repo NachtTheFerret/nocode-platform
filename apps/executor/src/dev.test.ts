@@ -1199,7 +1199,7 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
       .send({
         branch: "main",
         parent: null,
-        message: "chore: monorepo de départ",
+        message: "chore: starter monorepo",
         author,
         changes: Object.entries(files("notes", generate)).map(([path, content]) => ({
           path,
@@ -1388,7 +1388,7 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
       call("post", `/v1/projects/${id}/jobs`).send({
         kind: "migrations",
         branch: "main",
-        message: "chore: migration de la base",
+        message: "chore: database migration",
         author: { name: "Outil", email: "outil@nocode.local" },
         hints,
       });

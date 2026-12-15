@@ -623,8 +623,8 @@ describe("the settings of a project", () => {
       changed: false,
       applications,
       unrecognised: [
-        { folder: "docs", reason: "Pas de package.json : ce dossier n'est pas une application." },
-        { folder: "shipping", reason: "Son package.json n'est pas un objet JSON." },
+        { folder: "docs", reason: "no_package" },
+        { folder: "shipping", reason: "not_json" },
       ],
     };
     worker.use(

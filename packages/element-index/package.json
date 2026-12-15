@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@lezer/common": "catalog:",
-    "@lezer/javascript": "catalog:"
+    "@lezer/javascript": "catalog:",
+    "@repo/words": "workspace:*"
   },
   "devDependencies": {
     "@repo/definition": "workspace:*",

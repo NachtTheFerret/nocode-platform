@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { say } from "./say";
+
 // The admin API every generated project serves (`/admin/v1`), as the platform reads it: what it
 // checks of each answer before it relays it. check-project runs these schemas against the answers
 // of a real generated project, so that the two never drift apart.
@@ -161,7 +163,7 @@ const commaList = <Item extends z.ZodType>(item: Item) =>
     .string()
     .refine(
       (value) => value.split(",").every((part) => part !== "" && item.safeParse(part).success),
-      "Des valeurs séparées par des virgules",
+      { error: () => say("common.commas") },
     );
 
 /**
@@ -175,7 +177,7 @@ export const runConditionsSchema = z.object({
   status: commaList(runStatusSchema).optional(),
   version: z
     .string()
-    .regex(/^[1-9]\d{0,8}$/, "Un numéro de version")
+    .regex(/^[1-9]\d{0,8}$/, { error: () => say("common.version") })
     .optional(),
   /** Started at this instant or after. */
   from: z.iso.datetime({ offset: true }).optional(),
@@ -184,11 +186,11 @@ export const runConditionsSchema = z.object({
   /** In milliseconds, from its start to its end or to now. */
   minDuration: z
     .string()
-    .regex(/^\d{1,12}$/, "Des millisecondes")
+    .regex(/^\d{1,12}$/, { error: () => say("common.milliseconds") })
     .optional(),
   maxDuration: z
     .string()
-    .regex(/^\d{1,12}$/, "Des millisecondes")
+    .regex(/^\d{1,12}$/, { error: () => say("common.milliseconds") })
     .optional(),
   /** Words of its error, whatever their case. */
   error: z.string().trim().min(1).max(200).optional(),
@@ -527,7 +529,7 @@ export const MAX_ROW_FILTERS = 20;
 /** The name of a table of the code, as a path of the platform carries it. */
 export const tableNameSchema = z
   .string()
-  .regex(/^[A-Za-z_][A-Za-z0-9_$]{0,62}$/, "The name of a table of the code");
+  .regex(/^[A-Za-z_][A-Za-z0-9_$]{0,62}$/, { error: () => say("common.tableName") });
 
 /** Whether `text` is a list of filters of the rows in JSON, as the admin API reads it. */
 function isFilterList(text: string) {
@@ -572,10 +574,9 @@ export type RowsQuery = z.infer<typeof rowsQuerySchema>;
 export const MAX_DELETED_ROWS = MAX_ROWS;
 
 /** The values of the columns of a primary key, which name a row: at least one. */
-const rowKeySchema = adminRowValuesSchema.refine(
-  (key) => Object.keys(key).length > 0,
-  "The values of the primary key of a row",
-);
+const rowKeySchema = adminRowValuesSchema.refine((key) => Object.keys(key).length > 0, {
+  error: () => say("common.rowKey"),
+});
 
 /** A row to add, by column: a column left out takes its default. */
 export const insertRowSchema = z.object({ values: adminRowValuesSchema });
@@ -641,8 +642,10 @@ export const statsQuerySchema = z.object({
 export const rankedStatsQuerySchema = statsQuerySchema.extend({
   limit: z
     .string()
-    .regex(/^[1-9]\d?$/, "Un nombre de lignes")
-    .refine((value) => Number(value) <= MAX_STAT_ROWS, `${MAX_STAT_ROWS} lignes au plus`)
+    .regex(/^[1-9]\d?$/, { error: () => say("common.rows") })
+    .refine((value) => Number(value) <= MAX_STAT_ROWS, {
+      error: () => say("common.maxRows", { max: MAX_STAT_ROWS }),
+    })
     .optional(),
 });
 export const stepStatsQuerySchema = rankedStatsQuerySchema.omit({ bucket: true });

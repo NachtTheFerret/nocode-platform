@@ -528,7 +528,7 @@ function ApplicationRow({
                       folder: application.slug,
                       branch: read?.branch ?? t("common:defaultBranch"),
                     })
-                  : t("applications.unrecognised", { reason })}
+                  : t("applications.unrecognised", { reason: t(`applications.reason.${reason}`) })}
               </span>
             </span>
           )
@@ -825,7 +825,9 @@ function UnrecognisedFolders({
             className="flex flex-col gap-1 rounded-lg border border-dashed p-3 text-sm"
           >
             <span className="font-mono text-xs">apps/{folder.folder}</span>
-            <span className="text-muted-foreground">{folder.reason}</span>
+            <span className="text-muted-foreground">
+              {t(`applications.reason.${folder.reason}`)}
+            </span>
           </li>
         ))}
       </ul>

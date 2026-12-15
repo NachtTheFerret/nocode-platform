@@ -366,6 +366,11 @@ async function check(keep: boolean) {
       join(PLATFORM, "packages/schemas/src/admin.ts"),
       join(PROJECT, `apps/${app}/src/admin/contract.ts`),
     );
+    // The contract says its refusals through this module: here their keys are enough.
+    writeFileSync(
+      join(PROJECT, `apps/${app}/src/admin/say.ts`),
+      "export const say = (key: string, _values?: Record<string, unknown>) => key;\n",
+    );
     cpSync(
       join(FIXTURES, "admin-contract.test.ts"),
       join(PROJECT, `apps/${app}/src/admin/contract.test.ts`),

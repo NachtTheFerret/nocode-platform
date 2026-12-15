@@ -17,7 +17,6 @@ import { useTranslation } from "react-i18next";
 
 import { formatRepositoryFile } from "#src/api/generated/api";
 import type { FileEditorHandle } from "#src/components/file-editor";
-import { errorMessage } from "#src/components/form";
 import {
   atPlace,
   findChosen,
@@ -28,6 +27,7 @@ import {
   unkeyed,
 } from "#src/components/organigram/outline-words";
 import { type MakeEdit, writeFailed } from "#src/components/organigram/part-settings";
+import { repositoryRefusal } from "#src/components/repository-refusal";
 import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { fileName } from "#src/lib/files";
@@ -457,9 +457,9 @@ export function useVisualEdits({
       // A file the formatter cannot read: the writer's code parses, so it did not before the edit
       // (an error of its own, the settings of the branch). Written as it is, and said. With no
       // formatter to be had, it is written as it is, which the code reads alike.
-      const failed = error as Error & { status?: number; info?: { problem?: string } };
-      if (failed.status === 400 && failed.info?.problem === "invalid") {
-        unformatted = errorMessage(failed);
+      const failed = error as { info?: { problem?: string } };
+      if (failed.info?.problem === "unformatted" || failed.info?.problem === "too_nested") {
+        unformatted = repositoryRefusal(failed);
       }
     }
     if ((detached.current ?? handle.text()) !== text) return i18n.t("parts:edits.changedMeanwhile");

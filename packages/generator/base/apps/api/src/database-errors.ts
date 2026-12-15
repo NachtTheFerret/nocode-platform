@@ -49,15 +49,15 @@ const pointedOf = (message: string) => /^update or delete on table "([^"]+)"/.ex
  * says it: the caller reads it. Undefined for any other error, the server's.
  */
 export function refusalOf(error: PostgresError): { status: number; message: string } | undefined {
-  const table = error.table ?? "la table";
+  const table = error.table ?? "the table";
   switch (error.code) {
     case "23505": {
       const columns = keyOf(error.detail);
       return {
         status: HttpStatus.CONFLICT,
         message: columns
-          ? `Valeur déjà prise pour ${columns} : une autre ligne de ${table} l'a déjà.`
-          : `Une autre ligne de ${table} a déjà cette valeur (${error.constraint ?? "unique"}).`,
+          ? `Value already taken for ${columns}: another row of ${table} has it.`
+          : `Another row of ${table} already has this value (${error.constraint ?? "unique"}).`,
       };
     }
     case "23503": {
@@ -66,7 +66,7 @@ export function refusalOf(error: PostgresError): { status: number; message: stri
       if (error.detail?.includes("is still referenced")) {
         return {
           status: HttpStatus.CONFLICT,
-          message: `Des lignes de ${other ?? table} renvoient encore à cette ligne de ${pointedOf(error.message) ?? "la table"}.`,
+          message: `Rows of ${other ?? table} still point to this row of ${pointedOf(error.message) ?? "the table"}.`,
         };
       }
       const columns = keyOf(error.detail);
@@ -74,19 +74,19 @@ export function refusalOf(error: PostgresError): { status: number; message: stri
         status: HttpStatus.UNPROCESSABLE_ENTITY,
         message:
           columns && other
-            ? `${columns} ne renvoie à aucune ligne de ${other}.`
-            : `Une valeur renvoie à une ligne qui n'existe pas (${error.constraint ?? "clé étrangère"}).`,
+            ? `${columns} points to no row of ${other}.`
+            : `A value points to a row that does not exist (${error.constraint ?? "foreign key"}).`,
       };
     }
     case "23502":
       return {
         status: HttpStatus.UNPROCESSABLE_ENTITY,
-        message: `${error.column ?? "Une colonne"} est obligatoire dans ${table}.`,
+        message: `${error.column ?? "A column"} is required in ${table}.`,
       };
     case "23514":
       return {
         status: HttpStatus.UNPROCESSABLE_ENTITY,
-        message: `Une valeur ne respecte pas la règle ${error.constraint ?? "de contrôle"} de ${table}.`,
+        message: `A value breaks the rule ${error.constraint ?? "of a check"} of ${table}.`,
       };
     default:
       return undefined;

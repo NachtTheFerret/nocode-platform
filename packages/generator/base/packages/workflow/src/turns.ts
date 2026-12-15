@@ -182,4 +182,4 @@ export class RequestTurns {
 
 /** In French, as the client of the app reads it. */
 const tooLong = () =>
-  new WorkflowError(409, "Une autre demande est déjà en cours : réessayez dans un instant.");
+  new WorkflowError(409, "Another request is already running: try again in a moment.");

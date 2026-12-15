@@ -33,7 +33,11 @@
     "environmentBranch": "An environment follows this branch: change the branch of the environment first.",
     "requestBranch": "A merge request is open on this branch: merge it or close it first.",
     "notMerged": "The branch got a commit no other branch has: read what it holds again before deleting it.",
-    "remoteRefused": "The remote repository refused: its rules (a protection, a hook) say why. Nothing changed."
+    "remoteRefused": "The remote repository refused: its rules (a protection, a hook) say why. Nothing changed.",
+    "tooLarge": "This file is too large for a draft: more than 2 MB.",
+    "unformatted": "This code cannot be formatted: {{said}}",
+    "tooNested": "This code is nested too deep to be formatted.",
+    "formatterUnavailable": "The formatter is not responding: try again in a moment."
   },
   "remote": {
     "urlOptional": "Repository address<optional> (optional)</optional>",

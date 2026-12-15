@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { adminAppSchema, runStatusSchema } from "./admin";
 import { branchNameSchema } from "./repository";
+import { say } from "./say";
 
 // The projects of the platform and their environments, as its API and its pages share them.
 
@@ -11,7 +12,7 @@ export const SLUG_MAX = 50;
 /**
  * An identifier in the addresses of the console, as a slug of a definition: lowercase letters,
  * digits and dashes, a letter first, no dash last. Copied from packages/definition/src/fields.ts:
- * this package depends on zod only.
+ * this package depends on zod and its words only.
  */
 export const SLUG_PATTERN = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
 
@@ -57,7 +58,11 @@ export function freeSlug(base: string, taken: ReadonlySet<string>) {
 }
 
 export const newProjectSchema = z.object({
-  name: z.string().trim().min(1, "Donnez un nom au projet").max(100, "100 caractères au plus"),
+  name: z
+    .string()
+    .trim()
+    .min(1, { error: () => say("name.project") })
+    .max(100, { error: () => say("common.maxCharacters", { max: "100" }) }),
 });
 
 /**
@@ -128,20 +133,20 @@ const apiUrl = z
   // zod runs the later checks after a failed one: they pass what is no http(s) address, which
   // gets this message alone. Not `abort`: a body of two shapes (addEnvironmentSchema) would then
   // fail both shapes alike, and say "Invalid input" instead of this message.
-  .url({ protocol: /^https?$/, error: "Une adresse en http:// ou https://" })
-  .max(2048, "2 048 caractères au plus")
-  .refine((url) => {
-    if (!isHttpUrl(url)) {
-      return true;
-    }
-    const { username, password } = new URL(url);
-    return username === "" && password === "";
-  }, "Sans identifiant ni mot de passe : l'outil s'annonce avec la clé")
-  // Checked on the text: an empty `?` or `#` leaves no trace in a parsed URL.
+  .url({ protocol: /^https?$/, error: () => say("url.http") })
+  .max(2048, { error: () => say("common.maxCharacters", { max: "2 048" }) })
   .refine(
-    (url) => !isHttpUrl(url) || !/[?#]/.test(url),
-    "Sans ? ni # : l'adresse de l'API seulement",
+    (url) => {
+      if (!isHttpUrl(url)) {
+        return true;
+      }
+      const { username, password } = new URL(url);
+      return username === "" && password === "";
+    },
+    { error: () => say("url.noCredentials") },
   )
+  // Checked on the text: an empty `?` or `#` leaves no trace in a parsed URL.
+  .refine((url) => !isHttpUrl(url) || !/[?#]/.test(url), { error: () => say("url.noQuery") })
   .transform((url) => {
     const { origin, pathname } = new URL(url);
     return `${origin}${pathname}`.replace(/\/+$/, "").replace(/\/admin\/v1$/, "");
@@ -154,12 +159,9 @@ const apiUrl = z
 export const adminKeySchema = z
   .string()
   .trim()
-  .min(32, "La clé ADMIN_API_KEY du .env de l'API, 32 caractères au moins")
-  .max(512, "512 caractères au plus")
-  .regex(
-    /^[\x21-\x7E]*$/,
-    "Sans espace, accent ni retour à la ligne : la clé telle que dans le .env",
-  );
+  .min(32, { error: () => say("adminKey.short") })
+  .max(512, { error: () => say("common.maxCharacters", { max: "512" }) })
+  .regex(/^[\x21-\x7E]*$/, { error: () => say("adminKey.characters") });
 
 /** What an application of a project is: an API, which serves an admin API, or a web app. */
 export const APPLICATION_TYPES = ["api", "web"] as const;
@@ -174,24 +176,28 @@ const slug = (reserved: boolean) =>
   z
     .string()
     .trim()
-    .max(SLUG_MAX, `${SLUG_MAX} caractères au plus`)
-    .regex(SLUG_PATTERN, "Des minuscules, des chiffres et des tirets, une lettre d'abord")
-    .refine(
-      (value) => !reserved || !RESERVED_SLUGS.includes(value),
-      "Cet identifiant est pris par une page de la console",
-    );
+    .max(SLUG_MAX, { error: () => say("common.maxCharacters", { max: SLUG_MAX }) })
+    .regex(SLUG_PATTERN, { error: () => say("slug.format") })
+    .refine((value) => !reserved || !RESERVED_SLUGS.includes(value), {
+      error: () => say("slug.reserved"),
+    });
 
-const name = (empty: string) => z.string().trim().min(1, empty).max(50, "50 caractères au plus");
+const name = (empty: "name.group" | "name.environment" | "name.application" | "name.view") =>
+  z
+    .string()
+    .trim()
+    .min(1, { error: () => say(empty) })
+    .max(50, { error: () => say("common.maxCharacters", { max: "50" }) });
 
 /** The group an application is filed in, in its project: « Paiement », « Logistique ». */
-const applicationGroup = name("Donnez un nom au groupe");
+const applicationGroup = name("name.group");
 
-const environmentName = name("Donnez un nom à l'environnement");
+const environmentName = name("name.environment");
 
 export const newApplicationSchema = z.object({
   /** Its id in the definition: what its admin API says it is. */
   slug: slug(false),
-  name: name("Donnez un nom à l'application"),
+  name: name("name.application"),
   type: applicationTypeSchema,
   /** None: on its own. */
   group: applicationGroup.nullable().optional(),
@@ -199,7 +205,7 @@ export const newApplicationSchema = z.object({
 
 /** Its name, and its group: left out, it stays; null, it leaves its group. */
 export const renameApplicationSchema = z.object({
-  name: name("Donnez un nom à l'application"),
+  name: name("name.application"),
   group: applicationGroup.nullable().optional(),
 });
 /** What a project is for, on its card, where two lines show of it. */
@@ -216,20 +222,26 @@ const about = {
   description: z
     .string()
     .trim()
-    .max(PROJECT_DESCRIPTION_MAX, `${PROJECT_DESCRIPTION_MAX} caractères au plus`)
+    .max(PROJECT_DESCRIPTION_MAX, {
+      error: () => say("common.maxCharacters", { max: PROJECT_DESCRIPTION_MAX }),
+    })
     .optional(),
   tags: z
     .array(
-      z.string().trim().min(1, "Un tag vide").max(TAG_MAX, `${TAG_MAX} caractères au plus par tag`),
+      z
+        .string()
+        .trim()
+        .min(1, { error: () => say("tags.empty") })
+        .max(TAG_MAX, { error: () => say("tags.tooLong", { max: TAG_MAX }) }),
     )
-    .max(MAX_PROJECT_TAGS, `${MAX_PROJECT_TAGS} tags au plus`)
+    .max(MAX_PROJECT_TAGS, { error: () => say("tags.tooMany", { max: MAX_PROJECT_TAGS }) })
     // The filter of the home page reads them without case: « Client » and « client » are one.
     .refine(
       (tags) => new Set(tags.map((tag) => tag.toLocaleLowerCase("fr"))).size === tags.length,
-      "Deux tags identiques",
+      { error: () => say("tags.twice") },
     )
     .optional(),
-  group: name("Donnez un nom au groupe").nullable().optional(),
+  group: name("name.group").nullable().optional(),
 };
 
 export const renameProjectSchema = newProjectSchema.extend({ ...appearance, ...about });
@@ -256,7 +268,7 @@ const onePerApplication = <Item extends { application: string }>(list: Item[]) =
 const deploymentsInput = z
   .array(deploymentInput(z.uuid()))
   .max(MAX_APPLICATIONS)
-  .refine(onePerApplication, "Une application à la fois");
+  .refine(onePerApplication, { error: () => say("applications.once") });
 
 /**
  * The four environments of every project (ADR 0020), made with it in this order; none is added
@@ -339,15 +351,13 @@ export const createProjectSchema = newProjectSchema.extend({
   ...appearance,
   applications: z
     .array(newApplicationSchema)
-    .max(MAX_APPLICATIONS, `${MAX_APPLICATIONS} applications au plus`)
-    .refine(
-      (list) => new Set(list.map((item) => item.slug)).size === list.length,
-      "Deux applications ont le même identifiant",
-    )
-    .refine(
-      (list) => new Set(list.map((item) => item.name)).size === list.length,
-      "Deux applications ont le même nom",
-    )
+    .max(MAX_APPLICATIONS, { error: () => say("applications.tooMany", { max: MAX_APPLICATIONS }) })
+    .refine((list) => new Set(list.map((item) => item.slug)).size === list.length, {
+      error: () => say("applications.sameSlug"),
+    })
+    .refine((list) => new Set(list.map((item) => item.name)).size === list.length, {
+      error: () => say("applications.sameName"),
+    })
     .optional(),
 });
 
@@ -375,14 +385,14 @@ export const applicationSchema = z.object({
   upcoming: z.boolean(),
 });
 
-const PORT = "Un port de 1024 à 65535";
+const PORT = { error: () => say("common.port") };
 
 /**
  * A new application of a project (« Nouvelle application », F-application-nouvelle): its folder
  * `apps/<slug>` made from the model of an API, as drafts of `branch`.
  */
 export const createApplicationSchema = z.object({
-  name: name("Donnez un nom à l'application"),
+  name: name("name.application"),
   /** Its folder in `apps/`. */
   slug: slug(true),
   type: z.literal("api"),
@@ -397,11 +407,26 @@ export const createdApplicationSchema = z.object({
   files: z.array(z.string()),
 });
 
-/** A folder of `apps/` the platform does not read as an application, and why, in French. */
+/** Why a folder of `apps/` is not read as an application. */
+export const unrecognisedReasonSchema = z.enum([
+  /** Its name cannot be an identifier. */
+  "name",
+  "no_package",
+  /** Its package.json is not a JSON object. */
+  "not_json",
+  /** Neither an API of the tool nor a site, by its dependencies. */
+  "neither",
+  "submodule",
+  "symlink",
+  /** The project has as many applications as the tool holds. */
+  "full",
+]);
+
+/** A folder of `apps/` the platform does not read as an application, and why. */
 export const unrecognisedFolderSchema = z.object({
   /** Its name in `apps/`. */
   folder: z.string(),
-  reason: z.string(),
+  reason: unrecognisedReasonSchema,
 });
 
 /**
@@ -623,20 +648,19 @@ export const savedViewSchema = z.object({
 export const savedViewsSchema = z.object({ views: z.array(savedViewSchema) });
 
 export const newSavedViewSchema = z.object({
-  name: name("Donnez un nom à la vue"),
+  name: name("name.view"),
   query: savedViewQuerySchema,
 });
 
 /** Its name, its conditions, or both: what is left out stays. */
 export const saveViewSchema = z
   .object({
-    name: name("Donnez un nom à la vue").optional(),
+    name: name("name.view").optional(),
     query: savedViewQuerySchema.optional(),
   })
-  .refine(
-    (body) => body.name !== undefined || body.query !== undefined,
-    "Donnez un nom ou des conditions à la vue",
-  );
+  .refine((body) => body.name !== undefined || body.query !== undefined, {
+    error: () => say("view.nothing"),
+  });
 
 export type SavedView = z.infer<typeof savedViewSchema>;
 
@@ -647,7 +671,7 @@ export const MAX_HIDDEN_STATS = 200;
 export const workflowSlugSchema = z
   .string()
   .max(100)
-  .regex(/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/, "Le slug d'un workflow");
+  .regex(/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/, { error: () => say("common.workflowSlug") });
 
 /**
  * The workflows whose runs the statistics of the console leave out (ADR 0022, « Masquer des
@@ -772,3 +796,6 @@ export type ApplicationHealth = z.infer<typeof applicationHealthSchema>;
 export type EnvironmentHealth = z.infer<typeof environmentHealthSchema>;
 export type EnvironmentPlan = z.infer<typeof environmentPlanSchema>;
 export type EnvironmentState = z.infer<typeof environmentStateSchema>;
+
+export type UnrecognisedFolder = z.infer<typeof unrecognisedFolderSchema>;
+export type UnrecognisedReason = z.infer<typeof unrecognisedReasonSchema>;

@@ -225,7 +225,7 @@ describe("the lockfile of a project", { timeout: 60_000 }, () => {
   const lockfile = (id: string) =>
     run(id, {
       kind: "lockfile",
-      message: "chore: versions des paquets",
+      message: "chore: package versions",
       author: { name: "Outil", email: "outil@nocode.local" },
     });
 

@@ -64,6 +64,18 @@ export function repositoryRefusal(error: unknown) {
       return i18n.t("repository:refusal.remoteRefused");
     case "fork_request":
       return i18n.t("repository:refusal.forkRequest");
+    case "too_large":
+      return i18n.t("repository:refusal.tooLarge");
+    case "unformatted":
+      return i18n.t("repository:refusal.unformatted", { said });
+    case "too_nested":
+      return i18n.t("repository:refusal.tooNested");
+    case "formatter_unavailable":
+      return i18n.t("repository:refusal.formatterUnavailable");
+    case "commit_convention":
+      return said
+        ? i18n.t("forms:commit.followsPattern", { pattern: said })
+        : i18n.t("forms:commit.conventional");
     default:
       return errorMessage(failed);
   }

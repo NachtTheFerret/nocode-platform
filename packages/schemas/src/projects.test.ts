@@ -13,7 +13,7 @@ import {
 } from "./index";
 
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
-const ADDRESS = "Une adresse en http:// ou https://";
+const ADDRESS = "An address in http:// or https://";
 
 const APP = "0198f0b2-0000-7000-8000-000000000006";
 /** An environment that deploys one API at `url`. */
@@ -56,22 +56,22 @@ describe("the address of an application in an environment", () => {
     [
       "an address with credentials",
       "http://user:password@localhost:3000",
-      "Sans identifiant ni mot de passe : l'outil s'annonce avec la clé",
+      "Without a username or a password: the tool identifies itself with the key",
     ],
     [
       "an address with a query",
       "http://localhost:3000/latest/meta-data?",
-      "Sans ? ni # : l'adresse de l'API seulement",
+      "Without ? or #: only the address of the API",
     ],
     [
       "an address with a fragment",
       "http://169.254.169.254/latest/meta-data/#",
-      "Sans ? ni # : l'adresse de l'API seulement",
+      "Without ? or #: only the address of the API",
     ],
     [
       "an address too long",
       `http://localhost:3000/${"a".repeat(2048)}`,
-      "2 048 caractères au plus",
+      "2 048 characters at most",
     ],
   ])("still refuses %s, with its own message", (_name, url, message) => {
     const result = saveEnvironmentSchema.safeParse(environment(url));
@@ -222,7 +222,7 @@ describe("the body that changes a view", () => {
     expect(saveViewSchema.safeParse({ name: "Échecs" }).success).toBe(true);
     expect(saveViewSchema.safeParse({ query: { status: "failed" } }).success).toBe(true);
     expect(saveViewSchema.safeParse({}).error?.issues).toEqual([
-      expect.objectContaining({ message: "Donnez un nom ou des conditions à la vue" }),
+      expect.objectContaining({ message: "Give the view a name or conditions" }),
     ]);
   });
 });

@@ -67,7 +67,7 @@ export class BranchCommits {
         this.repositories.startLockfile(
           projectId,
           branch,
-          `chore: versions des paquets (${commit.slice(0, 7)})`,
+          `chore: package versions (${commit.slice(0, 7)})`,
         ),
       );
     }
@@ -80,7 +80,7 @@ export class BranchCommits {
         this.repositories.startMigrations(
           projectId,
           branch,
-          `chore: migration de la base (${commit.slice(0, 7)})`,
+          `chore: database migration (${commit.slice(0, 7)})`,
         ),
       );
     }

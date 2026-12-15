@@ -5,6 +5,7 @@ import {
   commitConventionSchema,
   commitTitleProblem,
   createRepositorySchema,
+  draftConflicts,
   FIXED_ENVIRONMENTS,
 } from "./index";
 
@@ -39,9 +40,9 @@ describe("branchNameSchema", () => {
     }
   });
 
-  it("says why in French", () => {
+  it("says why", () => {
     const result = branchNameSchema.safeParse("a.lock/b");
-    expect(result.error?.issues[0]?.message).toMatch(/« \.lock »/);
+    expect(result.error?.issues[0]?.message).toMatch(/“\.lock”/);
   });
 });
 
@@ -54,7 +55,7 @@ describe("createRepositorySchema", () => {
       const result = createRepositorySchema.safeParse({ start: "empty", defaultBranch: branch });
       expect(result.error?.issues, branch).toHaveLength(1);
       expect(result.error?.issues[0]).toMatchObject({ path: ["defaultBranch"] });
-      expect(result.error?.issues[0]?.message).toContain(`« ${branch} »`);
+      expect(result.error?.issues[0]?.message).toContain(`“${branch}”`);
       expect(result.error?.issues[0]?.message).toContain(name);
     }
     for (const branch of ["main", "trunk", "develop", "dev/main"]) {
@@ -107,5 +108,14 @@ describe("the convention of the titles of commits (ADR 0020)", () => {
       kind: "pattern",
       pattern: "^x ",
     });
+  });
+});
+
+describe("draftConflicts", () => {
+  it("finds the marks of a merge, those of a draft merged while the tool spoke French too", () => {
+    const between = "\nmine\n=======\ntheirs\n";
+    expect(draftConflicts(`<<<<<<< Your draft${between}>>>>>>> The repository\n`)).toBe(true);
+    expect(draftConflicts(`<<<<<<< Votre brouillon${between}>>>>>>> Le dépôt\n`)).toBe(true);
+    expect(draftConflicts("mine\n")).toBe(false);
   });
 });

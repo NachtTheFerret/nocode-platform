@@ -289,7 +289,7 @@ describe("requests, one at a time", () => {
         status: "rejected",
         reason: {
           status: 409,
-          message: "Une autre demande est déjà en cours : réessayez dans un instant.",
+          message: "Another request is already running: try again in a moment.",
         },
       });
     }

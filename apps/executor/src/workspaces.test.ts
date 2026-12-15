@@ -498,6 +498,22 @@ export class OrdersModule {}
       {
         severity: "error",
         code: "breaking-without-version",
+        // Its key, its values and why, for the console to say it in the language it shows.
+        key: "problem.breaking",
+        values: {
+          reasons: "step label removed",
+          commit: first.body.commit.slice(0, 7),
+          kept: 1,
+          file: "ship-order.v1.workflow.ts",
+          version: 2,
+        },
+        reasons: [
+          {
+            key: "change.step.removed",
+            values: { name: "label" },
+            message: "step label removed",
+          },
+        ],
         message: `Breaking change without a new version: step label removed since commit ${first.body.commit.slice(0, 7)}, where version 1 started. The runs started before would no longer find their steps: keep the old code in ship-order.v1.workflow.ts and move to version 2.`,
         path,
         at: expect.objectContaining({ line: 2 }),
@@ -1076,7 +1092,9 @@ describe("the drafts of a branch", () => {
       .send({ branch: "main", path: "a.ts", base, content: "one\nDeux\nthree\nfour\nfive\n" })
       .expect(200);
     expect(body.conflicts).toBe(1);
-    expect(body.content).toContain("<<<<<<< Votre brouillon\nDeux\n=======\nTWO\n>>>>>>> Le dépôt");
+    expect(body.content).toContain(
+      "<<<<<<< Your draft\nDeux\n=======\nTWO\n>>>>>>> The repository",
+    );
   });
 
   it("merges a new file the branch added too, and says a file the branch deleted", async () => {

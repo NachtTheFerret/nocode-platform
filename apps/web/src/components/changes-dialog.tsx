@@ -116,10 +116,6 @@ function commitRefusal(error: unknown) {
   if (problem === "branch_moved") {
     return i18n.t("editor:commit.refused.moved");
   }
-  if (problem === "commit_convention") {
-    // Changed in the settings since the window read it: the sentence of the server says which.
-    return (error as { info?: { message?: string } }).info?.message ?? repositoryRefusal(error);
-  }
   return repositoryRefusal(error);
 }
 

@@ -365,8 +365,9 @@ const worker = mockApi(
       return HttpResponse.json(
         {
           statusCode: 400,
-          problem: "invalid",
-          message: "Ce code ne se formate pas : Unexpected token.",
+          problem: "unformatted",
+          message: "The code cannot be formatted: Unexpected token.",
+          said: "Unexpected token.",
         },
         { status: 400 },
       );

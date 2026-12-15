@@ -207,6 +207,43 @@ describe("the code Dev runs", () => {
     await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
   });
 
+  // A column renamed, its migration waiting for an answer: the code went to Dev all the same, and
+  // every route of the table answered 500 under « Dernier déploiement réussi » (test of
+  // 2026-12-15, L2 and L4).
+  it("says a deploy held for want of its migration, where to write it, and deploys it all the same", async () => {
+    const skipped = (["checkout", "install", "build", "database", "migrate", "start"] as const).map(
+      (name) => step(name, "skipped"),
+    );
+    let state: DevState = { ...failed, job: { ...deploy("failed", skipped), held: "migration" } };
+    let asked = 0;
+    worker.use(
+      getReadDevMockHandler(() => state),
+      getDeployDevMockHandler(() => {
+        asked += 1;
+        state = { ...failed, job: deploy("running", [step("checkout", "running")]) };
+        return state.job!;
+      }),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+
+    await expect
+      .element(card.getByText(/^Déploiement retenu .* : la migration de la base n'a pas pu/))
+      .toMatchTextContent(/Dev fait tourner le code d'avant ;/);
+    await expect
+      .element(card.getByRole("link", { name: "Voir la migration dans l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev");
+    expect(card.getByText(/Dernier déploiement/).query()).toBeNull();
+    // No step ran: there is no detail to show.
+    expect(card.getByRole("button", { name: "Voir le détail" }).query()).toBeNull();
+
+    await card.getByRole("button", { name: "Déployer quand même" }).click();
+
+    await expect.element(card.getByRole("status")).toMatchTextContent(/^Déploiement en cours/);
+    expect(asked).toBe(1);
+    await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
+  });
+
   it("keeps the logs where the reader scrolled while a deploy runs and Dev is read again", async () => {
     const clock = pollingClock();
     const lines = `${'{"level":30,"msg":"Mapped a route"}\n'.repeat(200)}`;

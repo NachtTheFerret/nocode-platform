@@ -121,12 +121,19 @@ export class DevService {
    * made by the executor from its default branch, as `dev` in a new project: in the deploy job,
    * after the jobs before it, the first migration of the starter monorepo included.
    */
-  private async deploy(plan: DevPlan, change?: (tx: Tx) => Promise<unknown>) {
+  private async deploy(
+    plan: DevPlan,
+    {
+      change,
+      anyway = false,
+    }: { change?: (tx: Tx) => Promise<unknown>; anyway?: boolean | undefined } = {},
+  ) {
     const { projectId } = plan.environment;
     const { apps, job } = await this.executor.deployDev(projectId, {
       branch: plan.environment.branch ?? DEV_BRANCH,
       apps: plan.apis.map((app) => ({ id: app.slug, adminKey: plan.key })),
       token: await this.repositories.remoteToken(projectId),
+      anyway,
     });
     try {
       await this.db.transaction(async (tx) => {
@@ -216,7 +223,7 @@ export class DevService {
       } catch (error) {
         if (!(error instanceof TransactionRollbackError)) throw error;
       }
-      return this.deploy(tried.plan!, change);
+      return this.deploy(tried.plan!, { change });
     });
   }
 
@@ -224,7 +231,10 @@ export class DevService {
    * Deploys the Dev of a project again, when it has one: after a commit on its branch (when
    * `branch` is given), or after its applications changed.
    */
-  async redeploy(projectId: string, { branch }: { branch?: string } = {}) {
+  async redeploy(
+    projectId: string,
+    { branch, anyway }: { branch?: string; anyway?: boolean } = {},
+  ) {
     return this.deploys.run(projectId, async () => {
       const plan = await this.db.transaction(async (tx) => {
         // Locked: an environment being saved gives the branch it is saved with.
@@ -246,7 +256,7 @@ export class DevService {
         if (branch !== undefined && (environment.branch ?? DEV_BRANCH) !== branch) return undefined;
         return this.plan(tx, environment);
       });
-      return plan && this.deploy(plan);
+      return plan && this.deploy(plan, { anyway });
     });
   }
 
@@ -356,10 +366,14 @@ export class DevService {
     };
   }
 
-  /** « Redéployer »: Dev deployed again from the head of its branch, its job to follow. */
+  /**
+   * « Redéployer »: Dev deployed again from the head of its branch, its job to follow. Even though
+   * the migration of the branch could not be written, which holds what a commit deploys: whoever
+   * asks by hand was told so, and may have no other way to bring a fix to Dev.
+   */
   async deployNow(projectId: string, environmentId: string) {
     await this.devEnvironment(projectId, environmentId);
-    const job = await this.redeploy(projectId);
+    const job = await this.redeploy(projectId, { anyway: true });
     if (!job) throw new NotFoundException("The tool does not deploy this environment");
     return job;
   }

@@ -1847,6 +1847,24 @@ export class Repository {
     return unmergedOf(stdout.toString());
   }
 
+  /** Whether a commit comes before another in its history, or is the same. */
+  async isAncestor(commit: string, of: string) {
+    const { exitCode } = await this.git(
+      ["merge-base", "--is-ancestor", objectId(commit), objectId(of)],
+      { accept: (code) => code === 1 },
+    );
+    return exitCode === 0;
+  }
+
+  /** Whether a folder holds the same in two commits. */
+  async sameFolder(a: string, b: string, folder: string) {
+    const { exitCode } = await this.git(
+      ["diff", "--quiet", "--no-ext-diff", objectId(a), objectId(b), "--", folder],
+      { accept: (code) => code === 1 },
+    );
+    return exitCode === 0;
+  }
+
   /** The best commit two commits share, or null when their histories have none. */
   private async mergeBase(a: string, b: string) {
     const { stdout, exitCode } = await this.git(["merge-base", a, b], {

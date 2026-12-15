@@ -7729,6 +7729,9 @@ describe("the Dev of a project", () => {
       .expect(202);
     expect(job).toMatchObject({ kind: "dev", branch: "dev", status: "queued" });
     expect(deploys(id)).toBe(2);
+    // By hand, a migration that could not be written holds nothing: the first one, by the tool,
+    // would have waited for it (L2).
+    expect(executor.deploysAnyway.slice(-2)).toEqual([false, true]);
 
     const { body: staging } = await saveFixed(
       api,

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleCheck,
+  CirclePause,
   CircleX,
   Database,
   ListChecks,
@@ -503,19 +504,23 @@ export function DevStatus({
   const job = dev.data?.job ?? undefined;
   // A read that fails says nothing here: the home of the editor and the page of Dev say it.
   if (job === undefined || job.status === "passed") return null;
-  const failedAt = failedStepOf(job);
+  const held = job.held !== undefined;
   const word = running(job)
     ? t("deploy.running", { environment: environment.name })
-    : t("deploy.failed", { environment: environment.name });
-  const at = running(job) ? stepAt(job) : failedAt;
+    : held
+      ? t("deploy.held", { environment: environment.name })
+      : t("deploy.failed", { environment: environment.name });
+  const at = running(job) ? stepAt(job) : held ? t("deploy.heldWhy") : failedStepOf(job);
   const message = at === undefined ? word : t("common:labelled", { label: word, text: at });
   return (
     <>
       <JobBadge
-        tone={running(job) ? "neutral" : "danger"}
+        tone={running(job) ? "neutral" : held ? "warning" : "danger"}
         icon={
           running(job) ? (
             <LoaderCircle aria-hidden className="animate-spin" />
+          ) : held ? (
+            <CirclePause aria-hidden />
           ) : (
             <CircleX aria-hidden />
           )
@@ -533,19 +538,23 @@ export function DevStatus({
           {!running(job) &&
             dev.data?.commit != null &&
             ` ${t("deploy.codeBefore", { environment: environment.name })}`}
+          {held && ` ${t("deploy.heldUntil")}`}
         </p>
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 px-1.5 text-xs"
-            onClick={() => {
-              setShown(false);
-              setOpen(true);
-            }}
-          >
-            {t("details")}
-          </Button>
+          {/* Held, it ran no step: what there is to do is in the badge of the migration. */}
+          {!held && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-xs"
+              onClick={() => {
+                setShown(false);
+                setOpen(true);
+              }}
+            >
+              {t("details")}
+            </Button>
+          )}
           <Link
             {...overviewLink({ project: project.slug, environment: environment.slug })}
             className={cn("px-1.5", textLink)}

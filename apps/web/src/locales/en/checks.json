@@ -68,6 +68,9 @@
   "deploy": {
     "running": "{{environment}} deploying",
     "failed": "Deployment of {{environment}} failed",
+    "held": "Deployment of {{environment}} on hold",
+    "heldWhy": "the database migration could not be written",
+    "heldUntil": "It starts as soon as it is written.",
     "of": "Deployment of {{environment}}",
     "codeBefore": "{{environment}} runs the previous code.",
     "ofCode": "Deployment of <code>{{branch}}</code>"

@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import {
   CircleCheck,
   CircleDashed,
+  CirclePause,
   CircleX,
   GitBranch,
   GitCommitHorizontal,
@@ -159,6 +160,17 @@ function JobLine({
         <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-completed" />
         <span>
           {words.passed} <Time value={job.endedAt} />
+        </span>
+      </p>
+    );
+  }
+  if (job.held !== undefined) {
+    return (
+      <p className="flex items-start gap-1.5">
+        <CirclePause aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
+        <span>
+          Déploiement retenu, <Time value={job.endedAt} /> : la migration de la base n'a pas pu
+          s'écrire.
         </span>
       </p>
     );

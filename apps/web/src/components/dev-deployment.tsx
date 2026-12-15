@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, CircleX, LoaderCircle, RotateCw } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { CircleCheck, CirclePause, CircleX, LoaderCircle, RotateCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 
@@ -19,9 +20,11 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
 import { wordsOf } from "#src/i18n/words";
 import { withoutAnsi } from "#src/lib/ansi";
+import { projectEditorLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 const STATUS = wordsOf<DevApplication["status"]>(["running", "restarting", "stopped"], (status) =>
@@ -100,9 +103,11 @@ function Logs({ application }: { application: DevApplication }) {
  */
 export function DevDeployment({
   projectId,
+  projectSlug,
   environmentId,
 }: {
   projectId: string;
+  projectSlug: string;
   environmentId: string;
 }) {
   const { t } = useTranslation("environments");
@@ -168,6 +173,7 @@ export function DevDeployment({
   const checksFailed = checks?.status === "failed" ? checks : undefined;
   const checksStep = checksFailed?.steps.find((step) => step.status === "failed");
 
+  const held = job?.held !== undefined;
   const failedStep = job?.steps.find((step) => step.status === "failed");
   const runningStep = job?.steps.find((step) => step.status === "running");
   return (
@@ -185,7 +191,7 @@ export function DevDeployment({
           disabled={!state || starting || deploying}
           onClick={() => void deploy()}
         >
-          <RotateCw aria-hidden /> {t("dev.redeploy")}
+          <RotateCw aria-hidden /> {held ? t("dev.deployAnyway") : t("dev.redeploy")}
         </Button>
       </div>
 
@@ -270,7 +276,28 @@ export function DevDeployment({
             </div>
           )}
 
-          {job !== null && (
+          {job !== null && held && (
+            <div className="flex items-start gap-2">
+              <CirclePause aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
+              <p>
+                <Trans
+                  t={t}
+                  i18nKey="dev.held"
+                  components={{
+                    when: <Time value={job.endedAt} />,
+                    to: (
+                      <Link
+                        {...projectEditorLink(projectSlug, { branch: job.branch })}
+                        className={textLink}
+                      />
+                    ),
+                  }}
+                />
+              </p>
+            </div>
+          )}
+
+          {job !== null && !held && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {deploying ? (
                 <>

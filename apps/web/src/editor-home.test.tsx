@@ -465,6 +465,30 @@ describe("the state on the home of the editor", () => {
     await expect.element(header.getByRole("button")).toHaveAccessibleName("Vérifications réussies");
   });
 
+  it("says Dev's deploy held for want of its migration, on the home and a file open (L2)", async () => {
+    dev = deployed({ ...job("dev", "failed", [step("checkout", "skipped")]), held: "migration" });
+    checks = [job("checks", "passed", [step("checks", "passed")])];
+    const screen = await renderApp(`${editor}?branch=main`);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect
+      .element(state.getByText(/^Déploiement retenu, .* : la migration de la base n'a pas pu/))
+      .toBeVisible();
+
+    const header = screen.getByRole("group", { name: "État de la branche main" });
+    const badge = header.getByRole("button", {
+      name: "Déploiement de Dev retenu : la migration de la base n'a pas pu s'écrire",
+    });
+    await expect.element(badge, SOON).toHaveTextContent("Déploiement de Dev retenu");
+    await badge.click();
+    const said = screen.getByRole("dialog", { name: "Déploiement de Dev" });
+    await expect
+      .element(
+        said.getByText(/Dev fait tourner le code d'avant\. Il part dès qu'elle est écrite\./),
+      )
+      .toBeVisible();
+    expect(said.getByRole("button", { name: "Voir le détail" }).query()).toBeNull();
+  });
+
   it("says when Dev is not deployed yet, nor the branch checked", async () => {
     dev = { ...deployed(null), commit: null, deployedAt: null };
     checks = [];

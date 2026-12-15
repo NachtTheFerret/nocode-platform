@@ -908,6 +908,11 @@ export const jobSchema = z.object({
   questions: z.array(migrationQuestionSchema).optional(),
   /** A migrations job that committed a migration: what its statements may do to the rows there. */
   warnings: z.array(migrationWarningSchema).optional(),
+  /**
+   * A deploy of Dev not made, the version before kept running: the migration of its branch could not
+   * be written, and its code reads what the database does not have.
+   */
+  held: z.literal("migration").optional(),
 });
 
 /** An application of Dev, as the executor runs it (ADR 0020). */

@@ -123,7 +123,11 @@ function EnvironmentPage() {
         {/* Dev: what the executor runs, read apart from its health, which says nothing when
             Dev does not answer, and its deploy says why. */}
         {environment.deployedByTool && (
-          <DevDeployment projectId={place.projectId} environmentId={place.environmentId} />
+          <DevDeployment
+            projectId={place.projectId}
+            projectSlug={project.slug}
+            environmentId={place.environmentId}
+          />
         )}
 
         {local && (

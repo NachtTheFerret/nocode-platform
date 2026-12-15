@@ -272,19 +272,24 @@ export class DevService {
     );
   }
 
-  /**
-   * After a fetch: Dev deploys again when its branch now points elsewhere than the commit it
-   * runs. Nothing is said to the user when it fails: the fetch went through.
-   */
-  async afterFetch(projectId: string, workspace: Pick<ExecutorWorkspace, "branches">) {
+  /** The branch Dev runs; undefined in a project that has no Dev. */
+  async branchOf(projectId: string) {
     const [environment] = await this.db
       .select({ branch: environmentsTable.branch })
       .from(environmentsTable)
       .where(
         and(eq(environmentsTable.projectId, projectId), eq(environmentsTable.deployedByTool, true)),
       );
-    if (!environment) return;
-    const branch = environment.branch ?? DEV_BRANCH;
+    return environment && (environment.branch ?? DEV_BRANCH);
+  }
+
+  /**
+   * After a fetch: Dev deploys again when its branch now points elsewhere than the commit it
+   * runs. Nothing is said to the user when it fails: the fetch went through.
+   */
+  async afterFetch(projectId: string, workspace: Pick<ExecutorWorkspace, "branches">) {
+    const branch = await this.branchOf(projectId);
+    if (branch === undefined) return;
     const head = workspace.branches.find((known) => known.name === branch)?.head;
     if (head === undefined) return;
     let running: string | null = null;

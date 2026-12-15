@@ -23,16 +23,18 @@ import type {
   MigrationHint,
   newBranchSchema,
   Repository,
+  RepositoryHost,
+  repositoryHostChoiceSchema,
   remoteSchema,
 } from "@repo/schemas";
-import { FIXED_ENVIRONMENTS } from "@repo/schemas";
+import { FIXED_ENVIRONMENTS, REPOSITORY_HOSTS } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
 import type { FormatConfig } from "oxfmt";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
 import { isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
-import { bestEffort } from "#src/projects/background";
+import { bestEffort, messageOf } from "#src/projects/background";
 import {
   ExecutorClient,
   type ExecutorCommit,
@@ -41,6 +43,7 @@ import {
 } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
+import { HostClient, recognizeHost } from "#src/projects/repository-hosts";
 
 /**
  * The base of the generator, which the bundled API ships next to itself (rspack.config.ts). From
@@ -68,6 +71,12 @@ const conventionOf = (row: Row): CommitConvention =>
       ? { kind: "pattern", pattern: row.commitPattern }
       : { kind: "none" };
 
+/** The host a row keeps, read back; one this version does not know reads as not recognized. */
+const hostOf = (row: Row) =>
+  (REPOSITORY_HOSTS as readonly string[]).includes(row.host ?? "")
+    ? { kind: row.host as RepositoryHost, chosen: row.hostChosen }
+    : null;
+
 /**
  * The repository of each project: the executor holds it, the platform keeps its address and its
  * token, sealed. Every action goes through the executor's closed list; the token goes with the
@@ -85,6 +94,7 @@ export class RepositoryService {
     @Inject(KeyVault) private readonly vault: KeyVault,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
     @Inject(Formatter) private readonly formatter: Formatter,
+    @Inject(HostClient) private readonly hosts: HostClient,
   ) {}
 
   private async project(projectId: string) {
@@ -162,6 +172,7 @@ export class RepositoryService {
               url: row.remoteUrl,
               tokenHint: row.tokenHint,
               tokenSetAt: row.tokenSetAt?.toISOString() ?? null,
+              host: hostOf(row),
             },
       fetchedAt: row.fetchedAt?.toISOString() ?? null,
       commitConvention: conventionOf(row),
@@ -349,7 +360,7 @@ export class RepositoryService {
           }),
         );
       }
-      return this.view(row, workspace);
+      return this.view(await this.recognizeQuietly(row), workspace);
     } catch (error) {
       // Another process of the API made its repository first: the workspace is the one its row
       // names now, and stays.
@@ -379,10 +390,13 @@ export class RepositoryService {
       })
       .where(eq(repositoriesTable.projectId, projectId))
       .returning();
-    return this.view(updated, workspace);
+    return this.view(await this.recognizeQuietly(updated!), workspace);
   }
 
-  /** Replaces the token, once a fetch with it went through: a wrong token is never kept. */
+  /**
+   * Replaces the token, once a fetch with it went through: a wrong token is never kept. A host
+   * not chosen by hand is recognized again: GitLab tells what it is to a token only.
+   */
   async replaceToken(projectId: string, token: string) {
     const row = this.withRemote(await this.existing(projectId));
     const workspace = await this.executor.fetch(projectId, token);
@@ -391,7 +405,62 @@ export class RepositoryService {
       .set({ ...this.sealed(projectId, row.remoteUrl, token), fetchedAt: new Date() })
       .where(eq(repositoriesTable.projectId, projectId))
       .returning();
-    return this.view(updated, workspace);
+    return this.view(
+      updated!.hostChosen ? updated : await this.recognizeQuietly(updated!),
+      workspace,
+    );
+  }
+
+  /**
+   * What serves the remote (ADR 0029), recognized and kept. Unless asked from the settings, a
+   * host chosen by hand meanwhile stays: a choice is not replaced by a recognition it did not ask.
+   */
+  private async recognize(row: Row, overChoice = false) {
+    const remote = this.withRemote(row);
+    const host = await recognizeHost(this.hosts, remote.remoteUrl, this.token(remote));
+    const [updated] = await this.db
+      .update(repositoriesTable)
+      .set({ host, hostChosen: false })
+      .where(
+        and(
+          eq(repositoriesTable.projectId, row.projectId),
+          eq(repositoriesTable.remoteUrl, remote.remoteUrl),
+          ...(overChoice ? [] : [eq(repositoriesTable.hostChosen, false)]),
+        ),
+      )
+      .returning();
+    return updated ?? (await this.existing(row.projectId));
+  }
+
+  /**
+   * The host recognized as a remote is linked: a host that cannot be asked takes nothing from
+   * the link, and stays not recognized until it is asked again from the settings.
+   */
+  private async recognizeQuietly(row: Row) {
+    if (row.remoteUrl === null) return row;
+    try {
+      return await this.recognize(row);
+    } catch (error) {
+      this.logger.warn(`Host of ${row.projectId} not recognized: ${messageOf(error)}`);
+      return row;
+    }
+  }
+
+  /** The host of the remote chosen by hand, or recognized again (`auto`). */
+  async setHost(projectId: string, choice: z.output<typeof repositoryHostChoiceSchema>) {
+    const row = this.withRemote(await this.existing(projectId));
+    let updated: Row;
+    if (choice.host === "auto") {
+      // A host that cannot be asked leaves the one there, chosen or not: 502.
+      updated = await this.recognize(row, true);
+    } else {
+      [updated] = (await this.db
+        .update(repositoriesTable)
+        .set({ host: choice.host, hostChosen: true })
+        .where(eq(repositoriesTable.projectId, projectId))
+        .returning()) as [Row];
+    }
+    return this.view(updated, await this.workspaceOf(projectId));
   }
 
   /** The convention the titles of its commits follow from now on (ADR 0020). */

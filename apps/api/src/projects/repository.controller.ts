@@ -48,6 +48,7 @@ import {
   repositoryRawQuerySchema,
   repositorySchema,
   repositoryFilesSchema,
+  repositoryHostChoiceSchema,
   repositoryTreeSchema,
   versionHistoryQuerySchema,
   versionHistorySchema,
@@ -185,6 +186,22 @@ export class RepositoryController {
       this.dev.inBackground(projectId, () => this.dev.afterFetch(projectId, workspace));
     }
     return repository;
+  }
+
+  /**
+   * What serves its remote (ADR 0029), chosen by hand, or recognized again (`auto`) from its
+   * address or by asking its API with the token.
+   */
+  @Put("host")
+  @OnTheRepository()
+  @SerializeOptions({ schema: repositorySchema })
+  @ApiOkResponse({ standardSchema: repositorySchema })
+  @ApiConflictResponse({ description: "The project has no remote", standardSchema: error })
+  setRepositoryHost(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: repositoryHostChoiceSchema }) body: z.output<typeof repositoryHostChoiceSchema>,
+  ) {
+    return this.repositories.setHost(projectId, body);
   }
 
   /** The convention the titles of its commits follow (ADR 0020), held at each commit. */

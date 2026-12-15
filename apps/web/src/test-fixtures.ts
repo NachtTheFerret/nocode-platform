@@ -509,6 +509,7 @@ export const linkedRepository: Repository = {
     url: "https://github.com/equipe/boutique.git",
     tokenHint: "3f9a",
     tokenSetAt: "2026-11-15T09:05:00.000Z",
+    host: { kind: "github", chosen: false },
   },
   fetchedAt: "2026-11-15T09:05:00.000Z",
 };

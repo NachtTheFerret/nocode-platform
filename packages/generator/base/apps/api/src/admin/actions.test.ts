@@ -155,12 +155,20 @@ describe("the actions of the admin API on the runs", () => {
     await app
       .get<Db>(DB)
       .execute(sql`update wf.runs set input = '{"order":"eleven"}'::jsonb where id = ${id}`);
-    const db = app.get<Db>(DB);
-    const before = await db.execute(sql`select count(*)::int as count from wf.runs`);
+    // Of its workflow only, the one a relaunch would start: the other files of tests start runs of
+    // theirs in this database meanwhile.
+    const count = async () => {
+      const { rows } = await app.get<Db>(DB).execute<{ count: number }>(sql`
+        select count(*)::int as count from wf.runs
+        where workflow_id = (select workflow_id from wf.runs where id = ${id})
+      `);
+      return rows[0]?.count;
+    };
+    const before = await count();
+    expect(before).toBeGreaterThan(0);
 
     await call("post", `/admin/v1/runs/${id}/relaunch`).expect(400);
-    const after = await db.execute(sql`select count(*)::int as count from wf.runs`);
-    expect(after).toEqual(before);
+    expect(await count()).toBe(before);
   });
 
   it("cuts a workflow and lets it go on again; never one of a route", async () => {

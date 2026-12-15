@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
+import { indexProject } from "@repo/element-index";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +23,12 @@ import { InvalidRequest } from "#src/names";
 import { RemoteFailure } from "#src/repository";
 import { alive } from "#src/test-processes";
 import { WorkspacesService } from "#src/workspaces.service";
+
+// The indexings of a branch, counted.
+vi.mock(import("@repo/element-index"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, indexProject: vi.fn(actual.indexProject) };
+});
 
 const SECRET = "ab".repeat(32);
 const author = { name: "Ada", email: "ada@example.com" };
@@ -321,6 +330,16 @@ export class OrdersModule {}
 
     await api("get", `/v1/projects/${id}/index`).query({ branch: "nope" }).expect(404);
     await api("get", `/v1/projects/${id}/index`).expect(400);
+  });
+
+  it("indexes a commit once for the pages that ask for it together", async () => {
+    const id = await newWorkspace();
+    const { body } = await commit(id, null, [{ path: "a.event.ts", content: "\n" }]).expect(201);
+    vi.mocked(indexProject).mockClear();
+    const service = app.get(WorkspacesService);
+    const indexes = await Promise.all([1, 2, 3, 4].map(() => service.index(id, "main")));
+    expect(indexes.map((index) => index.head)).toEqual(Array(4).fill(body.commit));
+    expect(indexProject).toHaveBeenCalledTimes(1);
   });
 
   it("says when each version of a workflow started, and why (ADR 0022)", async () => {
@@ -761,6 +780,143 @@ describe("a workspace with a remote", () => {
     const fetched = await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
     expect(fetched.body.branches).toEqual([{ name: "main", head: outside }]);
     await commit(id, outside, [{ path: "a.ts", content: "2" }]).expect(201);
+  });
+
+  /** A server that holds each push until told, then takes it or turns it down. */
+  async function holding(name: string, files: Record<string, string>) {
+    const { origin, work } = await remote(name, files);
+    // Beside the hook, which git runs from the folder of the repository. It gives up after 30 s.
+    const hook = [
+      "#!/bin/sh",
+      "touch asked",
+      "for i in $(seq 300); do",
+      "  if [ -f taken ]; then exit 0; fi",
+      "  if [ -f refused ]; then exit 1; fi",
+      "  sleep 0.1",
+      "done",
+      "exit 1",
+    ].join("\n");
+    await writeFile(join(origin, "hooks", "pre-receive"), `${hook}\n`, { mode: 0o755 });
+    return {
+      origin,
+      work,
+      asked: () => vi.waitFor(() => stat(join(origin, "asked")), { timeout: 15_000 }),
+      answer: (how: "taken" | "refused") => writeFile(join(origin, how), ""),
+    };
+  }
+
+  it("reads the project while the server takes its time over a push, as it was before", async () => {
+    const server = await holding("slow-push", { "src/a.ts": "1" });
+    const id = await newWorkspace(server.origin);
+    const start = await git(server.work, "rev-parse", "HEAD");
+    const service = app.get(WorkspacesService);
+    const pushing = service.commit(id, {
+      branch: "main",
+      parent: start,
+      message: "Change",
+      author,
+      changes: [{ path: "src/a.ts", content: "2" }],
+    });
+    await server.asked();
+    // Not the commit the server may still turn down.
+    expect(await service.file(id, "main", "src/a.ts")).toMatchObject({
+      content: "1",
+      commit: start,
+    });
+    expect((await service.describe(id)).branches).toEqual([{ name: "main", head: start }]);
+    expect((await service.tree(id, "main", "")).entries).toHaveLength(1);
+    expect((await service.files(id, "main")).paths).toEqual(["src/a.ts"]);
+    expect((await service.index(id, "main")).head).toBe(start);
+    expect((await service.status(id, { branch: "main", paths: ["src/a.ts"] })).head).toBe(start);
+    await server.answer("taken");
+    const { commit: pushed } = await pushing;
+    expect(await service.file(id, "main", "src/a.ts")).toMatchObject({
+      content: "2",
+      commit: pushed,
+    });
+  }, 30_000);
+
+  it("never shows a commit, a branch or a merge that the server turns down", async () => {
+    const server = await holding("turned-down", { "a.ts": "1" });
+    const id = await newWorkspace(server.origin);
+    const start = await git(server.work, "rev-parse", "HEAD");
+    const service = app.get(WorkspacesService);
+    const actions = [
+      service.commit(id, {
+        branch: "main",
+        parent: start,
+        message: "Change",
+        author,
+        changes: [{ path: "a.ts", content: "2" }],
+      }),
+      service.createBranch(id, { name: "dev", from: "main" }),
+      service.mergeBranches(id, {
+        source: "main",
+        target: "staging",
+        expected: { source: start, target: null },
+        message: "Merge",
+        author,
+      }),
+    ];
+    const settled = Promise.allSettled(actions);
+    const seen = new Set<string>();
+    const look = async () => {
+      const { branches } = await service.describe(id);
+      seen.add(branches.map(({ name, head }) => `${name} ${head}`).join(", "));
+    };
+    await server.asked();
+    await look();
+    await server.answer("refused");
+    let over = false;
+    void settled.then(() => (over = true));
+    while (!over) await look();
+    expect((await settled).map((result) => result.status)).toEqual(Array(3).fill("rejected"));
+    await look();
+    expect([...seen]).toEqual([`main ${start}`]);
+  }, 30_000);
+
+  it("reads the project while the server takes its time over a fetch", async () => {
+    const { origin } = await remote("slow-fetch", { "a.ts": "1" });
+    const id = await newWorkspace(origin);
+    let asked!: () => void;
+    const reached = new Promise<void>((resolve) => (asked = resolve));
+    const waiting: (() => void)[] = [];
+    const slow = createServer((_, response) => {
+      waiting.push(() => response.writeHead(404).end());
+      asked();
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(slow.address() as AddressInfo).port}/shop.git`;
+      const repository = join(root, "workspaces", id, "repo.git");
+      await git(root, `--git-dir=${repository}`, "remote", "set-url", "origin", url);
+      const service = app.get(WorkspacesService);
+      const fetched = service.fetch(id, undefined).catch((error: unknown) => error);
+      await reached;
+      expect(await service.file(id, "main", "a.ts")).toMatchObject({ content: "1" });
+      for (const answer of waiting) answer();
+      expect(await fetched).toBeInstanceOf(RemoteFailure);
+    } finally {
+      slow.closeAllConnections();
+      await new Promise((resolve) => slow.close(resolve));
+    }
+  }, 30_000);
+
+  it("refuses a branch git has no place for before it pushes anything", async () => {
+    const { origin } = await remote("no-place", { "a.ts": "1" });
+    const id = await newWorkspace(origin);
+    // `main/next` would be a folder where the file of `main` is.
+    const { body } = await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "main/next", from: "main" })
+      .expect(409);
+    expect(body.code).toBe("branch_exists");
+    const again = await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "main", from: "main" })
+      .expect(409);
+    expect(again.body.code).toBe("branch_exists");
+    expect(await git(root, `--git-dir=${origin}`, "for-each-ref", "--format=%(refname)")).toBe(
+      "refs/heads/main",
+    );
   });
 
   it("pushes a new branch, so that the next fetch keeps it", async () => {

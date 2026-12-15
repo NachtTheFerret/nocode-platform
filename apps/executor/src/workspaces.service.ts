@@ -48,6 +48,7 @@ import {
   gitPrefix,
   type MergeInput,
   NotFound,
+  type Publish,
   type RemoteAuth,
   Repository,
   type Change,
@@ -185,15 +186,15 @@ function failureOutput(error: unknown) {
 }
 
 /**
- * The workspaces of the projects: a folder each, with a bare git repository. Every action on a
- * project waits for the one before it, and runs as the project's own system user when
- * isolation is on.
+ * The workspaces of the projects: a folder each, with a bare git repository. What moves the
+ * branches of a project goes one at a time, what reads them waits for none of it (`Locks`), and
+ * all runs as the project's own system user when isolation is on.
  */
 @Injectable()
 export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   private readonly root: string;
   private readonly locks = new Locks();
-  private readonly indexes = new Map<string, ReturnType<typeof summaryOf>>();
+  private readonly indexes = new Map<string, Promise<ReturnType<typeof summaryOf>>>();
   private readonly board = new JobBoard();
   private readonly isolation: Isolation;
   private readonly devStore: DevStore;
@@ -355,7 +356,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   ) {
     const defaultBranch = branchName(input.defaultBranch);
     const url = input.remote ? this.remoteUrl(input.remote.url) : null;
-    return this.locks.run(projectId, async () => {
+    return this.locks.alone(projectId, async () => {
       const home = this.home(projectId);
       try {
         await stat(join(home, "repo.git", "HEAD"));
@@ -398,7 +399,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   describe(projectId: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return this.summary(repository);
     });
@@ -416,7 +417,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       await this.stopProcesses(id);
       // The work first, then the actions: a job takes them in that order too.
       await this.locks.run(`${id}#work`, () =>
-        this.locks.run(id, async () => {
+        this.locks.alone(id, async () => {
           // What started while the locks were awaited.
           await this.stopProcesses(id);
           await this.removeDev(id);
@@ -467,9 +468,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     const branch = branchName(input.branch);
     const drafts = input.drafts;
     if (drafts) changedPaths(drafts.changes);
-    await this.locks.run(projectId, async () => {
+    await this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
+      await repository.requireHead(branch);
     });
     const job = newJob(branch);
     if (drafts) job.drafts = { count: drafts.changes.length, savedAt: drafts.savedAt };
@@ -631,9 +632,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    */
   async startMigrations(projectId: string, input: MigrationsInput) {
     const branch = branchName(input.branch);
-    await this.locks.run(projectId, async () => {
+    await this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
+      await repository.requireHead(branch);
     });
     const job = newJob(branch, "migrations");
     if (input.hints && input.hints.length > 0) job.hints = input.hints;
@@ -748,7 +749,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
 
   /** Makes a branch from the default one when the repository lacks it. */
   private async ensureBranch(projectId: string, branch: string, token: string | undefined) {
-    const from = await this.locks.run(projectId, async () => {
+    const from = await this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return (await repository.head(branch)) === null ? repository.defaultBranch() : null;
     });
@@ -854,7 +855,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       throw new DevUnavailable("Dev needs DEV_DATABASE_URL and DEV_VALKEY_URL");
     }
     // Its workspace must be there; its branch is made by the job, after the jobs before it.
-    await this.locks.run(projectId, () => this.repository(projectId));
+    await this.locks.read(projectId, () => this.repository(projectId));
     // Under the lock of the store: the ports another deploy gives meanwhile are seen.
     const config = await this.devStore.update(async () => {
       // A project being deleted, or deleted since its workspace was seen, keeps no Dev.
@@ -1295,20 +1296,28 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   ) {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      const branch = await repository.createBranch(branchName(input.name), branchName(input.from));
-      if ((await repository.remoteUrl()) === null) return { ...branch, pushed: false };
-      try {
-        await repository.push(branch.name, branch.head, this.auth(input.token));
-      } catch (error) {
-        await repository.moveBack(branch.name, branch.head, null);
-        throw error;
-      }
-      return { ...branch, pushed: true };
+      return this.published(repository, input.token, (publish) =>
+        repository.createBranch(branchName(input.name), branchName(input.from), publish),
+      );
     });
   }
 
+  /**
+   * Moves a branch, its commit pushed first when the project has a remote: the workspace never
+   * shows a commit the remote lacks, not even while the remote takes its time to turn it down.
+   */
+  private async published<T extends object>(
+    repository: Repository,
+    token: string | undefined,
+    move: (publish?: Publish) => Promise<T>,
+  ) {
+    if ((await repository.remoteUrl()) === null) return { ...(await move()), pushed: false };
+    const moved = await move((branch, commit) => repository.push(branch, commit, this.auth(token)));
+    return { ...moved, pushed: true };
+  }
+
   tree(projectId: string, branch: string, path: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return { branch, path, entries: await repository.tree(branch, path) };
     });
@@ -1316,7 +1325,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
 
   /** The paths of every file of a branch, for the palette of the console (ADR 0020). */
   files(projectId: string, branch: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const { paths, truncated } = await repository.files(branchName(branch), FILES_LIMIT);
       return { branch, paths, truncated };
@@ -1329,33 +1338,30 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    * the file it opens).
    */
   index(projectId: string, branch: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      const head = await repository.head(branchName(branch));
-      const key = `${projectId}
-${head}`;
-      const kept = head === null ? undefined : this.indexes.get(key);
-      if (kept) return { branch, ...kept };
-      const {
-        head: read,
-        files,
-        truncated,
-      } = await repository.elementSources(branchName(branch), INDEX_LIMITS);
-      const index = indexProject(files);
-      index.problems.push(...(await this.versionProblems(repository, read, files)));
-      const summary = summaryOf(read, index, truncated);
-      this.indexes.delete(key);
-      this.indexes.set(
-        `${projectId}
-${read}`,
-        summary,
-      );
-      for (const old of this.indexes.keys()) {
-        if (this.indexes.size <= KEPT_INDEXES) break;
-        this.indexes.delete(old);
+      const head = await repository.requireHead(branch);
+      const key = `${projectId}\n${head}`;
+      let index = this.indexes.get(key);
+      if (!index) {
+        // Kept from the start, not from its end: the reads that come meanwhile wait for this one.
+        index = this.readIndex(repository, head);
+        this.indexes.set(key, index);
+        index.catch(() => this.indexes.delete(key));
+        for (const old of this.indexes.keys()) {
+          if (this.indexes.size <= KEPT_INDEXES) break;
+          this.indexes.delete(old);
+        }
       }
-      return { branch, ...summary };
+      return { branch, ...(await index) };
     });
+  }
+
+  private async readIndex(repository: Repository, head: string) {
+    const { files, truncated } = await repository.elementSources(head, INDEX_LIMITS);
+    const index = indexProject(files);
+    index.problems.push(...(await this.versionProblems(repository, head, files)));
+    return summaryOf(head, index, truncated);
   }
 
   /**
@@ -1408,7 +1414,7 @@ ${read}`,
         element.kind === "workflow" && element.slug === slug && element.version === version,
     );
     if (here) return { branch, inHead: true, path: here.path, commit: index.head, content: null };
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const found = await repository.findWorkflowFile(index.head, declares, SOURCE_LIMITS);
       if (!found) {
@@ -1429,7 +1435,7 @@ ${read}`,
         element.kind === "workflow" && element.slug === slug && !KEPT_VERSION.test(element.path),
     );
     if (!workflow) throw new NotFound(`No workflow ${slug} in ${branch}`);
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const history =
         (await repository.workflowHistory(index.head, [workflow.path], HISTORY_LIMITS)).get(
@@ -1443,7 +1449,7 @@ ${read}`,
   }
 
   file(projectId: string, branch: string, path: string, commit?: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return { branch, ...(await repository.readFile(branch, path, MAX_FILE_BYTES, commit)) };
     });
@@ -1451,7 +1457,7 @@ ${read}`,
 
   /** The bytes of a file of a branch, whatever they hold, in base64: an image, a download. */
   raw(projectId: string, branch: string, path: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const { bytes, ...blob } = await repository.readBlob(branch, path, MAX_RAW_BYTES);
       return { branch, ...blob, content: bytes.toString("base64") };
@@ -1460,7 +1466,7 @@ ${read}`,
 
   /** The committed files of a branch as a zip, in base64: the code of a project with no remote. */
   archive(projectId: string, branch: string, prefix: string) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const { commit, bytes } = await repository.archive(branch, prefix, MAX_ARCHIVE_BYTES);
       return { branch, commit, size: bytes.length, content: bytes.toString("base64") };
@@ -1469,9 +1475,10 @@ ${read}`,
 
   /**
    * Searches the text files of a branch (Ctrl Maj F in the editor), each draft the API sends in
-   * place of its file. Read under the project's lock, matched after it in a process apart, which
-   * has SEARCH_TIMEOUT_MS: a pattern that backtracks without end holds neither the project nor
-   * the executor. A regular expression that does not read is refused before anything is read.
+   * place of its file. Read first, then matched in a process apart, which has SEARCH_TIMEOUT_MS: a
+   * pattern that backtracks without end holds neither the project, whose deletion waits for its
+   * reads, nor the executor. A regular expression that does not read is refused before anything is
+   * read.
    */
   async search(projectId: string, input: SearchRequest) {
     try {
@@ -1479,9 +1486,10 @@ ${read}`,
     } catch (error) {
       throw new InvalidRequest(`The pattern does not read: ${(error as Error).message}`);
     }
-    const read = await this.locks.run(projectId, async () => {
+    const read = await this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      return repository.textFiles(branchName(input.branch), () => true, SEARCH_LIMITS);
+      const head = await repository.requireHead(input.branch);
+      return { head, ...(await repository.textFiles(head, () => true, SEARCH_LIMITS)) };
     });
     const drafted = new Set(input.drafts.map((draft) => draft.path));
     const files = [
@@ -1512,8 +1520,8 @@ ${read}`,
   }
 
   /**
-   * Commits changes on a branch and, when the project has a remote, pushes them. A push the
-   * remote refuses puts the branch back: the workspace never holds a commit the remote lacks.
+   * Commits changes on a branch and, when the project has a remote, pushes them. The branch stays
+   * where it is when the remote refuses the push.
    */
   commit(
     projectId: string,
@@ -1528,28 +1536,21 @@ ${read}`,
   ) {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      const result = await repository.commit(input);
-      const remote = await repository.remoteUrl();
-      if (remote === null) return { ...result, pushed: false };
-      try {
-        await repository.push(result.branch, result.commit, this.auth(input.token));
-      } catch (error) {
-        await repository.moveBack(result.branch, result.commit, result.parent);
-        throw error;
-      }
-      return { ...result, pushed: true };
+      return this.published(repository, input.token, (publish) =>
+        repository.commit(input, publish),
+      );
     });
   }
 
   status(projectId: string, input: { branch: string; paths: string[] }) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return repository.status(branchName(input.branch), input.paths);
     });
   }
 
   merge(projectId: string, input: { branch: string; path: string; base: string; content: string }) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return repository.merge({ ...input, branch: branchName(input.branch) });
     });
@@ -1560,7 +1561,7 @@ ${read}`,
    * lacks with what it may do to the rows there, as said at its commit.
    */
   compare(projectId: string, input: { source: string; target: string }) {
-    return this.locks.run(projectId, async () => {
+    return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
       const compared = await repository.compare(input.source, input.target, COMPARE_LIMITS);
       return {
@@ -1575,21 +1576,15 @@ ${read}`,
   }
 
   /**
-   * Merges a branch into another (ADR 0029), then pushes the target when the project has a
-   * remote: a git server the tool merges for. A push refused puts the target back where it was.
+   * Merges a branch into another (ADR 0029), and pushes the target when the project has a remote:
+   * a git server the tool merges for. The target stays where it is when the push is refused.
    */
   mergeBranches(projectId: string, input: MergeInput & { token?: string | undefined }) {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      const result = await repository.mergeBranches(input);
-      if ((await repository.remoteUrl()) === null) return { ...result, pushed: false };
-      try {
-        await repository.push(result.target, result.commit, this.auth(input.token));
-      } catch (error) {
-        await repository.moveBack(result.target, result.commit, result.previous);
-        throw error;
-      }
-      return { ...result, pushed: true };
+      return this.published(repository, input.token, (publish) =>
+        repository.mergeBranches(input, publish),
+      );
     });
   }
 
@@ -1604,7 +1599,10 @@ ${read}`,
     });
   }
 
-  /** Links a remote to a project that had none: the remote must be empty, and gets every branch. */
+  /**
+   * Links a remote to a project that had none: the remote must be empty, and gets every branch. It
+   * is the project's once it has them, as a page may read the project meanwhile.
+   */
   async linkRemote(projectId: string, remote: RemoteInput) {
     const url = this.remoteUrl(remote.url);
     return this.locks.run(projectId, async () => {
@@ -1612,17 +1610,12 @@ ${read}`,
       if ((await repository.remoteUrl()) !== null) {
         throw new Conflict("This project already has a remote repository", "has_remote");
       }
-      await repository.setRemote(url);
       const auth = this.auth(remote.token);
-      try {
-        if (!(await repository.remoteIsEmpty(auth))) {
-          throw new Conflict("The remote repository is not empty", "remote_not_empty");
-        }
-        await repository.pushAll(auth);
-      } catch (error) {
-        await repository.unsetRemote();
-        throw error;
+      if (!(await repository.remoteIsEmpty(url, auth))) {
+        throw new Conflict("The remote repository is not empty", "remote_not_empty");
       }
+      await repository.pushAll(url, auth);
+      await repository.setRemote(url);
       return this.summary(repository);
     });
   }

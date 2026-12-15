@@ -307,8 +307,8 @@ describe("a file of a branch", () => {
     const before = await commitEntries("moving", [{ path: "a.ts", content: "before" }]);
     const after = await commitEntries("moving", [{ path: "a.ts", content: "after, longer" }]);
     await git(["update-ref", "refs/heads/moving", before]);
-    // As the code of a project could, its user owning the repository: the lock of the executor
-    // holds back the executor alone.
+    // As a commit or a fetch of the executor does, which a read does not wait for, or as the code
+    // of a project could, its user owning the repository.
     const { repository } = watched(async () => {
       await git(["update-ref", "refs/heads/moving", after]);
     });

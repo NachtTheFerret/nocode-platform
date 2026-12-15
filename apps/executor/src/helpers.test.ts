@@ -432,6 +432,88 @@ describe("Locks", () => {
     release();
     await slow;
   });
+
+  /** An action that starts and ends when told, and says both in `order`. */
+  function held(order: string[], name: string) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const action = async () => {
+      order.push(`start ${name}`);
+      await released;
+      order.push(`end ${name}`);
+      return name;
+    };
+    return { action, release };
+  }
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("reads beside an action that runs, another that waits, and other reads", async () => {
+    const locks = new Locks();
+    const order: string[] = [];
+    const [push, commit, first] = ["push", "commit", "first"].map((name) => held(order, name));
+    const pushed = locks.run("p", push!.action);
+    const committed = locks.run("p", commit!.action);
+    const read = locks.read("p", first!.action);
+    await expect(locks.read("p", async () => "second")).resolves.toBe("second");
+    expect(order).toEqual(["start push", "start first"]);
+    // An action does not wait for the reads either.
+    push!.release();
+    await pushed;
+    await turn();
+    expect(order).toEqual(["start push", "start first", "end push", "start commit"]);
+    commit!.release();
+    first!.release();
+    await Promise.all([committed, read]);
+    await turn();
+    expect(locks.busy).toBe(0);
+  });
+
+  it("runs alone after all that was asked before, reads too, and before all that comes after", async () => {
+    const locks = new Locks();
+    const order: string[] = [];
+    const [read, commit, deletion] = ["read", "commit", "deletion"].map((name) =>
+      held(order, name),
+    );
+    const before = [locks.read("p", read!.action), locks.run("p", commit!.action)];
+    const deleted = locks.alone("p", deletion!.action);
+    const after = [
+      locks.read("p", async () => order.push("late read")),
+      locks.run("p", async () => order.push("late commit")),
+    ];
+    commit!.release();
+    await turn();
+    expect(order).toEqual(["start read", "start commit", "end commit"]);
+    read!.release();
+    await Promise.all(before);
+    await turn();
+    expect(order.slice(3)).toEqual(["end read", "start deletion"]);
+    deletion!.release();
+    await Promise.all([deleted, ...after]);
+    expect(order.slice(5)).toEqual(["end deletion", "late read", "late commit"]);
+    await turn();
+    expect(locks.busy).toBe(0);
+  });
+
+  it("goes on after a read or a lone action that failed", async () => {
+    const locks = new Locks();
+    const fails = async () => {
+      throw new Error("no");
+    };
+    const results = await Promise.allSettled([
+      locks.read("p", fails),
+      locks.alone("p", fails),
+      locks.read("p", async () => "read"),
+      locks.run("p", async () => "run"),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    await turn();
+    expect(locks.busy).toBe(0);
+  });
 });
 
 describe("Isolation", () => {
@@ -480,6 +562,31 @@ describe("Isolation", () => {
       "chown -R 1001:1002 /workspaces/x",
       "chmod -R u+rwX,go-rwx /workspaces/x",
     ]);
+  });
+
+  it("makes the user of a project once for the actions that come together", async () => {
+    const made: string[] = [];
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        if (bin === "id" && made.length === 0) throw new CommandError("exit", 1, "no such user");
+        if (bin === "useradd") {
+          // As useradd does of a name that is there already.
+          if (made.length > 0) throw new CommandError("exit", 9, "user already exists");
+          made.push(args.at(-1)!);
+        }
+        return { stdout: Buffer.from("1001\n"), stderr: "", exitCode: 0 };
+      },
+      async () => undefined,
+    );
+    const account = { uid: 1001, gid: 1001 };
+    expect(await Promise.all([1, 2, 3].map(() => isolation.account(id, "/workspaces/x")))).toEqual([
+      account,
+      account,
+      account,
+    ]);
+    expect(made).toHaveLength(1);
   });
 
   it("makes the user of a project again with the numbers that own its folder", async () => {

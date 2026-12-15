@@ -132,6 +132,22 @@ export function importsAfterMove(path: string, text: string, move: FileMove) {
   return { text: result, rewritten: edits.length };
 }
 
+/**
+ * The places the imports of a file resolve to, each once, as {@link namesFile} compares them with
+ * a file: what a module of npm or an alias of another kind names is not one.
+ */
+export function importTargets(path: string, text: string) {
+  const source = new Source(text);
+  const targets = findAll(
+    source.top,
+    (node) => node.name === "String" && NAMES_A_MODULE.has(node.parent?.name ?? ""),
+  ).flatMap((node) => {
+    const module = source.cooked(node);
+    return (module === undefined ? undefined : resolveImport(path, module)) ?? [];
+  });
+  return [...new Set(targets)];
+}
+
 /** Whether the file at `path` is code whose imports {@link importsAfterMove} reads. */
 export const readsImports = (path: string) => SCRIPT.test(path);
 

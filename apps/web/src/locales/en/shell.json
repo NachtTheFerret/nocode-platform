@@ -31,7 +31,7 @@
     "checkingNow": "Checking…",
     "checking": "Checking",
     "up": "Responding",
-    "upcomingHint": "Coming soon: no folder in the repository yet",
+    "upcomingHint": "Coming soon: its code is waiting for a commit or a merge",
     "failures_one": "{{state}} in {{environment}}, {{count, number}} failure in 24 h",
     "failures_other": "{{state}} in {{environment}}, {{count, number}} failures in 24 h",
     "stateIn": "{{state}} in {{environment}}"

@@ -44,6 +44,7 @@ import { textLink } from "#src/components/ui/text-link";
 import { Textarea } from "#src/components/ui/textarea";
 import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
+import { readApplicationsAgain } from "#src/lib/applications-read";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
 import { draftQueue } from "#src/lib/draft-queue";
 import { fieldErrors } from "#src/lib/field-errors";
@@ -410,6 +411,9 @@ export function ChangesDialog({
           commit: done.commit.slice(0, 7),
         }),
       );
+      if (done.committed.some((path) => /^apps\/[^/]+\/package\.json$/.test(path))) {
+        void readApplicationsAgain(queryClient, project.id);
+      }
       setMessage("");
       // What was left out of this commit is what the next one is for.
       setUnchecked(new Set());

@@ -96,10 +96,15 @@
   "groupNamed": "Groupe {{name}}",
   "noGroup": "Sans groupe",
   "application": {
-    "upcoming": "À venir : pas encore de dossier dans le dépôt",
+    "upcoming": "À venir : son code attend un commit ou une fusion",
     "noFolder": "Pas de dossier dans le dépôt",
     "noRepository": "Ce projet n'a pas encore de dépôt : ses applications viendront de ses dossiers apps/*.",
-    "notDeployed": "Non déployée"
+    "notDeployed": "Non déployée",
+    "byTool": {
+      "web": "L'outil ne déploie pas encore les sites.",
+      "next": "L'outil lui donnera son adresse au prochain déploiement.",
+      "waiting": "Elle y tournera dès que son code sera sur la branche de {{environment}}."
+    }
   },
   "saved": "Enregistré.",
   "saving": "Enregistrement…",

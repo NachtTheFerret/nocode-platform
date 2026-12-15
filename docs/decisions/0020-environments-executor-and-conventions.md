@@ -125,6 +125,10 @@ The tool starts with docker compose, in the same way on the owner's machine and 
   - The tool reads them again on the default branch when a page of the project opens (revision of 7
     December 2026). A folder is an API if it depends on `@nestjs/core` and on `@repo/workflow`, a
     site if it depends on `vite`. The others are "Not recognised", with their reason.
+  - It reads them on the branch of Dev too (N3 of the sixth gardening test, 16 December 2026). An
+    application made there ran only once it was merged into the default branch, that of Production.
+    When the two branches disagree on a folder, that of Dev says what it is. A folder is gone once
+    it is on neither.
   - The `applications` table keeps what the code does not say: the name in the console, the group,
     and the addresses and keys of each environment. A folder that is gone leaves its row, "No folder
     in the repository", until it is deleted. It cannot be deleted as long as its folder is there.

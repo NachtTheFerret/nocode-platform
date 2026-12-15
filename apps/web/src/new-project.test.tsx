@@ -757,6 +757,7 @@ describe("the first start of a repository that exists, once linked", () => {
   };
   const read: ApplicationsRead = {
     branch: "main",
+    devBranch: null,
     problem: null,
     changed: true,
     applications: [

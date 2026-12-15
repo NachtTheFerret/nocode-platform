@@ -23,6 +23,7 @@ import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { i18n } from "#src/i18n/i18n";
 import { filedBy } from "#src/lib/application-groups";
+import { awaitsTheTool } from "#src/lib/applications-read";
 import { problemSaid, staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
 import { formatCount, listOf } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
@@ -187,14 +188,19 @@ export function ApplicationView({
   );
 
   if (!deployment) {
+    const awaited = awaitsTheTool(environment, application);
     return (
       <>
         {head}
         <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed p-4">
           <p>{t("notDeployedIn", { name: application.name, environment: environment.name })}</p>
-          <Link {...settings} className={buttonVariants({ variant: "outline", size: "sm" })}>
-            <Settings aria-hidden /> {t("dashboard:cards.addAddress")}
-          </Link>
+          {awaited === undefined ? (
+            <Link {...settings} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Settings aria-hidden /> {t("dashboard:cards.addAddress")}
+            </Link>
+          ) : (
+            <p className="text-sm text-muted-foreground">{awaited}</p>
+          )}
         </div>
       </>
     );

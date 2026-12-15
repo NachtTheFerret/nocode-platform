@@ -43,8 +43,29 @@ function freeName(name: string, taken: ReadonlySet<string>) {
 }
 
 /**
+ * The folders of several branches, each once: as the first branch that has an application there
+ * says it, or the first that has the folder.
+ */
+function together(branches: FolderRead[][]) {
+  const folders = new Map<string, FolderRead>();
+  for (const read of branches.flat()) {
+    const kept = folders.get(read.folder);
+    if (!kept || ("reason" in kept && !("reason" in read))) folders.set(read.folder, read);
+  }
+  return [...folders.values()];
+}
+
+/** The folders of a project as last read, and the branches they are on. */
+interface ProjectFolders {
+  branch: string;
+  devBranch: string | null;
+  folders: FolderRead[];
+}
+
+/**
  * The applications of a project are the folders `apps/*` of the default branch of its repository
- * (ADR 0020). Each read takes them again, and the rows follow: a new folder that reads as an
+ * (ADR 0020), and of the branch Dev runs: one made there runs in Dev before it is merged (test of
+ * 2026-12-16, N3). Each read takes them again, and the rows follow: a new folder that reads as an
  * application takes a row, named after it; a row whose folder is gone, or no longer reads as one,
  * stays with its addresses and keys, said missing, until the settings delete it.
  */
@@ -52,10 +73,10 @@ function freeName(name: string, taken: ReadonlySet<string>) {
 export class ApplicationsService {
   private readonly logger = new Logger(ApplicationsService.name);
   /**
-   * The folders last read of each project, at the head of its default branch: read again only
-   * once the branch moves.
+   * The folders last read of each project, by the head of the branch they were read at: read
+   * again only once a branch moves.
    */
-  private readonly lastRead = new Map<string, { head: string; folders: FolderRead[] }>();
+  private readonly lastRead = new Map<string, Map<string, FolderRead[]>>();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -104,18 +125,32 @@ export class ApplicationsService {
     return folders.filter((folder) => folder !== undefined);
   }
 
-  /** The folders of the default branch: those last read while its head has not moved. */
-  private async readBranch(projectId: string) {
-    const workspace = await this.executor.describeWorkspace(projectId);
+  /**
+   * The folders of the branch Dev runs and of the default branch, those last read while its head
+   * has not moved. Dev's first: what it says of a folder is what runs there.
+   */
+  private async readBranches(projectId: string): Promise<ProjectFolders> {
+    const [workspace, dev] = await Promise.all([
+      this.executor.describeWorkspace(projectId),
+      this.dev.branchOf(projectId),
+    ]);
     const branch = workspace.defaultBranch;
-    const head = workspace.branches.find((candidate) => candidate.name === branch)?.head;
-    // A branch with no commit yet has no folder.
-    if (head === undefined) return { branch, folders: [] };
-    const kept = this.lastRead.get(projectId);
-    if (kept?.head === head) return { branch, folders: kept.folders };
-    const folders = await this.foldersOf(projectId, branch);
-    this.lastRead.set(projectId, { head, folders });
-    return { branch, folders };
+    // A branch with no commit yet has no folder, and Dev makes its own at its first deploy.
+    const headOf = (name: string | undefined) =>
+      workspace.branches.find((candidate) => candidate.name === name)?.head;
+    const before = this.lastRead.get(projectId);
+    const read = new Map<string, FolderRead[]>();
+    for (const name of new Set([dev, branch])) {
+      const head = headOf(name);
+      if (name === undefined || head === undefined || read.has(head)) continue;
+      read.set(head, before?.get(head) ?? (await this.foldersOf(projectId, name)));
+    }
+    this.lastRead.set(projectId, read);
+    return {
+      branch,
+      devBranch: dev !== undefined && dev !== branch && headOf(dev) !== undefined ? dev : null,
+      folders: together([...read.values()]),
+    };
   }
 
   /**
@@ -182,9 +217,8 @@ export class ApplicationsService {
   }
 
   /**
-   * Reads the folders `apps/*` of the default branch again, and makes the rows follow them. With
-   * no repository yet, or no executor answering, the applications are as last read, and the
-   * problem says why.
+   * Reads the folders `apps/*` again, and makes the rows follow them. With no repository yet, or no
+   * executor answering, the applications are as last read, and the problem says why.
    */
   async read(projectId: string): Promise<ApplicationsRead> {
     const [project] = await this.db
@@ -195,15 +229,16 @@ export class ApplicationsService {
     if (!project) throw new NotFoundException("No such project");
     const asLastRead = async (problem: ApplicationsRead["problem"]): Promise<ApplicationsRead> => ({
       branch: null,
+      devBranch: null,
       problem,
       changed: false,
       applications: (await this.rows(this.db, projectId)).map(applicationOf),
       unrecognised: [],
     });
     if (project.repository === null) return asLastRead("no_repository");
-    let read: { branch: string; folders: FolderRead[] };
+    let read: ProjectFolders;
     try {
-      read = await this.readBranch(projectId);
+      read = await this.readBranches(projectId);
     } catch (error) {
       if (
         error instanceof ExecutorError &&
@@ -218,10 +253,11 @@ export class ApplicationsService {
       const followed = await this.follow(tx, projectId, read.folders);
       return { ...followed, rows: await this.rows(tx, projectId) };
     });
-    // Dev runs each API the default branch has: one more, or one less now.
+    // Dev runs each API read: one more, or one less now.
     if (apis) this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
     return {
       branch: read.branch,
+      devBranch: read.devBranch,
       problem: null,
       changed,
       applications: rows.map(applicationOf),
@@ -230,9 +266,9 @@ export class ApplicationsService {
   }
 
   /**
-   * A new application (F-application-nouvelle): its row, « À venir » until the default branch has
-   * its folder, and the files of its folder, made from the model of an API, as drafts of its
-   * branch, all or none. Its tests run after those of the applications the branch has.
+   * A new application (F-application-nouvelle): its row, « À venir » until the default branch, or
+   * Dev's, has its folder, and the files of its folder, made from the model of an API, as drafts of
+   * its branch, all or none. Its tests run after those of the applications the branch has.
    */
   async create(
     projectId: string,
@@ -302,7 +338,7 @@ export class ApplicationsService {
   }
 
   /**
-   * Deletes an application whose folder the default branch no longer has, read again first: every
+   * Deletes an application whose folder is on none of the branches read, read again first: every
    * environment forgets its address and its key. One whose folder is there would come back at the
    * next read, without them: a 409. Without a repository, none has a folder.
    */
@@ -312,7 +348,7 @@ export class ApplicationsService {
     if (!application) throw new NotFoundException("No such application in this project");
     if (application.missingSince === null && read.problem !== "no_repository") {
       throw new ConflictException(
-        `The default branch has its folder apps/${application.slug}: delete the folder first`,
+        `The repository has its folder apps/${application.slug}: delete the folder first`,
       );
     }
     // Dev no longer runs it since its folder went, and has nothing to deploy again.

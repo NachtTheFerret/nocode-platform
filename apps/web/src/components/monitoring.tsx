@@ -27,6 +27,7 @@ import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { ACTIVE, activeFilter } from "#src/components/workflow-view";
 import { i18n } from "#src/i18n/i18n";
+import { awaitsTheTool } from "#src/lib/applications-read";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { staleHealth, unverified, upOf } from "#src/lib/environment";
 import { formatCount, perLanguage } from "#src/lib/format";
@@ -142,10 +143,13 @@ function Applications({
                   );
                   const look = lookOf(deployment !== undefined, state, health.isError);
                   const Icon = application.type === "web" ? AppWindow : Server;
+                  const awaited = awaitsTheTool(environment, application);
                   const address = deployment ? (
                     <code className="font-mono text-xs wrap-anywhere text-muted-foreground">
                       {deployment.url}
                     </code>
+                  ) : awaited !== undefined ? (
+                    <span className="text-muted-foreground">{awaited}</span>
                   ) : (
                     <Link
                       {...environmentSettingsLink(place)}

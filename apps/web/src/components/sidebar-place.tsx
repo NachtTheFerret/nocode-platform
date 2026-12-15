@@ -588,7 +588,7 @@ function ApplicationRow({
   // An incident is under way for an hour after the last failure: then its badge is filled.
   const lately = last !== null && last !== undefined && now - Date.parse(last) < 60 * 60 * 1000;
   const Icon = application.type === "web" ? AppWindow : Server;
-  // Made in the settings, its folder not yet on the default branch.
+  // Made in the settings, its folder not yet on a branch read.
   const said = application.upcoming
     ? t("application.upcomingHint")
     : failures > 0

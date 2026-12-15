@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderGit2, Monitor, Play, SearchX, ServerOff, X } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 import { z } from "zod";
 
 import { useGetRepository, useReadElementIndex } from "#src/api/generated/api";
@@ -47,6 +48,7 @@ export const Route = createFileRoute("/projects/$project/editor/")({
  * It needs a wide screen: on a narrower one, it says so.
  */
 function EditorPage() {
+  const { t } = useTranslation(["editor", "common"]);
   const params = Route.useParams();
   const search = Route.useSearch();
   const { projects, project, missing } = useProjectOf(params.project);
@@ -59,24 +61,32 @@ function EditorPage() {
   // Where the editor shows the state of its branch: in the header, beside that of the project.
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const why = !environment
-    ? "Ce projet n'a pas d'environnement à tester."
+    ? t("test.noEnvironment")
     : !testable(environment)
       ? untestable(environment)
       : local.kind === "unlinked"
-        ? "Reliez votre projet local pour tester : ce navigateur n'a pas encore sa clé."
+        ? t("test.unlinked")
         : local.kind === "off"
-          ? "Lancez Local (pnpm dev) pour tester."
+          ? t("test.off")
           : undefined;
   return (
     <>
-      <PageTitle parts={[search.path ? fileName(search.path) : "Éditeur", project?.name]} />
+      <PageTitle
+        parts={[search.path ? fileName(search.path) : t("common:nav.editor"), project?.name]}
+      />
       <PageHeader
         local={wide}
         crumbs={[
           projectCrumb(params.project, { project, missing }),
-          { label: "Éditeur" },
+          { label: t("common:nav.editor") },
           ...(search.test
-            ? [{ label: environment ? `Mode test · ${environment.name}` : "Mode test" }]
+            ? [
+                {
+                  label: environment
+                    ? t("test.titleIn", { environment: environment.name })
+                    : t("test.title"),
+                },
+              ]
             : []),
         ]}
         actions={
@@ -91,7 +101,7 @@ function EditorPage() {
               />
               <HeaderAction
                 icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
-                label={search.test ? "Quitter le mode test" : "Tester"}
+                label={search.test ? t("test.leave") : t("test.enter")}
                 // The branch and the file stay; a search value left undefined is not written.
                 link={projectEditorLink(project.slug, {
                   ...search,
@@ -104,11 +114,8 @@ function EditorPage() {
         }
       />
       {!wide ? (
-        <PageState icon={Monitor} heading={<PageHeading>Éditeur</PageHeading>}>
-          <p>
-            À faire sur un écran plus large : l'éditeur demande au moins 1 024 pixels de large. La
-            console, elle, reste disponible ici.
-          </p>
+        <PageState icon={Monitor} heading={<PageHeading>{t("common:nav.editor")}</PageHeading>}>
+          <p>{t("route.narrow")}</p>
         </PageState>
       ) : project ? (
         // Another project, another editor: nothing typed in one shows in the other.
@@ -152,18 +159,19 @@ function RepositoryGate({
   test: boolean;
   statusSlot: HTMLElement | null;
 }) {
+  const { t } = useTranslation(["editor", "common", "repository", "requests"]);
   const navigate = Route.useNavigate();
   const query = useGetRepository(project.id);
   const repository = query.data;
-  const heading = <PageHeading>Éditeur</PageHeading>;
+  const heading = <PageHeading>{t("common:nav.editor")}</PageHeading>;
   if (repository === undefined) {
     return query.isPending ? (
       <PageBody width="form">
-        <Loading>Chargement du dépôt…</Loading>
+        <Loading>{t("repository:loading")}</Loading>
       </PageBody>
     ) : (
       <PageLoadError heading={heading} onRetry={() => void query.refetch()}>
-        Le dépôt n'a pas pu se lire : le serveur de l'outil n'a pas répondu.
+        {t("repository:failed")}
       </PageLoadError>
     );
   }
@@ -174,18 +182,18 @@ function RepositoryGate({
         heading={heading}
         actions={
           <Link {...projectSettingsLink(project.slug, "repository")} className={buttonVariants()}>
-            Créer le dépôt
+            {t("requests:createRepository")}
           </Link>
         }
       >
-        <p>Ce projet n'a pas encore de dépôt : le code s'ouvre ici une fois qu'il en a un.</p>
+        <p>{t("route.noRepository")}</p>
       </PageState>
     );
   }
   if (repository.workspace === null) {
     return (
       <PageLoadError icon={ServerOff} heading={heading} onRetry={() => void query.refetch()}>
-        Le serveur d'exécution ne répond pas : les fichiers ne se lisent pas pour l'instant.
+        {t("route.executorDown")}
       </PageLoadError>
     );
   }
@@ -193,7 +201,7 @@ function RepositoryGate({
   if (workspace.branches.length === 0) {
     return (
       <PageState icon={FolderGit2} heading={heading}>
-        <p>Le dépôt est vide : il n'a encore aucune branche.</p>
+        <p>{t("route.empty")}</p>
       </PageState>
     );
   }
@@ -206,16 +214,19 @@ function RepositoryGate({
     return (
       <PageState
         icon={SearchX}
-        heading={<PageHeading>Branche introuvable</PageHeading>}
+        heading={<PageHeading>{t("route.noBranch")}</PageHeading>}
         actions={
           has(start) ? (
             <Link {...projectEditorLink(project.slug, keep)} className={buttonVariants()}>
-              Ouvrir {start}
+              {t("route.openBranch", { branch: start })}
             </Link>
           ) : (
             // Without its default branch, the editor would open the page it is on: the branches
             // there are, each a way in.
-            <ul aria-label="Branches du dépôt" className="flex flex-wrap justify-center gap-2">
+            <ul
+              aria-label={t("branch.ofRepository")}
+              className="flex flex-wrap justify-center gap-2"
+            >
               {workspace.branches.map((known) => (
                 <li key={known.name}>
                   <Link
@@ -232,22 +243,36 @@ function RepositoryGate({
       >
         {shown === workspace.defaultBranch ? (
           <p>
-            La branche par défaut du dépôt, <InlineCode>{shown}</InlineCode>, n'existe pas, ou plus.
+            <Trans
+              t={t}
+              i18nKey="route.defaultGone"
+              values={{ branch: shown }}
+              components={{ code: <InlineCode /> }}
+            />
           </p>
         ) : (
           <>
             <p>
-              La branche <InlineCode>{shown}</InlineCode> n'existe pas, ou plus.
+              <Trans
+                t={t}
+                i18nKey="route.branchGone"
+                values={{ branch: shown }}
+                components={{ code: <InlineCode /> }}
+              />
             </p>
             {!has(workspace.defaultBranch) && (
               <p>
-                La branche par défaut du dépôt, <InlineCode>{workspace.defaultBranch}</InlineCode>,
-                n'existe pas non plus.
+                <Trans
+                  t={t}
+                  i18nKey="route.defaultGoneToo"
+                  values={{ branch: workspace.defaultBranch }}
+                  components={{ code: <InlineCode /> }}
+                />
               </p>
             )}
           </>
         )}
-        {!has(workspace.defaultBranch) && <p>Ouvrez l'une des branches du dépôt :</p>}
+        {!has(workspace.defaultBranch) && <p>{t("route.openOne")}</p>}
       </PageState>
     );
   }
@@ -385,6 +410,7 @@ function ElementFile({
   asked: Asked;
   onFound: (path: string, line: number | undefined) => void;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   const place = index.data && placeIn(index.data.elements, asked);
   const file = place?.path;
@@ -400,21 +426,23 @@ function ElementFile({
   const name = workflow ? asked.slug : asked.name;
   const editor = (
     <Link {...projectEditorLink(project.slug, { branch })} className={buttonVariants()}>
-      Ouvrir l'éditeur
+      {t("common:actions.openEditor")}
     </Link>
   );
   if (index.data && file === undefined) {
     return (
       <PageState
         icon={SearchX}
-        heading={
-          <PageHeading>{workflow ? "Workflow introuvable" : "Table introuvable"}</PageHeading>
-        }
+        heading={<PageHeading>{workflow ? t("route.noWorkflow") : t("route.noTable")}</PageHeading>}
         actions={editor}
       >
         <p>
-          {workflow ? "Le workflow" : "La table"} <InlineCode>{name}</InlineCode> n'est pas dans la
-          branche <InlineCode>{branch}</InlineCode>.
+          <Trans
+            t={t}
+            i18nKey={workflow ? "route.workflowGone" : "route.tableGone"}
+            values={{ name, branch }}
+            components={{ code: <InlineCode /> }}
+          />
         </p>
       </PageState>
     );
@@ -422,20 +450,16 @@ function ElementFile({
   if (!index.data && index.isError) {
     return (
       <PageLoadError
-        heading={<PageHeading>Éditeur</PageHeading>}
+        heading={<PageHeading>{t("common:nav.editor")}</PageHeading>}
         onRetry={() => void index.refetch()}
       >
-        Les éléments de la branche n'ont pas pu se lire : le fichier de{" "}
-        {workflow ? "" : "la table "}
-        {name} ne se trouve pas.
+        {t(workflow ? "route.workflowUnread" : "route.tableUnread", { name })}
       </PageLoadError>
     );
   }
   return (
     <PageBody width="form">
-      <Loading>
-        Recherche {workflow ? "du workflow" : "de la table"} {name}…
-      </Loading>
+      <Loading>{t(workflow ? "route.findingWorkflow" : "route.findingTable", { name })}</Loading>
     </PageBody>
   );
 }

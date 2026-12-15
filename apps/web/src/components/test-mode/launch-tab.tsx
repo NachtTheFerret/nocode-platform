@@ -1,6 +1,7 @@
 import { pathParametersOf, type SchemaField } from "@repo/element-index";
 import { Ban } from "lucide-react";
 import { type ReactNode, type SetStateAction, useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   emitTestEvent,
@@ -18,7 +19,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { Textarea } from "#src/components/ui/textarea";
-import { countOf } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
 import { exampleOf, exampleOfFields, type JsonSchema, typeOf } from "#src/lib/json-schema";
 import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
@@ -55,7 +56,7 @@ function parsed(text: string): { ok: true; value: unknown } | { ok: false; error
 }
 
 /**
- * Why a text is not JSON, in French: where `JSON.parse` stopped, which its message says in English
+ * Why a text is not JSON, in plain words: where `JSON.parse` stopped, which its message says in English
  * and in words of its browser (« Expected property name or '}' in JSON at position 2 », test of
  * 2026-12-13). Only the place is taken from it.
  */
@@ -67,18 +68,18 @@ function notJson(text: string, error: unknown) {
     /end of (?:JSON )?(?:input|data)/i.test(message) ||
     (position && Number(position[1]) >= text.trimEnd().length)
   ) {
-    return "Ce n'est pas du JSON valide : il s'arrête avant la fin, une accolade, un crochet ou un guillemet manque.";
+    return i18n.t("testMode:json.cut");
   }
   if (at) {
-    return `Ce n'est pas du JSON valide : il ne se lit plus ligne ${at[1]}, colonne ${at[2]}.`;
+    return i18n.t("testMode:json.at", { line: at[1], column: at[2] });
   }
   if (position) {
     const before = text.slice(0, Number(position[1]));
     const line = before.split("\n").length;
     const column = before.length - before.lastIndexOf("\n");
-    return `Ce n'est pas du JSON valide : il ne se lit plus ligne ${line}, colonne ${column}.`;
+    return i18n.t("testMode:json.at", { line, column });
   }
-  return "Ce n'est pas du JSON valide : les noms et les textes vont entre guillemets droits, sans virgule après le dernier.";
+  return i18n.t("testMode:json.quotes");
 }
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? "";
@@ -122,6 +123,7 @@ function JsonField({
  * that this one is greyed, still there to read (why a body was refused, while it is corrected).
  */
 function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }) {
+  const { t } = useTranslation("testMode");
   let body = answer.body;
   if (answer.contentType?.includes("json")) {
     try {
@@ -132,7 +134,7 @@ function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }
   }
   return (
     <section
-      aria-label={before ? "Réponse à la requête d'avant" : "Réponse de la route"}
+      aria-label={before ? t("answer.before") : t("answer.label")}
       className="flex flex-col gap-1.5 text-sm"
     >
       <p role="status">
@@ -149,8 +151,8 @@ function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }
           HTTP {answer.status}
         </span>{" "}
         <span className="text-muted-foreground">
-          · {answer.ms} ms{answer.truncated ? " · coupée à 1 Mo" : ""}
-          {before ? " · à la requête d'avant" : ""}
+          · {answer.ms} ms{answer.truncated ? ` · ${t("answer.truncated")}` : ""}
+          {before ? ` · ${t("answer.ofBefore")}` : ""}
         </span>
       </p>
       {body !== "" ? (
@@ -163,14 +165,11 @@ function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }
           {body}
         </pre>
       ) : (
-        <p className="text-muted-foreground">Réponse sans corps.</p>
+        <p className="text-muted-foreground">{t("answer.empty")}</p>
       )}
     </section>
   );
 }
-
-/** What a launch says of a failure the project did not explain. */
-const LAUNCH_FAILED = "Le lancement a échoué.";
 
 /**
  * A state kept in `kept` under `key`: what was typed to launch a workflow comes back when it is
@@ -222,10 +221,11 @@ export function JsonLaunch({
   send: (value: unknown) => Promise<unknown>;
   onLaunched: () => void;
 }) {
+  const { t } = useTranslation("testMode");
   const [typed, setTyped] = useKept<string | undefined>(kept, keep, () => undefined);
   const shown = typed === undefined ? start : undefined;
   const text = typed ?? pretty(shown ? shown.value : {});
-  const launch = useTestAction(tested, LAUNCH_FAILED);
+  const launch = useTestAction(tested, t("launch.failed"));
   const json = parsed(text);
   return (
     <div className="flex flex-col gap-3">
@@ -287,6 +287,7 @@ function PathParameter({
   /** A send was asked while it is empty. */
   missing: boolean;
 }) {
+  const { t } = useTranslation("testMode");
   const id = useId();
   return (
     <Field data-invalid={missing}>
@@ -304,16 +305,9 @@ function PathParameter({
         onChange={(event) => onChange(event.target.value)}
       />
       <FieldDescription id={`${id}-description`}>
-        Va dans le chemin à la place de :{name}
-        {schema ? ` (${typeOf(schema)})` : ""}.
+        {schema ? t("path.hintTyped", { name, type: typeOf(schema) }) : t("path.hint", { name })}
       </FieldDescription>
-      {missing && (
-        <FieldError
-          errors={[
-            { message: `Donnez une valeur : elle va dans le chemin à la place de :${name}.` },
-          ]}
-        />
-      )}
+      {missing && <FieldError errors={[{ message: t("path.missing", { name }) }]} />}
     </Field>
   );
 }
@@ -331,6 +325,7 @@ function RequestLaunch({
   /** What was typed for each workflow: its method, path, parameters and body come back. */
   kept: Map<string, unknown>;
 }) {
+  const { t } = useTranslation("testMode");
   const id = useId();
   const keep = `${tested.environmentId}\u0000${workflow.slug}\u0000request`;
   const routes = useReadApplicationRoutes(
@@ -365,7 +360,7 @@ function RequestLaunch({
   // Typed, the body stays; until then, the example of the route as it comes.
   const [typed, setTyped] = useKept<string | undefined>(kept, `${keep}:body`, () => undefined);
   const text = typed ?? (example === undefined ? "" : pretty(example));
-  const request = useTestAction(tested, LAUNCH_FAILED);
+  const request = useTestAction(tested, t("launch.failed"));
   const json = parsed(text);
   const withBody = method !== "GET" && method !== "DELETE";
   // What the request is now, to tell whether the answer shown is its own.
@@ -397,20 +392,24 @@ function RequestLaunch({
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
         {workflow.inRequest ? (
-          <>
-            Cette requête déclenche <code className="font-mono">{workflow.slug}</code>, qui répond
-            dans la requête : il ne laisse pas de run, seule sa réponse s'affiche ici.
-          </>
+          <Trans
+            t={t}
+            i18nKey="request.inRequest"
+            values={{ workflow: workflow.slug }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         ) : (
-          <>
-            Cette requête déclenche <code className="font-mono">{workflow.slug}</code>, dont le run
-            s'affiche à gauche.
-          </>
+          <Trans
+            t={t}
+            i18nKey="request.leavesRun"
+            values={{ workflow: workflow.slug }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         )}
       </p>
       <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
         <Field>
-          <FieldLabel htmlFor={`${id}-method`}>Méthode</FieldLabel>
+          <FieldLabel htmlFor={`${id}-method`}>{t("request.method")}</FieldLabel>
           <Select
             id={`${id}-method`}
             value={method}
@@ -424,7 +423,7 @@ function RequestLaunch({
           </Select>
         </Field>
         <Field>
-          <FieldLabel htmlFor={`${id}-path`}>Chemin</FieldLabel>
+          <FieldLabel htmlFor={`${id}-path`}>{t("request.path")}</FieldLabel>
           <Input
             id={`${id}-path`}
             value={path}
@@ -454,12 +453,8 @@ function RequestLaunch({
       )}
       {withBody && (
         <JsonField
-          label="Corps (JSON)"
-          description={
-            example === undefined
-              ? "Envoyé tel quel, en JSON."
-              : "Un exemple tiré de la documentation OpenAPI de la route."
-          }
+          label={t("request.body")}
+          description={example === undefined ? t("request.asIs") : t("request.example")}
           value={text}
           onChange={setTyped}
           error={json.ok ? undefined : json.error}
@@ -467,7 +462,7 @@ function RequestLaunch({
       )}
       <div>
         <Button disabled={request.busy || (withBody && !json.ok)} onClick={send}>
-          Envoyer la requête
+          {t("request.send")}
         </Button>
       </div>
       <FormError message={request.failure} />
@@ -558,6 +553,7 @@ export function LaunchTab({
   /** A workflow that was cut was let go on from here. */
   onEnabled: () => void;
 }) {
+  const { t } = useTranslation(["testMode", "common"]);
   const id = useId();
   const workflow = workflows.find((candidate) => candidate.slug === chosen) ?? workflows[0];
   // A workflow made in the editor is not there until it is committed: said where it is looked for
@@ -565,17 +561,14 @@ export function LaunchTab({
   const uncommitted =
     pending > 0 ? (
       <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-        {countOf(pending, "fichier est encore en brouillon", "fichiers sont encore en brouillon")} :{" "}
-        {tested.name} ne les a pas. Committez-les depuis « Changements » : {tested.name} se
-        redéploie à chaque commit.
+        {t("launch.drafts", { count: pending, environment: tested.name })}
       </p>
     ) : null;
   if (!workflow) {
     return (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          Aucun workflow à lancer : les applications de {tested.name} n'en décrivent aucun, ou ne
-          répondent pas.
+          {t("launch.none", { environment: tested.name })}
         </p>
         {uncommitted}
       </div>
@@ -589,7 +582,7 @@ export function LaunchTab({
     <div className="flex flex-col gap-4">
       {uncommitted}
       <Field>
-        <FieldLabel htmlFor={id}>Workflow</FieldLabel>
+        <FieldLabel htmlFor={id}>{t("common:words.workflow")}</FieldLabel>
         <Select
           id={id}
           value={workflow.slug}
@@ -618,26 +611,28 @@ export function LaunchTab({
           tested={tested}
           api={workflow.api}
           intro={
-            <>
-              Émet l'événement qui déclenche <code className="font-mono">{workflow.slug}</code>,
-              avec le contenu ci-dessous.
-            </>
+            <Trans
+              t={t}
+              i18nKey="emit.intro"
+              values={{ workflow: workflow.slug }}
+              components={{ code: <code className="font-mono" /> }}
+            />
           }
-          label={`Contenu de ${event}`}
-          description="Le schéma de l'événement le vérifie à l'envoi."
+          label={t("emit.payload", { event })}
+          description={t("emit.checked")}
           start={
             lastPayload !== undefined
-              ? { value: lastPayload, description: `Repris de la dernière émission de ${event}.` }
+              ? { value: lastPayload, description: t("emit.last", { event }) }
               : fields !== undefined && fields.length > 0
                 ? {
                     value: exampleOfFields(fields),
-                    description: `Un exemple tiré du schéma de ${event} : donnez-lui vos valeurs.`,
+                    description: t("emit.example", { event }),
                   }
                 : undefined
           }
           kept={kept}
           keep={`${keep}\u0000event:${event}`}
-          action={`Émettre ${event}`}
+          action={t("emit.action", { event })}
           send={(payload) => emit(tested, workflow.api, event, payload)}
           onLaunched={onLaunched}
         />
@@ -655,15 +650,18 @@ export function LaunchTab({
           tested={tested}
           api={workflow.api}
           intro={
-            <>
-              Lance un run de <code className="font-mono">{workflow.slug}</code> avec cette entrée.
-            </>
+            <Trans
+              t={t}
+              i18nKey="launch.intro"
+              values={{ workflow: workflow.slug }}
+              components={{ code: <code className="font-mono" /> }}
+            />
           }
-          label="Entrée (JSON)"
-          description="Le schéma d'entrée du workflow la vérifie au lancement."
+          label={t("launch.input")}
+          description={t("launch.inputHint")}
           kept={kept}
           keep={`${keep}\u0000run`}
-          action="Lancer un run"
+          action={t("launch.run")}
           send={(input) =>
             startTestRun(tested.projectId, tested.environmentId, workflow.api.applicationId, {
               workflow: workflow.slug,

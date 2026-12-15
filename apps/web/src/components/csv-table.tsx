@@ -1,7 +1,7 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import { parseCsv } from "#src/lib/csv";
-import { countOf, formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /**
@@ -15,10 +15,11 @@ const SHOWN_ROWS = 1000;
  * line, its number muted at the left. Read only: the file is written in its source.
  */
 export function CsvTable({ text, name }: { text: string; name: string }) {
+  const { t } = useTranslation("editor");
   const rows = useMemo(() => parseCsv(text), [text]);
   const [header = [], ...lines] = rows;
   if (rows.length === 0) {
-    return <p className="p-6 text-sm text-muted-foreground">Ce fichier CSV est vide.</p>;
+    return <p className="p-6 text-sm text-muted-foreground">{t("csv.empty")}</p>;
   }
   // A row longer than the first gets columns with no name, rather than cells cut off.
   const width = Math.max(header.length, ...lines.slice(0, SHOWN_ROWS).map((line) => line.length));
@@ -28,11 +29,11 @@ export function CsvTable({ text, name }: { text: string; name: string }) {
   return (
     <div className="flex flex-col gap-2 p-4">
       <div className="overflow-x-auto rounded-lg border">
-        <table aria-label={`Lignes de ${name}`} className="w-full font-mono text-xs">
+        <table aria-label={t("csv.rowsOf", { name })} className="w-full font-mono text-xs">
           <thead className="bg-muted/50 text-left text-muted-foreground">
             <tr>
               <th scope="col" className={cn(head, "w-0 text-right font-sans")}>
-                Ligne
+                {t("csv.row")}
               </th>
               {columns.map((column, index) => (
                 // oxlint-disable-next-line react/no-array-index-key -- two columns may share a name
@@ -62,7 +63,7 @@ export function CsvTable({ text, name }: { text: string; name: string }) {
       </div>
       {lines.length > SHOWN_ROWS && (
         <p className="text-xs text-muted-foreground">
-          {`Les ${countOf(SHOWN_ROWS, "première ligne", "premières lignes")} sur ${formatCount(lines.length)} : la source les montre toutes.`}
+          {t("csv.first", { count: SHOWN_ROWS, total: lines.length })}
         </p>
       )}
     </div>

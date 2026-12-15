@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 
 import {
   deleteRepositoryFile,
@@ -88,10 +89,7 @@ function PaneLife({
 const EXPLORER_MIN = 224;
 
 type Side = "files" | "search";
-const SIDES: { value: Side; label: string }[] = [
-  { value: "files", label: "Fichiers" },
-  { value: "search", label: "Rechercher" },
-];
+const SIDES = ["files", "search"] as const satisfies Side[];
 
 /** The text selected in the code, if it is one line a search takes; undefined otherwise. */
 function selectedInCode() {
@@ -140,6 +138,7 @@ export function EditorWorkspace({
    */
   statusSlot?: HTMLElement | null | undefined;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
   const queryClient = useQueryClient();
   // A file left while its save is on its way, waits or is to be tried again: its pane is gone,
@@ -286,7 +285,7 @@ export function EditorWorkspace({
   // A file opens once the drafts are read, as what is typed before would be saved over its draft:
   // until then, the pane says why it waits, and the explorer need not.
   const draftsFailed = drafts.isError
-    ? `Les brouillons de la branche n'ont pas pu se lire. ${repositoryRefusal(drafts.error)}`
+    ? t("drafts.unread", { reason: repositoryRefusal(drafts.error) })
     : undefined;
   const paneSaysIt = Boolean(path) && !test && drafts.data === undefined;
   const creationRefused = drafts.data === undefined || protectedBy !== undefined;
@@ -462,7 +461,7 @@ export function EditorWorkspace({
         createPortal(
           <div
             role="group"
-            aria-label={`État de la branche ${branch}`}
+            aria-label={t("workspace.stateOf", { branch })}
             className="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3"
           >
             <ChecksStatus projectId={project.id} branch={branch} />
@@ -472,9 +471,9 @@ export function EditorWorkspace({
           </div>,
           statusSlot,
         )}
-      <nav aria-label="Explorateur" className="relative flex min-h-0 flex-col border-r">
+      <nav aria-label={t("workspace.explorer")} className="relative flex min-h-0 flex-col border-r">
         <DrawerEdge
-          label="Largeur de l'explorateur"
+          label={t("workspace.explorerWidth")}
           size={explorerWidth}
           side="right"
           min={EXPLORER_MIN}
@@ -483,7 +482,7 @@ export function EditorWorkspace({
           <div className="flex flex-col gap-1">
             {/* For the eye: the button says it, with the branch. */}
             <span aria-hidden className="text-xs font-medium text-muted-foreground">
-              Branche
+              {t("common:fields.branch")}
             </span>
             <BranchMenu
               project={project}
@@ -493,7 +492,7 @@ export function EditorWorkspace({
             />
           </div>
           {protectedBy && (
-            <p className="text-xs">Lecture seule : branche protégée ({protectedBy.name}).</p>
+            <p className="text-xs">{t("workspace.readOnly", { environment: protectedBy.name })}</p>
           )}
           <Button
             variant="outline"
@@ -501,7 +500,7 @@ export function EditorWorkspace({
             disabled={list.length === 0 || protectedBy !== undefined}
             onClick={() => setChanges(true)}
           >
-            <GitCommitHorizontal aria-hidden /> Changements · {list.length}
+            <GitCommitHorizontal aria-hidden /> {t("workspace.changes", { count: list.length })}
           </Button>
           {drafts.isError && !paneSaysIt && (
             <p className="text-xs text-destructive">{draftsFailed}</p>
@@ -514,13 +513,13 @@ export function EditorWorkspace({
         >
           <div className="flex shrink-0 items-center gap-1 border-b pr-1">
             <TabList
-              label="Volets de l'explorateur"
-              tabs={SIDES}
+              label={t("workspace.panes")}
+              tabs={SIDES.map((value) => ({ value, label: t(`workspace.sides.${value}`) }))}
               className="min-w-0 flex-1 border-b-0 px-1"
             />
             {side === "files" && (
               <IconButton
-                label="Éléments seulement"
+                label={t("workspace.elementsOnly")}
                 aria-pressed={elementsOnly}
                 className={cn(elementsOnly && "bg-accent text-accent-foreground")}
                 onClick={() => setPreferences({ elementsOnly: !elementsOnly })}
@@ -532,7 +531,7 @@ export function EditorWorkspace({
               // It was only in the menu of the right click (test of 2026-12-15, K35), where it stays
               // on a touch screen: a third target of 44 px would cut « Rechercher » off.
               <IconButton
-                label="Nouveau fichier"
+                label={t("create.file")}
                 className="pointer-coarse:hidden"
                 disabled={creationRefused}
                 onClick={() => {
@@ -546,7 +545,7 @@ export function EditorWorkspace({
               </IconButton>
             )}
             <IconButton
-              label="Nouveau workflow"
+              label={t("create.workflow")}
               disabled={creationRefused}
               onClick={() => setCreating("workflow")}
             >
@@ -626,7 +625,7 @@ export function EditorWorkspace({
         </Tabs.Root>
       </nav>
       <section
-        aria-label={test ? "Mode test" : "Éditeur"}
+        aria-label={test ? t("test.title") : t("common:nav.editor")}
         className="flex min-h-0 min-w-0 flex-col"
       >
         {test ? (
@@ -640,7 +639,7 @@ export function EditorWorkspace({
               path={path}
               summary={drafts.data.drafts.find((draft) => draft.path === path)}
               discarded={discards}
-              readOnlyBranch={protectedBy ? "branche protégée" : undefined}
+              readOnlyBranch={protectedBy ? t("workspace.protectedBranch") : undefined}
               languageServer={languageServer}
               at={at}
               onArrived={onArrived}
@@ -650,7 +649,7 @@ export function EditorWorkspace({
           </PaneLife>
         ) : path ? (
           <div className="p-6">
-            <QueryState query={drafts} loading="Lecture des brouillons…" error={draftsFailed}>
+            <QueryState query={drafts} loading={t("drafts.reading")} error={draftsFailed}>
               {() => null}
             </QueryState>
           </div>

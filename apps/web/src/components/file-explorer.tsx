@@ -57,6 +57,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { Project, RepositoryTree } from "#src/api/generated/api.schemas";
@@ -71,9 +72,10 @@ import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
 import type { CodeTarget } from "#src/components/use-code-commands";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { fileName, folderOf, isSecondary, readOnlyReason } from "#src/lib/files";
-import { countOf } from "#src/lib/format";
 import { usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -86,7 +88,9 @@ export interface DraftMark {
 }
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
-const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
+const WORDS = wordsOf(["added", "modified", "deleted"], (kind) =>
+  i18n.t(`editor:explorer.kinds.${kind}`),
+);
 
 /**
  * A line of the tree: an entry, what stands for the content of a folder not read yet, or the field
@@ -196,9 +200,6 @@ function iconOf(entry: TreeEntry, expanded: boolean, applications: readonly Expl
   return fileIconOf(entry.name);
 }
 
-const INVALID_NAME =
-  "Ce nom ne convient pas : ni « \\ », ni « / » au début ou à la fin, ni « . », « .. » ou « .git » entre deux « / ».";
-
 /**
  * What is wrong with the name of a new file in a folder, if anything, checked as it is typed: a
  * path the API would refuse, or a name its folder has. A name with « / » makes its folders, which
@@ -207,15 +208,15 @@ const INVALID_NAME =
 function nameProblem(folder: string, name: string, taken: ReadonlyMap<string, TreeEntry["type"]>) {
   if (name === "") return undefined;
   if (!repositoryPathSchema.safeParse(folder === "" ? name : `${folder}/${name}`).success) {
-    return INVALID_NAME;
+    return i18n.t("editor:explorer.badName");
   }
   const first = name.split("/")[0]!;
   const there = taken.get(first);
   if (there === undefined || (there === "folder" && first !== name)) return undefined;
-  if (there === "folder") return "Un dossier porte déjà ce nom.";
+  if (there === "folder") return i18n.t("editor:explorer.folderExists");
   return first === name
-    ? "Un fichier porte déjà ce nom."
-    : `Un fichier porte déjà le nom ${first}.`;
+    ? i18n.t("editor:explorer.fileExists")
+    : i18n.t("editor:explorer.nameTaken", { name: first });
 }
 
 /** The icon of the file, or the folder, a new name makes, as its row will draw it. */
@@ -223,24 +224,6 @@ function iconOfName(name: string, what: "file" | "folder") {
   const Icon = what === "folder" ? Folder : name === "" ? File : fileIconOf(fileName(name));
   return <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />;
 }
-
-const FIELD_WORDS = {
-  folder: {
-    hint: "Entrée crée le dossier, tenu par un .gitkeep · Échap pour annuler",
-    sending: "Création…",
-    refused: "Rien n'est créé",
-  },
-  file: {
-    hint: "Entrée pour créer · Échap pour annuler",
-    sending: "Création…",
-    refused: "Rien n'est créé",
-  },
-  rename: {
-    hint: "Entrée pour renommer · Échap pour annuler",
-    sending: "Renommage…",
-    refused: "Rien n'est renommé",
-  },
-} as const;
 
 /**
  * The field that names a file in its folder of the tree (F-deplacer): a new one, a new folder, or a
@@ -270,11 +253,12 @@ function NameField({
   /** Gives the field up; the focus goes back to the tree when the keyboard asked it. */
   onCancel: (refocus: boolean) => void;
 }) {
+  const { t } = useTranslation("editor");
   const [name, setName] = useState(renaming?.name ?? "");
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string>();
   const id = useId();
-  const words = FIELD_WORDS[renaming ? "rename" : what];
+  const naming = renaming ? "rename" : what;
   const trimmed = name.trim();
   const unchanged = trimmed === "" || trimmed === renaming?.name;
   const shown = nameProblem(folder, trimmed, taken) ?? refused;
@@ -296,7 +280,7 @@ function NameField({
     if (unchanged || shown !== undefined) return;
     setSending(true);
     onSubmit(folder === "" ? trimmed : `${folder}/${trimmed}`).catch((error: unknown) => {
-      setRefused(`${words.refused} : ${repositoryRefusal(error)}`);
+      setRefused(t(`explorer.naming.${naming}.refused`, { reason: repositoryRefusal(error) }));
       setSending(false);
     });
   };
@@ -314,8 +298,10 @@ function NameField({
           readOnly={sending}
           aria-label={
             renaming
-              ? `Nouveau nom de ${renaming.name}`
-              : `Nom du nouveau ${what === "folder" ? "dossier" : "fichier"} dans ${folder === "" ? "la racine de la branche" : folder}`
+              ? t("explorer.newNameOf", { name: renaming.name })
+              : t(what === "folder" ? "explorer.folderNameIn" : "explorer.fileNameIn", {
+                  folder: folder === "" ? t("explorer.root") : folder,
+                })
           }
           aria-invalid={shown !== undefined || undefined}
           aria-describedby={`${id}-note`}
@@ -346,7 +332,7 @@ function NameField({
           id={`${id}-note`}
           className={cn("text-xs", shown ? "text-destructive" : "text-muted-foreground")}
         >
-          {shown ?? (sending ? words.sending : words.hint)}
+          {shown ?? t(`explorer.naming.${naming}.${sending ? "sending" : "hint"}`)}
         </p>
       </div>
     </div>
@@ -406,25 +392,29 @@ type MoveNotice =
 
 /** What a move did to the imports, in a sentence or two; nothing when it changed none. */
 function importsSentence({ imports, files, complete }: MoveOutcome) {
-  const counted = (count: number, word: string) => `${count} ${word}${count > 1 ? "s" : ""}`;
   const rewritten =
     imports === 0
       ? ""
-      : ` ${counted(imports, "import")} ${imports > 1 ? "réécrits" : "réécrit"} dans ${counted(files, "fichier")}.`;
-  const left = complete
-    ? ""
-    : " Des fichiers n'ont pas pu être cherchés : des imports peuvent encore nommer l'ancien chemin.";
+      : ` ${i18n.t("editor:explorer.imports", {
+          count: imports,
+          files: i18n.t("editor:files.count", { count: files }),
+        })}`;
+  const left = complete ? "" : ` ${i18n.t("editor:explorer.partial")}`;
   return rewritten + left;
 }
 
 /** What a move did, in a sentence: a file renamed, moved to a folder, or both. */
 function movedSentence(from: string, to: string) {
-  if (folderOf(from) === folderOf(to)) return `${fileName(from)} renommé en ${fileName(to)}.`;
+  if (folderOf(from) === folderOf(to))
+    return i18n.t("editor:explorer.renamed", { file: fileName(from), to: fileName(to) });
   if (fileName(from) === fileName(to)) {
     const folder = folderOf(to);
-    return `${fileName(from)} déplacé dans ${folder === "" ? "la racine de la branche" : folder}.`;
+    return i18n.t("editor:explorer.movedIn", {
+      file: fileName(from),
+      folder: folder === "" ? i18n.t("editor:explorer.root") : folder,
+    });
   }
-  return `${fileName(from)} déplacé vers ${to}.`;
+  return i18n.t("editor:explorer.movedTo", { file: fileName(from), path: to });
 }
 
 /**
@@ -514,6 +504,7 @@ export function FileExplorer({
    */
   onMoveFile?: (from: string, to: string) => Promise<MoveOutcome | void>;
 }) {
+  const { t } = useTranslation("editor");
   const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
   // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
   // what the viewer works on never goes out of the tree.
@@ -796,7 +787,7 @@ export function FileExplorer({
     } catch (error) {
       setNotice({
         branch,
-        failed: `Le déplacement n'est pas annulé : ${repositoryRefusal(error)}`,
+        failed: t("explorer.undoRefused", { reason: repositoryRefusal(error) }),
       });
     }
   };
@@ -868,7 +859,7 @@ export function FileExplorer({
     <div
       ref={tree}
       role="tree"
-      aria-label={`Fichiers de la branche ${branch}`}
+      aria-label={t("explorer.filesOf", { branch })}
       onKeyDown={onKeyDown}
       // A file of the tree dragged over it: a folder takes it, a file's folder, or the root.
       onDragOver={(event) => {
@@ -892,7 +883,7 @@ export function FileExplorer({
         event.preventDefault();
         moveFile(from, folder === "" ? fileName(from) : `${folder}/${fileName(from)}`).catch(
           (error: unknown) =>
-            setNotice({ branch, failed: `Rien n'est déplacé : ${repositoryRefusal(error)}` }),
+            setNotice({ branch, failed: t("move.refused", { reason: repositoryRefusal(error) }) }),
         );
       }}
       // All the height of the pane: a right click under the rows is one on the root, and a file
@@ -943,10 +934,10 @@ export function FileExplorer({
               )}
             >
               {row.kind === "failed"
-                ? "Ce dossier n'a pas pu se lire."
+                ? t("explorer.folderUnread")
                 : row.folder === ""
-                  ? "Lecture des fichiers…"
-                  : "Lecture du dossier…"}
+                  ? t("explorer.readingFiles")
+                  : t("explorer.readingFolder")}
             </div>
           );
         }
@@ -974,18 +965,18 @@ export function FileExplorer({
             // Its name and its marks, said whole: a row's text alone leaves the marks out.
             aria-label={[
               entry.name,
-              locked && "lecture seule",
+              locked && t("explorer.readOnly"),
               mark && WORDS[mark.kind],
-              mark?.attention && "à fusionner",
-              errorCount > 0 && `${countOf(errorCount, "erreur")} TypeScript`,
-              submodule && "sous-module",
+              mark?.attention && t("drafts.stale"),
+              errorCount > 0 && t("explorer.errors", { count: errorCount }),
+              submodule && t("explorer.submoduleMark"),
             ]
               .filter(Boolean)
               .join(", ")}
             // Greyed, it says so to a screen reader too, apart from its name.
-            aria-description={secondary ? "Fichier secondaire" : undefined}
+            aria-description={secondary ? t("explorer.secondary") : undefined}
             tabIndex={entry.path === current ? 0 : -1}
-            title={submodule ? "Sous-module : son code est dans un autre dépôt" : entry.path}
+            title={submodule ? t("explorer.submodule") : entry.path}
             style={indent}
             draggable={draggable || undefined}
             onDragStart={
@@ -1076,7 +1067,7 @@ export function FileExplorer({
         <ContextMenu.Portal>
           <ContextMenu.Positioner collisionPadding={8} className="z-50">
             <ContextMenu.Popup
-              aria-label={`Actions sur ${menuOn?.name ?? "la racine de la branche"}`}
+              aria-label={t("explorer.actionsOn", { name: menuOn?.name ?? t("explorer.root") })}
               className="max-w-[calc(100vw-1rem)] min-w-56 origin-(--transform-origin) motion-popup rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-xl outline-none"
               // Closed, the focus goes to what an item opened: the field of a new file, the dialog
               // of a new workflow, which takes it itself; else where it was.
@@ -1092,7 +1083,7 @@ export function FileExplorer({
                 <>
                   <MenuItem
                     icon={<Workflow aria-hidden />}
-                    label="Nouveau workflow…"
+                    label={t("explorer.newWorkflow")}
                     disabled={readOnly || !onNewWorkflow}
                     onClick={() => {
                       opened.current = "dialog";
@@ -1101,7 +1092,7 @@ export function FileExplorer({
                   />
                   <MenuItem
                     icon={<SquareFunction aria-hidden />}
-                    label="Nouvelle fonction…"
+                    label={t("explorer.newFunction")}
                     disabled={readOnly || !onNewFunction}
                     onClick={() => {
                       opened.current = "dialog";
@@ -1110,7 +1101,7 @@ export function FileExplorer({
                   />
                   <MenuItem
                     icon={<Zap aria-hidden />}
-                    label="Nouvel événement…"
+                    label={t("explorer.newEvent")}
                     disabled={readOnly || !onNewEvent}
                     onClick={() => {
                       opened.current = "dialog";
@@ -1121,7 +1112,7 @@ export function FileExplorer({
               )}
               <MenuItem
                 icon={<Table aria-hidden />}
-                label="Nouvelle table…"
+                label={t("explorer.newTable")}
                 disabled={readOnly || !onNewTable}
                 onClick={() => {
                   opened.current = "dialog";
@@ -1130,7 +1121,7 @@ export function FileExplorer({
               />
               <MenuItem
                 icon={<FilePlus aria-hidden />}
-                label="Nouveau fichier"
+                label={t("create.file")}
                 disabled={readOnly || !onCreateFile}
                 onClick={() => {
                   opened.current = "field";
@@ -1139,7 +1130,7 @@ export function FileExplorer({
               />
               <MenuItem
                 icon={<FolderPlus aria-hidden />}
-                label="Nouveau dossier"
+                label={t("explorer.newFolder")}
                 disabled={readOnly || !onCreateFolder}
                 onClick={() => {
                   opened.current = "field";
@@ -1149,7 +1140,7 @@ export function FileExplorer({
               {!isModule && (
                 <MenuItem
                   icon={<Blocks aria-hidden />}
-                  label="En faire un module…"
+                  label={t("explorer.makeModule")}
                   disabled={!modulable}
                   onClick={() => {
                     if (menuOn?.type !== "folder") return;
@@ -1161,7 +1152,7 @@ export function FileExplorer({
               <Separator className="my-1" />
               <MenuItem
                 icon={<PencilLine aria-hidden />}
-                label="Renommer"
+                label={t("explorer.rename")}
                 shortcut="F2"
                 disabled={!movable(menuOn)}
                 onClick={() => {
@@ -1172,7 +1163,7 @@ export function FileExplorer({
               />
               <MenuItem
                 icon={<FolderInput aria-hidden />}
-                label="Déplacer vers…"
+                label={t("move.to")}
                 disabled={!movable(menuOn)}
                 onClick={() => {
                   if (!menuOn) return;
@@ -1183,16 +1174,16 @@ export function FileExplorer({
               />
               <MenuItem
                 icon={<Copy aria-hidden />}
-                label="Copier le chemin"
+                label={t("explorer.copyPath")}
                 disabled={menuOn === undefined}
                 onClick={() => {
-                  if (menuOn) void copyAndAnnounce(menuOn.path, "Chemin copié");
+                  if (menuOn) void copyAndAnnounce(menuOn.path, t("explorer.pathCopied"));
                 }}
               />
               <Separator className="my-1" />
               <MenuItem
                 icon={<Trash2 aria-hidden />}
-                label="Supprimer…"
+                label={t("explorer.delete")}
                 disabled={readOnly || !onDeleteFile || !deletable}
                 onClick={() => {
                   if (!menuOn) return;
@@ -1280,10 +1271,10 @@ export function FileExplorer({
               disabled={shownNotice.undoing}
               onClick={() => void undoMove(shownNotice)}
             >
-              {shownNotice.undoing ? "Annulation…" : "Annuler"}
+              {shownNotice.undoing ? t("explorer.undoing") : t("explorer.undo")}
             </Button>
           )}
-          <IconButton label="Fermer l'avis" onClick={() => setNotice(undefined)}>
+          <IconButton label={t("explorer.closeNotice")} onClick={() => setNotice(undefined)}>
             <X aria-hidden />
           </IconButton>
         </div>

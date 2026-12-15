@@ -1,6 +1,7 @@
 import { bytesOfBase64, MAX_DRAFT_LENGTH } from "@repo/schemas";
 import { Binary, Download, ImageOff, ImageUp, Undo2 } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { getReadRepositoryRawUrl } from "#src/api/generated/api";
 import { StateBlock } from "#src/components/load-state";
@@ -44,15 +45,16 @@ export function DownloadFile({
   path: string;
   href?: string | undefined;
 }) {
+  const { t } = useTranslation("editor");
   const name = fileName(path);
   return (
     <a
       href={href ?? getReadRepositoryRawUrl(projectId, { branch, path, download: "1" })}
       download={name}
-      title={`Télécharger ${name}`}
+      title={t("binary.downloadNamed", { name })}
       className={buttonVariants({ variant: "outline" })}
     >
-      <Download aria-hidden /> Télécharger
+      <Download aria-hidden /> {t("binary.download")}
     </a>
   );
 }
@@ -100,6 +102,7 @@ export function BinaryFile({
   /** Keeps its draft over what the branch made of the file since. */
   onKeep?: (() => void) | undefined;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const name = fileName(path);
   const type = imageTypeOf(path);
   // The bytes of its draft, drawn and downloaded from an address made of them: nothing to let go
@@ -131,7 +134,7 @@ export function BinaryFile({
   // Replaced, the branch having the file: the way back to it.
   const back = draft !== undefined && file !== undefined && onGiveUp && !stale && (
     <Button variant="ghost" onClick={onGiveUp}>
-      <Undo2 aria-hidden /> Revenir à celle de la branche
+      <Undo2 aria-hidden /> {t("binary.restore")}
     </Button>
   );
   const said = failure ?? refusal;
@@ -152,10 +155,7 @@ export function BinaryFile({
           </>
         }
       >
-        <p>
-          {broken ? "Cette image ne s'affiche pas" : "Fichier binaire"} ({sizeOf(size)}) : il ne
-          s'ouvre pas dans l'éditeur.
-        </p>
+        <p>{t(broken ? "binary.broken" : "binary.closed", { size: sizeOf(size) })}</p>
         {why}
       </StateBlock>
     );
@@ -169,9 +169,9 @@ export function BinaryFile({
     setRefusal(undefined);
     // The file keeps its name, and so its type: the image put in its place is of that type.
     if (imageTypeOf(chosen.name) !== type) {
-      setRefusal(`Choisissez une image ${formatOf(path)} : le fichier garde son nom, ${name}.`);
+      setRefusal(t("binary.wrongType", { format: formatOf(path), name }));
     } else if (chosen.size > MAX_DRAFT_LENGTH) {
-      setRefusal(`Cette image fait ${sizeOf(chosen.size)} : un brouillon en tient 2 Mo au plus.`);
+      setRefusal(t("binary.tooLarge", { size: sizeOf(chosen.size) }));
     } else {
       onReplace(base64Of(new Uint8Array(await chosen.arrayBuffer())));
     }
@@ -183,7 +183,7 @@ export function BinaryFile({
         {src !== undefined && (
           <img
             src={src}
-            alt={`Aperçu de ${name}`}
+            alt={t("binary.preview", { name })}
             className="block max-h-[min(60dvh,32rem)] max-w-full object-contain"
             onLoad={(event) =>
               setDrawn({
@@ -202,25 +202,23 @@ export function BinaryFile({
       </p>
       {stale ? (
         <div role="status" className="flex flex-col items-center gap-2 text-sm">
-          <p>La branche a changé cette image depuis votre brouillon.</p>
+          <p>{t("binary.stale")}</p>
           <div className="flex flex-wrap justify-center gap-2">
             {onKeep && (
               <Button variant="outline" disabled={saving} onClick={onKeep}>
-                Garder la vôtre
+                {t("binary.keepYours")}
               </Button>
             )}
             {onGiveUp && (
               <Button variant="outline" disabled={saving} onClick={onGiveUp}>
-                Prendre celle de la branche
+                {t("binary.takeBranch")}
               </Button>
             )}
           </div>
         </div>
       ) : (
         draft !== undefined &&
-        file !== undefined && (
-          <p className="text-sm">Remplacée dans un brouillon : le prochain commit l'enregistre.</p>
-        )
+        file !== undefined && <p className="text-sm">{t("binary.replaced")}</p>
       )}
       <div className="flex flex-wrap justify-center gap-2">
         {onReplace && (
@@ -235,10 +233,10 @@ export function BinaryFile({
             <Button
               variant="outline"
               disabled={saving}
-              title={`Remplacer ${name} par une autre image`}
+              title={t("binary.replaceNamed", { name })}
               onClick={() => input.current?.click()}
             >
-              <ImageUp aria-hidden /> Remplacer
+              <ImageUp aria-hidden /> {t("common:actions.replace")}
             </Button>
           </>
         )}

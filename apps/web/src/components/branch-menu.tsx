@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, type RefObject, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { createRepositoryBranch, getGetRepositoryQueryKey } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
@@ -120,6 +121,7 @@ export function BranchMenu({
    */
   change?: boolean;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const id = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -231,8 +233,8 @@ export function BranchMenu({
           aria-expanded={line.open}
           aria-label={
             line.open
-              ? `Dossier ${line.folder}/`
-              : `Dossier ${line.folder}/, ${line.count} ${line.count > 1 ? "branches" : "branche"}`
+              ? t("branch.folder", { folder: line.folder })
+              : t("branch.folderClosed", { folder: line.folder, count: line.count })
           }
           className={look}
         >
@@ -247,7 +249,7 @@ export function BranchMenu({
           <span className="font-mono">{line.folder} /</span>
           {!line.open && (
             <span className="ml-auto text-xs text-muted-foreground">
-              {line.count} {line.count > 1 ? "branches" : "branche"}
+              {t("branch.count", { count: line.count })}
             </span>
           )}
         </div>
@@ -257,7 +259,7 @@ export function BranchMenu({
       return (
         <div key={line.id} {...common} className={cn(look, "mt-1")}>
           <GitBranchPlus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span>Créer une branche depuis…</span>
+          <span>{t("branch.createFrom")}</span>
         </div>
       );
     }
@@ -270,10 +272,10 @@ export function BranchMenu({
         // Its whole name, and what the eye reads beside it.
         aria-label={[
           line.name,
-          isCurrent && "branche de travail",
-          notes.byDefault && "par défaut",
+          isCurrent && t("branch.working"),
+          notes.byDefault && t("common:defaultBranch"),
           notes.environments,
-          notes.locked && "protégée : elle s'ouvre en lecture seule",
+          notes.locked && t("branch.locked"),
         ]
           .filter(Boolean)
           .join(", ")}
@@ -287,13 +289,13 @@ export function BranchMenu({
           <span className={cn("truncate font-mono", isCurrent && "font-medium")}>{line.label}</span>
           {notes.locked && (
             <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Lock aria-hidden className="size-3" /> protégée : elle s'ouvre en lecture seule
+              <Lock aria-hidden className="size-3" /> {t("branch.locked")}
             </span>
           )}
         </span>
         {(notes.environments ?? notes.byDefault) && (
           <span className="shrink-0 text-[11px] text-muted-foreground">
-            {notes.environments ?? "par défaut"}
+            {notes.environments ?? t("common:defaultBranch")}
           </span>
         )}
         {isCurrent && <Check aria-hidden className="size-3.5 shrink-0 text-primary" />}
@@ -313,7 +315,7 @@ export function BranchMenu({
       >
         {change ? (
           <Popover.Trigger ref={trigger} render={<Button variant="outline" size="sm" />}>
-            <GitBranch aria-hidden /> Changer de branche
+            <GitBranch aria-hidden /> {t("branch.change")}
           </Popover.Trigger>
         ) : (
           <Popover.Trigger
@@ -321,7 +323,7 @@ export function BranchMenu({
             render={
               <Button variant="outline" size="sm" className="w-full justify-start font-normal" />
             }
-            aria-label={`Branche : ${branch}`}
+            aria-label={t("branch.named", { branch })}
           >
             <GitBranch aria-hidden />
             <span className="min-w-0 flex-1 truncate text-left font-mono">{branch}</span>
@@ -329,7 +331,7 @@ export function BranchMenu({
           </Popover.Trigger>
         )}
         <PopoverPopup
-          label="Branches"
+          label={t("branch.list")}
           initialFocus={field}
           className="flex w-[min(22rem,calc(100vw-1rem))] flex-col p-0"
         >
@@ -339,13 +341,13 @@ export function BranchMenu({
               <input
                 ref={field}
                 role="combobox"
-                aria-label="Chercher une branche"
+                aria-label={t("branch.search")}
                 aria-expanded
                 aria-controls={`${id}-list`}
                 aria-activedescendant={current ? optionId(current) : undefined}
                 aria-autocomplete="list"
                 value={query}
-                placeholder="Chercher une branche"
+                placeholder={t("branch.search")}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(change) => {
@@ -360,7 +362,7 @@ export function BranchMenu({
           <div
             id={`${id}-list`}
             role="listbox"
-            aria-label="Branches"
+            aria-label={t("branch.list")}
             className="flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto p-1.5"
           >
             {query.trim() === "" && (
@@ -369,7 +371,7 @@ export function BranchMenu({
                   id={`${id}-working`}
                   className="px-2 pt-1 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
                 >
-                  Branche de travail
+                  {t("branch.workingTitle")}
                 </div>
                 {row(working)}
               </div>
@@ -379,11 +381,11 @@ export function BranchMenu({
                 id={`${id}-all`}
                 className="px-2 pt-2 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
               >
-                {query.trim() === "" ? "Branches du dépôt" : "Branches trouvées"}
+                {query.trim() === "" ? t("branch.ofRepository") : t("branch.found")}
               </div>
               {empty && (
                 <p className="px-2 py-2 text-xs text-muted-foreground">
-                  Aucune branche ne répond à « {query.trim()} ».
+                  {t("branch.noMatch", { query: query.trim() })}
                 </p>
               )}
               {lines.map(row)}
@@ -436,6 +438,7 @@ function NewBranchDialog({
   onCreated: (name: string, goTo: boolean) => void;
   finalFocus: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const ids = { name: useId(), from: useId() };
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
@@ -459,7 +462,7 @@ function NewBranchDialog({
   const parsed = branchNameSchema.safeParse(name);
   const nameProblem = parsed.success
     ? names.includes(parsed.data)
-      ? "Cette branche existe déjà."
+      ? t("branch.exists")
       : undefined
     : parsed.error.issues[0]?.message;
 
@@ -493,11 +496,11 @@ function NewBranchDialog({
     >
       <div className="flex items-center gap-3">
         <GitBranchPlus aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-        <Dialog.Title className="text-base font-semibold">Créer une branche</Dialog.Title>
+        <Dialog.Title className="text-base font-semibold">{t("branch.createTitle")}</Dialog.Title>
       </div>
       <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <Field>
-          <FieldLabel htmlFor={ids.name}>Nom</FieldLabel>
+          <FieldLabel htmlFor={ids.name}>{t("common:fields.name")}</FieldLabel>
           <Input
             id={ids.name}
             value={name}
@@ -513,11 +516,11 @@ function NewBranchDialog({
             id={`${ids.name}-hint`}
             className={cn(shownProblem && "text-destructive")}
           >
-            {shownProblem ?? "Les « / » rangent la branche en dossiers."}
+            {shownProblem ?? t("branch.slashHint")}
           </FieldDescription>
         </Field>
         <Field>
-          <FieldLabel htmlFor={ids.from}>Partir de</FieldLabel>
+          <FieldLabel htmlFor={ids.from}>{t("branch.from")}</FieldLabel>
           <Select
             id={ids.from}
             value={from}
@@ -533,15 +536,15 @@ function NewBranchDialog({
         </Field>
         <label className="flex items-center gap-2 self-start text-sm">
           <Switch checked={goTo} onCheckedChange={setGoTo} disabled={sending} />
-          Passer sur cette branche
+          {t("branch.switch")}
         </label>
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending}>
-            <GitBranchPlus aria-hidden /> {sending ? "Création…" : "Créer la branche"}
+            <GitBranchPlus aria-hidden /> {sending ? t("common:creating") : t("branch.create")}
           </Button>
         </div>
       </form>

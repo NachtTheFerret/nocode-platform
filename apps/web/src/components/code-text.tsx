@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { useTranslation } from "react-i18next";
 
 import { BARE_NAME, ConstantsContext } from "#src/components/organigram/constants";
 import { styleOf } from "#src/lib/code-tokens";
@@ -46,6 +47,7 @@ export function CodeTokens({ code, expression = false }: { code: string; express
  * to the declaration).
  */
 export function CodeChip({ code, className }: { code: string; className?: string }) {
+  const { t } = useTranslation("editor");
   const { constants, open } = useContext(ConstantsContext);
   const constant = BARE_NAME.test(code) ? constants.get(code) : undefined;
   const pill = cn(
@@ -59,7 +61,10 @@ export function CodeChip({ code, className }: { code: string; className?: string
       </code>
     );
   }
-  const where = `${constant.path.slice(constant.path.lastIndexOf("/") + 1)}, ligne ${constant.line}`;
+  const where = t("code.where", {
+    file: constant.path.slice(constant.path.lastIndexOf("/") + 1),
+    line: constant.line,
+  });
   return (
     <code
       // A name and its value are read together: never cut between them.

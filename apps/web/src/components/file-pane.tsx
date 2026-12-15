@@ -52,7 +52,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { useTranslation } from "react-i18next";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   discardDraft,
@@ -122,6 +122,7 @@ import { textLink } from "#src/components/ui/text-link";
 import { type CodeTarget, useCodeCommands } from "#src/components/use-code-commands";
 import {
   LANGUAGE_IDS,
+  RECONNECTS,
   STATUS_TEXT,
   type useLanguageServer,
 } from "#src/components/use-language-server";
@@ -140,7 +141,6 @@ import {
   readOnlyReason,
 } from "#src/lib/files";
 import { handOffFocus } from "#src/lib/focus";
-import { countOf, plural } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { versionsHelpLink } from "#src/lib/links";
@@ -182,6 +182,7 @@ const secondsUntil = (at: number) => Math.max(1, Math.ceil((at - Date.now()) / 1
 
 /** The seconds before a save the tool did not answer is tried again, counted down. */
 function RetryCountdown({ at }: { at: number }) {
+  const { t } = useTranslation("editor");
   // Keyed by `at` where it is drawn: a new try starts a countdown afresh.
   const [seconds, setSeconds] = useState(() => secondsUntil(at));
   useEffect(() => {
@@ -190,7 +191,7 @@ function RetryCountdown({ at }: { at: number }) {
   }, [at]);
   return (
     <span className="shrink-0 text-xs whitespace-nowrap text-status-waiting">
-      · nouvel essai dans {seconds} s
+      · {t("save.retryIn", { seconds })}
     </span>
   );
 }
@@ -199,11 +200,7 @@ type LanguageServer = ReturnType<typeof useLanguageServer>;
 
 /** What a workflow shows: its steps, its settings or its documentation (V2-workflow-reglages). */
 type WorkflowTab = "steps" | "settings" | "documentation";
-const WORKFLOW_TABS = [
-  { value: "steps", label: "Étapes" },
-  { value: "settings", label: "Réglages" },
-  { value: "documentation", label: "Documentation" },
-] as const satisfies readonly { value: WorkflowTab; label: string }[];
+const WORKFLOW_TABS = ["steps", "settings", "documentation"] as const satisfies WorkflowTab[];
 
 /**
  * The tab of its workflow each entry of the history left: Back, after « Modifier … » (the event
@@ -268,7 +265,7 @@ export function FilePane({
   /** How many errors TypeScript finds in the file, each time it says them again (J35). */
   onErrors?: ((path: string, errors: number) => void) | undefined;
 }) {
-  const { t } = useTranslation("workflows");
+  const { t } = useTranslation(["editor", "workflows", "common", "repository"]);
   const queryClient = useQueryClient();
   const titleId = useId();
   const draftKey = useMemo(
@@ -517,7 +514,7 @@ export function FilePane({
     editor: handle,
     server:
       languageId === undefined ? "none" : languageServer?.status === "ready" ? "ready" : "starting",
-    readOnly: readOnly ?? (mergeLocked ? "une fusion est en cours" : undefined),
+    readOnly: readOnly ?? (mergeLocked ? t("file.mergeOn") : undefined),
     formats: language === "typescript" && path.endsWith(".ts"),
     onOpen: (other, target) => onOpen?.(other, target),
   });
@@ -565,7 +562,7 @@ export function FilePane({
       const text = elementFile?.text ?? "";
       const key = keyOffset(text, column.name, column.at.from);
       return key === undefined
-        ? Promise.resolve("Le nom de cette colonne ne se renomme que dans la vue Code.")
+        ? Promise.resolve(t("file.columnInCode"))
         : commands.renameAt(key, column.name, next);
     },
   };
@@ -840,7 +837,9 @@ export function FilePane({
     const fieldTypes = Object.fromEntries(
       input.flatMap((field) => {
         const kind = fieldKindOf(field);
-        return kind ? [[field.name, field.array ? `${wordsOf(kind)}, liste` : wordsOf(kind)]] : [];
+        return kind
+          ? [[field.name, field.array ? t("file.listOf", { type: wordsOf(kind) }) : wordsOf(kind)]]
+          : [];
       }),
     );
     const tools = toolNames(outline.text);
@@ -913,7 +912,7 @@ export function FilePane({
           showCodeNow.current(line + 1, character);
         },
     };
-  }, [outline, events, started, workflow, expressions, path, index.data, tables]);
+  }, [outline, events, started, workflow, expressions, path, index.data, tables, t]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
   const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);
@@ -1232,10 +1231,10 @@ export function FilePane({
       setTyped(undefined);
       setMerged(
         result.deleted
-          ? "Le fichier avait été supprimé sur la branche : votre brouillon le recrée."
+          ? t("file.recreated")
           : result.conflicts > 0
-            ? `${countOf(result.conflicts, "conflit")} à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques.`
-            : "Fusionné sans conflit avec le code de la branche.",
+            ? t("file.mergedConflicts", { count: result.conflicts })
+            : t("file.mergedClean"),
       );
       refreshList();
     } catch (error) {
@@ -1263,7 +1262,7 @@ export function FilePane({
         {binary && formatOf(path) !== undefined && (
           // A file the editor does not open: its format, which no status bar says (V3-fichier-ordinaire).
           <span
-            title="Format du fichier"
+            title={t("file.format")}
             className="shrink-0 rounded border px-1.5 font-mono text-[11px] leading-4 text-muted-foreground"
           >
             {formatOf(path)}
@@ -1278,7 +1277,7 @@ export function FilePane({
           title={path}
         >
           <span className="min-w-[3ch] flex-[1_1_3ch] truncate">
-            {folderOf(path) || "racine du dépôt"}
+            {folderOf(path) || t("files.root")}
           </span>
         </span>
         {elementFile?.elements.map((element) => (
@@ -1292,24 +1291,24 @@ export function FilePane({
       {workflow !== undefined && (
         <Segmented
           className={stepsHidden ? "invisible -ml-2 max-w-0 overflow-hidden" : undefined}
-          label="Vue du workflow"
+          label={t("views.workflow")}
           size="sm"
           value={view}
           // Their icons only in a wide pane: in a narrow one, the names beside them get the room.
           options={[
             {
               value: "organigram",
-              label: "Organigramme",
+              label: t("views.flowchart"),
               icon: <Workflow aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "pile",
-              label: "Pile",
+              label: t("views.stack"),
               icon: <List aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "code",
-              label: "Code",
+              label: t("views.code"),
               icon: <Code aria-hidden className="@max-5xl:hidden" />,
             },
           ]}
@@ -1318,18 +1317,18 @@ export function FilePane({
       )}
       {event !== undefined && (
         <Segmented
-          label="Vue de l'événement"
+          label={t("views.event")}
           size="sm"
           value={eventView}
           options={[
             {
               value: "form",
-              label: "Formulaire",
+              label: t("views.form"),
               icon: <List aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "code",
-              label: "Code",
+              label: t("views.code"),
               icon: <Code aria-hidden className="@max-5xl:hidden" />,
             },
           ]}
@@ -1338,18 +1337,18 @@ export function FilePane({
       )}
       {tablesHere.length > 0 && (
         <Segmented
-          label="Vue de la table"
+          label={t("views.table")}
           size="sm"
           value={tableView}
           options={[
             {
               value: "form",
-              label: "Formulaire",
+              label: t("views.form"),
               icon: <List aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "code",
-              label: "Code",
+              label: t("views.code"),
               icon: <Code aria-hidden className="@max-5xl:hidden" />,
             },
           ]}
@@ -1358,18 +1357,18 @@ export function FilePane({
       )}
       {language === "csv" && (
         <Segmented
-          label="Vue du CSV"
+          label={t("views.csv")}
           size="sm"
           value={csvView}
           options={[
             {
               value: "table",
-              label: "Tableau",
+              label: t("views.rows"),
               icon: <Table aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "source",
-              label: "Source",
+              label: t("views.source"),
               icon: <Code aria-hidden className="@max-5xl:hidden" />,
             },
           ]}
@@ -1378,23 +1377,23 @@ export function FilePane({
       )}
       {markdown && (
         <Segmented
-          label="Vue du Markdown"
+          label={t("views.markdown")}
           size="sm"
           value={markdownView}
           options={[
             {
               value: "source",
-              label: "Source",
+              label: t("views.source"),
               icon: <Code aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "split",
-              label: "Côte à côte",
+              label: t("views.split"),
               icon: <Columns2 aria-hidden className="@max-5xl:hidden" />,
             },
             {
               value: "preview",
-              label: "Aperçu",
+              label: t("views.preview"),
               icon: <Eye aria-hidden className="@max-5xl:hidden" />,
             },
           ]}
@@ -1411,27 +1410,27 @@ export function FilePane({
         )}
         title={
           retryAt !== undefined
-            ? "Le brouillon est gardé dans cette page : il s'enregistre dès que l'outil répond"
+            ? t("save.keptHere")
             : hasDraft || save.state === "saving"
-              ? "Le brouillon s'enregistre tout seul"
+              ? t("save.automatic")
               : undefined
         }
       >
         {save.state === "saving" ? (
           <>
-            <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> Enregistrement…
+            <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> {t("common:saving")}
           </>
         ) : retryAt !== undefined ? (
           <>
-            <CloudOff aria-hidden className="size-3.5" /> Non enregistré
+            <CloudOff aria-hidden className="size-3.5" /> {t("save.unsaved")}
           </>
         ) : hasDraft ? (
           save.state === "saved" ? (
             <>
-              <CloudCheck aria-hidden className="size-3.5" /> Brouillon enregistré
+              <CloudCheck aria-hidden className="size-3.5" /> {t("save.saved")}
             </>
           ) : (
-            "Brouillon"
+            t("save.draft")
           )
         ) : (
           ""
@@ -1444,10 +1443,10 @@ export function FilePane({
             variant="ghost"
             size="sm"
             className="shrink-0"
-            title="Enregistrer le brouillon maintenant"
+            title={t("save.now")}
             onClick={() => queue.retryNow()}
           >
-            Réessayer
+            {t("common:actions.retry")}
           </Button>
         </>
       )}
@@ -1455,7 +1454,7 @@ export function FilePane({
         // The main commands of the code, their keys in their tooltips (F-raccourcis).
         <div className="flex shrink-0 items-center gap-1">
           <IconButton
-            label="Chercher dans le fichier"
+            label={t("file.search")}
             shortcut="find"
             onClick={() => handle.current?.search()}
           >
@@ -1466,7 +1465,7 @@ export function FilePane({
             // right click format the file there.
             <IconButton
               className="@max-xl:hidden"
-              label="Formater le fichier"
+              label={t("code.format")}
               shortcut="format"
               disabled={locked || commands.busy}
               onClick={() => commands.run("format")}
@@ -1484,10 +1483,10 @@ export function FilePane({
         <Button
           variant="ghost"
           size="sm"
-          title="Abandonner le brouillon"
+          title={t("drafts.discardOne")}
           onClick={() => setAskGiveUp(true)}
         >
-          <Undo2 aria-hidden /> <span className="@max-3xl:sr-only">Abandonner le brouillon</span>
+          <Undo2 aria-hidden /> <span className="@max-3xl:sr-only">{t("drafts.discardOne")}</span>
         </Button>
       )}
       <GiveUpDraftDialog
@@ -1504,13 +1503,13 @@ export function FilePane({
     draftData !== undefined && (summary?.kind === "added" || fileError?.status === 404);
   let instead: ReactNode;
   if (file.isPending || (wantsDraft && draft.isPending)) {
-    instead = <Loading>Lecture du fichier…</Loading>;
+    instead = <Loading>{t("file.reading")}</Loading>;
   } else if (wantsDraft && draft.data === undefined && draftError?.status !== 404) {
     // A draft the list has but that could not be read: never the file in its place, which a save
     // would write over the draft. A 404 is a draft gone meanwhile: the file as read is right.
     instead = (
       <LoadError onRetry={() => draft.refetch()}>
-        Le brouillon n'a pas pu se lire. {repositoryRefusal(draftError)}
+        {t("file.draftUnread", { reason: repositoryRefusal(draftError) })}
       </LoadError>
     );
   } else if (shown === null) {
@@ -1520,11 +1519,11 @@ export function FilePane({
         icon={Trash2}
         actions={
           <Button onClick={() => void giveUp()}>
-            <Undo2 aria-hidden /> Garder le fichier
+            <Undo2 aria-hidden /> {t("deletion.keep")}
           </Button>
         }
       >
-        <p>Ce fichier sera supprimé au prochain commit.</p>
+        <p>{t("file.toDelete")}</p>
       </StateBlock>
     );
   } else if (!file.data && !draftOnly) {
@@ -1532,7 +1531,12 @@ export function FilePane({
       fileError?.status === 404 ? (
         <StateBlock icon={FileX}>
           <p>
-            Ce fichier n'existe pas sur la branche <InlineCode>{branch}</InlineCode>, ou plus.
+            <Trans
+              t={t}
+              i18nKey="file.gone"
+              values={{ branch }}
+              components={{ code: <InlineCode /> }}
+            />
           </p>
         </StateBlock>
       ) : fileError?.status === 413 ? (
@@ -1540,7 +1544,7 @@ export function FilePane({
           icon={FileExclamationPoint}
           actions={<DownloadFile projectId={project.id} branch={branch} path={path} />}
         >
-          <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
+          <p>{t("file.tooLarge")}</p>
         </StateBlock>
       ) : (
         <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
@@ -1635,10 +1639,7 @@ export function FilePane({
                 oldVersionColumns={index.data?.oldVersionColumns}
               />
             ))}
-            <p className="text-xs text-muted-foreground">
-              Renommer une colonne renomme aussi le code qui la lit. Au commit, l'outil écrit la
-              migration de ces changements.
-            </p>
+            <p className="text-xs text-muted-foreground">{t("file.renameHint")}</p>
           </div>
         </div>
       )}
@@ -1727,7 +1728,7 @@ export function FilePane({
             keeps its place in the tree whatever the view: it is never mounted again. */}
         <div className="flex h-full flex-col @2xl:flex-row">
           <div className="min-h-0 min-w-0 flex-1">
-            <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
+            <Suspense fallback={<Loading>{t("repository:conflicts.editorLoading")}</Loading>}>
               <CodeContextMenu
                 editor={handle}
                 readOnly={locked}
@@ -1808,25 +1809,25 @@ export function FilePane({
       {header}
       {readOnly !== undefined && <Notice info>{`Lecture seule : ${readOnly}.`}</Notice>}
       {migrationNote(path) !== undefined && <Notice info>{migrationNote(path)}</Notice>}
-      {why !== undefined && <Notice>{`Brouillon non enregistré : ${why}`}</Notice>}
+      {why !== undefined && <Notice>{t("save.failed", { reason: why })}</Notice>}
       {editedElsewhere && readOnly === undefined && (
         <Notice key="editing">
-          Ce fichier est modifié ailleurs en ce moment (un autre onglet, ou une autre personne) :
-          son brouillon y a été enregistré <Time value={summary!.updatedAt} />. Ce que vous tapez
-          ici passera par-dessus son texte.
+          <Trans
+            t={t}
+            i18nKey="save.editedElsewhere"
+            components={{ when: <Time value={summary!.updatedAt} /> }}
+          />
         </Notice>
       )}
       {(savedElsewhere || refusedElsewhere) && readOnly === undefined && (
         <Notice key="elsewhere">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {refusedElsewhere ? "Brouillon non enregistré : " : ""}
-            ce brouillon a été enregistré ailleurs depuis (un autre onglet, ou une autre personne),
-            et ce panneau ne montre pas son texte.
+            {t(refusedElsewhere ? "save.refusedElsewhere" : "save.savedElsewhere")}
             <Button size="sm" variant="outline" onClick={takeSaved}>
-              <RefreshCw aria-hidden /> Reprendre le brouillon enregistré
+              <RefreshCw aria-hidden /> {t("save.takeSaved")}
             </Button>
             <Button size="sm" variant="ghost" onClick={keepTyped}>
-              Garder ce texte
+              {t("save.keepTyped")}
             </Button>
           </span>
         </Notice>
@@ -1834,21 +1835,14 @@ export function FilePane({
       {offerMerge ? (
         <Notice key="stale">
           <span ref={handBack} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            Le code a changé sur la branche depuis votre brouillon : fusionnez-le avant de le
-            commiter.
+            {t("file.stale")}
             <Button size="sm" variant="outline" disabled={mergeShown} onClick={() => void merge()}>
-              <GitMerge aria-hidden /> {mergeShown ? "Fusion…" : "Fusionner"}
+              <GitMerge aria-hidden /> {mergeShown ? t("file.merging") : t("file.merge")}
             </Button>
           </span>
         </Notice>
       ) : (
-        conflicted && (
-          <Notice key="conflicts">
-            {
-              "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques."
-            }
-          </Notice>
-        )
+        conflicted && <Notice key="conflicts">{t("file.conflicts")}</Notice>
       )}
       {elementFile?.problems.map((problem) => (
         <Notice key={`${problem.code}:${problem.at?.from ?? 0}`}>{problem.message}</Notice>
@@ -1865,7 +1859,7 @@ export function FilePane({
                 disabled={locked}
                 onClick={() => visual.edit({ kind: "workflow-declares", workflow: 0, ...missing })}
               >
-                Ajouter à {missing.field}
+                {t("file.addTo", { field: missing.field })}
               </Button>
             )}
           </div>
@@ -1877,7 +1871,7 @@ export function FilePane({
             <span>{problem.message}</span>
             {tab !== "settings" && (
               <Button variant="outline" size="xs" onClick={() => showTab("settings")}>
-                {t("oneAtATime.open")}
+                {t("workflows:oneAtATime.open")}
               </Button>
             )}
           </div>
@@ -1888,16 +1882,17 @@ export function FilePane({
       ))}
       {keptVersion !== undefined && (
         <Notice info>
-          Version {keptVersion}, gardée pour les runs qui ont démarré avec elle : les nouveaux runs
-          prennent le code de la version courante.{" "}
+          {t("file.keptVersion", { version: keptVersion })}{" "}
           <Link {...versionsHelpLink()} className={textLink}>
-            Comment marchent les versions
+            {t("commit.versionsHelp")}
           </Link>
         </Notice>
       )}
       {/* How « Fusionner » went: said as it comes, wherever the focus is. */}
       <Status>
-        {mergeFailure !== undefined && <Notice>{`Fusion impossible : ${mergeFailure}`}</Notice>}
+        {mergeFailure !== undefined && (
+          <Notice>{t("file.mergeFailed", { reason: mergeFailure })}</Notice>
+        )}
         {merged !== undefined && <Notice info>{merged}</Notice>}
       </Status>
       {/* What a command of the code did, or why it did nothing (F-code-outils). */}
@@ -1917,7 +1912,11 @@ export function FilePane({
         className="flex min-h-0 flex-1 flex-col"
       >
         {workflow && (
-          <TabList label="Parties du workflow" tabs={WORKFLOW_TABS} className="shrink-0 px-2" />
+          <TabList
+            label={t("views.parts")}
+            tabs={WORKFLOW_TABS.map((value) => ({ value, label: t(`tabs.${value}`) }))}
+            className="shrink-0 px-2"
+          />
         )}
         {/* Mounted behind the other tabs. Not a stop of the keyboard: what it holds is. */}
         <Tabs.Panel
@@ -2003,6 +2002,7 @@ function FileStatusBar({
   readAt: string | undefined;
   onReread: () => void;
 }) {
+  const { t } = useTranslation("editor");
   // Counted once per text, not at each move of the caret.
   const { lines, endings, rows } = useMemo(
     () => ({
@@ -2018,15 +2018,15 @@ function FileStatusBar({
       <span>{LANGUAGE_NAMES[language]}</span>
       {languageServer && (
         <span role="status" className="flex items-center gap-1 font-sans">
-          <span>{STATUS_TEXT[languageServer.status].text}</span>
-          {STATUS_TEXT[languageServer.status].reconnect && (
+          <span>{STATUS_TEXT[languageServer.status]}</span>
+          {RECONNECTS[languageServer.status] && (
             <Button
               variant="ghost"
               size="sm"
               className="h-6 px-1.5 text-xs"
               onClick={languageServer.reconnect}
             >
-              Reconnecter
+              {t("bar.reconnect")}
             </Button>
           )}
         </span>
@@ -2036,32 +2036,28 @@ function FileStatusBar({
           variant="ghost"
           size="sm"
           className="h-6 px-1.5 font-sans text-xs text-destructive hover:text-destructive"
-          aria-label={`${countOf(errors, "erreur")} TypeScript : aller à la première`}
+          aria-label={t("bar.goToError", { count: errors })}
           onClick={onGoToError}
         >
-          <CircleX aria-hidden /> {countOf(errors, "erreur")}
+          <CircleX aria-hidden /> {t("bar.errors", { count: errors })}
         </Button>
       )}
       <span>UTF-8 · {endings}</span>
       {rows === undefined ? (
         <>
-          <span>
-            Ln {cursor.line}, Col {cursor.column}
-          </span>
-          <span>
-            {lines} {plural(lines, "ligne")}
-          </span>
+          <span>{t("bar.cursor", { line: cursor.line, column: cursor.column })}</span>
+          <span>{t("bar.lines", { count: lines })}</span>
         </>
       ) : (
-        <span>{countOf(rows, "ligne")}</span>
+        <span>{t("bar.lines", { count: rows })}</span>
       )}
       {readAt !== undefined && (
         <span className="ml-auto" title={readAt}>
-          lu à {readAt.slice(0, 7)}
+          {t("bar.readAt", { commit: readAt.slice(0, 7) })}
         </span>
       )}
       <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={onReread}>
-        <RefreshCw aria-hidden /> Relire
+        <RefreshCw aria-hidden /> {t("bar.readAgain")}
       </Button>
     </div>
   );

@@ -7,6 +7,8 @@ import {
   useReadDev,
 } from "#src/api/generated/api";
 import { running } from "#src/components/checks-status";
+import { i18n } from "#src/i18n/i18n";
+import { listOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 
@@ -58,17 +60,16 @@ export function usePlanFollowsDev(
     : { starting: undefined };
 }
 
-const names = new Intl.ListFormat("fr", { type: "conjunction" });
-
 /**
  * What a page of Dev says while its applications start, rather than that it has nothing or that
  * nothing answers.
  */
 export function startingWords(starting: string[]) {
   if (starting.length === 0) {
-    return "Dev se déploie : ses workflows se liront dès que ses applications répondront.";
+    return i18n.t("editor:starting.deploying");
   }
-  return starting.length === 1
-    ? `${starting[0]} démarre : ses workflows se liront dès qu'elle répondra.`
-    : `${names.format(starting)} démarrent : leurs workflows se liront dès qu'elles répondront.`;
+  return i18n.t("editor:starting.applications", {
+    count: starting.length,
+    names: listOf(starting),
+  });
 }

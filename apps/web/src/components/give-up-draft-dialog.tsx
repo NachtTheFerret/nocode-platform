@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Undo2 } from "lucide-react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -27,6 +28,7 @@ export function GiveUpDraftDialog({
   onOpenChange: (open: boolean) => void;
   onGiveUp: () => void;
 }) {
+  const { t } = useTranslation("editor");
   return (
     <DialogShell
       alert
@@ -35,13 +37,16 @@ export function GiveUpDraftDialog({
       className="flex w-[min(calc(100vw-2rem),28rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Abandonner le brouillon de <span className="font-mono">{file}</span> ?
+        <Trans
+          t={t}
+          i18nKey="drafts.discardTitle"
+          values={{ file }}
+          components={{ code: <span className="font-mono" /> }}
+        />
       </Dialog.Title>
-      <Dialog.Description className="text-sm">
-        Ce qui a changé dans ce fichier depuis le dernier commit est perdu. Cela ne s'annule pas.
-      </Dialog.Description>
+      <Dialog.Description className="text-sm">{t("drafts.discardHint")}</Dialog.Description>
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-        <Dialog.Close render={<Button variant="ghost" />}>Garder le brouillon</Dialog.Close>
+        <Dialog.Close render={<Button variant="ghost" />}>{t("drafts.keep")}</Dialog.Close>
         <Button
           variant="destructive"
           className={onDialog}
@@ -50,7 +55,7 @@ export function GiveUpDraftDialog({
             onGiveUp();
           }}
         >
-          <Undo2 aria-hidden /> Abandonner le brouillon
+          <Undo2 aria-hidden /> {t("drafts.discardOne")}
         </Button>
       </div>
     </DialogShell>

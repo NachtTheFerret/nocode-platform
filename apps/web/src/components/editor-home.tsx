@@ -15,6 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { getReadRepositoryTreeQueryOptions, useListJobs, useReadDev } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Job, Project } from "#src/api/generated/api.schemas";
@@ -30,7 +31,9 @@ import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Kbd } from "#src/components/ui/kbd";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { fileName, folderOf } from "#src/lib/files";
+import { listOf } from "#src/lib/format";
 import { keyLabel, KEYMAP, type Shortcut } from "#src/lib/keymap";
 import { overviewLink, projectEditorLink } from "#src/lib/links";
 import { usePreference } from "#src/lib/preferences";
@@ -78,7 +81,6 @@ function useStillThere(
 const ROW_LINK = "flex rounded-md px-2 py-1.5 transition-colors hover:bg-muted";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
-const WORDS = { added: "Ajouté", modified: "Modifié", deleted: "Supprimé" } as const;
 const LETTER_COLORS = {
   added: "text-status-completed",
   modified: "text-status-waiting",
@@ -86,15 +88,13 @@ const LETTER_COLORS = {
 } as const;
 
 /** The keys the home recalls, each said in a few words; the others are under « ? ». */
-const KEYS: { shortcut: Shortcut; label: string }[] = [
-  { shortcut: KEYMAP.palette, label: "Aller à…" },
-  { shortcut: KEYMAP.searchFiles, label: "Chercher dans les fichiers" },
-  { shortcut: KEYMAP.explorer, label: "Revenir à l'explorateur" },
-  { shortcut: KEYMAP.save, label: "Enregistrer le brouillon" },
-  { shortcut: KEYMAP.shortcuts, label: "Tous les raccourcis" },
-];
-
-const names = new Intl.ListFormat("fr", { type: "conjunction" });
+const KEYS = [
+  { shortcut: KEYMAP.palette, name: "palette" },
+  { shortcut: KEYMAP.searchFiles, name: "search" },
+  { shortcut: KEYMAP.explorer, name: "explorer" },
+  { shortcut: KEYMAP.save, name: "save" },
+  { shortcut: KEYMAP.shortcuts, name: "all" },
+] as const satisfies { shortcut: Shortcut; name: string }[];
 
 /** The icon of a file, as the explorer draws it. */
 function iconOf(path: string) {
@@ -104,7 +104,7 @@ function iconOf(path: string) {
 
 /** Its folder, as the lists of files say it under its name. */
 function placeOf(path: string) {
-  return folderOf(path) || "racine du dépôt";
+  return folderOf(path) || i18n.t("editor:files.root");
 }
 
 function Card({
@@ -208,6 +208,7 @@ function DevState({
   project: Project;
   environment: Project["environments"][number];
 }) {
+  const { t } = useTranslation("editor");
   const dev = useReadDev(project.id, environment.id, {
     query: {
       refetchInterval: (query) => (running(query.state.data?.job) ? 2000 : 15_000),
@@ -222,16 +223,19 @@ function DevState({
         {state === undefined ? (
           dev.isError ? (
             <p className="text-destructive">
-              {environment.name} n'a pas pu se lire. {repositoryRefusal(dev.error)}
+              {t("home.dev.unread", {
+                environment: environment.name,
+                reason: repositoryRefusal(dev.error),
+              })}
             </p>
           ) : (
-            <p className="text-muted-foreground">Lecture…</p>
+            <p className="text-muted-foreground">{t("home.reading")}</p>
           )
         ) : (
           <>
             {state.job === null ? (
               state.commit === null ? (
-                <Quiet>Pas encore déployé.</Quiet>
+                <Quiet>{t("home.dev.never")}</Quiet>
               ) : (
                 <p className="flex items-start gap-1.5">
                   <CircleCheck
@@ -239,7 +243,11 @@ function DevState({
                     className="mt-0.5 size-4 shrink-0 text-status-completed"
                   />
                   <span>
-                    Déployé <Time value={state.deployedAt} />
+                    <Trans
+                      t={t}
+                      i18nKey="home.dev.deployed"
+                      components={{ when: <Time value={state.deployedAt} /> }}
+                    />
                   </span>
                 </p>
               )
@@ -247,26 +255,25 @@ function DevState({
               <JobLine
                 job={state.job}
                 words={{
-                  running: "Déploiement en cours",
-                  passed: "Dernier déploiement réussi",
-                  failed: "Dernier déploiement en échec",
+                  running: t("home.dev.running"),
+                  passed: t("home.dev.passed"),
+                  failed: t("home.dev.failed"),
                 }}
               />
             )}
             <p className="text-xs text-muted-foreground">
-              Fait tourner <code className="font-mono">{state.branch}</code>
-              {state.commit !== null && (
-                <>
-                  {" "}
-                  à <code className="font-mono">{state.commit.slice(0, 7)}</code>
-                </>
-              )}{" "}
+              <Trans
+                t={t}
+                i18nKey={state.commit === null ? "home.dev.runs" : "home.dev.runsAt"}
+                values={{ branch: state.branch, commit: state.commit?.slice(0, 7) }}
+                components={{ code: <code className="font-mono" /> }}
+              />{" "}
               ·{" "}
               <Link
                 {...overviewLink({ project: project.slug, environment: environment.slug })}
                 className={textLink}
               >
-                Ouvrir {environment.name}
+                {t("home.dev.open", { environment: environment.name })}
               </Link>
             </p>
           </>
@@ -281,31 +288,39 @@ function DevState({
  * has their detail and runs them, and reads them again while they run.
  */
 function ChecksState({ projectId, branch }: { projectId: string; branch: string }) {
+  const { t } = useTranslation("editor");
   const jobs = useListJobs(projectId, { branch });
   const latest = jobs.data?.jobs[0];
   return (
     <div className="flex flex-col gap-1">
       <dt className="text-xs font-medium text-muted-foreground">
-        Vérifications de <code className="font-mono">{branch}</code>
+        <Trans
+          t={t}
+          i18nKey="home.checks.title"
+          values={{ branch }}
+          components={{ code: <code className="font-mono" /> }}
+        />
       </dt>
       <dd>
         {/* Not read is not none. */}
         {jobs.data === undefined ? (
           jobs.isError ? (
             <p className="text-destructive">
-              Elles n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
+              {t("home.checks.unread", { reason: repositoryRefusal(jobs.error) })}
             </p>
           ) : (
-            <p className="text-muted-foreground">Lecture…</p>
+            <p className="text-muted-foreground">{t("home.reading")}</p>
           )
         ) : latest === undefined ? (
-          <Quiet>
-            Pas encore lancées : « Vérifier » les lance, sous « Non vérifiée » en haut de la page.
-          </Quiet>
+          <Quiet>{t("home.checks.none")}</Quiet>
         ) : (
           <JobLine
             job={latest}
-            words={{ running: "En cours", passed: "Réussies", failed: "En échec" }}
+            words={{
+              running: t("home.checks.running"),
+              passed: t("home.checks.passed"),
+              failed: t("home.checks.failed"),
+            }}
           />
         )}
       </dd>
@@ -348,15 +363,16 @@ export function EditorHome({
   /** « Retirer » a version kept beside its workflow: its deletion asked, then a draft. */
   onRetire?: (path: string) => void;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const opened = usePreference((preferences) => preferences.recentFiles[project.id]) ?? NO_FILES;
   const recent = useStillThere(project.id, branch, opened, drafts);
   const following = project.environments
     .filter((environment) => environment.branch === branch)
     .map((environment) => environment.name);
   const notes = [
-    branch === workspace.defaultBranch ? "branche par défaut du dépôt" : undefined,
-    following.length > 0 ? `suivie par ${names.format(following)}` : undefined,
-    protectedBy ? "protégée : elle s'ouvre en lecture seule" : undefined,
+    branch === workspace.defaultBranch ? t("branch.repositoryDefault") : undefined,
+    following.length > 0 ? t("branch.followed", { environments: listOf(following) }) : undefined,
+    protectedBy ? t("branch.locked") : undefined,
   ].filter((note) => note !== undefined);
   const note = notes.join(" · ");
   const branchId = useId();
@@ -368,10 +384,8 @@ export function EditorHome({
     <div className="@container/home">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6">
         <div className="flex flex-col gap-1">
-          <PageHeading>Éditeur</PageHeading>
-          <p className="text-sm text-muted-foreground">
-            Aucun fichier ouvert : choisissez-en un dans l'explorateur, ou partez d'ici.
-          </p>
+          <PageHeading>{t("common:nav.editor")}</PageHeading>
+          <p className="text-sm text-muted-foreground">{t("home.hint")}</p>
         </div>
 
         {/* The branch, across the columns: its button goes under what it says in a narrow pane. */}
@@ -387,12 +401,15 @@ export function EditorHome({
           </span>
           <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
             <h2 id={branchId} className="text-sm font-semibold">
-              Branche <span className="font-mono font-medium break-all">{branch}</span>
+              <Trans
+                t={t}
+                i18nKey="branch.titled"
+                values={{ branch }}
+                components={{ code: <span className="font-mono font-medium break-all" /> }}
+              />
             </h2>
             <p className="text-sm text-muted-foreground">
-              {note
-                ? note.charAt(0).toUpperCase() + note.slice(1)
-                : "Aucun environnement ne la suit."}
+              {note ? note.charAt(0).toUpperCase() + note.slice(1) : t("branch.unfollowed")}
             </p>
           </div>
           <BranchMenu
@@ -407,17 +424,21 @@ export function EditorHome({
         <div className="grid items-start gap-4 @2xl/home:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-4">
             <Card
-              title={`Changements en attente${drafts === undefined ? "" : ` · ${drafts.length}`}`}
+              title={
+                drafts === undefined
+                  ? t("home.changes.title")
+                  : t("home.changes.counted", { count: drafts.length })
+              }
             >
               {drafts === undefined ? (
                 // Not read is not none.
                 draftsFailed ? (
                   <p className="text-sm text-destructive">{draftsFailed}</p>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Lecture des brouillons…</p>
+                  <p className="text-sm text-muted-foreground">{t("drafts.reading")}</p>
                 )
               ) : drafts.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Aucun changement en attente.</p>
+                <p className="text-sm text-muted-foreground">{t("home.changes.none")}</p>
               ) : (
                 <>
                   <ul className="-mx-2 flex flex-col gap-0.5">
@@ -438,14 +459,19 @@ export function EditorHome({
                             >
                               {LETTERS[draft.kind]}
                             </span>
-                            <span className="sr-only">{WORDS[draft.kind]} : </span>
+                            <span className="sr-only">
+                              {t("common:labelled", {
+                                label: t(`drafts.kinds.${draft.kind}`),
+                                text: "",
+                              })}
+                            </span>
                             {iconOf(draft.path)}
                             <span className="min-w-0 truncate font-mono">
                               {fileName(draft.path)}
                             </span>
                             {(draft.stale || draft.conflicted) && (
                               <span className="ml-auto shrink-0 text-xs text-destructive">
-                                {draft.stale ? "à fusionner" : "conflits à résoudre"}
+                                {draft.stale ? t("drafts.stale") : t("drafts.conflicted")}
                               </span>
                             )}
                           </span>
@@ -463,7 +489,7 @@ export function EditorHome({
                     disabled={protectedBy !== undefined}
                     onClick={onChanges}
                   >
-                    <GitCommitHorizontal aria-hidden /> Ouvrir les changements
+                    <GitCommitHorizontal aria-hidden /> {t("home.changes.open")}
                   </Button>
                 </>
               )}
@@ -475,11 +501,9 @@ export function EditorHome({
               onBranch={onBranch}
             />
 
-            <Card title="Récemment ouverts">
+            <Card title={t("home.recent.title")}>
               {recent.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Les fichiers que vous ouvrirez dans ce projet viendront ici.
-                </p>
+                <p className="text-sm text-muted-foreground">{t("home.recent.none")}</p>
               ) : (
                 <ul className="-mx-2 flex flex-col gap-0.5">
                   {recent.map((file) => {
@@ -513,14 +537,14 @@ export function EditorHome({
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">
-            <Card title="État">
+            <Card title={t("common:fields.state")}>
               <dl className="flex flex-col gap-3 text-sm">
                 {dev && <DevState project={project} environment={dev} />}
                 <ChecksState projectId={project.id} branch={branch} />
               </dl>
             </Card>
 
-            <Card title="Créer">
+            <Card title={t("home.create.title")}>
               <div className="flex flex-wrap gap-2">
                 <Button
                   variant="outline"
@@ -528,7 +552,7 @@ export function EditorHome({
                   disabled={creationRefused}
                   onClick={onNewWorkflow}
                 >
-                  <Workflow aria-hidden /> Nouveau workflow
+                  <Workflow aria-hidden /> {t("create.workflow")}
                 </Button>
                 <Button
                   variant="outline"
@@ -536,24 +560,22 @@ export function EditorHome({
                   disabled={creationRefused}
                   onClick={onNewFunction}
                 >
-                  <SquareFunction aria-hidden /> Nouvelle fonction
+                  <SquareFunction aria-hidden /> {t("create.function")}
                 </Button>
                 <Button variant="outline" size="sm" disabled={creationRefused} onClick={onNewEvent}>
-                  <Zap aria-hidden /> Nouvel événement
+                  <Zap aria-hidden /> {t("create.event")}
                 </Button>
                 <Button variant="outline" size="sm" disabled={creationRefused} onClick={onNewTable}>
-                  <Table aria-hidden /> Nouvelle table
+                  <Table aria-hidden /> {t("create.table")}
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Ou par un clic droit sur un dossier de l'explorateur.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("home.create.hint")}</p>
             </Card>
 
             {/* A touch screen has no keyboard to learn. */}
-            <Card title="Raccourcis" className="pointer-coarse:hidden">
+            <Card title={t("home.shortcuts")} className="pointer-coarse:hidden">
               <dl className="flex flex-col gap-2 text-sm">
-                {KEYS.map(({ shortcut, label }) => (
+                {KEYS.map(({ shortcut, name }) => (
                   <div
                     key={shortcut.keys}
                     className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-3"
@@ -561,7 +583,7 @@ export function EditorHome({
                     <dt>
                       <Kbd>{keyLabel(shortcut.keys)}</Kbd>
                     </dt>
-                    <dd>{label}</dd>
+                    <dd>{t(`home.keys.${name}`)}</dd>
                   </div>
                 ))}
               </dl>

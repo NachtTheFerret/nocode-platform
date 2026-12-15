@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { TestEmissionsEmissionsItem as Emission } from "#src/api/generated/api.schemas";
 import { LogsTab } from "#src/components/app-logs";
@@ -7,15 +8,19 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
 import { unverified } from "#src/lib/environment";
+import { eitherOf } from "#src/lib/format";
 import { sentIds, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 
 /** Where an emission comes from, as the test mode says it. */
 function directionOf(emission: Emission, sent: Set<string>) {
   if (sent.has(emission.id)) {
-    return "envoyé par vous";
+    return i18n.t("testMode:emissions.sentByYou");
   }
-  return emission.sourceRunId === null ? "reçu" : "émis";
+  return emission.sourceRunId === null
+    ? i18n.t("testMode:emissions.received")
+    : i18n.t("testMode:emissions.emitted");
 }
 
 /** Why the emissions could not be read: in a sentence, then what the project or the tool said. */
@@ -34,13 +39,18 @@ function EventsPanel({
   emissions: Emission[] | undefined;
   failure: EmissionsFailure | undefined;
 }) {
+  const { t } = useTranslation("testMode");
   const sent = sentIds(tested.environmentId);
   return (
     <div className="flex flex-col gap-2 text-sm">
       <p className="text-muted-foreground">
-        Les émissions de {tested.local ? "votre projet local" : tested.name}. Elles restent dans{" "}
-        {tested.name}
-        {tested.others.length > 0 && ` : aucune ne part vers ${listOf(tested.others)}`}.
+        {t(tested.local ? "emissions.ofLocal" : "emissions.of", { environment: tested.name })}{" "}
+        {tested.others.length > 0
+          ? t("emissions.staysFrom", {
+              environment: tested.name,
+              others: eitherOf(tested.others),
+            })
+          : t("emissions.stays", { environment: tested.name })}
       </p>
       {failure !== undefined && (
         <p role="alert" className="text-destructive">
@@ -49,22 +59,22 @@ function EventsPanel({
         </p>
       )}
       {emissions === undefined ? null : emissions.length === 0 ? (
-        <p className="text-muted-foreground">Aucune émission pour l'instant.</p>
+        <p className="text-muted-foreground">{t("emissions.none")}</p>
       ) : (
         <table className="w-full table-fixed text-left">
           <thead className="text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="w-24 py-1 font-medium">
-                Heure
+                {t("emissions.time")}
               </th>
               <th scope="col" className="w-32 py-1 font-medium">
-                Sens
+                {t("emissions.direction")}
               </th>
               <th scope="col" className="w-44 py-1 font-medium">
-                Événement
+                {t("emissions.event")}
               </th>
               <th scope="col" className="py-1 font-medium">
-                Contenu
+                {t("emissions.payload")}
               </th>
             </tr>
           </thead>
@@ -93,11 +103,6 @@ function EventsPanel({
 
 type DockTab = "events" | "logs";
 
-/** « Dev, Staging ou Production ». */
-function listOf(names: string[]) {
-  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} ou ${names.at(-1)!}`;
-}
-
 /**
  * The logs of the APIs of the environment tested, as Monitoring shows them (revision 9): a 500 is
  * read without leaving the test mode (test of 2026-12-13, J22). An API chosen where there are
@@ -105,17 +110,20 @@ function listOf(names: string[]) {
  * request or by run narrow them.
  */
 function TestLogs({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[] }) {
+  const { t } = useTranslation(["testMode", "common"]);
   const health = useEnvironmentHealth(tested);
   const [chosen, setChosen] = useState(apis[0]?.applicationId);
   const api = apis.find((candidate) => candidate.applicationId === chosen) ?? apis[0];
   if (!api) {
-    return <p className="text-sm text-muted-foreground">{tested.name} ne déploie aucune API.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">{t("noApi", { environment: tested.name })}</p>
+    );
   }
   if (!health.data) {
     return health.isError ? (
       <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
-      <Loading>Vérification de l'environnement…</Loading>
+      <Loading>{t("common:checkingEnvironment")}</Loading>
     );
   }
   const revision =
@@ -161,17 +169,18 @@ export function TestDock({
   emissions: Emission[] | undefined;
   emissionsFailure: EmissionsFailure | undefined;
 }) {
+  const { t } = useTranslation(["testMode", "common"]);
   const [tab, setTab] = useState<DockTab>("events");
   return (
-    <section aria-label="Outils du mode test" className="min-h-0 overflow-auto border-t p-3">
+    <section aria-label={t("tools")} className="min-h-0 overflow-auto border-t p-3">
       <PageTabs
-        label="Outils du mode test"
+        label={t("tools")}
         value={tab}
         onChange={setTab}
         tabs={[
           {
             value: "events",
-            label: "Événements",
+            label: t("common:nav.events"),
             count: emissions?.length,
             content: (
               <EventsPanel tested={tested} emissions={emissions} failure={emissionsFailure} />
@@ -179,7 +188,7 @@ export function TestDock({
           },
           {
             value: "logs",
-            label: "Journaux",
+            label: t("logs"),
             // Read only while it is shown: the log of an API is read again at the pace of live.
             content: tab === "logs" && <TestLogs tested={tested} apis={apis} />,
           },

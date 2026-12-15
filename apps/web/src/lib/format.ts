@@ -54,7 +54,14 @@ export function listOf(items: string[]) {
   return lists().format(items);
 }
 
-/** The same for what is not text: each item, and the words that join them. */
+const choices = perLanguage((language) => new Intl.ListFormat(language, { type: "disjunction" }));
+
+/** « a », « a ou b », « a, b ou c ». */
+export function eitherOf(items: string[]) {
+  return choices().format(items);
+}
+
+/** The same as `listOf` for what is not text: each item, and the words that join them. */
 export function listOfNodes<Item>(items: readonly Item[]): (Item | string)[] {
   return lists()
     .formatToParts(items.map((_, index) => String(index)))

@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Undo2 } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   discardBranchDrafts,
@@ -17,7 +18,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Select } from "#src/components/ui/select";
-import { countOf } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
 
 /** The red of a destructive button on a dialog, as the other deletions have it. */
 const onDialog = "dark:bg-destructive/15 dark:hover:bg-destructive/25";
@@ -28,10 +29,10 @@ type Gone = GoneDraftBranchesBranchesItem;
 function refusalOf(error: unknown, to: string) {
   const problem = (error as { info?: { problem?: string } }).info?.problem;
   if (problem === "file_exists") {
-    return `La branche ${to} a déjà un brouillon d'un de ces fichiers : commitez-le ou abandonnez-le d'abord, ou choisissez une autre branche.`;
+    return i18n.t("editor:gone.taken", { branch: to });
   }
   if (problem === "branch_protected") {
-    return `La branche ${to} est protégée : elle ne prend pas de brouillon.`;
+    return i18n.t("editor:gone.locked", { branch: to });
   }
   return repositoryRefusal(error);
 }
@@ -55,6 +56,7 @@ function MoveDialog({
   onOpenChange: (open: boolean) => void;
   onMoved: (to: string) => Promise<void>;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const protectedBranches = new Set(
     project.environments
       .filter((environment) => environment.protected && environment.branch !== null)
@@ -76,14 +78,18 @@ function MoveDialog({
       className="flex w-[min(calc(100vw-2rem),28rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Déplacer les brouillons de <span className="font-mono break-all">{gone.branch}</span>
+        <Trans
+          t={t}
+          i18nKey="gone.moveTitle"
+          values={{ branch: gone.branch }}
+          components={{ code: <span className="font-mono break-all" /> }}
+        />
       </Dialog.Title>
       <Dialog.Description className="text-sm">
-        {countOf(gone.files, "brouillon")} iront sur la branche choisie. Ceux dont elle a changé le
-        fichier seront à fusionner, comme un brouillon en retard sur sa branche.
+        {t("gone.moveHint", { count: gone.files })}
       </Dialog.Description>
       <Field>
-        <FieldLabel htmlFor={id}>Vers la branche</FieldLabel>
+        <FieldLabel htmlFor={id}>{t("gone.to")}</FieldLabel>
         <Select
           id={id}
           value={to}
@@ -96,7 +102,7 @@ function MoveDialog({
         >
           {branches.map((branch) => (
             <option key={branch} value={branch} disabled={protectedBranches.has(branch)}>
-              {protectedBranches.has(branch) ? `${branch} (protégée)` : branch}
+              {protectedBranches.has(branch) ? t("common:branchProtected", { branch }) : branch}
             </option>
           ))}
         </Select>
@@ -107,7 +113,9 @@ function MoveDialog({
         )}
       </Field>
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-        <Dialog.Close render={<Button variant="ghost" />}>Annuler</Dialog.Close>
+        <Dialog.Close render={<Button variant="ghost" />}>
+          {t("common:actions.cancel")}
+        </Dialog.Close>
         <Button
           disabled={to === "" || moving}
           onClick={async () => {
@@ -124,7 +132,7 @@ function MoveDialog({
             }
           }}
         >
-          <ArrowRight aria-hidden /> {moving ? "Déplacement…" : "Déplacer"}
+          <ArrowRight aria-hidden /> {moving ? t("move.moving") : t("move.action")}
         </Button>
       </div>
     </DialogShell>
@@ -143,6 +151,7 @@ function GiveUpDialog({
   onOpenChange: (open: boolean) => void;
   onGiveUp: () => Promise<void>;
 }) {
+  const { t } = useTranslation("editor");
   const [refusal, setRefusal] = useState<string>();
   const [working, setWorking] = useState(false);
   return (
@@ -156,11 +165,15 @@ function GiveUpDialog({
       className="flex w-[min(calc(100vw-2rem),28rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Abandonner les brouillons de <span className="font-mono break-all">{gone.branch}</span> ?
+        <Trans
+          t={t}
+          i18nKey="gone.discardTitle"
+          values={{ branch: gone.branch }}
+          components={{ code: <span className="font-mono break-all" /> }}
+        />
       </Dialog.Title>
       <Dialog.Description className="text-sm">
-        {countOf(gone.files, "brouillon")} {gone.files > 1 ? "sont perdus" : "est perdu"}. Cela ne
-        s'annule pas.
+        {t("gone.discardHint", { count: gone.files })}
       </Dialog.Description>
       {refusal && (
         <p role="alert" className="text-sm text-destructive">
@@ -168,7 +181,7 @@ function GiveUpDialog({
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-        <Dialog.Close render={<Button variant="ghost" />}>Garder les brouillons</Dialog.Close>
+        <Dialog.Close render={<Button variant="ghost" />}>{t("gone.keep")}</Dialog.Close>
         <Button
           variant="destructive"
           className={onDialog}
@@ -185,7 +198,7 @@ function GiveUpDialog({
             }
           }}
         >
-          <Undo2 aria-hidden /> Abandonner les brouillons
+          <Undo2 aria-hidden /> {t("gone.discard")}
         </Button>
       </div>
     </DialogShell>
@@ -203,6 +216,7 @@ function GoneRow({
   branches: readonly string[];
   onBranch: (branch: string) => void;
 }) {
+  const { t } = useTranslation("editor");
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"move" | "give-up">();
   const refresh = async (to?: string) => {
@@ -219,15 +233,20 @@ function GoneRow({
       <div className="flex min-w-0 flex-1 basis-40 flex-col">
         <span className="font-mono text-sm break-all">{gone.branch}</span>
         <span className="text-xs text-muted-foreground">
-          {countOf(gone.files, "fichier")} · enregistré <Time value={gone.updatedAt} />
+          <Trans
+            t={t}
+            i18nKey="gone.saved"
+            count={gone.files}
+            components={{ when: <Time value={gone.updatedAt} /> }}
+          />
         </span>
       </div>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" onClick={() => setDialog("move")}>
-          Déplacer vers…
+          {t("move.to")}
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setDialog("give-up")}>
-          Abandonner
+          {t("drafts.discard")}
         </Button>
       </div>
       <MoveDialog
@@ -272,13 +291,13 @@ export function GoneBranchDrafts({
   onBranch: (branch: string) => void;
   className?: string;
 }) {
+  const { t } = useTranslation("editor");
   const gone = useListGoneDraftBranches(project.id);
   const id = useId();
   if (gone.data === undefined) {
     return gone.isError ? (
       <p className="text-sm text-destructive">
-        Les brouillons des branches disparues n'ont pas pu être lus :{" "}
-        {repositoryRefusal(gone.error)}
+        {t("gone.unread", { reason: repositoryRefusal(gone.error) })}
       </p>
     ) : null;
   }
@@ -290,12 +309,9 @@ export function GoneBranchDrafts({
     >
       <div className="flex flex-col gap-1">
         <h2 id={id} className="text-sm font-semibold">
-          Brouillons d'une branche disparue
+          {t("gone.title")}
         </h2>
-        <p className="text-sm text-muted-foreground">
-          Le dépôt n'a plus ces branches : déplacez leurs brouillons vers une autre, ou
-          abandonnez-les.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("gone.hint")}</p>
       </div>
       <ul className="flex flex-col gap-3">
         {gone.data.branches.map((item) => (

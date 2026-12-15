@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { useReadElementIndex } from "#src/api/generated/api";
 import type { DraftsDraftsItemKind, Project } from "#src/api/generated/api.schemas";
@@ -61,6 +62,7 @@ export function DeleteFileDialog({
   /** What takes the focus once it closes. */
   finalFocus?: Dialog.Popup.Props["finalFocus"];
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [wasOpen, setWasOpen] = useState(open);
@@ -104,7 +106,7 @@ export function DeleteFileDialog({
       await onDelete(path, plan.data);
       onOpenChange(false);
     } catch (error) {
-      setFailure(`Rien n'est supprimé : ${repositoryRefusal(error)}`);
+      setFailure(t("deletion.refused", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -121,23 +123,30 @@ export function DeleteFileDialog({
       className="flex max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),32rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Supprimer <span className="font-mono">{fileName(path)}</span> ?
+        <Trans
+          t={t}
+          i18nKey="deletion.title"
+          values={{ file: fileName(path) }}
+          components={{ code: <span className="font-mono" /> }}
+        />
       </Dialog.Title>
       <Dialog.Description render={<div />} className="flex flex-col gap-2 text-sm">
         <p className="break-all text-muted-foreground">
           <InlineCode>{path}</InlineCode>
         </p>
         {kind === "added" ? (
-          <p>
-            Ce fichier n'existe que dans vos changements : il disparaît, avec ce qu'il contient.
-          </p>
+          <p>{t("deletion.onlyDraft")}</p>
         ) : (
           <>
             <p>
-              Il sera supprimé de <InlineCode>{branch}</InlineCode> au prochain commit. D'ici là,
-              vous pouvez l'ouvrir et cliquer sur « Garder le fichier ».
+              <Trans
+                t={t}
+                i18nKey="deletion.hint"
+                values={{ branch }}
+                components={{ code: <InlineCode /> }}
+              />
             </p>
-            {kind === "modified" && <p>Vos modifications de ce fichier seront perdues.</p>}
+            {kind === "modified" && <p>{t("deletion.editsLost")}</p>}
           </>
         )}
       </Dialog.Description>
@@ -149,11 +158,11 @@ export function DeleteFileDialog({
         ) : (
           retiring?.kind === "waiting" && (
             <p className="text-muted-foreground">
-              L'outil ne sait pas si des runs l'utilisent encore :{" "}
-              {retiring.environments
-                .map((environment) => `${environment.name} ${environment.why}`)
-                .join(", ")}
-              .
+              {t("deletion.runsUnknown", {
+                environments: retiring.environments
+                  .map((environment) => `${environment.name} ${environment.why}`)
+                  .join(", "),
+              })}
             </p>
           )
         )}
@@ -163,15 +172,15 @@ export function DeleteFileDialog({
             <p className="text-destructive">
               {plan.error instanceof DeletionWaits
                 ? plan.error.message
-                : `Ce qui l'utilise n'a pas pu être cherché : ${repositoryRefusal(plan.error)}`}
+                : t("deletion.unsearched", { reason: repositoryRefusal(plan.error) })}
             </p>
             <Button variant="outline" size="sm" onClick={() => void plan.refetch()}>
-              Réessayer
+              {t("common:actions.retry")}
             </Button>
           </div>
         ) : !ready ? (
           <p role="status" className="text-muted-foreground">
-            Recherche de ce qui l'utilise…
+            {t("deletion.searching")}
           </p>
         ) : (
           <PlanSaid plan={plan.data} onShow={onShow} />
@@ -184,7 +193,7 @@ export function DeleteFileDialog({
       )}
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
         <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-          {left.length > 0 ? "Garder le fichier" : "Annuler"}
+          {left.length > 0 ? t("deletion.keep") : t("common:actions.cancel")}
         </Dialog.Close>
         <Button
           variant="destructive"
@@ -193,7 +202,9 @@ export function DeleteFileDialog({
           onClick={() => void confirm()}
         >
           <Trash2 aria-hidden />{" "}
-          {sending ? "Suppression…" : `Supprimer${left.length > 0 ? " quand même" : ""}`}
+          {sending
+            ? t("deletion.deleting")
+            : t(left.length > 0 ? "deletion.deleteAnyway" : "deletion.delete")}
         </Button>
       </div>
     </DialogShell>
@@ -208,41 +219,39 @@ function PlanSaid({
   plan: DeletionPlan;
   onShow: (path: string, line: number) => void;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   return (
     <>
       {plan.rewrites.length > 0 && (
-        <section aria-label="Retiré avec lui" className="flex flex-col gap-1">
-          <p>Retiré avec lui, dans les mêmes changements :</p>
+        <section aria-label={t("deletion.removed")} className="flex flex-col gap-1">
+          <p>{t("deletion.removedHint")}</p>
           <ul className="flex flex-col gap-1">
             {plan.rewrites.map((rewrite) => (
               <li key={rewrite.path} className="break-words">
-                <InlineCode>{rewrite.path}</InlineCode> : {rewrite.undone.join(", ")}
+                <InlineCode>{rewrite.path}</InlineCode>
+                {t("common:afterLabel", { text: rewrite.undone.join(", ") })}
               </li>
             ))}
           </ul>
         </section>
       )}
       {plan.deletes.length > 0 && (
-        <section aria-label="Supprimé avec lui" className="flex flex-col gap-1">
-          <p>Supprimé avec lui, vide sans lui :</p>
+        <section aria-label={t("deletion.deleted")} className="flex flex-col gap-1">
+          <p>{t("deletion.deletedHint")}</p>
           <ul className="flex flex-col gap-1">
             {plan.deletes.map((deleted) => (
               <li key={deleted.path} className="break-words">
-                <InlineCode>{deleted.path}</InlineCode> : {deleted.undone.join(", ")}
+                <InlineCode>{deleted.path}</InlineCode>
+                {t("common:afterLabel", { text: deleted.undone.join(", ") })}
               </li>
             ))}
           </ul>
         </section>
       )}
-      {plan.dropsTable && (
-        <p>Au prochain commit, la migration de la base supprimera sa table, avec ses lignes.</p>
-      )}
+      {plan.dropsTable && <p>{t("deletion.dropsTable")}</p>}
       {plan.mentions.length > 0 && (
-        <section aria-label="Encore nommé" className="flex flex-col gap-1">
-          <p>
-            Ces fichiers le nomment encore : ils ne le trouveront plus. Ouvrez-les pour les
-            corriger, ou supprimez-le quand même.
-          </p>
+        <section aria-label={t("deletion.mentioned")} className="flex flex-col gap-1">
+          <p>{t("deletion.mentionedHint")}</p>
           <ul className="flex flex-col gap-2">
             {plan.mentions.map((mention) => (
               <li key={mention.path} className="flex flex-col gap-0.5">
@@ -254,14 +263,15 @@ function PlanSaid({
                     onClick={() => onShow(mention.path, line.line)}
                     className="flex min-w-0 gap-2 rounded-sm px-1 text-left text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
-                    <span className="shrink-0 text-muted-foreground">Ligne {line.line}</span>{" "}
+                    <span className="shrink-0 text-muted-foreground">
+                      {t("deletion.line", { line: line.line })}
+                    </span>{" "}
                     <span className="truncate font-mono">{line.text}</span>
                   </button>
                 ))}
                 {mention.lines.length > SHOWN_LINES && (
                   <span className="px-1 text-xs text-muted-foreground">
-                    et {mention.lines.length - SHOWN_LINES} autre
-                    {mention.lines.length - SHOWN_LINES > 1 ? "s lignes" : " ligne"}
+                    {t("deletion.moreLines", { count: mention.lines.length - SHOWN_LINES })}
                   </span>
                 )}
               </li>
@@ -269,11 +279,7 @@ function PlanSaid({
           </ul>
         </section>
       )}
-      {!plan.complete && (
-        <p className="text-muted-foreground">
-          Des fichiers n'ont pas pu être cherchés : d'autres peuvent encore le nommer.
-        </p>
-      )}
+      {!plan.complete && <p className="text-muted-foreground">{t("deletion.partial")}</p>}
     </>
   );
 }

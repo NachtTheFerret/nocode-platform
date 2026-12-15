@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   formatRepositoryFile,
@@ -11,6 +12,7 @@ import {
 } from "#src/api/generated/api";
 import type { CodeCommand, FileEditorHandle } from "#src/components/file-editor";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { i18n } from "#src/i18n/i18n";
 import {
   type CodeLocation,
   editsByPath,
@@ -22,7 +24,7 @@ import {
   withEdits,
 } from "#src/lib/code-locations";
 import type { Position, Range } from "#src/lib/completion-items";
-import { countOf } from "#src/lib/format";
+import { listOf } from "#src/lib/format";
 
 // The commands of the Code view (F-code-outils, F-raccourcis): go to a definition, list the
 // references of a name, rename it, format the file. TypeScript answers the first three, about the
@@ -79,6 +81,7 @@ export function useCodeCommands({
   /** Opens another file of the branch, at a place of it. */
   onOpen: (path: string, at: CodeTarget) => void;
 }) {
+  const { t } = useTranslation("editor");
   const queryClient = useQueryClient();
   /** What the last command says: why it did nothing, or what it did. */
   const [notice, setNotice] = useState<string>();
@@ -97,11 +100,7 @@ export function useCodeCommands({
     const handle = editor.current;
     if (!handle) return undefined;
     if (server !== "ready") {
-      setNotice(
-        server === "none"
-          ? "TypeScript ne lit pas ce fichier : ses noms n'ont ni définition ni références."
-          : "TypeScript n'est pas prêt : réessayez dans un instant.",
-      );
+      setNotice(server === "none" ? t("code.notRead") : t("code.notReady"));
       return undefined;
     }
     const position = handle.caret();
@@ -115,8 +114,8 @@ export function useCodeCommands({
     const first = inside[0];
     if (first) open(first);
     else if (outside[0] !== undefined) {
-      setNotice(`Sa définition est hors du dépôt : ${outside[0]}.`);
-    } else setNotice("Aucune définition ici : placez le curseur sur un nom.");
+      setNotice(t("code.definitionOutside", { path: outside[0] }));
+    } else setNotice(t("code.noDefinition"));
   };
 
   const findReferences = async () => {
@@ -129,7 +128,7 @@ export function useCodeCommands({
       (location) => location.path === path && holds(location.range, asked.position),
     );
     if (inside.length === 0 || !here) {
-      setNotice("Aucune référence ici : placez le curseur sur un nom.");
+      setNotice(t("code.noReference"));
       return;
     }
     setReferences({
@@ -171,7 +170,7 @@ export function useCodeCommands({
     next: string,
   ): Promise<string | undefined> => {
     if (!isIdentifier(next)) {
-      return `« ${next} » n'est pas un nom : des lettres, des chiffres, _ ou $.`;
+      return t("code.notAName", { name: next });
     }
     setBusy(true);
     /** The other files already saved renamed, as their drafts. */
@@ -182,17 +181,17 @@ export function useCodeCommands({
         newName: next,
       });
       const byPath = editsByPath(answer);
-      if (!byPath || byPath.size === 0) return `TypeScript n'a pas pu renommer ${name}.`;
+      if (!byPath || byPath.size === 0) return t("code.renameFailed", { name });
       const others: { path: string; content: string; base: string; baseSha: string | null }[] = [];
       for (const [other, edits] of byPath) {
         if (other === path) continue;
         const read = await readOther(other);
         if (read.content === null) {
-          return `${other} ne se lit pas : ${name} n'est renommé nulle part.`;
+          return t("code.otherUnread", { path: other, name });
         }
         const content = read.content;
         if (edits.some((edit) => textAt(content, edit.range) !== name)) {
-          return `${other} a changé depuis que TypeScript l'a lu (son brouillon) : ${name} n'est renommé nulle part. Renommez-le à la main.`;
+          return t("code.otherChanged", { path: other, name });
         }
         others.push({
           path: other,
@@ -213,15 +212,24 @@ export function useCodeCommands({
       if (here.length > 0) handle.edit(here);
       const count = [...byPath.values()].reduce((total, edits) => total + edits.length, 0);
       setNotice(
-        `${name} devient ${next} : ${countOf(count, "occurrence")}${
-          others.length > 0 ? ` dans ${countOf(byPath.size, "fichier")}` : ""
-        }.`,
+        others.length > 0
+          ? i18n.t("editor:code.renamedAcross", {
+              name,
+              next,
+              count,
+              files: i18n.t("editor:files.count", { count: byPath.size }),
+            })
+          : i18n.t("editor:code.renamed", { name, next, count }),
       );
       return undefined;
     } catch (error) {
       return renamed.length === 0
-        ? `${name} n'est renommé nulle part : ${repositoryRefusal(error)}`
-        : `Le renommage s'est arrêté : ${repositoryRefusal(error)} ${name} est déjà renommé dans ${renamed.join(", ")} (leur brouillon), pas ailleurs.`;
+        ? t("code.renamedNowhere", { name: name, reason: repositoryRefusal(error) })
+        : t("code.renameStopped", {
+            reason: repositoryRefusal(error),
+            name,
+            files: listOf(renamed),
+          });
     } finally {
       if (renamed.length > 0) {
         void queryClient.invalidateQueries({
@@ -234,7 +242,7 @@ export function useCodeCommands({
 
   const rename = async () => {
     if (readOnly !== undefined) {
-      setNotice(`Rien ne se renomme : ${readOnly}.`);
+      setNotice(t("code.renameReadOnly", { reason: readOnly }));
       return;
     }
     const asked = await askAtCaret<PrepareRename | null>("textDocument/prepareRename");
@@ -243,7 +251,7 @@ export function useCodeCommands({
     const range =
       answer && "start" in answer ? answer : answer && "range" in answer ? answer.range : undefined;
     if (!range) {
-      setNotice("Rien à renommer ici : placez le curseur sur un nom.");
+      setNotice(t("code.nothingToRename"));
       return;
     }
     const name = textAt(handle.text(), range);
@@ -262,10 +270,13 @@ export function useCodeCommands({
       end: range.end,
       name,
       note:
-        `${countOf(Math.max(here, 1), "occurrence")} dans ce fichier` +
-        (elsewhere > 0
-          ? `, ${countOf(elsewhere, "autre")} dans ${countOf(files.size, "fichier")}`
-          : ""),
+        elsewhere > 0
+          ? i18n.t("editor:code.placesAcross", {
+              here: i18n.t("editor:code.places", { count: Math.max(here, 1) }),
+              count: elsewhere,
+              files: i18n.t("editor:files.count", { count: files.size }),
+            })
+          : i18n.t("editor:code.places", { count: Math.max(here, 1) }),
       onRename: (next) =>
         void renameTo(handle, position, name, next).then((refused) => {
           if (refused !== undefined) setNotice(refused);
@@ -279,13 +290,11 @@ export function useCodeCommands({
    * name that view read there: a text changed since is not renamed by a guess.
    */
   const renameAt = async (offset: number, name: string, next: string) => {
-    if (readOnly !== undefined) return `Rien ne se renomme : ${readOnly}.`;
+    if (readOnly !== undefined) return t("code.renameReadOnly", { reason: readOnly });
     const handle = editor.current;
-    if (!handle) return "Le code du fichier n'est pas encore lu : réessayez dans un instant.";
+    if (!handle) return t("code.codeReading");
     if (server !== "ready") {
-      return server === "none"
-        ? "TypeScript ne lit pas ce fichier : rien ne s'y renomme."
-        : "TypeScript n'est pas prêt : réessayez dans un instant.";
+      return server === "none" ? t("code.notRenamedHere") : t("code.notReady");
     }
     setNotice(undefined);
     const text = handle.text();
@@ -296,7 +305,7 @@ export function useCodeCommands({
     const range =
       answer && "start" in answer ? answer : answer && "range" in answer ? answer.range : undefined;
     if (!range || textAt(text, range) !== name) {
-      return `TypeScript ne renomme pas ${name} ici : relisez le fichier dans la vue Code.`;
+      return t("code.renameInCode", { name });
     }
     return renameTo(handle, position, name, next);
   };
@@ -305,18 +314,18 @@ export function useCodeCommands({
     const handle = editor.current;
     if (!handle) return;
     if (readOnly !== undefined) {
-      setNotice(`Rien ne se formate : ${readOnly}.`);
+      setNotice(t("code.formatReadOnly", { reason: readOnly }));
       return;
     }
     if (!formats) {
-      setNotice("Seuls les fichiers TypeScript (.ts) se formatent ici.");
+      setNotice(t("code.onlyTypeScript"));
       return;
     }
     setBusy(true);
     try {
       const content = handle.text();
       const formatted = await formatRepositoryFile(projectId, { branch, path, content });
-      if (formatted.content === content) setNotice("Le fichier était déjà formaté.");
+      if (formatted.content === content) setNotice(t("code.alreadyFormatted"));
       else {
         handle.replace(formatted.content);
         setNotice(undefined);

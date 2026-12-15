@@ -23,7 +23,7 @@ import {
 import { highlightLines, languageOfFence } from "#src/lib/highlight-code";
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
 import type { LanguageId, ShownFile } from "#src/lib/open-files";
-import { frenchMessage } from "#src/lib/typescript-messages";
+import { plainMessage } from "#src/lib/typescript-messages";
 
 // The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
 // errors of TypeScript as the project's own `tsc` finds them, and what a name is on hover.
@@ -62,11 +62,11 @@ export async function errorsCounted(client: LanguageServerClient, path: string) 
   }
 }
 
-/** An error said in French, with what TypeScript said under it: what one searches for. */
-function frenchDom(french: string, original: string) {
+/** An error said in plain words, with what TypeScript said under it: what one searches for. */
+function messageDom(plain: string, original: string) {
   const box = document.createElement("div");
   const said = document.createElement("p");
-  said.textContent = french;
+  said.textContent = plain;
   const raw = document.createElement("p");
   raw.className = "cm-diagnosticOriginal";
   raw.textContent = original;
@@ -327,14 +327,14 @@ export function languageServer(
     return (report?.items ?? []).map((item) => {
       const from = offsetOf(doc, item.range.start);
       const markClass = (item.tags ?? []).flatMap((tag) => TAG_CLASSES[tag] ?? []).join(" ");
-      const french = frenchMessage(item.message);
+      const plain = plainMessage(item.message);
       return {
         from,
         to: Math.max(from, offsetOf(doc, item.range.end)),
         severity: SEVERITIES[item.severity ?? 1] ?? "error",
-        message: french ?? item.message,
+        message: plain ?? item.message,
         source: "TypeScript",
-        ...(french ? { renderMessage: () => frenchDom(french, item.message) } : {}),
+        ...(plain ? { renderMessage: () => messageDom(plain, item.message) } : {}),
         ...(markClass ? { markClass } : {}),
       };
     });

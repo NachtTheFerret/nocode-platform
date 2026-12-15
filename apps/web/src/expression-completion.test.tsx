@@ -1005,7 +1005,7 @@ describe("the completion of an expression in the drawer", () => {
     await expect.poll(() => questions().length, SOON).toBe(1);
 
     // Why nothing comes; not « Aucune proposition ici. », which says TypeScript has nothing there.
-    await expect.poll(announced, SOON).toBe(STATUS_TEXT.unavailable.text);
+    await expect.poll(announced, SOON).toBe(STATUS_TEXT.unavailable);
     expect(options()).toEqual([]);
     expect(document.activeElement).toBe(field.element());
   });

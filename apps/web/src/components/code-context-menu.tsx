@@ -10,6 +10,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { CodeCommand, FileEditorHandle } from "#src/components/file-editor";
 import { menuItem } from "#src/components/ui/menu";
@@ -88,6 +89,7 @@ export function CodeContextMenu({
   onNotice: (notice: string) => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const [opened, setOpened] = useState<Opened>({ selected: "", part: false });
   const area = useRef<HTMLDivElement>(null);
   const code = () => area.current?.querySelector<HTMLElement>(".cm-content") ?? null;
@@ -108,7 +110,7 @@ export function CodeContextMenu({
       <ContextMenu.Portal>
         <ContextMenu.Positioner collisionPadding={8} className="z-50">
           <ContextMenu.Popup
-            aria-label="Actions sur le code"
+            aria-label={t("code.actions")}
             className={SURFACE}
             // Closed, the code has the focus again, its caret where it was.
             finalFocus={() => code()}
@@ -117,7 +119,7 @@ export function CodeContextMenu({
               <>
                 <Item
                   icon={<PanelRightOpen aria-hidden />}
-                  label="Ouvrir dans le tiroir"
+                  label={t("code.openInDrawer")}
                   onClick={onOpenPart}
                 />
                 <Separator className="my-1" />
@@ -125,28 +127,28 @@ export function CodeContextMenu({
             )}
             <Item
               icon={<Crosshair aria-hidden />}
-              label="Aller à la définition"
+              label={t("code.definition")}
               shortcut="definition"
               disabled={!named}
               onClick={() => onCommand("definition")}
             />
             <Item
               icon={<ListTree aria-hidden />}
-              label="Trouver les références"
+              label={t("code.references")}
               shortcut="references"
               disabled={!named}
               onClick={() => onCommand("references")}
             />
             <Item
               icon={<PencilLine aria-hidden />}
-              label="Renommer le symbole"
+              label={t("code.rename")}
               shortcut="rename"
               disabled={readOnly || !named}
               onClick={() => onCommand("rename")}
             />
             <Item
               icon={<WandSparkles aria-hidden />}
-              label="Formater le fichier"
+              label={t("code.format")}
               shortcut="format"
               disabled={readOnly || !formats}
               onClick={() => onCommand("format")}
@@ -154,7 +156,7 @@ export function CodeContextMenu({
             <Separator className="my-1" />
             <Item
               icon={<Scissors aria-hidden />}
-              label="Couper"
+              label={t("common:actions.cut")}
               shortcut="cut"
               disabled={readOnly || opened.selected === ""}
               onClick={() =>
@@ -162,31 +164,28 @@ export function CodeContextMenu({
                   navigator.clipboard
                     .writeText(opened.selected)
                     .then(() => editor.current?.deleteSelection()),
-                  "Le navigateur refuse d'écrire dans le presse-papiers : coupez avec Ctrl X.",
+                  t("code.cutRefused"),
                 )
               }
             />
             <Item
               icon={<Copy aria-hidden />}
-              label="Copier"
+              label={t("common:actions.copy")}
               shortcut="copyCode"
               disabled={opened.selected === ""}
               onClick={() =>
-                clipboard(
-                  navigator.clipboard.writeText(opened.selected),
-                  "Le navigateur refuse d'écrire dans le presse-papiers : copiez avec Ctrl C.",
-                )
+                clipboard(navigator.clipboard.writeText(opened.selected), t("code.copyRefused"))
               }
             />
             <Item
               icon={<ClipboardPaste aria-hidden />}
-              label="Coller"
+              label={t("common:actions.paste")}
               shortcut="paste"
               disabled={readOnly}
               onClick={() =>
                 clipboard(
                   navigator.clipboard.readText().then((text) => editor.current?.insert(text)),
-                  "Le navigateur refuse de lire le presse-papiers : collez avec Ctrl V.",
+                  t("code.pasteRefused"),
                 )
               }
             />

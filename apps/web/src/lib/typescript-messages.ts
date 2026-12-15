@@ -1,6 +1,9 @@
-// The errors TypeScript gives the Code view, said in French when they are among the common ones:
-// they came raw, in English, and a wrong insert of Drizzle was underlined on a column that was
-// right (test of 2026-12-13). The original stays under the French, as it is searched for.
+// The errors TypeScript gives the Code view, said in plain words, in the language shown, when they are among
+// the common ones: they came raw, and a wrong insert of Drizzle was underlined on a column that was
+// right (test of 2026-12-13). The original stays under them, as it is searched for.
+
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 
 /** The members of a union, split at its top level: `A<B | C> | D` gives `A<B | C>` and `D`. */
 function unionMembers(type: string) {
@@ -35,33 +38,40 @@ function plainType(type: string) {
   return (kept.length > 0 ? kept : members).join(" | ");
 }
 
-const PRIMITIVES: Record<string, string> = {
-  string: "un texte",
-  number: "un nombre",
-  bigint: "un grand nombre",
-  boolean: "un booléen",
-  Date: "une date",
-  null: "null",
-  undefined: "undefined",
-};
+const PRIMITIVES = wordsOf(["string", "number", "bigint", "boolean", "Date"], (type) =>
+  i18n.t(`editor:typescript.types.${type}`),
+);
 
 /** A type in words: `string` is « un texte », `"douze"` « le texte "douze" ». */
 function typeWords(type: string) {
   const plain = plainType(type);
-  if (Object.hasOwn(PRIMITIVES, plain)) return PRIMITIVES[plain]!;
-  if (/^"[^"]*"$/.test(plain)) return `le texte ${plain}`;
-  if (/^-?\d+(?:\.\d+)?$/.test(plain)) return `le nombre ${plain}`;
-  if (plain === "true" || plain === "false") return `le booléen ${plain}`;
-  return plain.length > 60 ? "une valeur d'un autre type" : `une valeur de type ${plain}`;
+  if (plain === "null" || plain === "undefined") return plain;
+  if (Object.hasOwn(PRIMITIVES, plain)) return PRIMITIVES[plain as keyof typeof PRIMITIVES];
+  if (/^"[^"]*"$/.test(plain)) return i18n.t("editor:typescript.text", { value: plain });
+  if (/^-?\d+(?:\.\d+)?$/.test(plain)) return i18n.t("editor:typescript.number", { value: plain });
+  if (plain === "true" || plain === "false")
+    return i18n.t("editor:typescript.boolean", { value: plain });
+  return plain.length > 60
+    ? i18n.t("editor:typescript.otherType")
+    : i18n.t("editor:typescript.ofType", { type: plain });
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** « Un texte ne va pas où un nombre est attendu », « … où une date est attendue ». */
 function mismatch(given: string, expected: string) {
-  const words = typeWords(expected);
-  const feminine = words.startsWith("une ");
-  return `${capital(typeWords(given))} ne va pas où ${words} est ${feminine ? "attendue" : "attendu"}.`;
+  const plain = plainType(expected);
+  const values = { given: capital(typeWords(given)), expected: typeWords(expected) };
+  // « une date », « une valeur de type… »: French agrees with them.
+  const feminine =
+    plain === "Date" ||
+    !(
+      Object.hasOwn(PRIMITIVES, plain) ||
+      /^(?:"[^"]*"|-?\d+(?:\.\d+)?|true|false|null|undefined)$/.test(plain)
+    );
+  return feminine
+    ? i18n.t("editor:typescript.mismatchValue", values)
+    : i18n.t("editor:typescript.mismatch", values);
 }
 
 /** One common error: what it matches, and how it is said. */
@@ -76,14 +86,15 @@ const RULES: Rule[] = [
   {
     match:
       /^No overload matches this call\.\s+The last overload gave the following error\.\s+Object literal may only specify known properties, and '([^']+)' does not exist in type '.*\[\]'/s,
-    say: ([, column]) =>
-      `Ces valeurs ne vont pas dans la table : une colonne obligatoire manque, une colonne n'existe pas, ou une valeur n'a pas le type de sa colonne. TypeScript souligne la première, ${column}, qui n'est pas forcément en faute.`,
+    say: ([, column]) => i18n.t("editor:typescript.wrongRow", { column }),
   },
   {
     match:
       /^Object literal may only specify known properties, (?:and|but) '([^']+)' does not exist in type '.*?'\.(?: Did you mean to write '([^']+)'\?)?/s,
     say: ([, name, meant]) =>
-      `${name} n'existe pas ici.${meant ? ` Vouliez-vous écrire ${meant} ?` : ""}`,
+      meant
+        ? i18n.t("editor:typescript.unknownMeant", { name, meant })
+        : i18n.t("editor:typescript.unknown", { name }),
   },
   {
     match: /^Type '(.+)' is not assignable to type '(.+)'\.$/m,
@@ -95,46 +106,51 @@ const RULES: Rule[] = [
   },
   {
     match: /^Property '([^']+)' is missing in type '.*' but required in type '.*'\./s,
-    say: ([, name]) => `Il manque ${name}, obligatoire.`,
+    say: ([, name]) => i18n.t("editor:typescript.missing", { name }),
   },
   {
     match: /^Cannot find name '([^']+)'\.(?: Did you mean '([^']+)'\?)?/,
     say: ([, name, meant]) =>
-      `Le nom ${name} n'existe pas ici.${meant ? ` Vouliez-vous écrire ${meant} ?` : ""}`,
+      meant
+        ? i18n.t("editor:typescript.noNameMeant", { name, meant })
+        : i18n.t("editor:typescript.noName", { name }),
   },
   {
     match: /^Property '([^']+)' does not exist on type '(.+)'\./,
     say: ([, name, type]) =>
       plainType(type!).length > 40
-        ? `${name} n'existe pas sur cette valeur.`
-        : `${name} n'existe pas sur ${plainType(type!)}.`,
+        ? i18n.t("editor:typescript.notOnValue", { name })
+        : i18n.t("editor:typescript.notOn", { name, type: plainType(type!) }),
   },
   {
     match: /^Expected (\d+) arguments?, but got (\d+)\./,
     say: ([, expected, given]) =>
-      `${expected} ${expected === "1" ? "argument attendu" : "arguments attendus"}, ${given} ${Number(given) > 1 ? "donnés" : "donné"}.`,
+      i18n.t("editor:typescript.arguments", {
+        count: Number(expected),
+        given: i18n.t("editor:typescript.given", { count: Number(given) }),
+      }),
   },
   {
     match: /^'([^']+)' is declared but its value is never read\./,
-    say: ([, name]) => `${name} n'est jamais lu.`,
+    say: ([, name]) => i18n.t("editor:typescript.neverRead", { name }),
   },
   {
     match: /^Parameter '([^']+)' implicitly has an 'any' type\./,
-    say: ([, name]) => `Le paramètre ${name} n'a pas de type.`,
+    say: ([, name]) => i18n.t("editor:typescript.noType", { name }),
   },
   {
     match: /^'([^']+)' is possibly '(null|undefined)'\./,
-    say: ([, name, what]) => `${name} peut être ${what}.`,
+    say: ([, name, what]) => i18n.t("editor:typescript.maybe", { name, what }),
   },
   {
     match: /^Object is possibly '(null|undefined)'\./,
-    say: ([, what]) => `Cette valeur peut être ${what}.`,
+    say: ([, what]) => i18n.t("editor:typescript.valueMaybe", { what }),
   },
-  { match: /^Unreachable code detected\./, say: () => "Ce code n'est jamais atteint." },
+  { match: /^Unreachable code detected\./, say: () => i18n.t("editor:typescript.unreachable") },
 ];
 
-/** An error of TypeScript in French, when it is a common one; undefined for the others. */
-export function frenchMessage(message: string): string | undefined {
+/** An error of TypeScript in plain words, when it is a common one; undefined for the others. */
+export function plainMessage(message: string): string | undefined {
   for (const rule of RULES) {
     const found = rule.match.exec(message);
     if (found) return rule.say(found);

@@ -3,6 +3,7 @@ import checks from "../locales/en/checks.json";
 import common from "../locales/en/common.json";
 import dashboard from "../locales/en/dashboard.json";
 import database from "../locales/en/database.json";
+import editor from "../locales/en/editor.json";
 import environments from "../locales/en/environments.json";
 import errors from "../locales/en/errors.json";
 import events from "../locales/en/events.json";
@@ -17,6 +18,7 @@ import runs from "../locales/en/runs.json";
 import search from "../locales/en/search.json";
 import settings from "../locales/en/settings.json";
 import shell from "../locales/en/shell.json";
+import testMode from "../locales/en/testMode.json";
 import values from "../locales/en/values.json";
 import workflow from "../locales/en/workflow.json";
 import workflows from "../locales/en/workflows.json";
@@ -28,6 +30,7 @@ export const SOURCE_WORDS = {
   common,
   dashboard,
   database,
+  editor,
   environments,
   errors,
   events,
@@ -42,6 +45,7 @@ export const SOURCE_WORDS = {
   search,
   settings,
   shell,
+  testMode,
   values,
   workflow,
   workflows,

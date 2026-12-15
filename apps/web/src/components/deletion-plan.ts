@@ -10,6 +10,7 @@ import { MAX_REWRITES } from "@repo/schemas";
 
 import { formatRepositoryFile, searchRepository } from "#src/api/generated/api";
 import { readShown, settledFile } from "#src/components/new-element";
+import { i18n } from "#src/i18n/i18n";
 
 // What deleting a file from the explorer does to the other files of the branch (the owner's ask
 // of 2026-12-09), read when « Supprimer » is asked: what creating its element wrote in them, taken
@@ -150,7 +151,7 @@ export async function deletionPlan(
     );
     for (const { path: file, settled } of read) {
       if ("failure" in settled) {
-        throw new DeletionWaits(`Le brouillon de ${file} n'est pas encore enregistré.`);
+        throw new DeletionWaits(i18n.t("editor:drafts.unsaved", { file }));
       }
       const shown = settled.shown;
       listers.set(file, { shown, text: shown?.text ?? "", undone: [], of: [] });
@@ -194,7 +195,7 @@ export async function deletionPlan(
   }
   if (rewrites.length > MAX_REWRITES) {
     throw new DeletionWaits(
-      `${rewrites.length} fichiers le listent : une suppression en réécrit ${MAX_REWRITES} au plus.`,
+      i18n.t("editor:deletion.tooMany", { count: rewrites.length, most: MAX_REWRITES }),
     );
   }
   return {

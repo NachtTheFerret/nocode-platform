@@ -5,6 +5,8 @@ import { getReadDraftQueryOptions } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { drafted } from "#src/components/index-with-drafts";
 import { errorsCounted } from "#src/components/language-server";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { type FileLanguage, languageOf } from "#src/lib/files";
 import {
   LanguageServerClient,
@@ -23,20 +25,18 @@ export const LANGUAGE_IDS: Partial<Record<FileLanguage, LanguageId>> = {
 };
 
 /** What the status bar says of the language server, and whether « Reconnecter » is offered. */
-export const STATUS_TEXT: Record<LanguageServerStatus, { text: string; reconnect: boolean }> = {
-  connecting: { text: "TypeScript démarre…", reconnect: false },
-  ready: { text: "TypeScript prêt", reconnect: false },
-  "not-installed": {
-    text: "TypeScript attend l'installation de la branche : lancez ses vérifications.",
-    reconnect: true,
-  },
-  busy: {
-    text: "Trop d'éditeurs ouverts sur ce projet : fermez-en un.",
-    reconnect: true,
-  },
-  unavailable: { text: "TypeScript ne répond pas.", reconnect: true },
-  closed: { text: "TypeScript s'est arrêté.", reconnect: true },
+export const RECONNECTS: Record<LanguageServerStatus, boolean> = {
+  connecting: false,
+  ready: false,
+  "not-installed": true,
+  busy: true,
+  unavailable: true,
+  closed: true,
 };
+export const STATUS_TEXT = wordsOf<LanguageServerStatus>(
+  ["connecting", "ready", "not-installed", "busy", "unavailable", "closed"],
+  (status) => i18n.t(`editor:languageServer.${status}`),
+);
 
 type Snapshot = { client: LanguageServerClient | null; status: LanguageServerStatus };
 

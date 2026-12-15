@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { COMPLETION_ICONS, type CompletionKind } from "#src/lib/completion-items";
+import { COMPLETION_ICONS, COMPLETION_NAMES, type CompletionKind } from "#src/lib/completion-items";
 import { cn } from "#src/lib/utils";
 
 // What a list of propositions shows outside an editor of code, as the editor's own list does
@@ -11,7 +11,8 @@ import { cn } from "#src/lib/utils";
  * letter is drawn, not written: the text of the proposition stays its name alone.
  */
 export function KindChip({ kind }: { kind: CompletionKind }) {
-  const { letter, color, name } = COMPLETION_ICONS[kind];
+  const { letter, color } = COMPLETION_ICONS[kind];
+  const name = COMPLETION_NAMES[kind];
   return (
     <span
       title={name}

@@ -252,14 +252,15 @@ export class RepositoryController {
   @SerializeOptions({ schema: createdBranchSchema })
   @ApiCreatedResponse({ standardSchema: createdBranchSchema.meta({ id: "CreatedBranch" }) })
   @ApiConflictResponse({
-    description: "The branch exists, or the remote has it already",
+    description:
+      "The branch exists, or the remote has it already; or it is the one of a protected environment, and the migration of the tables of `from` is missing",
     standardSchema: error,
   })
   createRepositoryBranch(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: newBranchSchema }) body: z.output<typeof newBranchSchema>,
   ) {
-    return this.repositories.createBranch(projectId, body);
+    return this.branches.create(projectId, body);
   }
 
   /** What deleting a branch would lose: its own commits, its drafts, the requests it is in. */

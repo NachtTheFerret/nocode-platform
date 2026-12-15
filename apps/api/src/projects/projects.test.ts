@@ -9326,6 +9326,82 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     expect(again.body.commits.total).toBe(2);
   });
 
+  // Merged into staging, the code read a column no migration made (test of 2026-12-16, N1).
+  describe("of a branch whose tables changed without their migration (N1)", () => {
+    const ON_DEV = { "packages/db/src/tables/orders.ts": "export const orders = 1;\n" };
+    /** A project, the first migration of its repository asked already. */
+    const ready = async () => {
+      const id = await project();
+      executor.migrations.length = 0;
+      return id;
+    };
+    const started = () => executor.migrations.map(({ branch }) => branch);
+
+    it("says it, and refuses the merge into the branch of a protected environment", async () => {
+      const id = await ready();
+      await change(id, "dev", ON_DEV, "feat: commandes");
+      await open(id, "dev", "main").expect(201);
+      executor.unwritten.set("dev", "failed");
+      const { body } = await api().get(`/projects/${id}/merge-requests/1/comparison`).expect(200);
+      expect(body.unwritten).toBe("failed");
+
+      const before = head(id, "main");
+      const refused = answered(await merge(id, 1), 409);
+      expect(refused).toMatchObject({ problem: "migration_unwritten" });
+      expect(refused.message).toMatch(/Production is protected/);
+      expect(head(id, "main")).toBe(before);
+      const still = await api().get(`/projects/${id}/merge-requests/1`).expect(200);
+      expect(still.body.state).toBe("open");
+
+      // The answer given, its migration is on the branch: nothing is in the way any more.
+      executor.unwritten.clear();
+      expect(answered(await merge(id, 1), 200).state).toBe("merged");
+      expect(started()).toEqual([]);
+    });
+
+    it("merges it elsewhere, and has the migration written there before its checks and Dev", async () => {
+      const id = await ready();
+      await executor.createBranch(id, { name: "feature", from: "dev" });
+      await change(id, "feature", ON_DEV, "feat: commandes");
+      await open(id, "feature", "dev").expect(201);
+      executor.unwritten.set("feature", "failed");
+      executor.calls.length = 0;
+
+      expect(answered(await merge(id, 1), 200).state).toBe("merged");
+      expect(started()).toEqual(["dev"]);
+      await vi.waitFor(() => {
+        const asked = executor.calls.map(({ action }) => action);
+        expect(asked).toContain("startChecks");
+        expect(asked.indexOf("startMigrations")).toBeLessThan(asked.indexOf("startChecks"));
+      });
+    });
+
+    it("waits while the migration is being written, wherever it goes", async () => {
+      const id = await project();
+      await executor.createBranch(id, { name: "feature", from: "dev" });
+      await change(id, "feature", ON_DEV, "feat: commandes");
+      await open(id, "feature", "dev").expect(201);
+      executor.unwritten.set("feature", "writing");
+      const before = head(id, "dev");
+      expect(answered(await merge(id, 1), 409)).toMatchObject({ problem: "migration_unwritten" });
+      expect(head(id, "dev")).toBe(before);
+    });
+
+    it("does not make the branch of a protected environment from it, as a first promotion would", async () => {
+      const id = await project();
+      await change(id, "dev", ON_DEV, "feat: commandes");
+      executor.unwritten.set("dev", "failed");
+      const make = (name: string) =>
+        api().post(`/projects/${id}/repository/branches`).send({ name, from: "dev" });
+      expect(head(id, "staging")).toBeNull();
+      expect((await make("staging").expect(409)).body.problem).toBe("migration_unwritten");
+      expect(head(id, "staging")).toBeNull();
+      await make("feature").expect(201);
+      executor.unwritten.clear();
+      await make("staging").expect(201);
+    });
+  });
+
   // A merged request compared its branches as they are: both have it all (test of 2026-12-15, K28).
   it("keeps what a merged request brought, whatever its branches became (K28)", async () => {
     const id = await project();

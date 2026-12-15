@@ -901,16 +901,22 @@ function OpenRequest({
   focusAfter: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation("requests");
-  const comparison = useCompareMergeRequest(project.id, request.number);
+  const comparison = useCompareMergeRequest(project.id, request.number, {
+    query: {
+      // The merge waits for what it says: not for good, when the job ended as it was read.
+      refetchInterval: (query) => (query.state.data?.unwritten === "writing" ? 2000 : false),
+    },
+  });
   const host = hostName ?? t("host");
   const read = comparison.data;
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   const migrations = useMigrationCheck(project, request, read);
-  useMovedBranches(project.id, request.number, read, comparison.dataUpdatedAt, checks.busy);
+  useMovedBranches(project.id, request.number, read, comparison.dataUpdatedAt, checks);
+  const held = read !== undefined && holdsMerge(project, read);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {read !== undefined && MERGEABLE.has(read.state) ? (
+        {read !== undefined && MERGEABLE.has(read.state) && !held ? (
           <MergeButton
             project={project}
             request={request}
@@ -959,6 +965,7 @@ function OpenRequest({
               {migrations.data !== undefined && (
                 <FailingMigration check={migrations.data} target={request.target} />
               )}
+              <UnwrittenMigration project={project} compared={compared} />
               {checks.writing !== undefined && (
                 <p role="status" className="text-muted-foreground">
                   {t(`compare.writing.${checks.writing}`, { branch: request.source })}
@@ -1002,6 +1009,41 @@ const protectedTarget = (project: Project, target: string) =>
   project.environments.find((candidate) => candidate.protected && candidate.branch === target);
 
 /**
+ * Whether the merge waits for the migration of the tables of the source, as the API refuses it:
+ * while the tool writes it, and, once it could not, for the branch of a protected environment.
+ */
+const holdsMerge = (project: Project, { unwritten, target }: BranchComparison) =>
+  unwritten === "writing" ||
+  (unwritten === "failed" && protectedTarget(project, target.name) !== undefined);
+
+/**
+ * The migration the tool could not write: the replay of those the merge brings, which all apply,
+ * said nothing of it, and the code went to Staging without it (test of 2026-12-16, N1).
+ */
+function UnwrittenMigration({
+  project,
+  compared: { unwritten, source, target },
+}: {
+  project: Project;
+  compared: BranchComparison;
+}) {
+  const { t } = useTranslation("requests");
+  if (unwritten !== "failed") return null;
+  const environment = protectedTarget(project, target.name);
+  return (
+    <div className="flex flex-col items-start gap-1 text-sm text-destructive">
+      <p>
+        {t("unwritten.said", { source: source.name, target: target.name })}
+        {environment !== undefined && ` ${t("unwritten.held", { environment: environment.name })}`}
+      </p>
+      <Link {...projectEditorLink(project.slug, { branch: source.name })} className={textLink}>
+        {t("unwritten.open", { source: source.name })}
+      </Link>
+    </div>
+  );
+}
+
+/**
  * Reads what merging would do again once a branch moves. The tool writes the migration and the
  * lockfile of a commit seconds after it, so after a request opened on that commit: its page kept
  * « Migrations 0 » and a commit to check that was not the last (test of 2026-12-15, M1). The heads
@@ -1012,7 +1054,7 @@ function useMovedBranches(
   number: number,
   compared: BranchComparison | undefined,
   comparedAt: number,
-  busy: boolean,
+  { busy, writing }: Pick<ReturnType<typeof useSourceChecks>, "busy" | "writing">,
 ) {
   const queryClient = useQueryClient();
   const repository = useGetRepository(projectId, {
@@ -1027,14 +1069,17 @@ function useMovedBranches(
     [compared.source, compared.target].some(
       ({ name, head }) => head !== (branches.find((branch) => branch.name === name)?.head ?? null),
     );
+  // A migration that could not be written moves no branch: the job that ends says it.
+  const ended =
+    compared !== undefined && (compared.unwritten === "writing") !== (writing === "migrations");
   useEffect(() => {
-    if (!moved) return;
+    if (!moved && !ended) return;
     void queryClient.invalidateQueries({
       queryKey: getCompareMergeRequestQueryKey(projectId, number),
     });
     // Those of the new head: its checks, and what the tool still writes after it.
     void queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
-  }, [moved, projectId, number, queryClient]);
+  }, [moved, ended, projectId, number, queryClient]);
 }
 
 /**
@@ -1730,6 +1775,7 @@ function MergeButton({
           {migrations !== undefined && (
             <FailingMigration check={migrations} target={request.target} />
           )}
+          <UnwrittenMigration project={project} compared={comparison} />
           {(warnings.length > 0 || unread.length > 0) && (
             <div className="flex flex-col gap-1 text-sm">
               <p className="font-medium">{t("merge.warnings")}</p>

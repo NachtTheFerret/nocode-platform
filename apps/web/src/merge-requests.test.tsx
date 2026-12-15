@@ -774,6 +774,7 @@ describe("a merge request (ADR 0029)", () => {
 
   it("reads the branches again once the tool committed the migration of the source, and says it meanwhile (M1)", async () => {
     const AFTER_HEAD = "ee11ff22aa33bb44cc55dd66ee77ff88aa99bb00";
+    const LAST_HEAD = "ff11aa22bb33cc44dd55ee66ff77aa88bb99cc00";
     const migration = "packages/db/migrations/20261216080000_tool/migration.sql";
     const job = (kind: Job["kind"], more: Partial<Job>): Job => ({
       id: `0198f0b2-0000-7000-8000-0000000000${kind === "checks" ? "f1" : "f2"}`,
@@ -815,7 +816,8 @@ describe("a merge request (ADR 0029)", () => {
             target: { name: "dev", head: DEV_HEAD },
             base: DEV_HEAD,
             state: "fast_forward",
-            migrations: head === AFTER_HEAD ? [{ path: migration, warnings: [] }] : [],
+            migrations: head === FEATURE_HEAD ? [] : [{ path: migration, warnings: [] }],
+            ...(head === FEATURE_HEAD && { unwritten: "writing" }),
           }),
         ),
       ),
@@ -829,14 +831,12 @@ describe("a merge request (ADR 0029)", () => {
       keepPreferences: true,
     });
     const writing = screen.getByText(
-      "L'outil met à jour les migrations de tool-update : la page se relira toute seule.",
+      "L'outil met à jour les migrations de tool-update : la fusion attend qu'il ait fini, et la page se relira toute seule.",
     );
     await expect.element(writing).toBeVisible();
     await expect.element(screen.getByRole("tab", { name: "Migrations 0" })).toBeVisible();
-    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
-    const dialog = screen.getByRole("dialog", { name: "Fusionner tool-update dans dev ?" });
-    await expect.element(dialog).toBeVisible();
-    expect(dialog.getByRole("alert").query()).toBeNull();
+    const merge = screen.getByRole("button", { name: "Fusionner", exact: true });
+    await expect.element(merge).toBeDisabled();
 
     head = AFTER_HEAD;
     jobs = [
@@ -844,7 +844,18 @@ describe("a merge request (ADR 0029)", () => {
       job("migrations", { status: "passed", commit: FEATURE_HEAD }),
     ];
 
-    // Said where the merge is confirmed, which then takes the branches as they are read now.
+    await expect
+      .element(screen.getByRole("tab", { name: "Migrations 1" }), { timeout: 8000 })
+      .toBeVisible();
+    await expect.element(writing).not.toBeInTheDocument();
+
+    // Moved again where the merge is confirmed: said there, and it takes what is read now.
+    await merge.click();
+    const dialog = screen.getByRole("dialog", { name: "Fusionner tool-update dans dev ?" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.getByRole("alert").query()).toBeNull();
+    head = LAST_HEAD;
+    jobs = [job("checks", { status: "running", commit: LAST_HEAD })];
     await expect
       .element(dialog.getByRole("alert"), { timeout: 8000 })
       .toHaveTextContent(
@@ -852,13 +863,113 @@ describe("a merge request (ADR 0029)", () => {
       );
     await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
     await expect.element(dialog.getByRole("alert")).toMatchTextContent(/refusé/);
-    expect(merged).toEqual([{ expected: { source: AFTER_HEAD, target: DEV_HEAD }, author: ADA }]);
+    expect(merged).toEqual([{ expected: { source: LAST_HEAD, target: DEV_HEAD }, author: ADA }]);
     await dialog.getByRole("button", { name: "Retour" }).click();
 
-    await expect.element(screen.getByRole("tab", { name: "Migrations 1" })).toBeVisible();
-    await expect.element(writing).not.toBeInTheDocument();
     await screen.getByRole("tab", { name: "Vérifications" }).click();
-    await expect.element(screen.getByText(/^Vérification de ee11ff2 en cours/)).toBeVisible();
+    await expect.element(screen.getByText(/^Vérification de ff11aa2 en cours/)).toBeVisible();
+  });
+
+  it("holds a promotion whose migration could not be written, and says where to write it (N1)", async () => {
+    // The job that writes it ends while the page is open: no branch moves.
+    let failed = false;
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () =>
+        HttpResponse.json({
+          jobs: [
+            {
+              id: "0198f0b2-0000-7000-8000-0000000000f3",
+              kind: "migrations",
+              branch: "dev",
+              commit: DEV_HEAD,
+              status: failed ? "failed" : "running",
+              createdAt: "2026-12-16T08:00:00.000Z",
+              startedAt: "2026-12-16T08:00:00.000Z",
+              endedAt: failed ? "2026-12-16T08:00:10.000Z" : null,
+              steps: [],
+            } satisfies Job,
+          ],
+        }),
+      ),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison({ unwritten: failed ? "failed" : "writing" })),
+      ),
+    );
+    const screen = await renderApp(PAGE);
+    await expect
+      .element(screen.getByText("L'outil met à jour les migrations de dev", { exact: false }))
+      .toBeVisible();
+    failed = true;
+
+    await expect
+      .element(screen.getByText("Il manque une migration", { exact: false }), { timeout: 8000 })
+      .toHaveTextContent(
+        "Il manque une migration : celle du dernier changement de tables de dev n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de staging n'a pas. Staging est protégé : la fusion attend cette migration.",
+      );
+    await expect
+      .element(screen.getByRole("link", { name: "Écrire la migration dans l'éditeur, sur dev" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev");
+    await expect
+      .element(screen.getByRole("button", { name: "Fusionner", exact: true }))
+      .toBeDisabled();
+  });
+
+  it("stops waiting once the migration is written, whichever of the jobs and the comparison is read first (N1)", async () => {
+    let reads = 0;
+    worker.use(
+      // Over already when they are read.
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () => {
+        reads += 1;
+        return HttpResponse.json(comparison(reads < 3 ? { unwritten: "writing" } : {}));
+      }),
+    );
+    const screen = await renderApp(PAGE);
+    const merge = screen.getByRole("button", { name: "Fusionner", exact: true });
+    await expect.element(merge).toBeDisabled();
+
+    await expect.element(merge, { timeout: 8000 }).toBeEnabled();
+  });
+
+  it("lets it merge into a branch no protected environment runs, saying it where it is confirmed (N1)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/4", () =>
+        HttpResponse.json(request(4, { source: "feature/panier", target: "dev" })),
+      ),
+      http.get("*/projects/:projectId/merge-requests/4/comparison", () =>
+        HttpResponse.json(
+          comparison({
+            source: { name: "feature/panier", head: FEATURE_HEAD },
+            target: { name: "dev", head: DEV_HEAD },
+            state: "merge",
+            migrations: [],
+            unwritten: "failed",
+          }),
+        ),
+      ),
+      http.post("*/projects/:projectId/merge-requests/4/merge", () =>
+        refused(409, "migration_unwritten"),
+      ),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/merge-requests/4", {
+      keepPreferences: true,
+    });
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = screen.getByRole("dialog", { name: "Fusionner feature/panier dans dev ?" });
+    await expect
+      .element(dialog.getByText("Il manque une migration", { exact: false }))
+      .toHaveTextContent(
+        "Il manque une migration : celle du dernier changement de tables de feature/panier n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de dev n'a pas.",
+      );
+    await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "La migration du dernier changement de tables manque encore : écrivez-la dans l'éditeur, puis recommencez.",
+      );
   });
 
   it("cannot merge a conflict or what the target already has, and closes", async () => {

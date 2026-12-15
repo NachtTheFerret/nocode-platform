@@ -62,6 +62,8 @@ export function repositoryRefusal(error: unknown) {
       return i18n.t("repository:refusal.notMerged");
     case "migrations_unreadable":
       return i18n.t("repository:refusal.migrationsUnreadable");
+    case "migration_unwritten":
+      return i18n.t("repository:refusal.migrationUnwritten");
     case "migrations_changed":
       return i18n.t("repository:refusal.migrationsChanged");
     case "migrations_elsewhere":

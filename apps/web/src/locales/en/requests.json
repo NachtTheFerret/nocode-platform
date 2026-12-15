@@ -85,7 +85,7 @@
     "conflicts": "Files in conflict",
     "label": "What the merge brings",
     "writing": {
-      "migrations": "The tool is updating the migrations of {{branch}}: the page will refresh on its own.",
+      "migrations": "The tool is updating the migrations of {{branch}}: the merge waits until it is done, and the page will refresh on its own.",
       "lockfile": "The tool is updating the package versions of {{branch}}: the page will refresh on its own."
     }
   },
@@ -136,6 +136,11 @@
     "unchecked": "They could not be checked. {{reason}}",
     "apply": "Replayed on an empty database after those of {{target}}, they all apply.",
     "stopped": "They could not be checked: the replay stops at <code>{{path}}</code>, “{{message}}”."
+  },
+  "unwritten": {
+    "said": "A migration is missing: the one of the last change to the tables of {{source}} could not be written. Once merged, the code would read what the database of {{target}} does not have.",
+    "held": "{{environment}} is protected: the merge waits for this migration.",
+    "open": "Write the migration in the editor, on {{source}}"
   },
   "refused": {
     "branchMoved": "One of the branches has changed since it was read: the page has read them again, check before you merge again.",

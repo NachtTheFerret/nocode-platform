@@ -125,10 +125,28 @@ deployment discovered the failure. The executor now replays the migrations the m
 - **In the order of a deployment:** the migrations of the target, then the new ones, in a single
   transaction like drizzle. Then in the order of a new database, that of the names, if it is
   different.
-- **A warning, never a refusal.** The page names the migration that fails and what Postgres says,
+- **A warning, never a refusal,** for a migration that fails. The page names the migration that fails and what Postgres says,
   and "Merge" recalls it. Without a Postgres for Dev, it says that nothing is checked.
 - **The tables are empty:** what a migration would do to the rows already there is still said by the
   warnings of the commit.
+
+### A missing migration
+
+Added on 16 December 2026 (N1 of the sixth gardening test, the owner's choice). The replay runs the
+migrations there are, and all of them passed: the one the tool could not write was not among them.
+The code went to Staging, where it would have read a column that does not exist. The comparison of
+two branches now says the migration the source lacks, by the rule that already held Dev:
+
+- **While the tool writes it, the merge waits,** whatever the target: it lasts a few seconds.
+- **When it could not be written, the merge into the branch of a protected environment is refused.**
+  So is making that branch from the source, as a first promotion does at a host. The page leads to
+  the editor, where the question is asked.
+- **Into another branch, it is a warning,** on the page and in the confirmation. The tool then tries
+  to write the migration on the target: the question moves there, holds Dev, and the next promotion.
+- **There is always a way out:** answer, or add the migration by hand. Once one more migration is on
+  the source, nothing is refused.
+- **The refusal is that of the tool.** A request merged on the site of the host does not pass
+  through it.
 
 ### Deleting a branch
 

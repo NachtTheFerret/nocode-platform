@@ -241,7 +241,7 @@ export class MergeRequestsController {
   @ApiOkResponse({ standardSchema: request })
   @ApiConflictResponse({
     description:
-      "The request is not open, a branch moved, the merge conflicts or brings nothing, or the host refuses it",
+      "The request is not open, a branch moved, the merge conflicts or brings nothing, the migration of its tables is missing, or the host refuses it",
     standardSchema: error,
   })
   @ApiFailedDependencyResponse({

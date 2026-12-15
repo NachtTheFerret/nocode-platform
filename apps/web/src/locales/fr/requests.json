@@ -88,7 +88,7 @@
     "conflicts": "Fichiers en conflit",
     "label": "Ce que la fusion apporte",
     "writing": {
-      "migrations": "L'outil met à jour les migrations de {{branch}} : la page se relira toute seule.",
+      "migrations": "L'outil met à jour les migrations de {{branch}} : la fusion attend qu'il ait fini, et la page se relira toute seule.",
       "lockfile": "L'outil met à jour les versions des paquets de {{branch}} : la page se relira toute seule."
     }
   },
@@ -139,6 +139,11 @@
     "unchecked": "Elles n'ont pas pu être vérifiées. {{reason}}",
     "apply": "Rejouées sur une base vide après celles de {{target}}, elles s'appliquent toutes.",
     "stopped": "Elles n'ont pas pu être vérifiées : le rejeu s'arrête à <code>{{path}}</code>, « {{message}} »."
+  },
+  "unwritten": {
+    "said": "Il manque une migration : celle du dernier changement de tables de {{source}} n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de {{target}} n'a pas.",
+    "held": "{{environment}} est protégé : la fusion attend cette migration.",
+    "open": "Écrire la migration dans l'éditeur, sur {{source}}"
   },
   "refused": {
     "branchMoved": "Une des branches a changé depuis la lecture : la page les a relues, vérifiez avant de fusionner de nouveau.",

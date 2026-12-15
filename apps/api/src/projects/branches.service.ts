@@ -1,19 +1,20 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { type Db, draftsTable, environmentsTable } from "@repo/db";
-import type { BranchDeletion, deleteBranchSchema } from "@repo/schemas";
+import type { BranchDeletion, deleteBranchSchema, newBranchSchema } from "@repo/schemas";
 import { and, count, eq } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
 import { bestEffort } from "#src/projects/background";
+import { BranchCommits } from "#src/projects/branch-commits.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { MergeRequestsService } from "#src/projects/merge-requests.service";
 import { RepositoryService } from "#src/projects/repository.service";
 
 /**
- * Deleting a branch of a project (ADR 0029), once merged or given up: what it would take with it,
- * said first, then the deletion, on the remote too. Never the branch an environment runs, nor one
- * an open merge request needs.
+ * Making a branch of a project, and deleting one (ADR 0029), once merged or given up: what it would
+ * take with it, said first, then the deletion, on the remote too. Never the branch an environment
+ * runs, nor one an open merge request needs.
  */
 @Injectable()
 export class BranchesService {
@@ -23,8 +24,29 @@ export class BranchesService {
     @Inject(DB) private readonly db: Db,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(MergeRequestsService) private readonly requests: MergeRequestsService,
+    @Inject(BranchCommits) private readonly branchCommits: BranchCommits,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
   ) {}
+
+  /**
+   * Makes a branch at the head of another. The one an environment lacks, as its first promotion
+   * makes it at a host, is refused what a merge into it is.
+   */
+  async create(projectId: string, body: z.output<typeof newBranchSchema>) {
+    await this.repositories.existing(projectId);
+    const [environment] = await this.db
+      .select({ id: environmentsTable.id })
+      .from(environmentsTable)
+      .where(
+        and(eq(environmentsTable.projectId, projectId), eq(environmentsTable.branch, body.name)),
+      )
+      .limit(1);
+    if (environment && body.from !== body.name) {
+      const compared = await this.executor.compare(projectId, body.from, body.name);
+      await this.branchCommits.refuseUnwritten(projectId, compared);
+    }
+    return this.repositories.createBranch(projectId, body);
+  }
 
   /** The numbers of the open requests that start from a branch or lead to it. */
   private async openRequests(projectId: string, branch: string) {

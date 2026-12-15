@@ -186,19 +186,30 @@ const mergeSchema = z.object({
   content: z.string().max(2 * 1024 * 1024),
 });
 
-/** Two branches: what merging the source into the target would do (ADR 0029). */
-const comparisonSchema = z.object({
+const commitId = z.string().regex(/^[0-9a-f]{40}$/);
+
+const mergedBranchesSchema = z.object({
   source: z.string().min(1).max(200),
   target: z.string().min(1).max(200),
 });
 
-const commitId = z.string().regex(/^[0-9a-f]{40}$/);
+/**
+ * Two branches: what merging the source into the target would do (ADR 0029); or, given the commits
+ * both were at, what their merge brought. No `targetCommit` beside `sourceCommit`: the target was
+ * absent.
+ */
+const comparisonSchema = mergedBranchesSchema
+  .extend({ sourceCommit: commitId.optional(), targetCommit: commitId.optional() })
+  .refine((query) => query.targetCommit === undefined || query.sourceCommit !== undefined, {
+    message: "targetCommit goes with sourceCommit",
+    path: ["targetCommit"],
+  });
 
 /**
  * A branch merged into another, on the heads the page showed (null: the target is absent), by the
  * person who merges; the token pushes the target when the project has a remote.
  */
-const branchMergeSchema = comparisonSchema.extend({
+const branchMergeSchema = mergedBranchesSchema.extend({
   expected: z.object({ source: commitId, target: commitId.nullable() }),
   message: z.string().trim().min(1).max(10_000),
   author: z.object({
@@ -403,7 +414,7 @@ export class WorkspacesController {
 
   /**
    * What merging a branch into another would do, and the commits, files and migrations it would
-   * bring: what a merge request shows before it merges (ADR 0029).
+   * bring: what a merge request shows before it merges (ADR 0029), and after, at its commits.
    */
   @Get("comparison")
   compare(

@@ -244,6 +244,14 @@ export class Repository {
     return head;
   }
 
+  /** A commit the repository still has: a history rewritten at the remote may have lost it. */
+  private async requireCommit(id: string) {
+    const commit = objectId(id);
+    const type = await this.git(["cat-file", "-t", commit], { accept: () => true });
+    if (type.stdout.toString().trim() !== "commit") throw new NotFound(`No commit ${commit}`);
+    return commit;
+  }
+
   /**
    * Moves a branch to a commit, from the one it was read at (null: it was not there). One that
    * moved meanwhile, or a name git has no place for (`a/b` beside `a`), is a CommandError. To be
@@ -1135,14 +1143,22 @@ export class Repository {
    * What merging `sourceName` into `targetName` would do and bring (ADR 0029): the commits of the
    * source the target lacks, the newest first; the files the source changed since the commit both
    * share (or, with none, against the target, or against nothing when the target is absent); the
-   * migration files the source has and the target lacks, read.
+   * migration files the source has and the target lacks, read. `at`: at these commits, in place of
+   * where both are now (what a merge done brought); a null target was absent.
    */
-  async compare(sourceName: string, targetName: string, limits: CompareLimits) {
+  async compare(
+    sourceName: string,
+    targetName: string,
+    limits: CompareLimits,
+    at?: { source: string; target: string | null },
+  ) {
     const source = branchName(sourceName);
     const target = branchName(targetName);
     if (source === target) throw new InvalidRequest("A branch cannot be compared with itself");
-    const sourceHead = await this.requireHead(source);
-    const targetHead = await this.head(target);
+    const sourceHead = at ? await this.requireCommit(at.source) : await this.requireHead(source);
+    const targetHead = at
+      ? at.target && (await this.requireCommit(at.target))
+      : await this.head(target);
     const base = targetHead === null ? null : await this.mergeBase(targetHead, sourceHead);
     let state: MergeState;
     let conflicts: string[] = [];

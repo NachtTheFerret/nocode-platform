@@ -295,6 +295,46 @@ describe("the comparison of two branches", { timeout: 20_000 }, () => {
     expect(body.migrations).toEqual([{ path: MIGRATION, warnings: [], unread: true }]);
   });
 
+  it("says what a merge brought at the commits both were at, once both moved on (K28)", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "dev", "main");
+    const before = (await head(id, "main"))!;
+    const brought = await change(id, "dev", undefined, {
+      "b.ts": "b\n",
+      [MIGRATION]: "SELECT 1;\n",
+    });
+    answered(await merge(id, "dev", "main"), 201);
+    await change(id, "dev", undefined, { "c.ts": "c\n" });
+    expect((await compare(id, "main", "dev").expect(200)).body.state).toBe("up_to_date");
+
+    const at = (more: Record<string, string>) =>
+      api("get", `/v1/projects/${id}/comparison`).query({ source: "dev", target: "main", ...more });
+    const { body } = await at({ sourceCommit: brought, targetCommit: before }).expect(200);
+    expect(body).toMatchObject({
+      source: { name: "dev", head: brought },
+      target: { name: "main", head: before },
+      state: "fast_forward",
+      commits: { total: 1, items: [{ sha: brought }] },
+      files: { total: 2, items: [{ path: "b.ts" }, { path: MIGRATION }] },
+      migrations: [{ path: MIGRATION }],
+    });
+
+    // Into a target that was absent: all of the source.
+    const created = (await at({ sourceCommit: brought }).expect(200)).body;
+    expect(created).toMatchObject({
+      target: { name: "main", head: null },
+      state: "absent",
+      files: { total: 3 },
+    });
+
+    // A commit the repository lost, what is no commit, and a target's alone.
+    await at({ sourceCommit: "e".repeat(40), targetCommit: before }).expect(404);
+    const tree = await inRepository(id, ["rev-parse", "main^{tree}"]);
+    await at({ sourceCommit: tree, targetCommit: before }).expect(404);
+    await at({ sourceCommit: "HEAD" }).expect(400);
+    await at({ targetCommit: before }).expect(400);
+  });
+
   it("refuses a branch compared with itself, and an absent source", async () => {
     const id = await project({ "a.ts": "a\n" });
     await compare(id, "main", "main").expect(400);

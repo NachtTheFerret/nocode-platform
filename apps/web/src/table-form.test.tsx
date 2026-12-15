@@ -562,6 +562,31 @@ describe("the constraints of a column", () => {
     await expect.poll(() => chipsOf(columns.element(), "heures"), SOON).toEqual(["≥ 0", "≤ 12"]);
   });
 
+  // The first constraint of a table adds `check` to its imports, above its columns: their rows, known
+  // by their place in the file, were made again, and what was being typed was lost (gardening test
+  // of 2026-12-15, K6).
+  it("keeps the popover, and what is typed in it, as the first constraint of a table is written (K6)", async () => {
+    const screen = await renderApp(
+      `/projects/boutique/editor?path=${encodeURIComponent(CHANTIERS)}`,
+    );
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("button", { name: "Contraintes de nom" }).click(SOON);
+    const popover = screen.getByRole("dialog", { name: "Contraintes · nom" });
+    await popover.getByRole("textbox", { name: "Longueur min." }).fill("2");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(popover.getByRole("textbox", { name: "Longueur max." })).toHaveFocus();
+    await userEvent.keyboard("8");
+    await expect.poll(() => formats.at(-1), SOON).toMatch(/import \{[^}]*\bcheck\b/);
+    await expect.poll(() => chipsOf(columns.element(), "nom"), SOON).toEqual(["2 car. min."]);
+
+    await expect.element(popover.getByRole("textbox", { name: "Longueur max." })).toHaveFocus();
+    await userEvent.keyboard("0{Tab}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('check("nom_max_length", sql`char_length(${table.nom}) <= 80`)');
+    await expect.element(popover).toBeVisible();
+  });
+
   it("offers each column what its type takes, and lists the checks of the code apart", async () => {
     const screen = await renderApp(heuresEditor);
     const columns = screen.getByRole("table", { name: "Colonnes de heures" });

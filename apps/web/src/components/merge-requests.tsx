@@ -323,6 +323,12 @@ interface NewRequest {
 /** A pair of branches a new request starts from: a promotion's. */
 type Pair = { source: string; target: string };
 
+/** The title offered for a pair of branches: a promotion's, or none. */
+function titleOf(project: Project, { source, target }: Pair) {
+  const promotion = promotionOf(project, source);
+  return promotion?.target === target ? `Promouvoir ${source} vers ${promotion.environment}` : "";
+}
+
 /**
  * What a new request starts with: `initial`, or the promotion of `dev` when the project has it;
  * the title of a promotion when it is one.
@@ -342,15 +348,7 @@ function newRequest(
     initial?.target ??
     (offered ? promotion.target : undefined) ??
     (source === workspace.defaultBranch ? "" : workspace.defaultBranch);
-  return {
-    title:
-      promotion && promotion.target === target
-        ? `Promouvoir ${source} vers ${promotion.environment}`
-        : "",
-    source,
-    target,
-    author,
-  };
+  return { title: titleOf(project, { source, target }), source, target, author };
 }
 
 /** A failure of a dialog, with a link in it at times: said as it comes. */
@@ -419,6 +417,14 @@ function NewMergeRequest({
       ]
     : [];
   const change = (part: Partial<NewRequest>) => setValue((previous) => ({ ...previous, ...part }));
+  // The title offered follows the branches; one typed stays.
+  const choose = (part: Partial<Pair>) =>
+    setValue((previous) => {
+      const next = { ...previous, ...part };
+      return previous.title === titleOf(project, previous)
+        ? { ...next, title: titleOf(project, next) }
+        : next;
+    });
   const error = (key: string) => errors[key];
 
   return (
@@ -492,7 +498,7 @@ function NewMergeRequest({
               id={`${id}-source`}
               value={value.source}
               className="font-mono"
-              onChange={(event) => change({ source: event.target.value })}
+              onChange={(event) => choose({ source: event.target.value })}
             >
               {names.map((name) => (
                 <option key={name} value={name}>
@@ -511,7 +517,8 @@ function NewMergeRequest({
               value={value.target}
               className="font-mono"
               aria-invalid={error("target") !== undefined}
-              onChange={(event) => change({ target: event.target.value })}
+              aria-describedby={absent.includes(value.target) ? `${id}-target-hint` : undefined}
+              onChange={(event) => choose({ target: event.target.value })}
             >
               {value.target === "" && <option value="">—</option>}
               {names.map((name) => (
@@ -521,10 +528,15 @@ function NewMergeRequest({
               ))}
               {absent.map((name) => (
                 <option key={name} value={name}>
-                  {name} (absente : la fusion la crée)
+                  {name} (à créer)
                 </option>
               ))}
             </Select>
+            {absent.includes(value.target) && (
+              <FieldDescription id={`${id}-target-hint`}>
+                La fusion crée cette branche.
+              </FieldDescription>
+            )}
             {error("target") !== undefined && (
               <FieldError errors={[{ message: error("target") }]} />
             )}
@@ -1140,12 +1152,55 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
                   </p>
                 )}
                 {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
+                {migration.unread !== true && (
+                  <MigrationSql project={project} compared={compared} path={migration.path} />
+                )}
               </li>
             ))}
           </ul>
         ),
     },
   ];
+}
+
+/**
+ * The statements of a migration, in full: what is read before promoting it. At the commit of the
+ * source compared, where its text never changes.
+ */
+function MigrationSql({
+  project,
+  compared,
+  path,
+}: {
+  project: Project;
+  compared: BranchComparison;
+  path: string;
+}) {
+  const file = useReadRepositoryFile(
+    project.id,
+    { branch: compared.source.name, path, commit: compared.source.head },
+    { query: { staleTime: Infinity } },
+  );
+  if (file.data === undefined) {
+    return file.isError ? (
+      <LoadError onRetry={() => void file.refetch()}>
+        Le SQL de cette migration n'a pas pu se lire. {repositoryRefusal(file.error)}
+      </LoadError>
+    ) : (
+      <p className="text-muted-foreground">Lecture du SQL…</p>
+    );
+  }
+  return (
+    <pre
+      role="group"
+      aria-label={`SQL de ${path}`}
+      // Reached by the keyboard: a long one scrolls in its frame.
+      tabIndex={0}
+      className="max-h-80 overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
+    >
+      {file.data.content?.trimEnd()}
+    </pre>
+  );
 }
 
 type Warning = BranchComparison["migrations"][number]["warnings"][number];

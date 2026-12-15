@@ -226,10 +226,12 @@ describe("the merge requests of a project (ADR 0029)", () => {
     await expect.element(dialog.getByRole("combobox", { name: "Source" })).toHaveValue("dev");
     const target = dialog.getByRole("combobox", { name: "Cible" });
     await expect.element(target).toHaveValue("staging");
-    // The branch of Staging is not made yet: the merge makes it.
+    // The branch of Staging is not made yet: the merge makes it. Short in the list, which cut it
+    // (test of 2026-12-15, K28), and said under the field.
     await expect
-      .element(target.getByRole("option", { name: "staging (absente : la fusion la crée)" }))
+      .element(target.getByRole("option", { name: "staging (à créer)" }))
       .toBeInTheDocument();
+    await expect.element(target).toHaveAccessibleDescription("La fusion crée cette branche.");
     await expect
       .element(dialog.getByRole("textbox", { name: "Titre" }))
       .toHaveValue("Promouvoir dev vers Staging");
@@ -245,6 +247,29 @@ describe("the merge requests of a project (ADR 0029)", () => {
     expect(sent).toEqual([
       { title: "Promouvoir dev vers Staging", source: "dev", target: "staging", author: ADA },
     ]);
+  });
+
+  // Opened on the promotion of dev, then changed to other branches: the request kept
+  // « Promouvoir dev vers Staging » for a title (test of 2026-12-15, K28).
+  it("offers the title of the branches chosen until one is typed (K28)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+    );
+    const screen = await renderApp(LIST);
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    const title = dialog.getByRole("textbox", { name: "Titre" });
+    const source = dialog.getByRole("combobox", { name: "Source" });
+    await expect.element(title).toHaveValue("Promouvoir dev vers Staging");
+    await source.selectOptions("feature/panier");
+    await expect.element(title).toHaveValue("");
+    await source.selectOptions("dev");
+    await expect.element(title).toHaveValue("Promouvoir dev vers Staging");
+
+    await title.fill("Livrer le panier");
+    await source.selectOptions("feature/panier");
+    await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("main");
+    await expect.element(title).toHaveValue("Livrer le panier");
   });
 
   it("refuses a branch into itself, and links the request that already merges the same branches", async () => {
@@ -325,7 +350,20 @@ describe("a merge request (ADR 0029)", () => {
   const PAGE = "/projects/boutique/merge-requests/3";
 
   it("shows what it brings: its commits, its files and its migrations, each in a tab", async () => {
+    const reads: string[] = [];
     worker.use(
+      http.get("*/projects/:projectId/repository/file", ({ request: asked }) => {
+        const query = new URL(asked.url).searchParams;
+        reads.push(`${query.get("path")} ${query.get("commit")}`);
+        return HttpResponse.json({
+          branch: "dev",
+          path: query.get("path"),
+          sha: "c".repeat(40),
+          size: 48,
+          encoding: "utf8",
+          content: 'ALTER TABLE "orders" DROP COLUMN "note";\n',
+        });
+      }),
       http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
       http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
         HttpResponse.json(comparison()),
@@ -373,6 +411,14 @@ describe("a merge request (ADR 0029)", () => {
     await expect
       .element(migrations.getByText("Trop grande pour être lue : ouvrez-la avant de fusionner."))
       .toBeVisible();
+    // Its statements, read at the head of the source: what is read before promoting (test of
+    // 2026-12-15, K30). Not of the one too large to be read.
+    await expect
+      .element(migrations.getByText('ALTER TABLE "orders" DROP COLUMN "note";'))
+      .toBeVisible();
+    expect(reads).toEqual([
+      `packages/db/migrations/20261215080000_orders/migration.sql ${DEV_HEAD}`,
+    ]);
   });
 
   it("merges into Staging once its name is typed, recalling the migrations that touch its rows", async () => {

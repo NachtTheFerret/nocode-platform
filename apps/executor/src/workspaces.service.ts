@@ -608,10 +608,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       await this.isolation.folder(work, home, account);
       await this.isolation.moveFile(`${work}.index`, indexFile(work), home, account);
       if (!changes) {
-        await repository.checkout(commit, work, indexFile(work));
+        await repository.checkout(commit, work, indexFile(work), [LOCKFILE]);
         return { exitCode: 0, output: `${commit}\n` };
       }
-      await repository.checkout(await repository.treeOf(commit, changes), work, indexFile(work));
+      const tree = await repository.treeOf(commit, changes);
+      await repository.checkout(tree, work, indexFile(work), [LOCKFILE]);
       const paths = changes.map(
         (change) => `  ${change.path}${change.content === null ? " (deleted)" : ""}`,
       );
@@ -679,7 +680,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    * commit that changed one (a library added, an application made or removed), every install
    * refuses the branch until it is done, and its author may have no terminal to do it (test of
    * 2026-12-15, L13 and L14). It resolves the versions and installs nothing: no script of a
-   * package runs. A project with no lockfile keeps none.
+   * package runs. A branch that has none yet, as a project the tool just made, gets its first one
+   * (its Dockerfile needs it), unless the project keeps it out of git.
    */
   async startLockfile(projectId: string, input: LockfileInput) {
     const branch = branchName(input.branch);
@@ -693,13 +695,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
-        lock: async (live) => {
-          const { files } = await this.status(projectId, { branch, paths: [LOCKFILE] });
-          if (files[0]?.sha == null) {
-            return { exitCode: 0, output: `The project has no ${LOCKFILE}\n` };
-          }
-          return this.install(projectId, work, live, ["--lockfile-only", "--no-frozen-lockfile"]);
-        },
+        lock: (live) =>
+          this.install(projectId, work, live, ["--lockfile-only", "--no-frozen-lockfile"]),
         commit: () =>
           this.commitWritten(projectId, job, work, input, {
             folder: LOCKFILE,

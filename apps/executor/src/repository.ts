@@ -1004,17 +1004,20 @@ export class Repository {
   }
 
   /**
-   * Puts the files of a commit in a folder, as git would check them out: what the folder had of
-   * the previous commit goes or changes, what git never wrote there (node_modules) stays.
-   */
-  /**
    * Puts a commit, or a tree, in a folder: what the index of the folder knew and the commit has not
-   * goes, the other files stay (what an install made).
+   * goes, the other files stay (what an install made), but for those of `leftovers`: the files a
+   * job before may have made there, which would pass for the commit's own.
    */
-  async checkout(commit: string, workTree: string, index: string) {
-    await this.git([`--work-tree=${workTree}`, "read-tree", "-u", "--reset", objectId(commit)], {
-      env: { GIT_INDEX_FILE: index },
-    });
+  async checkout(commit: string, workTree: string, index: string, leftovers: string[] = []) {
+    const options = { env: { GIT_INDEX_FILE: index } };
+    const tree = `--work-tree=${workTree}`;
+    await this.git([tree, "read-tree", "-u", "--reset", objectId(commit)], options);
+    if (leftovers.length === 0) return;
+    // Only what the index, the commit's now, does not have; ignored or not.
+    await this.git(
+      [tree, "clean", "-f", "-x", "-q", "--", ...leftovers.map((path) => repoPath(path))],
+      options,
+    );
   }
 
   /**
@@ -1022,7 +1025,8 @@ export class Repository {
    * (`index` is the one of that checkout): new or changed, a deleted one left out. Listed,
    * hashed and read by git alone, as the caller's account, never by the executor: a link, or
    * what is not a plain file, fails, and so do more than `limits.files` files or one larger
-   * than `limits.bytes`. Null when the folder has no file at all, committed or not.
+   * than `limits.bytes`. Null when the folder has no file at all, committed or not, those the
+   * project keeps out of git left out.
    */
   async changedFiles(
     workTree: string,
@@ -1039,6 +1043,7 @@ export class Repository {
         "-t",
         "--cached",
         "--others",
+        "--exclude-standard",
         "--modified",
         "--deleted",
         "--",

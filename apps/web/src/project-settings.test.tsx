@@ -1316,6 +1316,41 @@ describe("the repository of a project", () => {
     await expect.element(section.getByLabelText("Nouveau jeton")).not.toBeInTheDocument();
   });
 
+  it("sets the convention of the titles of commits, and refuses a regular expression that does not read (ADR 0020)", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      repositoryOf(linkedRepository),
+      http.put("*/projects/:projectId/repository/commit-convention", async ({ request }) => {
+        const body = await request.json();
+        sent.push(body);
+        return HttpResponse.json({ ...linkedRepository, commitConvention: body });
+      }),
+    );
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    const form = section.getByRole("form", { name: "Convention des commits" });
+    await expect
+      .element(form.getByRole("button", { name: "Aucune" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(form.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+
+    await form.getByRole("button", { name: "Expression régulière" }).click();
+    await form.getByRole("textbox", { name: "Expression régulière" }).fill("([A-Z]");
+    await form.getByRole("button", { name: "Enregistrer" }).click();
+    await expect.element(form.getByText("Cette expression régulière ne se lit pas")).toBeVisible();
+    expect(sent).toEqual([]);
+
+    await form.getByRole("textbox", { name: "Expression régulière" }).fill("^\\[[A-Z]+-\\d+\\] ");
+    await form.getByRole("button", { name: "Enregistrer" }).click();
+    await expect.element(form.getByRole("status")).toHaveTextContent("Enregistré.");
+    expect(sent).toEqual([{ kind: "pattern", pattern: "^\\[[A-Z]+-\\d+\\] " }]);
+
+    await form.getByRole("button", { name: "Conventional Commits" }).click();
+    await expect.element(form.getByText(/type\(portée\): description/)).toBeVisible();
+    await form.getByRole("button", { name: "Enregistrer" }).click();
+    await expect.poll(() => sent.at(-1)).toEqual({ kind: "conventional" });
+  });
+
   it("fetches the remote now", async () => {
     let fetches = 0;
     worker.use(

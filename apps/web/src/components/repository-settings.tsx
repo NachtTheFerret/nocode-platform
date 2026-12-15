@@ -1,4 +1,6 @@
 import {
+  type CommitConvention,
+  commitConventionSchema,
   createRepositorySchema,
   newBranchSchema,
   remoteSchema,
@@ -18,6 +20,7 @@ import {
   getReadRepositoryArchiveUrl,
   linkRemote,
   replaceRepositoryToken,
+  setCommitConvention,
   useGetRepository,
 } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
@@ -446,7 +449,123 @@ function RepositoryDetails({
           downloadable={repository.remote === null}
         />
       )}
+      <CommitConventionSetting
+        project={project}
+        convention={repository.commitConvention as CommitConvention}
+      />
     </div>
+  );
+}
+
+const CONVENTION_KINDS: { value: CommitConvention["kind"]; label: string }[] = [
+  { value: "none", label: "Aucune" },
+  { value: "conventional", label: "Conventional Commits" },
+  { value: "pattern", label: "Expression régulière" },
+];
+
+/**
+ * The convention the titles of the commits of the project follow (ADR 0020): checked in the
+ * window of the commit, and refused by the server. The commits of the tool are not held to it.
+ */
+function CommitConventionSetting({
+  project,
+  convention,
+}: {
+  project: Project;
+  convention: CommitConvention;
+}) {
+  const id = useId();
+  const keep = useKeepRepository(project.id);
+  const [kind, setKind] = useState(convention.kind);
+  const [pattern, setPattern] = useState(convention.kind === "pattern" ? convention.pattern : "");
+  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const unchanged =
+    kind === convention.kind &&
+    (kind !== "pattern" || pattern === (convention as { pattern?: string }).pattern);
+  return (
+    <form
+      noValidate
+      aria-labelledby={`${id}-title`}
+      className="flex flex-col gap-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setFailure(undefined);
+        setSaved(false);
+        const parsed = commitConventionSchema.safeParse(
+          kind === "pattern" ? { kind, pattern } : { kind },
+        );
+        if (!parsed.success) {
+          setError(parsed.error.issues[0]?.message);
+          return;
+        }
+        setError(undefined);
+        setSending(true);
+        try {
+          keep(await setCommitConvention(project.id, parsed.data));
+          setSaved(true);
+        } catch (failed) {
+          setFailure(repositoryRefusal(failed));
+        } finally {
+          setSending(false);
+        }
+      }}
+    >
+      <h3 id={`${id}-title`} className="text-sm font-semibold">
+        Convention des commits
+      </h3>
+      <Segmented
+        label="Convention des titres de commit"
+        value={kind}
+        options={CONVENTION_KINDS}
+        onChange={(next) => {
+          setKind(next);
+          setSaved(false);
+        }}
+        aria-describedby={`${id}-hint`}
+      />
+      {kind === "pattern" && (
+        <Field data-invalid={error !== undefined}>
+          <FieldLabel htmlFor={`${id}-pattern`}>Expression régulière</FieldLabel>
+          <Input
+            id={`${id}-pattern`}
+            value={pattern}
+            className="font-mono"
+            placeholder="^\\[[A-Z]+-\\d+\\] "
+            aria-invalid={error !== undefined}
+            onChange={(event) => {
+              setPattern(event.target.value);
+              setSaved(false);
+            }}
+          />
+          <FieldDescription>
+            Une expression de JavaScript, que le titre du commit doit vérifier.
+          </FieldDescription>
+          {error !== undefined && <FieldError errors={[{ message: error }]} />}
+        </Field>
+      )}
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {kind === "conventional"
+          ? "Le titre de chaque commit s'écrit type(portée): description, comme « feat(commandes): prévenir le client »."
+          : kind === "pattern"
+            ? "Le titre de chaque commit, sa première ligne, doit vérifier cette expression."
+            : "Les titres des commits s'écrivent librement."}{" "}
+        Les commits que l'outil écrit lui-même (ses migrations) n'y sont pas tenus.
+      </p>
+      <FormError message={failure} />
+      <div className="flex items-center justify-end gap-3">
+        {saved && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Enregistré.
+          </p>
+        )}
+        <Button type="submit" size="sm" disabled={sending || unchanged}>
+          {sending ? "Enregistrement…" : "Enregistrer"}
+        </Button>
+      </div>
+    </form>
   );
 }
 

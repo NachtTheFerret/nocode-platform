@@ -2020,6 +2020,37 @@ export class OrdersModule {}
     );
   });
 
+  it("holds the title of a commit to the convention of the project before sending it (ADR 0020)", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: "x\n" });
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({ ...repository, commitConvention: { kind: "conventional" } }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog");
+    const message = dialog.getByRole("textbox", { name: "Message du commit" });
+    await expect
+      .element(message)
+      .toHaveAccessibleDescription(
+        "Le projet suit Conventional Commits : type(portée): description.",
+      );
+    await message.fill("Met à jour le nom");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+
+    await expect.element(dialog.getByText(/^Le titre suit Conventional Commits/)).toBeVisible();
+    expect(commits).toEqual([]);
+
+    await message.fill("chore: met à jour le nom");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(commits).toEqual([expect.objectContaining({ message: "chore: met à jour le nom" })]);
+  });
+
   it("says why a commit is refused", async () => {
     resetDrafts();
     serverDrafts.set("package.json", { content: "x\n" });

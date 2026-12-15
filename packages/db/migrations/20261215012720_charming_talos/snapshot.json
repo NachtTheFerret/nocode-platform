@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "47c112be-13cd-4521-ac2c-ab5e73f9bca3",
+  "prevIds": [
+    "f7a24688-93a4-4d3b-a0a8-627ad87c92d6"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "repositories",
+        "commit_convention"
+      ],
+      "writes": [
+        "s|col|public.repositories.commit_convention",
+        "n|col|public.repositories.commit_convention",
+        "e|col|public.repositories.commit_convention"
+      ],
+      "reads": [
+        "n|tbl|public.repositories",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "repositories",
+        "commit_pattern"
+      ],
+      "writes": [
+        "s|col|public.repositories.commit_pattern",
+        "n|col|public.repositories.commit_pattern",
+        "e|col|public.repositories.commit_pattern"
+      ],
+      "reads": [
+        "n|tbl|public.repositories",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repositories",
+        "name": "commit_convention",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repositories",
+        "name": "commit_pattern",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

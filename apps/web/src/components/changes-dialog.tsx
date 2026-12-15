@@ -1,7 +1,12 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
 import { keepVersion, versionRaise } from "@repo/element-index";
-import { bytesOfBase64, commitDraftsSchema } from "@repo/schemas";
+import {
+  bytesOfBase64,
+  type CommitConvention,
+  commitDraftsSchema,
+  commitTitleProblem,
+} from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
@@ -12,6 +17,7 @@ import {
   discardDraft,
   getReadDraftQueryOptions,
   getReadRepositoryFileQueryOptions,
+  useGetRepository,
   useReadElementIndex,
 } from "#src/api/generated/api";
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
@@ -21,7 +27,7 @@ import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { textLink } from "#src/components/ui/text-link";
 import { announce } from "#src/lib/announce";
@@ -162,6 +168,10 @@ function commitRefusal(error: unknown) {
   if (problem === "branch_moved") {
     return "La branche a reçu un commit entre-temps : rouvrez la fenêtre, et recommencez.";
   }
+  if (problem === "commit_convention") {
+    // Changed in the settings since the window read it: the sentence of the server says which.
+    return (error as { info?: { message?: string } }).info?.message ?? repositoryRefusal(error);
+  }
   return repositoryRefusal(error);
 }
 
@@ -198,6 +208,10 @@ export function ChangesDialog({
   const [selected, setSelected] = useState<string>();
   const [message, setMessage] = useState("");
   const [author, setAuthor] = useState(savedAuthor);
+  // The convention of the titles of commits of the project (ADR 0020), checked before the server.
+  const convention = (useGetRepository(project.id).data?.commitConvention ?? {
+    kind: "none",
+  }) as CommitConvention;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -362,6 +376,11 @@ export function ChangesDialog({
     });
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error.issues));
+      return;
+    }
+    const titleProblem = commitTitleProblem(parsed.data.message, convention);
+    if (titleProblem !== undefined) {
+      setErrors({ message: titleProblem });
       return;
     }
     setErrors({});
@@ -537,9 +556,22 @@ export function ChangesDialog({
             rows={3}
             placeholder="feat(commandes): prévenir le client à l'expédition"
             aria-invalid={errors.message !== undefined}
+            aria-describedby={convention.kind === "none" ? undefined : `${id}-convention`}
             onChange={(event) => setMessage(event.target.value)}
             className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/14"
           />
+          {convention.kind !== "none" && (
+            <FieldDescription id={`${id}-convention`}>
+              {convention.kind === "conventional" ? (
+                "Le projet suit Conventional Commits : type(portée): description."
+              ) : (
+                <>
+                  Le titre suit l'expression du projet :{" "}
+                  <code className="font-mono">{convention.pattern}</code>
+                </>
+              )}
+            </FieldDescription>
+          )}
           {errors.message !== undefined && <FieldError errors={[{ message: errors.message }]} />}
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">

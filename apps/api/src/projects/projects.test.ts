@@ -3404,7 +3404,13 @@ describe("the repository of a project", () => {
   it("starts with none, and a project without one has no tree", async () => {
     const id = await newProject();
     const { body } = await api().get(`/projects/${id}/repository`).expect(200);
-    expect(body).toEqual({ createdAt: null, remote: null, fetchedAt: null, workspace: null });
+    expect(body).toEqual({
+      createdAt: null,
+      remote: null,
+      fetchedAt: null,
+      commitConvention: { kind: "none" },
+      workspace: null,
+    });
     const tree = await api()
       .get(`/projects/${id}/repository/tree`)
       .query({ branch: "main" })
@@ -6468,6 +6474,86 @@ describe("the protected branches of a project", () => {
     expect((await rebranch("old", "main").expect(409)).body).toMatchObject({
       problem: "branch_protected",
     });
+  });
+
+  it("holds the titles of commits to the convention of the project, none by default (ADR 0020)", async () => {
+    const { id, head } = await started();
+    const { text } = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    const sha = JSON.parse(text).sha as string;
+    await openMain(api, id);
+    const draft = (content: string) =>
+      api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({ branch: "main", path: "README.md", content, base: head, baseSha: sha })
+        .expect(200);
+    const commit = (message: string) =>
+      api()
+        .post(`/projects/${id}/repository/commits`)
+        .send({ branch: "main", message, author, paths: ["README.md"] });
+    const convention = (body: object) =>
+      api().put(`/projects/${id}/repository/commit-convention`).send(body);
+
+    expect((await api().get(`/projects/${id}/repository`).expect(200)).body).toMatchObject({
+      commitConvention: { kind: "none" },
+    });
+
+    expect((await convention({ kind: "conventional" }).expect(200)).body).toMatchObject({
+      commitConvention: { kind: "conventional" },
+    });
+    await draft("a\n");
+    const refused = await commit("Met à jour le README").expect(400);
+    expect(refused.body).toMatchObject({ problem: "commit_convention" });
+    expect(refused.body.message).toContain("Conventional Commits");
+    // Its title only, the first line: the body says what it wants.
+    await commit("docs(readme)!: met à jour le README\n\nPourquoi : rien.").expect(201);
+
+    // A regular expression of its own; one that does not read is refused, the convention kept.
+    expect(
+      JSON.stringify((await convention({ kind: "pattern", pattern: "(" }).expect(400)).body),
+    ).toContain("ne se lit pas");
+    await convention({ kind: "pattern", pattern: "^\\[[A-Z]+-\\d+\\] " }).expect(200);
+    const { body: read } = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(read.commitConvention).toEqual({ kind: "pattern", pattern: "^\\[[A-Z]+-\\d+\\] " });
+    const { body: branch } = await api().get(`/projects/${id}/repository`).expect(200);
+    const after = branch.workspace.branches.find((b: { name: string }) => b.name === "main").head;
+    const { text: again } = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch: "main",
+        path: "README.md",
+        content: "b\n",
+        base: after,
+        baseSha: JSON.parse(again).sha,
+      })
+      .expect(200);
+    expect((await commit("feat: b").expect(400)).body.message).toContain("^\\[[A-Z]+-\\d+\\] ");
+    await commit("[SHOP-12] Met à jour le README").expect(201);
+
+    await convention({ kind: "none" }).expect(200);
+    expect((await api().get(`/projects/${id}/repository`).expect(200)).body).toMatchObject({
+      commitConvention: { kind: "none" },
+    });
+  });
+
+  it("has no convention for the commits of a project without a repository, and takes none", async () => {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Sans dépôt", applications: [] })
+      .expect(201);
+    expect((await api().get(`/projects/${body.id}/repository`).expect(200)).body).toMatchObject({
+      commitConvention: { kind: "none" },
+    });
+    await api()
+      .put(`/projects/${body.id}/repository/commit-convention`)
+      .send({ kind: "conventional" })
+      .expect(404);
   });
 
   it("refuses drafts, merges and commits on the branch of a protected environment", async () => {

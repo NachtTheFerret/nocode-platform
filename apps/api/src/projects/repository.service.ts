@@ -17,6 +17,7 @@ import {
   starterFiles,
 } from "@repo/generator";
 import type {
+  CommitConvention,
   createRepositorySchema,
   formatFileSchema,
   MigrationHint,
@@ -58,6 +59,14 @@ export const STARTER_MESSAGE = "chore: monorepo de départ";
 const MIGRATION_MESSAGE = "chore: première migration de la base";
 
 type Row = typeof repositoriesTable.$inferSelect;
+
+/** What a row keeps, read back; a pattern lost meanwhile reads as no convention. */
+const conventionOf = (row: Row): CommitConvention =>
+  row.commitConvention === "conventional"
+    ? { kind: "conventional" }
+    : row.commitConvention === "pattern" && row.commitPattern !== null
+      ? { kind: "pattern", pattern: row.commitPattern }
+      : { kind: "none" };
 
 /**
  * The repository of each project: the executor holds it, the platform keeps its address and its
@@ -135,7 +144,15 @@ export class RepositoryService {
   }
 
   private view(row: Row | undefined, workspace: ExecutorWorkspace | null): Repository {
-    if (!row) return { createdAt: null, remote: null, fetchedAt: null, workspace: null };
+    if (!row) {
+      return {
+        createdAt: null,
+        remote: null,
+        fetchedAt: null,
+        commitConvention: { kind: "none" },
+        workspace: null,
+      };
+    }
     return {
       createdAt: row.createdAt.toISOString(),
       remote:
@@ -147,6 +164,7 @@ export class RepositoryService {
               tokenSetAt: row.tokenSetAt?.toISOString() ?? null,
             },
       fetchedAt: row.fetchedAt?.toISOString() ?? null,
+      commitConvention: conventionOf(row),
       workspace:
         workspace === null
           ? null
@@ -374,6 +392,26 @@ export class RepositoryService {
       .where(eq(repositoriesTable.projectId, projectId))
       .returning();
     return this.view(updated, workspace);
+  }
+
+  /** The convention the titles of its commits follow from now on (ADR 0020). */
+  async setCommitConvention(projectId: string, convention: CommitConvention) {
+    await this.existing(projectId);
+    const [updated] = await this.db
+      .update(repositoriesTable)
+      .set({
+        commitConvention: convention.kind === "none" ? null : convention.kind,
+        commitPattern: convention.kind === "pattern" ? convention.pattern : null,
+      })
+      .where(eq(repositoriesTable.projectId, projectId))
+      .returning();
+    return this.view(updated, await this.workspaceOf(projectId));
+  }
+
+  /** The convention the titles of the commits of a project follow; none without a repository. */
+  async commitConvention(projectId: string): Promise<CommitConvention> {
+    const row = await this.row(projectId);
+    return row ? conventionOf(row) : { kind: "none" };
   }
 
   /** The token of the remote, to push a branch: none without a remote. */

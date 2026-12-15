@@ -1299,6 +1299,12 @@ describe("the repository of a project", () => {
     const address = section.getByRole("textbox", { name: "Adresse du dépôt" });
     await address.fill("https://github.com/equipe/boutique.git");
     await expect.element(token).toHaveAccessibleDescription(github);
+    await address.fill("https://gitlab.com/equipe/boutique.git");
+    await expect
+      .element(token)
+      .toHaveAccessibleDescription(
+        "Droits nécessaires : lire et pousser sur ce dépôt, et ses merge requests. Sur GitLab, un jeton avec la portée « api » ; un jeton de projet la limite à ce dépôt, avec un rôle qui peut fusionner dans ses branches protégées. Il est chiffré, et ne revient jamais à la page.",
+      );
     // Any other host is known once linked: the push alone until then.
     await address.fill("https://git.example.com/equipe/boutique.git");
     await expect.element(token).toHaveAccessibleDescription(push);
@@ -1356,13 +1362,22 @@ describe("the repository of a project", () => {
     const screen = await renderApp(repositoryTab);
     const section = screen.getByRole("region", { name: "Dépôt" });
     const host = section.getByRole("definition").filter({ hasText: /^GitHub ·/ });
-    // Mirrored since step 4 of ADR 0029; GitLab, Gitea and Forgejo are not yet.
+    // Mirrored since step 4 of ADR 0029, GitLab since step 5; Gitea and Forgejo are not yet.
     await expect
       .element(host)
       .toHaveTextContent(
         "GitHub · reconnu Ses demandes de fusion sont celles de GitHub : l'outil les lit, les ouvre et les fusionne là-bas.",
       );
     await screen.unmount();
+
+    repository = hostOf({ kind: "gitlab", chosen: false });
+    const gitlab = await renderApp(repositoryTab);
+    await expect
+      .element(gitlab.getByRole("definition").filter({ hasText: /^GitLab ·/ }))
+      .toHaveTextContent(
+        "GitLab · reconnu Ses demandes de fusion sont celles de GitLab : l'outil les lit, les ouvre et les fusionne là-bas.",
+      );
+    await gitlab.unmount();
 
     repository = hostOf({ kind: "git", chosen: true });
     const again = await renderApp(repositoryTab);
@@ -1407,13 +1422,13 @@ describe("the repository of a project", () => {
     await section.getByRole("button", { name: "Corriger l'hébergeur" }).click();
     const choice = section.getByRole("combobox", { name: "Hébergeur" });
     await expect.element(choice).toHaveValue("github");
-    await choice.selectOptions("GitLab");
+    await choice.selectOptions("Gitea");
     await section.getByRole("button", { name: "Enregistrer l'hébergeur" }).click();
 
-    const gitlab = "GitLab · choisi Ses demandes de fusion se font sur GitLab.";
+    const gitea = "Gitea · choisi Ses demandes de fusion se font sur Gitea.";
     await expect
-      .element(section.getByRole("definition").filter({ hasText: /^GitLab ·/ }))
-      .toHaveTextContent(gitlab);
+      .element(section.getByRole("definition").filter({ hasText: /^Gitea ·/ }))
+      .toHaveTextContent(gitea);
     await expect.element(choice).not.toBeInTheDocument();
 
     await section.getByRole("button", { name: "Corriger l'hébergeur" }).click();
@@ -1426,9 +1441,9 @@ describe("the repository of a project", () => {
       .toHaveTextContent("Le dépôt distant ne répond pas : vérifiez son adresse.");
     // Refused: the choice stays as it was.
     await expect
-      .element(section.getByRole("definition").filter({ hasText: /^GitLab ·/ }))
-      .toHaveTextContent(gitlab);
-    expect(sent).toEqual([{ host: "gitlab" }, { host: "auto" }]);
+      .element(section.getByRole("definition").filter({ hasText: /^Gitea ·/ }))
+      .toHaveTextContent(gitea);
+    expect(sent).toEqual([{ host: "gitea" }, { host: "auto" }]);
   });
 
   it("sets the convention of the titles of commits, and refuses a regular expression that does not read (ADR 0020)", async () => {
@@ -1650,7 +1665,7 @@ describe("the branches of the environments", () => {
     // A host with merge requests of its own: the tool promotes nothing there, until its mirror.
     repository = {
       ...linkedRepository,
-      remote: { ...linkedRepository.remote!, host: { kind: "gitlab", chosen: true } },
+      remote: { ...linkedRepository.remote!, host: { kind: "gitea", chosen: true } },
       workspace: repository.workspace,
     };
     const linked = await renderApp(repositoryTab);

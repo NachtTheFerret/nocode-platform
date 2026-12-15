@@ -122,10 +122,13 @@ describe("a value of a field whose type its schema says (P15)", () => {
         const select = screen
           .getByRole("combobox", { name: `${expected.name} : son type` })
           .element() as HTMLSelectElement;
-        // What the select keeps for its text: inside its padding, the chevron in the right one.
+        // What the select keeps for its text: inside its border and its padding, the chevron in
+        // the right one. Not from `clientWidth`, which is rounded to a pixel.
         const style = getComputedStyle(select);
         const room =
-          select.clientWidth -
+          select.getBoundingClientRect().width -
+          Number.parseFloat(style.borderLeftWidth) -
+          Number.parseFloat(style.borderRightWidth) -
           Number.parseFloat(style.paddingLeft) -
           Number.parseFloat(style.paddingRight);
         for (const option of select.options) {

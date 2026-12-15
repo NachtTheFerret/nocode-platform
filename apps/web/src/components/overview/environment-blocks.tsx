@@ -16,7 +16,7 @@ import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { isOutboxLate } from "#src/lib/engine";
-import { uncountedOf } from "#src/lib/environment";
+import { problemSaid, uncountedOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -27,7 +27,6 @@ import {
   workflowsLink,
 } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
-import { PROBLEM } from "#src/lib/runs";
 import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -387,12 +386,12 @@ export function ApplicationCards({
                   {state && state.state !== "up" ? (
                     <div className="flex flex-col gap-1 text-sm">
                       <p className="text-muted-foreground">
-                        {PROBLEM[state.state]}
+                        {problemSaid(state.state, environment)}
                         {state.message && (
                           <span className="block text-xs wrap-anywhere">{state.message}</span>
                         )}
                       </p>
-                      {state.state === "refused" && (
+                      {state.state === "refused" && environment?.deployedByTool !== true && (
                         <Link
                           {...environmentSettingsLink(ids)}
                           hash={application.slug}

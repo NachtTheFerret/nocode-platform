@@ -1,9 +1,16 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, LoaderCircle, RotateCw } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import { deployDev, getReadDevQueryKey, useListJobs, useReadDev } from "#src/api/generated/api";
+import {
+  deployDev,
+  getListProjectsQueryKey,
+  getReadDevQueryKey,
+  getReadEnvironmentHealthQueryKey,
+  useListJobs,
+  useReadDev,
+} from "#src/api/generated/api";
 import type { DevStateApplicationsItem as DevApplication } from "#src/api/generated/api.schemas";
 import { JobDialog, running, STEP_NAMES } from "#src/components/checks-status";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
@@ -106,6 +113,18 @@ export function DevDeployment({
   const state = dev.data;
   const job = state?.job ?? null;
   const deploying = running(job);
+  // A deploy that ends starts its applications again, with the key the tool keeps: what could not
+  // be read of them reads now, and the key of a Dev that had none is kept.
+  const wasDeploying = useRef(deploying);
+  useEffect(() => {
+    const ended = wasDeploying.current && !deploying;
+    wasDeploying.current = deploying;
+    if (!ended) return;
+    void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+    void queryClient.invalidateQueries({
+      queryKey: getReadEnvironmentHealthQueryKey(projectId, environmentId),
+    });
+  }, [deploying, queryClient, projectId, environmentId]);
 
   const deploy = async () => {
     setFailure(undefined);

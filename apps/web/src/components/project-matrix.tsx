@@ -23,6 +23,7 @@ import { i18n } from "#src/i18n/i18n";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
 import { useApplicationsRead } from "#src/lib/applications-read";
+import { problemSaid } from "#src/lib/environment";
 import { listOf } from "#src/lib/format";
 import {
   applicationLink,
@@ -32,7 +33,7 @@ import {
   projectSettingsLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
-import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
+import { PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
 export type Health = { data: EnvironmentHealth | undefined; failed: boolean };
@@ -442,7 +443,7 @@ function Cell({
       </code>
       {/* A line kept for what it did, from the start: the cell keeps its height as it comes. */}
       <span className="min-h-4 text-xs text-muted-foreground">
-        {state?.state === "refused" ? (
+        {state?.state === "refused" && !environment.deployedByTool ? (
           <Link
             {...environmentSettingsLink(place)}
             hash={application.slug}
@@ -478,7 +479,7 @@ function Cell({
             )
           ) : null
         ) : state ? (
-          PROBLEM[state.state]
+          problemSaid(state.state, environment)
         ) : null}
       </span>
     </div>

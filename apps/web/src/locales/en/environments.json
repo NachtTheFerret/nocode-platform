@@ -31,7 +31,8 @@
   "health": {
     "unverified": "The tool could not check this environment",
     "stale": "The state of the environment could not be refreshed: the page shows it as it was.",
-    "up": "Reachable"
+    "up": "Reachable",
+    "keyOnItsWay": "{{name}} does not have the key the tool keeps for it yet: it takes it as it restarts. If this lasts, redeploy it"
   },
   "uncounted": {
     "notNow": "Its runs cannot be read right now.",

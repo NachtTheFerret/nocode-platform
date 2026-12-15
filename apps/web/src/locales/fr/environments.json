@@ -32,7 +32,8 @@
   "health": {
     "unverified": "L'outil n'a pas pu vérifier cet environnement",
     "stale": "L'état de l'environnement n'a pas pu être relu : la page le montre tel qu'il était.",
-    "up": "Joignable"
+    "up": "Joignable",
+    "keyOnItsWay": "{{name}} n'a pas encore la clé que l'outil garde pour lui : il la prend en redémarrant. Si cela dure, redéployez-le"
   },
   "uncounted": {
     "notNow": "Ses runs ne se lisent pas en ce moment.",

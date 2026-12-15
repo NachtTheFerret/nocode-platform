@@ -1,6 +1,5 @@
 # @repo/env
 
-Briques t3-env communes : le type `RuntimeEnv` et le bloc `nodeEnv()` (`NODE_ENV`). Chaque
-package exporte son propre bloc sous forme de fonction de `runtimeEnv` (`dbEnv()`,
-`loggerEnv()`…), ce qui permet aux tests de passer leurs valeurs ; chaque app les compose avec
-`extends`.
+Shared t3-env pieces: the type `RuntimeEnv` and the `nodeEnv()` block (`NODE_ENV`). Each package
+exports its own block as a function of `runtimeEnv` (`dbEnv()`, `loggerEnv()`…), so that tests can
+pass their own values; each app composes them with `extends`.

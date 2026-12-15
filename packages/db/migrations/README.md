@@ -1,10 +1,10 @@
-Migrations du projet, écrites par `pnpm --filter @repo/db db:generate`.
+Migrations of the project, written by `pnpm --filter @repo/db db:generate`.
 
-Une seule est écrite à la main, avec l'accord du propriétaire :
-`20261111220350_applications-from-environments`, faite par `drizzle-kit generate --custom`, qui
-déplace les environnements dans les applications (ADR 0017). Une autre ne s'écrit pas à la main
-sans cet accord.
+Only one is written by hand, with the owner's approval:
+`20261111220350_applications-from-environments`, made by `drizzle-kit generate --custom`, which moves the
+environments into the applications (ADR 0017). Another one must not be written by hand without that
+approval.
 
-Une migration qui supprime (`DROP`), change un type ou impose `NOT NULL` à des lignes qui
-existent fait échouer `src/migrations.test.ts` tant qu'elle n'y est pas listée, avec ce qui garde
-les données existantes. La même raison va dans la pull request.
+A migration that deletes (`DROP`), changes a type or forces `NOT NULL` on existing rows fails
+`src/migrations.test.ts` until it is listed there, with what keeps the existing data. The same reason goes
+in the pull request.

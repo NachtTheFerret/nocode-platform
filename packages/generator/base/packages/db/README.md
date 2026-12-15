@@ -1,17 +1,17 @@
 # @repo/db
 
-Drizzle 1.0 RC (canal `rc`, version exacte) sur node-postgres : schéma, relations, client
-(`createDb`), bloc `dbEnv()` et migrations.
+Drizzle 1.0 RC (`rc` channel, exact version) on node-postgres: schema, relations, client
+(`createDb`), `dbEnv()` block and migrations.
 
-- Une table par fichier dans `src/tables/`, réexportées par `src/schema.ts`. Après un
-  changement, `pnpm --filter @repo/db db:generate` écrit la migration dans `migrations/`.
-- `db:migrate` applique les migrations à la base de dev. Chaque app les applique aussi à son
-  démarrage avec `migrateExclusively` : un verrou consultatif de Postgres fait passer les apps une
-  à une, et les suivantes ne trouvent plus rien à faire. `db:migrate:test` les applique à la base
-  des tests, `app_test` (tâche turbo dont dépendent les tests qui utilisent la base).
-- Deux rôles : `app_rw` (les apps, les migrations) et `app_ro` (lecture seule), créés par l'image
-  Postgres de `docker/`. Les tests vérifient leurs droits.
-  `app_ro` lit les tables à venir du schéma `public` seulement : un autre schéma qu'il doit lire
-  demande une migration écrite à la main (`db:generate --custom`) avec
-  `GRANT USAGE ON SCHEMA x TO app_ro` et
+- One table per file in `src/tables/`, exported again by `src/schema.ts`. After a change,
+  `pnpm --filter @repo/db db:generate` writes the migration in `migrations/`.
+- `db:migrate` applies the migrations to the dev database. Each app also applies them as it starts,
+  with `migrateExclusively`: an advisory lock of Postgres lets the apps through one at a time, and
+  the later ones find nothing left to do. `db:migrate:test` applies them to the test database,
+  `app_test` (a turbo task that the tests using the database depend on).
+- Two roles: `app_rw` (the apps, the migrations) and `app_ro` (read only), created by the Postgres
+  image of `docker/`.
+  The tests check their rights. `app_ro` reads future tables of the `public` schema only: another
+  schema it must read needs a migration written by hand (`db:generate --custom`) with
+  `GRANT USAGE ON SCHEMA x TO app_ro` and
   `ALTER DEFAULT PRIVILEGES FOR ROLE app_rw IN SCHEMA x GRANT SELECT ON TABLES TO app_ro`.

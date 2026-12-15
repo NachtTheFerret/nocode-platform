@@ -1,7 +1,7 @@
 # @repo/rspack-config
 
-`defineNestRspackConfig({ appDir, entry, copy })` : config Rspack des apps Nest, chargée par le
-CLI Nest. Elle bundle l'app et les `@repo/*`, laisse le reste en externe, et fait échouer le
-build si un import externe n'est pas une dépendance de l'app
-([ADR 0004](../../docs/decisions/0004-dependances-des-apps-bundlees.md)). Une `devDependency`
-ne compte pas : l'image de production, faite par `pnpm deploy --prod`, ne l'a pas.
+`defineNestRspackConfig({ appDir, entry, copy })`: the Rspack config of the Nest apps, loaded by the
+Nest CLI. It bundles the app and the `@repo/*` packages, leaves the rest external, and fails the
+build if an external import is not a dependency of the app
+([ADR 0004](../../docs/decisions/0004-dependances-des-apps-bundlees.md)). A `devDependency` does not
+count: the production image, made by `pnpm deploy --prod`, does not have it.

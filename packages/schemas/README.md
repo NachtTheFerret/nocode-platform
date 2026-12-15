@@ -1,8 +1,8 @@
 # @repo/schemas
 
-Schémas zod partagés entre le navigateur et Node : validation des requêtes de l'API, des
-formulaires du front qui les envoient (`apps/web` en dépend dès le premier) et, avec `queue`,
-des jobs. Le `.meta({ id })` d'un schéma donne son nom
-au composant OpenAPI. Pas de types `node` : ce package doit rester utilisable dans le navigateur.
+Zod schemas shared between the browser and Node: they validate the requests of the API, the forms that
+send them (`apps/web` depends on this package as soon as it has one) and, with `queue`, the jobs. The
+`.meta({ id })` of a schema gives its name to the OpenAPI component. No `node` types: this package must
+stay usable in the browser.
 
-Un fichier par sujet, réexporté par `src/index.ts`.
+One file per subject, exported again by `src/index.ts`.

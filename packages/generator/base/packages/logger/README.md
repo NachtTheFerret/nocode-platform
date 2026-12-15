@@ -1,12 +1,12 @@
 # @repo/logger
 
-Configuration Pino partagée : `createLoggerOptions(level)`, qui laisse hors des logs les en-têtes
-des requêtes et des réponses, et masque sur une erreur les champs `url` et `requestBody` (qu'y
-mettent certains clients HTTP) et `client` (qu'y met pg) ; et le bloc `loggerEnv()` (`LOG_LEVEL`).
-Utilisée par nestjs-pino dans les apps Nest.
+Shared Pino configuration: `createLoggerOptions(level)`, which keeps the headers of requests and
+responses out of the logs, and hides the fields `url` and `requestBody` (set by some HTTP clients)
+and `client` (set by pg) of an error; and the `loggerEnv()` block (`LOG_LEVEL`). nestjs-pino uses it
+in the Nest apps.
 
-Une requête figure dans les logs par son seul chemin, sans sa query ni son fragment, où peut se
-trouver un e-mail ou un jeton : `/orders?email=…` devient `/orders`.
+A request appears in the logs by its path alone, without its query or its fragment, where an email
+address or a token may be: `/orders?email=…` becomes `/orders`.
 
-Le message d'une erreur n'est pas masqué. Celui de `httpRequest` (`@repo/workflow/runtime`) nomme
-l'URL appelée : un jeton dans l'URL finit dans les logs.
+The message of an error is not hidden. The one of `httpRequest` (`@repo/workflow/runtime`) names the
+URL called: a token in the URL ends up in the logs.

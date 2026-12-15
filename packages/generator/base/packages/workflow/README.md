@@ -1,16 +1,15 @@
 # @repo/workflow
 
-Ce package exécute des **workflows durables** : des suites d'étapes qui survivent aux crashs et aux
-redémarrages. Si un worker meurt au milieu d'un workflow, un autre reprend là où il s'était arrêté,
-sans refaire ce qui est déjà terminé.
+This package runs **durable workflows**: sequences of steps that survive crashes and restarts. If a
+worker dies in the middle of a workflow, another one resumes where it stopped, without doing again
+what is already finished.
 
-Il fonctionne uniquement sous Node.
+It runs only on Node.
 
-## Exemple
+## Example
 
-Ce workflow imprime une étiquette, attend une heure, puis attend la livraison de la commande
-pendant 7 jours au maximum. Son code est ordinaire : l'étape est une méthode `@Step`, et le reste du
-moteur s'importe.
+This workflow prints a label, waits an hour, then waits up to 7 days for the order to be delivered.
+Its code is ordinary: the step is a `@Step` method, and the rest of the engine is imported.
 
 ```ts
 import { defineEvent, defineWorkflow, sleep, Step, stepInfo, waitFor } from "@repo/workflow";
@@ -35,13 +34,13 @@ const shipOrder = defineWorkflow({
   slug: "ship-order",
   trigger: { type: "event", event: orderPaid.name },
   input: orderPaid.schema,
-  // Le moteur donne d'abord son contexte : le code de la classe s'en passe.
+  // The engine gives its context first: the code of the class does without it.
   run: (_ctx, input) => new ShipOrder().run(input),
 });
 
 const engine = createEngine({
-  db, // createDb de @repo/db
-  connection, // createConnection de @repo/queue
+  db, // createDb of @repo/db
+  connection, // createConnection of @repo/queue
   workflows: [shipOrder],
   events: [orderPaid, orderDelivered],
 });
@@ -51,82 +50,80 @@ await engine.start();
 
 ```mermaid
 flowchart LR
-  A(["Événement order.paid"]) --> B["Imprimer l'étiquette<br/>3 essais maximum"]
-  B --> C["Pause d'une heure"]
-  C --> D{"Livraison reçue<br/>sous 7 jours ?"}
-  D -- oui --> E(["Rend le contenu de l'événement"])
-  D -- non --> F(["Rend null"])
+  A(["Event order.paid"]) --> B["Print the label<br/>3 attempts at most"]
+  B --> C["Pause for an hour"]
+  C --> D{"Delivered<br/>within 7 days?"}
+  D -- yes --> E(["Returns the content of the event"])
+  D -- no --> F(["Returns null"])
 ```
 
-Pour lancer un workflow à la main : `engine.trigger("ship-order", input)`. Pour émettre un événement
-depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
+To start a workflow by hand: `engine.trigger("ship-order", input)`. To emit an event from the
+application: `engine.emit("order.paid", { orderId: 1 })`.
 
-À l'arrêt, appelez `engine.stop()`, puis fermez vous-même `db` et `connection`.
+To shut down, call `engine.stop()`, then close `db` and `connection` yourself.
 
-## Écrire un workflow
+## Write a workflow
 
-`run(input)` est du code ordinaire, avec ses `if`, ses boucles et ses `try`. Ce qui a un effet va dans
-une étape, que le moteur enregistre : au rejeu, une étape terminée rend son résultat sans s'exécuter
-de nouveau.
+`run(input)` is ordinary code, with its `if`s, its loops and its `try`s. What has an effect goes in a
+step, which the engine records: on replay, a finished step returns its result without running again.
 
-| Primitive                                     | Effet                                                                                |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `@Step(réglages)`                             | La méthode est une étape, sous son nom                                               |
-| `step(clé, fonction, réglages)`               | Une petite étape écrite sur place : `step("now", () => new Date())`                  |
-| `sleep(durée, { key })`                       | Met le run en pause sans occuper de worker, sous la clé `sleep`                      |
-| `waitFor(événement, { match, timeout, key })` | Attend un événement, sous la clé `wait:<événement>` ; typé par sa définition         |
-| `emit(événement, contenu)`                    | Émet un événement : avec l'étape où il est, ou seul, une fois                        |
-| `group(nom, fonction)`                        | Range les clés de ce qu'il contient sous son nom, et limite ce que `rollback` défait |
-| `rollback({ scope })`                         | Dans un `catch` : défait les étapes du `group` le plus proche, ou du run             |
-| `stepInfo()`                                  | Dans une étape : sa clé d'idempotence et le numéro de l'essai                        |
-| `@WorkflowFunction({ slug })`                 | Une classe partagée par des workflows : ses étapes sont sous son slug                |
-| `stepAwareDb(db)`                             | La base qui écrit dans la transaction de l'étape transactionnelle en cours           |
+| Primitive                                 | Effect                                                                              |
+| ----------------------------------------- | ----------------------------------------------------------------------------------- |
+| `@Step(settings)`                         | The method is a step, under its name                                                |
+| `step(key, fn, settings)`                 | A small step written in place: `step("now", () => new Date())`                      |
+| `sleep(duration, { key })`                | Pauses the run without holding a worker, under the key `sleep`                      |
+| `waitFor(event, { match, timeout, key })` | Waits for an event, under the key `wait:<event>`; typed by its definition           |
+| `emit(event, content)`                    | Emits an event: with the step it is in, or on its own, once                         |
+| `group(name, fn)`                         | Puts the keys of what it contains under its name, and limits what `rollback` undoes |
+| `rollback({ scope })`                     | In a `catch`: undoes the steps of the nearest `group`, or of the run                |
+| `stepInfo()`                              | In a step: its idempotency key and the number of the attempt                        |
+| `@WorkflowFunction({ slug })`             | A class shared by workflows: its steps are under its slug                           |
+| `stepAwareDb(db)`                         | The database that writes in the transaction of the current transactional step       |
 
-Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`, et vont jusqu'à `36500d` (cent ans) :
-Postgres ne sait pas ajouter beaucoup plus à une date. Le délai entre deux essais, qui double à
-chaque fois, s'arrête là aussi.
+Durations are written `300ms`, `5s`, `10m`, `2h` or `7d`, and go up to `36500d` (a hundred years):
+Postgres cannot add much more to a date. The delay between two attempts, which doubles each time,
+stops there too.
 
-Réglages de `@Step` :
+Settings of `@Step`:
 
-- `attempts` : nombre d'essais, 1 par défaut.
-- `backoff` : délai avant le deuxième essai, 1 s par défaut. Il double à chaque essai suivant.
-- `transactional` : exécute l'étape dans une transaction (voir la règle 3).
-- `onFailure` : que faire quand tous les essais ont échoué. Par défaut, l'erreur remonte dans le
-  workflow ; `{ action: "skip", value }` continue avec `value`.
-- `undo` : le nom de la méthode qui la défait, appelée avec le résultat de l'étape, puis ses
+- `attempts`: the number of attempts, 1 by default.
+- `backoff`: the delay before the second attempt, 1 s by default. It doubles at each later attempt.
+- `transactional`: runs the step in a transaction (see rule 3).
+- `onFailure`: what to do once every attempt has failed. By default the error goes up into the
+  workflow; `{ action: "skip", value }` continues with `value`.
+- `undo`: the name of the method that undoes it, called with the result of the step, then its
   arguments.
-- `key` : la clé de l'étape, son nom par défaut ; une fonction des arguments en donne une par appel.
-- `input` : ce que le journal montre de ce sur quoi elle travaille (`steps.input`). Ce sont ses
-  arguments par défaut, les clés qui nomment un secret masquées (`token`, `password`, `secret`,
-  `apiKey`, `authorization`, `cookie`), une adresse sans sa query, son fragment ni ses identifiants ;
-  une fonction des arguments choisit, `false` ne montre rien. Le moteur ne fait que l'afficher : si
-  elle échoue, ou si le résultat est trop gros, l'étape continue. Ce qui est montré reste en base.
+- `key`: the key of the step, its name by default; a function of the arguments gives one per call.
+- `input`: what the journal shows of what it works on (`steps.input`). By default, its arguments,
+  with the keys that name a secret hidden (`token`, `password`, `secret`, `apiKey`, `authorization`,
+  `cookie`), and an address without its query, its fragment or its credentials; a function of the
+  arguments chooses, `false` shows nothing. The engine only displays it: if the function fails, or if
+  the result is too large, the step continues. What is shown stays in the database.
 
-`step` prend `attempts`, `backoff`, `transactional` et `onFailure` ; une étape qui se défait est une
-méthode `@Step`, avec `undo`.
+`step` takes `attempts`, `backoff`, `transactional` and `onFailure`; a step that can be undone is a
+`@Step` method, with `undo`.
 
-Réglages de `waitFor` :
+Settings of `waitFor`:
 
-- `timeout` : délai maximum, obligatoire.
-- `match` : ce que le contenu de l'événement doit contenir, par exemple `{ orderId: 1 }`. Chaque
-  valeur de `match` doit être définie, à toute profondeur : sinon le run échoue, car une clé à
-  `undefined` laisserait passer n'importe quel contenu.
-- `key` : sa clé, `wait:<événement>` par défaut.
+- `timeout`: the longest wait, required.
+- `match`: what the content of the event must contain, for example `{ orderId: 1 }`. Each value of
+  `match` must be defined, at any depth: otherwise the run fails, because a key set to `undefined`
+  would let any content through.
+- `key`: its key, `wait:<event>` by default.
 
-Hors d'un run, ou appelée depuis une étape, une méthode `@Step` est une méthode ordinaire : elle se
-teste comme telle.
+Outside a run, or called from a step, a `@Step` method is an ordinary method: test it as one.
 
-## Dans l'API Nest
+## In the Nest API
 
-Chaque application branche son moteur dans `apps/<id>/src/workflows` : elle le démarre après les
-migrations et l'arrête proprement. Un workflow y est une classe décorée `@Workflow`, que son module
-déclare dans ses `providers`, et un module déclare ses événements avec
-`WorkflowsModule.forFeature({ events })`. Le moteur les découvre au démarrage. Un contrôleur lance
-un workflow dans la requête avec le service `Workflows` : `this.workflows.run(MyWorkflow, input)`.
+Each application connects its engine in `apps/<id>/src/workflows`: it starts it after the migrations
+and stops it cleanly. There, a workflow is a class decorated with `@Workflow`, which its module
+declares in its `providers`, and a module declares its events with
+`WorkflowsModule.forFeature({ events })`. The engine discovers them as it starts. A controller runs a
+workflow within the request with the `Workflows` service: `this.workflows.run(MyWorkflow, input)`.
 
-La classe implémente `run(input)`, son code, dont les étapes sont des méthodes `@Step`. Elle reçoit
-ce dont elle a besoin par injection, dont `WORKFLOW_DB` : `stepAwareDb(db)`, la base qui suit
-l'étape en cours.
+The class implements `run(input)`, its code, whose steps are `@Step` methods. It receives what it
+needs by injection, including `WORKFLOW_DB`: `stepAwareDb(db)`, the database that follows the current
+step.
 
 ```ts
 @Workflow({
@@ -157,14 +154,14 @@ export class ShipOrderWorkflow implements WorkflowRun<z.output<typeof orderPaid.
 }
 ```
 
-Un même workflow s'exécute de deux façons :
+The same workflow can run in two ways:
 
-|                       | Durable (`engine.trigger`, un événement) | Dans la requête (`workflows.run`, `engine.runSync`) |
-| --------------------- | ---------------------------------------- | --------------------------------------------------- |
-| Enregistré dans `wf`  | Oui, chaque étape                        | Non                                                 |
-| Si le processus meurt | Le run reprend                           | Il s'arrête là, un `undo` en cours est perdu        |
-| `sleep` et `waitFor`  | Oui                                      | Refusés : une requête ne peut pas attendre          |
-| Résultat              | Dans le run                              | Rendu à l'appelant                                  |
+|                       | Durable (`engine.trigger`, an event) | In the request (`workflows.run`, `engine.runSync`) |
+| --------------------- | ------------------------------------ | -------------------------------------------------- |
+| Recorded in `wf`      | Yes, each step                       | No                                                 |
+| If the process dies   | The run resumes                      | It stops there, and an `undo` in progress is lost  |
+| `sleep` and `waitFor` | Yes                                  | Refused: a request cannot wait                     |
+| Result                | In the run                           | Returned to the caller                             |
 
 ```ts
 @Post("orders")
@@ -173,33 +170,32 @@ createOrder(@Body({ schema: createOrderInput }) body: CreateOrderInput) {
 }
 ```
 
-Pour refuser une requête, lancez `new WorkflowError(404, "Produit inconnu")` : l'API répond avec ce
-statut et ce message.
+To refuse a request, throw `new WorkflowError(404, "Unknown product")`: the API answers with that
+status and that message.
 
-Réglages de `@Workflow`, en plus de son déclencheur et de son entrée :
+Settings of `@Workflow`, besides its trigger and its input:
 
-- `version` : monte quand un changement casserait les runs en cours.
-- `rollbackOnFailure` : `false` pour qu'un run en échec ne défasse rien.
-- `oneAtATime` : un seul run à la fois, voir [l'exemple](#nexécuter-quun-run-à-la-fois).
+- `version`: raise it when a change would break the runs in progress.
+- `rollbackOnFailure`: `false` so that a failed run undoes nothing.
+- `oneAtATime`: a single run at a time, see [the example](#run-one-at-a-time).
 
-## Plusieurs applications
+## Several applications
 
-Les applications du projet partagent la base, et chacune crée son moteur avec son nom
-(`app: "shipping"`). Ses runs se réveillent par sa propre file (`wf-wake-shipping`), et son moteur
-ne prend que les runs de ses workflows : une application n'exécute jamais le code d'une autre.
+The applications of the project share the database, and each one creates its engine with its name
+(`app: "shipping"`). Its runs wake up through its own queue (`wf-wake-shipping`), and its engine only
+takes the runs of its workflows: an application never runs the code of another.
 
-Un événement émis par une application démarre les workflows abonnés des autres, et débloque leurs
-attentes. Le dispatcher qui le distribue, quelle que soit son application, crée tous les runs et
-réveille ceux de la sienne ; la tâche de rattrapage des autres réveille les leurs dans la seconde.
-Chaque application déclare les événements qu'elle émet, qu'elle attend ou qui démarrent ses
-workflows, même ceux d'une autre. Un slug de workflow est unique dans tout le projet : le moteur
-reconnaît les runs de son application à leur slug et à leur version. Un run d'une version dont
-aucune application n'a plus le code n'est réveillé par personne : il ne prend pas la place des
-autres dans le rattrapage.
+An event emitted by one application starts the workflows subscribed to it in the others, and unblocks
+their waits. The dispatcher that delivers it, whatever its application, creates all the runs and wakes
+its own; the catch-up task of the others wakes theirs within a second. Each application declares the
+events it emits, waits for, or that start its workflows, even those of another. The slug of a workflow
+is unique in the whole project: the engine knows the runs of its application by their slug and their
+version. Nothing wakes a run whose version no application has the code of any more: it does not take
+the place of the others in the catch-up.
 
-## Exemples
+## Examples
 
-### Réessayer une étape qui échoue
+### Retry a step that fails
 
 ```ts
 @Step({ attempts: 3, backoff: "1s" })
@@ -210,20 +206,20 @@ async charge(amount: number) {
 
 ```mermaid
 flowchart LR
-  E1["Essai 1"] -- échec --> W1["Attend 1 s"] --> E2["Essai 2"] -- échec --> W2["Attend 2 s"] --> E3["Essai 3"]
-  E1 -- réussite --> S(["Étape suivante"])
-  E2 -- réussite --> S
-  E3 -- réussite --> S
-  E3 -- échec --> F(["L'erreur remonte dans le workflow"])
+  E1["Attempt 1"] -- failure --> W1["Waits 1 s"] --> E2["Attempt 2"] -- failure --> W2["Waits 2 s"] --> E3["Attempt 3"]
+  E1 -- success --> S(["Next step"])
+  E2 -- success --> S
+  E3 -- success --> S
+  E3 -- failure --> F(["The error goes up into the workflow"])
 ```
 
-Pendant l'attente, aucun worker n'est occupé. Après le dernier échec, le workflow peut attraper
-l'erreur avec `try`/`catch` ; sinon, le run échoue.
+No worker is held during the wait. After the last failure, the workflow can catch the error with
+`try`/`catch`; otherwise, the run fails.
 
-### Attendre un événement
+### Wait for an event
 
 ```ts
-// Dans le workflow
+// In the workflow
 const delivery = await waitFor(orderDelivered, {
   match: { orderId: input.orderId },
   timeout: "7d",
@@ -232,7 +228,7 @@ if (delivery === null) {
   await this.alert(input.orderId);
 }
 
-// Ailleurs, dans l'application
+// Elsewhere, in the application
 await engine.emit("order.delivered", { orderId: 42 });
 ```
 
@@ -242,19 +238,19 @@ sequenceDiagram
   participant P as Postgres
   participant D as Dispatcher
   participant A as Application
-  W->>P: Enregistre l'attente et rend le run
-  Note over W: Plus rien en mémoire
+  W->>P: Records the wait and gives the run back
+  Note over W: Nothing left in memory
   A->>P: engine.emit("order.delivered")
-  P-->>D: Signale un nouvel événement
-  D->>P: Débloque l'attente
-  D->>W: Réveille le run, via Valkey
-  W->>P: Reprend le run
-  Note over W: waitFor rend le contenu de l'événement
+  P-->>D: Signals a new event
+  D->>P: Unblocks the wait
+  D->>W: Wakes the run, through Valkey
+  W->>P: Takes the run again
+  Note over W: waitFor returns the content of the event
 ```
 
-### Répéter une étape dans une boucle
+### Repeat a step in a loop
 
-Un `group` par tour range les clés de ce tour sous son nom.
+One `group` per turn puts the keys of that turn under its name.
 
 ```ts
 for (const [index, user] of input.users.entries()) {
@@ -262,20 +258,20 @@ for (const [index, user] of input.users.entries()) {
 }
 ```
 
-Après un crash au troisième tour, les deux premiers ne sont pas refaits :
+After a crash in the third turn, the first two are not done again:
 
 ```mermaid
 flowchart LR
-  A["notify[0].sendMail<br/>déjà fait"] --> B["notify[1].sendMail<br/>déjà fait"] --> C["notify[2].sendMail<br/>reprend ici"]
+  A["notify[0].sendMail<br/>already done"] --> B["notify[1].sendMail<br/>already done"] --> C["notify[2].sendMail<br/>resumes here"]
 ```
 
-Sans `group`, la clé qui revient est numérotée (`sendMail`, `sendMail#2`) : le journal dit moins
-quel tour c'était.
+Without `group`, a key that comes back is numbered (`sendMail`, `sendMail#2`): the journal says less
+clearly which turn it was.
 
-### Écrire en base une seule fois
+### Write to the database only once
 
 ```ts
-// this.db vaut stepAwareDb(db) : la base qui suit l'étape en cours.
+// this.db is stepAwareDb(db): the database that follows the current step.
 @Step({ transactional: true })
 async recordPayment(orderId: number) {
   await this.db.insert(payments).values({ orderId });
@@ -285,22 +281,22 @@ async recordPayment(orderId: number) {
 
 ```mermaid
 flowchart LR
-  subgraph T["Une seule transaction"]
-    A["Écriture en base"] --> B["Événement émis"] --> C["Résultat de l'étape"]
+  subgraph T["A single transaction"]
+    A["Database write"] --> B["Event emitted"] --> C["Result of the step"]
   end
-  T --> D{"Validée ?"}
-  D -- oui --> E(["Tout est enregistré"])
-  D -- non --> F(["Rien n'est enregistré,<br/>l'étape recommence"])
+  T --> D{"Committed?"}
+  D -- yes --> E(["Everything is recorded"])
+  D -- no --> F(["Nothing is recorded,<br/>the step starts again"])
 ```
 
-Dans une étape transactionnelle, `stepAwareDb(db)` écrit dans la transaction de l'étape, avec ses
-émissions ; ailleurs, c'est la base elle-même.
+In a transactional step, `stepAwareDb(db)` writes in the transaction of the step, with its emitted
+events; elsewhere, it is the database itself.
 
-### N'exécuter qu'un run à la fois
+### Run one at a time
 
-Un workflow qui lit (« ce matériel est-il libre ? »), décide, puis écrit se trompe quand deux
-runs le font ensemble : les deux le trouvent libre. Une transaction n'y change rien, les deux lisent
-avant que l'autre ait écrit.
+A workflow that reads ("is this equipment free?"), decides, then writes goes wrong when two runs do it
+together: both find it free. A transaction does not change that, since both read before the other has
+written.
 
 ```ts
 @Workflow({
@@ -311,25 +307,26 @@ avant que l'autre ait écrit.
 })
 ```
 
-- `"equipmentId"`, ou `"order.id"` pour un champ dans un autre : un run à la fois pour chaque valeur
-  de ce champ de l'entrée. `true` : un run à la fois pour tout le workflow.
-- Un run garde son tour jusqu'à sa fin, ses pauses (`sleep`) et ses attentes (`waitFor`) comprises.
-  Les suivants passent dans l'ordre de leur création.
-- Les runs dont l'entrée n'a pas ce champ passent l'un après l'autre, eux aussi.
-- La file est celle d'un workflow : deux workflows qui écrivent la même table ne s'attendent pas.
-- Dans la requête, la demande attend son tour. Après 30 secondes, elle est refusée : 409, « Une autre
-  demande est déjà en cours : réessayez dans un instant. »
+- `"equipmentId"`, or `"order.id"` for a field inside another: one run at a time for each value of
+  that input field. `true`: one run at a time for the whole workflow.
+- A run keeps its turn until it ends, its pauses (`sleep`) and its waits (`waitFor`) included. The
+  next ones go in the order they were created.
+- The runs whose input does not have the field also go one after the other.
+- The queue belongs to one workflow: two workflows that write to the same table do not wait for each
+  other.
+- In a request, the call waits for its turn. After 30 seconds it is refused with a 409, which says to
+  try again in a moment.
 
-Une contrainte de la table (`unique`) reste plus sûre quand elle suffit à dire la règle.
+A constraint of the table (`unique`) is still safer when it is enough to state the rule.
 
-## Gérer les échecs
+## Handle failures
 
-Tout est optionnel. Sans réglage, une étape en échec arrête le run, et rien n'est défait.
+Everything is optional. Without any setting, a failed step stops the run, and nothing is undone.
 
-`onFailure` et `undo` ne répondent pas à la même question : `onFailure` dit quoi faire de l'étape qui
-vient d'échouer, `undo` dit comment défaire une étape qui a réussi.
+`onFailure` and `undo` do not answer the same question: `onFailure` says what to do with the step that
+just failed, `undo` says how to undo a step that succeeded.
 
-### Ignorer une étape qui échoue
+### Skip a step that fails
 
 ```ts
 @Step({ attempts: 3, onFailure: { action: "skip", value: null } })
@@ -338,9 +335,9 @@ async mail(user: User) {
 }
 ```
 
-Après ses essais, l'étape prend le statut `skipped` et le workflow continue avec `null`.
+After its attempts, the step takes the status `skipped` and the workflow continues with `null`.
 
-### Défaire ce qui a réussi
+### Undo what succeeded
 
 ```ts
 @Step({ undo: "refund" })
@@ -348,7 +345,7 @@ async charge(amount: number) {
   return bank.charge(amount, stepInfo().idempotencyKey);
 }
 
-// Appelée avec ce que charge a rendu, puis ses arguments.
+// Called with what charge returned, then its arguments.
 @Step({ attempts: 5 })
 async refund(charge: Charge) {
   return bank.refund(charge.id, stepInfo().idempotencyKey);
@@ -357,20 +354,20 @@ async refund(charge: Charge) {
 
 ```mermaid
 flowchart LR
-  A["charge<br/>réussit"] --> B["stock<br/>réussit"] --> C["ship<br/>échoue"]
-  C --> D["Défait stock"] --> E["Défait charge"] --> F(["Le run échoue"])
+  A["charge<br/>succeeds"] --> B["stock<br/>succeeds"] --> C["ship<br/>fails"]
+  C --> D["Undoes stock"] --> E["Undoes charge"] --> F(["The run fails"])
 ```
 
-- Seules les étapes terminées sont défaites, de la plus récente à la plus ancienne.
-- Un crash ne défait rien : le run reprend simplement.
-- Un `undo` qui échoue n'arrête pas les suivants. Il reste visible dans le journal, sous la clé
-  `undo:<clé de l'étape>`.
-- Un `undo` peut s'exécuter plusieurs fois : son effet doit être idempotent.
-- La méthode d'un `undo` peut aussi être une méthode ordinaire, qui appelle des étapes.
-- Les étapes d'un `undo` ne sont jamais défaites : un `undo` donné à l'une d'elles ne s'exécute pas.
-- Avec `rollbackOnFailure: false` dans `defineWorkflow`, un run en échec ne défait rien.
+- Only finished steps are undone, from the latest to the oldest.
+- A crash undoes nothing: the run simply resumes.
+- An `undo` that fails does not stop the next ones. It stays visible in the journal, under the key
+  `undo:<key of the step>`.
+- An `undo` may run several times: its effect must be idempotent.
+- The method of an `undo` can also be an ordinary method that calls steps.
+- The steps of an `undo` are never undone: an `undo` given to one of them does not run.
+- With `rollbackOnFailure: false` in `defineWorkflow`, a failed run undoes nothing.
 
-### Choisir quoi faire avec `try`, `catch` et `finally`
+### Choose what to do with `try`, `catch` and `finally`
 
 ```ts
 await group("shipping", async () => {
@@ -388,170 +385,168 @@ await group("shipping", async () => {
 
 ```mermaid
 flowchart TD
-  S["try"] -- réussit --> F["finally"]
-  S -- échoue --> C["catch"]
+  S["try"] -- succeeds --> F["finally"]
+  S -- fails --> C["catch"]
   C --> F
-  F --> N(["Suite du workflow"])
+  F --> N(["Rest of the workflow"])
 ```
 
-- Ce sont le `try`, le `catch` et le `finally` de JavaScript. Si `catch` attrape l'échec, le run
-  continue et rien n'est défait automatiquement.
-- `finally` ne s'exécute jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback
-  automatique du run. S'il échoue, son erreur remplace la précédente.
-- `rollback()` défait les étapes du `group` le plus proche, ici `shipping.reserve` et
-  `shipping.ship` ; `rollback({ scope: "run" })` défait celles de tout le run. Il ne s'utilise que
-  dans un `catch`.
-- Un `return` dans la fonction d'un `group` donne sa valeur au `group` : le run continue après lui.
+- They are the `try`, `catch` and `finally` of JavaScript. If `catch` catches the failure, the run
+  continues and nothing is undone automatically.
+- `finally` never runs on a pause or a crash. It runs before the automatic rollback of the run. If it
+  fails, its error replaces the previous one.
+- `rollback()` undoes the steps of the nearest `group`, here `shipping.reserve` and `shipping.ship`;
+  `rollback({ scope: "run" })` undoes those of the whole run. It is only used in a `catch`.
+- A `return` in the function of a `group` gives its value to the `group`: the run continues after it.
 
-## Les règles à respecter
+## The rules to follow
 
-1. **Tout effet va dans une étape.** À chaque reprise, `run` repart du début. Les étapes déjà
-   terminées rendent leur résultat mémorisé, mais le code hors étape est réexécuté. Un appel externe,
-   une écriture, une date ou un nombre aléatoire doivent donc être dans une étape : une méthode
-   `@Step`, ou `step("now", () => new Date())`.
-2. **Une clé qui revient au même endroit est numérotée** : `log`, `log#2`. Dans une boucle, un
-   `group` par tour donne des clés plus parlantes. Une clé tirée des arguments n'est pas numérotée,
-   et doit être unique : sinon, le run échoue.
-3. **Une étape peut s'exécuter plusieurs fois**, si un crash survient juste après son effet.
-   - Pour un service externe, transmettez-lui `stepInfo().idempotencyKey`, qui reste la même à
-     chaque essai ; `httpRequest` le fait seul.
-   - Pour une écriture en base, utilisez `transactional: true` et écrivez avec `stepAwareDb(db)` :
-     l'écriture et l'enregistrement de l'étape partent ensemble, donc une seule fois.
-4. **Une étape à la fois.** Une étape appelée sans `await`, ou dans un `Promise.all`, fait échouer le
-   run.
-5. **Pas de `step`, `sleep`, `waitFor`, `group` ou `rollback` dans une étape.** Une erreur du moteur
-   fait échouer le run, même attrapée : une clé en double, une étape dans une étape, deux étapes à
-   la fois.
-6. **Pas d'état sur `this`** : une classe de workflow sert à tous ses runs.
-7. **`try`, `catch` et `finally` sont ceux de JavaScript.** Une pause ne passe ni par `catch` ni par
-   `finally` : `finally` ne s'exécute qu'à la vraie fin du bloc.
-8. **Déclarez chaque événement** dans `events`. Sinon, le run échoue en arrivant à cet appel ; pour
-   l'événement qui démarre un workflow, c'est `createEngine` qui refuse.
-9. **Une étape rend des valeurs simples** : du JSON, `Date`, `BigInt` ou `undefined`, 256 Kio au
-   maximum par défaut.
+1. **Every effect goes in a step.** Each time it resumes, `run` starts from the beginning. The finished
+   steps return their saved result, but the code outside steps runs again. An external call, a write,
+   a date or a random number must therefore be in a step: a `@Step` method, or
+   `step("now", () => new Date())`.
+2. **A key that comes back in the same place is numbered**: `log`, `log#2`. In a loop, one `group` per
+   turn gives clearer keys. A key made from the arguments is not numbered, and must be unique:
+   otherwise, the run fails.
+3. **A step may run several times**, if a crash comes just after its effect.
+   - For an external service, pass it `stepInfo().idempotencyKey`, which stays the same at each
+     attempt; `httpRequest` does it by itself.
+   - For a database write, use `transactional: true` and write with `stepAwareDb(db)`: the write and
+     the record of the step go together, so only once.
+4. **One step at a time.** A step called without `await`, or in a `Promise.all`, fails the run.
+5. **No `step`, `sleep`, `waitFor`, `group` or `rollback` in a step.** An error of the engine fails the
+   run, even when caught: a duplicate key, a step in a step, two steps at once.
+6. **No state on `this`**: one workflow class serves all its runs.
+7. **`try`, `catch` and `finally` are those of JavaScript.** A pause goes through neither `catch` nor
+   `finally`: `finally` runs only at the real end of the block.
+8. **Declare each event** in `events`. Otherwise the run fails when it reaches that call; for the event
+   that starts a workflow, `createEngine` refuses it.
+9. **A step returns simple values**: JSON, `Date`, `BigInt` or `undefined`, 256 KiB at most by default.
 
-`waitFor` voit aussi les événements arrivés depuis le début du run, même avant d'atteindre l'attente.
-Un événement ne débloque qu'une seule attente par run.
+`waitFor` also sees the events that arrived since the start of the run, even before it reached the
+wait. An event unblocks only one wait per run.
 
-## Comment ça marche
+## How it works
 
-Postgres garde tout l'état. Valkey (via BullMQ) ne sert qu'à réveiller les workers : s'il est vidé,
-rien n'est perdu.
+Postgres keeps all the state. Valkey (through BullMQ) only wakes the workers: if it is emptied, nothing
+is lost.
 
 ```mermaid
 flowchart TD
-  App["Application"] -- "lance un run, émet un événement" --> PG[("Postgres<br/>tout l'état")]
-  Dispatcher["Dispatcher"] -- "distribue les événements" --> PG
-  Rattrapage["Tâche de rattrapage"] -- "cherche ce qui doit repartir" --> PG
-  Dispatcher -- "réveil" --> V[("Valkey<br/>les réveils seulement")]
-  Rattrapage -- "réveil" --> V
-  V -- "réveil" --> Worker["Worker"]
-  Worker -- "lit et enregistre chaque étape" --> PG
+  App["Application"] -- "starts a run, emits an event" --> PG[("Postgres<br/>all the state")]
+  Dispatcher["Dispatcher"] -- "delivers the events" --> PG
+  CatchUp["Catch-up task"] -- "looks for what must go on" --> PG
+  Dispatcher -- "wake-up" --> V[("Valkey<br/>only the wake-ups")]
+  CatchUp -- "wake-up" --> V
+  V -- "wake-up" --> Worker["Worker"]
+  Worker -- "reads and records each step" --> PG
 ```
 
-`engine.start()` lance trois rôles. Chacun peut tourner seul, et plusieurs processus peuvent les
-faire tourner en même temps.
+`engine.start()` starts three roles. Each can run alone, and several processes can run them at the same
+time.
 
-- **Le worker** exécute les workflows. Il prend un run pour un temps limité (un _bail_) et le
-  prolonge tant qu'il travaille. S'il meurt, le bail expire et un autre worker reprend le run.
-- **Le dispatcher** distribue les événements émis : il crée les runs abonnés et débloque les attentes.
-- **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir parmi les
-  runs de son application : pauses terminées, délais dépassés, workers morts, réveils perdus.
-  Quand un réveil n'a pas pu partir, le dispatcher n'en envoie plus d'autres jusqu'à sa prochaine
-  passe : leurs runs restent dus dans Postgres, et le rattrapage les réveille.
+- **The worker** runs the workflows. It takes a run for a limited time (a _lease_) and extends it as
+  long as it works. If it dies, the lease expires and another worker takes the run.
+- **The dispatcher** delivers the emitted events: it creates the subscribed runs and unblocks the
+  waits.
+- **The catch-up task** checks in Postgres every second what must go on among the runs of its
+  application: finished pauses, expired timeouts, dead workers, lost wake-ups. When a wake-up could
+  not be sent, the dispatcher sends no more until its next pass: their runs stay due in Postgres, and
+  the catch-up wakes them.
 
-Un workflow `oneAtATime` prend son tour avant son premier pas, dans `wf.turns` : une ligne par valeur,
-au nom du run qui l'a. Un run dont ce n'est pas le tour est rendu `pending`, sans réveil : celui qui
-finit réveille le suivant, et le rattrapage le fait à sa place s'il n'a pas pu. Une requête, qui n'a
-pas de run, tient son tour pour un temps qu'elle prolonge : si son processus meurt, le suivant passe
-au plus 15 secondes après.
+A `oneAtATime` workflow takes its turn before its first step, in `wf.turns`: one row per value, in the
+name of the run that has it. A run whose turn it is not goes back to `pending`, with no wake-up: the one
+that finishes wakes the next, and the catch-up does it instead if it could not. A request, which has no
+run, holds its turn for a time that it extends: if its process dies, the next one goes at most 15
+seconds later.
 
-Les délais et les baux suivent la seule horloge de Postgres, jamais celle du worker. Un réveil porte
-l'heure à laquelle Postgres a rendu le run dû : si cette horloge recule ensuite, comme celle d'une
-machine virtuelle que son hôte remet à l'heure (sous Docker Desktop par exemple), le worker prend
-quand même le run, sans attendre le rattrapage. De même, ce qui est arrivé « depuis le début du
-run » pour `waitFor` se juge par l'ordre dans lequel Postgres a enregistré les événements, pas par
-leur heure.
+Delays and leases follow only the clock of Postgres, never that of the worker. A wake-up carries the
+time at which Postgres made the run due: if that clock then goes back, as that of a virtual machine set
+right by its host (under Docker Desktop for instance), the worker still takes the run, without waiting
+for the catch-up. Likewise, what arrived "since the start of the run" for `waitFor` is judged by the
+order in which Postgres recorded the events, not by their time.
 
-Le code d'un workflow trouve son run par un `AsyncLocalStorage` : le runner le pose autour de
-`run`, et chaque primitive y passe par le contexte du moteur, `ctx`, qui enregistre les étapes. Une
-pause (`sleep`, ou `waitFor` qui attend) est une promesse qui ne se résout jamais : le runner rend le
-run, et le reprendra du début à son réveil.
+The code of a workflow finds its run through an `AsyncLocalStorage`: the runner sets it around `run`,
+and each primitive goes through it to the context of the engine, `ctx`, which records the steps. A
+pause (`sleep`, or a `waitFor` that waits) is a promise that never resolves: the runner gives the run
+back, and will take it from the beginning when it wakes up.
 
-Voici ce qui se passe quand un worker meurt :
+This is what happens when a worker dies:
 
 ```mermaid
 sequenceDiagram
   participant A as Worker A
   participant P as Postgres
   participant B as Worker B
-  A->>P: Prend le run, avec un bail
-  A->>P: Enregistre le résultat de l'étape 1
-  Note over A: Crash pendant l'étape 2
-  Note over P: Le bail expire
-  B->>P: Reprend le run
-  P-->>B: Rend le résultat de l'étape 1
-  Note over B: L'étape 1 n'est pas refaite
-  B->>P: Enregistre le résultat de l'étape 2
+  A->>P: Takes the run, with a lease
+  A->>P: Records the result of step 1
+  Note over A: Crash during step 2
+  Note over P: The lease expires
+  B->>P: Takes the run again
+  P-->>B: Returns the result of step 1
+  Note over B: Step 1 is not done again
+  B->>P: Records the result of step 2
 ```
 
-## Où trouver quoi
+## Where to find what
 
-| Fichier dans `src/`  | Rôle                                                       |
+| File in `src/`       | Role                                                       |
 | -------------------- | ---------------------------------------------------------- |
-| `engine.ts`          | `createEngine`, le point d'entrée                          |
-| `steps.ts`           | `@Step` et les primitives importées                        |
-| `current.ts`         | Le run en cours, dans un `AsyncLocalStorage`               |
-| `context.ts`         | Le contexte du moteur, `ctx`, que les primitives utilisent |
-| `sync-context.ts`    | Le `ctx` d'un workflow lancé dans une requête              |
-| `errors.ts`          | `WorkflowError`, un refus avec un statut                   |
-| `registry.ts`        | `defineWorkflow` et `defineEvent`                          |
-| `runner.ts`          | L'exécution et le rejeu d'un run                           |
-| `store.ts`           | Toutes les requêtes SQL                                    |
-| `turns.ts`           | Le tour d'un run, quand son workflow en fait un à la fois  |
-| `dispatcher.ts`      | La distribution des événements                             |
-| `wake.ts`            | La file de réveil BullMQ, une par application              |
-| `runtime.ts`         | Les blocs, les appels HTTP, les réponses                   |
-| `admin.ts`           | Les lectures de l'API d'administration                     |
-| `background-loop.ts` | Les tâches qui tournent en fond                            |
-| `codec.ts`           | La conversion des valeurs pour la base                     |
-| `duration.ts`        | La conversion des durées                                   |
-| `faults.ts`          | Les pannes simulées par les tests                          |
-| `tables/`            | Les tables Postgres, dans le schéma `wf`                   |
+| `engine.ts`          | `createEngine`, the entry point                            |
+| `steps.ts`           | `@Step` and the imported primitives                        |
+| `current.ts`         | The current run, in an `AsyncLocalStorage`                 |
+| `context.ts`         | The context of the engine, `ctx`, which the primitives use |
+| `sync-context.ts`    | The `ctx` of a workflow run within a request               |
+| `errors.ts`          | `WorkflowError`, a refusal with a status                   |
+| `registry.ts`        | `defineWorkflow` and `defineEvent`                         |
+| `runner.ts`          | The execution and the replay of a run                      |
+| `store.ts`           | All the SQL queries                                        |
+| `turns.ts`           | The turn of a run, when its workflow runs one at a time    |
+| `dispatcher.ts`      | The delivery of events                                     |
+| `wake.ts`            | The BullMQ wake-up queue, one per application              |
+| `runtime.ts`         | The blocks, the HTTP calls, the responses                  |
+| `admin.ts`           | The reads of the admin API                                 |
+| `background-loop.ts` | The tasks that run in the background                       |
+| `codec.ts`           | The conversion of values for the database                  |
+| `duration.ts`        | The conversion of durations                                |
+| `faults.ts`          | The failures the tests simulate                            |
+| `tables/`            | The Postgres tables, in the schema `wf`                    |
 
-Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dans
+The tables are imported from `@repo/workflow/tables`. Their migrations are in
 `packages/db/migrations`.
 
-`admin.ts` (`@repo/workflow/admin`) porte les lectures de l'API d'administration :
-`createAdmin(db, { app })` donne les workflows et leurs runs par statut, le dernier échec de
-chacun, les runs par pages, un run et ses étapes, une étape et ses valeurs, et l'état du moteur,
-dont les réveils en retard de chaque workflow ; `meta` dit quelle application (`app.id`) répond. Elle ne lit que ce que le moteur écrit, sur
-ses index, et rend les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en
-chiffres), jamais dans l'encodage d'un rejeu. Les échecs des 24 h se comptent au moment de l'échec
-(`finished_at`), sur un index partiel des seuls runs en échec : un run qui a dormi des jours a
-commencé bien avant. Le dernier échec se lit au bout du même index. Les retards par workflow se
-comptent sur l'index partiel des réveils, sans limite : un client les répartit entre les
-applications, et les parts doivent faire le total. Les runs de tous les workflows se lisent par pages sur l'index
-(`created_at desc`, `id desc`), qui donne leur ordre et la reprise de la page suivante.
+`admin.ts` (`@repo/workflow/admin`) holds the reads of the admin API: `createAdmin(db, { app })` gives
+the workflows and their runs by status, the last failure of each, the runs in pages, a run and its
+steps, a step and its values, and the state of the engine, with the late wake-ups of each workflow;
+`meta` says which application (`app.id`) answers. It reads only what the engine writes, on its indexes,
+and returns the values in plain JSON (`readable`: a date in ISO, a `bigint` in digits), never in the
+encoding of a replay. The failures of the last 24 hours are counted at the time of the failure
+(`finished_at`), on a partial index of the failed runs alone: a run that slept for days began long
+before. The last failure is read at the end of the same index. The late wake-ups per workflow are
+counted on the partial index of wake-ups, without a limit: a client divides them among the
+applications, and the parts must add up to the total. The runs of all workflows are read in pages on
+the index (`created_at desc`, `id desc`), which gives their order and where the next page starts.
 
-`runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
-`defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),
-`shownUrl` pour l'URL d'un appel dans le journal, sans sa query, `toResponse` pour une réponse JSON.
-Un appel réussi sans corps rend `null` ; un appel refusé échoue avec son statut et le début de ce
-que le service a répondu, ses 500 premiers caractères : la réponse n'est lue que jusque-là, puis
-abandonnée, ce qui libère sa connexion ; une réponse de plusieurs mégaoctets, ou sans fin, ne reste
-pas en mémoire, et l'appel échoue dès ces caractères reçus. Une réponse coupée en route montre tout
-ce qui en est arrivé. La lecture s'arrête aussi à 2 004 octets, de quoi lire 501 caractères d'un
-point de code chacun : une écriture dont les caractères en prennent plusieurs (le devanagari, les
-émojis composés) en montre moins. Un appel réussi est lu jusqu'à 8 Mio : au-delà, la lecture
-s'arrête, la connexion est libérée et l'appel échoue (`answered 200 with more than 8388608 bytes`) ;
-une longueur annoncée (`content-length`) plus grande le fait échouer sans rien lire, sauf si la
-réponse est compressée. Une réponse réussie coupée en route fait échouer l'appel.
+`runtime.ts` (`@repo/workflow/runtime`) holds what the workflows and the blocks use: `defineBlock` for a
+custom block, `httpRequest` for the call of a step (with its idempotency key), `shownUrl` for the URL of
+a call in the journal, without its query, `toResponse` for a JSON response.
 
-Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package.
+- A successful call without a body returns `null`.
+- A refused call fails with its status and the start of what the service answered, its first 500
+  characters: the response is read only that far, then dropped, which frees its connection. A response
+  of several megabytes, or without an end, does not stay in memory, and the call fails as soon as those
+  characters have arrived. A response cut on the way shows all that arrived. The read also stops at
+  2,004 bytes, enough for 501 characters of one code point each: a script whose characters take several
+  (Devanagari, composed emoji) shows fewer.
+- A successful call is read up to 8 MiB: beyond that, the read stops, the connection is freed and the
+  call fails (`answered 200 with more than 8388608 bytes`); a larger announced length
+  (`content-length`) fails it without reading anything, unless the response is compressed. A successful
+  response cut on the way fails the call.
 
-## Pas encore fait
+An app bundled by Rspack must also declare the external dependencies of this package.
 
-La purge des runs terminés et des anciens événements. Quand elle sera écrite, elle ne devra supprimer
-que les événements déjà distribués et plus anciens que le plus ancien run non terminé. Sinon,
-`waitFor` manquerait des événements sans aucune erreur.
+## Not done yet
+
+The purge of finished runs and old events. Once written, it must delete only the events already
+delivered and older than the oldest unfinished run. Otherwise, `waitFor` would miss events without any
+error.

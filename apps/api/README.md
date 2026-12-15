@@ -1,244 +1,178 @@
 # @repo/api
 
-API NestJS 12 sur Express, construite par le CLI Nest avec Rspack. C'est la seule app qui
-écrit en base (rôle `app_rw`). Au départ, elle ne sert que sa santé : les routes du projet
-s'ajoutent en modules, validées et sérialisées avec les schémas zod de `@repo/schemas`
-(Standard Schema).
+A NestJS 12 API on Express, built by the Nest CLI with Rspack. It is the only app that writes to the
+database (role `app_rw`). Its routes are modules, validated and serialized with the zod schemas of
+`@repo/schemas` (Standard Schema).
 
-- `/health` (terminus) et `/docs` (Swagger).
-- Au démarrage : applique les migrations en attente
+- `/health` (terminus) and `/docs` (Swagger).
+- As it starts, it applies the pending migrations
   ([ADR 0005](../../docs/decisions/0005-migrations.md)).
-- Sécurité : en-têtes de sécurité et protection CSRF de Nest 12.1. L'API écoute sur `127.0.0.1`
-  (`HOST`), et ne répond qu'aux requêtes adressées à `localhost`, à un sous-domaine de
-  `localhost`, à une adresse IP ou à un nom d'`ALLOWED_HOSTS` (séparés par des virgules ; un
-  point devant prend les sous-domaines) : une page d'un autre site, que le DNS fait pointer sur la
-  machine (DNS rebinding), reçoit une 403. L'image Docker écoute sur toutes ses interfaces, que
-  seul Caddy atteint, et la pile de production met `ALLOWED_HOSTS` à `SITE_ADDRESS`.
+- Security: the security headers and the CSRF protection of Nest 12.1. The API listens on `127.0.0.1`
+  (`HOST`), and only answers requests addressed to `localhost`, to a subdomain of `localhost`, to an IP
+  address or to a name of `ALLOWED_HOSTS` (separated by commas; a leading dot takes the subdomains): a page
+  of another site that the DNS points at the machine (DNS rebinding) gets a 403.
+
+To add a route: a module in `AppModule`, its zod schemas in `@repo/schemas` (with a `.meta({ id })`, the
+name of the OpenAPI component), and method names that are unique across the controllers, since they name the
+hooks of the front end. Then `pnpm turbo run generate` generates the client of the front end again. In the
+tests, `apiClient(app)` of `src/testing.ts` calls the API.
+
+Commands: `pnpm turbo run dev --filter=@repo/api`, with the `.env` that `pnpm bootstrap` writes, and
+`pnpm turbo run openapi --filter=@repo/api`, which writes `openapi.json` for the client of the front end.
 
 <!-- feature:queue -->
 
 ## Bus
 
-`ValkeyModule` ouvre la connexion à Valkey, que `/health` vérifie. Les workers des jobs
-(`defineJob` de `@repo/queue`) s'appuient dessus.
+`ValkeyModule` opens the connection to Valkey, which `/health` checks. The workers of the jobs (`defineJob`
+of `@repo/queue`) rely on it.
 
 <!-- end feature:queue -->
 
-## Projets et environnements
+## Projects and environments
 
-`ProjectsModule` (`src/projects`) garde les projets de l'outil, leurs applications et leurs
-environnements (tables `projects`, `applications`, `environments`), et ce que chaque environnement
-déploie de chaque application (`deployments` : une adresse, et pour une API sa clé), puis relaie à
-l'interface ce que l'API d'administration d'un environnement dit de ses runs (`/admin/v1` du
-projet généré, lue par sa première API). Projets et environnements ont un identifiant tiré de leur
-nom, numéroté s'il est pris, fixé ensuite (ADR 0017), ou celui que donne le formulaire (`new` est
-pris par les pages de la console).
+`ProjectsModule` (`src/projects`) keeps the projects of the tool, their applications and their environments
+(tables `projects`, `applications`, `environments`), and what each environment deploys of each application
+(`deployments`: an address, and for an API its key). It then relays to the console what the admin API of an
+environment says of its runs (`/admin/v1` of the generated project). Projects and environments have an
+identifier made from their name, numbered if taken and fixed afterwards (ADR 0017), or the one the form
+gives (`new` is taken by the pages of the console).
 
-- `POST /projects` crée un projet, et s'il les donne ses applications (12 au plus, chacune son
-  identifiant, celui de `apps/<id>.json`, son nom et son type, `api` ou `web`) et son premier
-  environnement, en une transaction. `PATCH /projects/:id` le renomme.
-- `POST /projects/:id/applications` ajoute une application (409 si son identifiant ou son nom est
-  pris, 400 au-delà de 12, même pour deux ajouts en même temps), dans un groupe ou aucun
-  (`group`) ; `PATCH` la renomme et la range (`group` omis : il reste ; `null` : elle le quitte),
-  son identifiant et son type restent ; `DELETE` la retire, et chaque environnement oublie son
-  adresse et sa clé.
-- `POST /projects/:id/environments` prend ce que l'environnement déploie de chaque application
-  (`deployments`, chacune une fois : un formulaire qui n'en connaît pas une est en retard, 409).
-  `PUT …/environments/:id` l'enregistre de même. Une API
-  déployée demande sa clé, sauf à l'adresse pour laquelle la clé gardée a été scellée : changer
-  l'adresse demande la clé de nouveau, une clé gardée ne part jamais vers une autre adresse. Une
-  application web n'a pas de clé. Une application que l'environnement ne déploie plus est oubliée,
-  avec sa clé.
-- Les runs d'un environnement sont une seule liste : ses API partagent la base. Une seule les lit,
-  celle de la plus haute révision qui répond, la dernière qui les a lus d'abord à égalité ; si elle
-  échoue comme un environnement échoue, l'outil passe à la suivante, et reprend celle qui a
-  échoué après 30 s. Jamais une API où une autre application répond (`mismatch` : sa `meta` dit
-  un autre identifiant, révision 2). Les routes relayées (`meta`, `workflows`, `engine`, `runs`)
-  passent toutes par elle.
-- `GET …/environments/:id/health` dit comment répond chaque application (une API par sa `meta`,
-  une application web par sa page) et répartit les runs lus une fois entre elles, d'après les
-  workflows que décrit chacune (`GET /admin/v1/app`, révision 2) : un workflow que deux
-  décrivent compte pour la première déclarée (`claimedTwice`), un que personne ne décrit compte à
-  part (`unattributed`), et une application qui décrit un workflow durable que la base ne connaît
-  pas lit sans doute une autre base (`notInDatabase`) : ses chiffres ne sont pas donnés. La
-  réponse est partagée 5 s entre ceux qui la demandent, et relue dès que l'environnement est
-  enregistré, supprimé ou redéployé en Dev (une autre clé, une autre adresse). Jamais 424.
-- `GET …/environments/:id/plan` donne ce que dit chaque API d'elle-même : lu maintenant, sinon la
-  dernière description gardée (`deployments.plan`, jamais un run), avec le problème de la
-  lecture. La description gardée n'est réécrite que si elle change, ou au bout de 5 minutes, et
-  seulement à l'adresse d'où elle a été lue.
-- `GET` et `PUT /projects/:id/layout` gardent où sont les boîtes du Flux, une fois pour le projet
-  (64 au plus, `app:<id>` ou `database`) ; le dernier enregistré gagne, et les boîtes
-  d'applications que le projet n'a plus sont oubliées.
-- `POST /connection-tests` essaie une adresse avant de l'enregistrer : l'API d'administration
-  d'une API, avec la clé donnée dans le corps (jamais dans l'adresse) ou celle que l'outil garde
-  pour cette application, à sa propre adresse seulement (400 sinon, rien n'est envoyé), lue sans
-  le cache d'une minute ; ou la page d'une application web, sans clé. Elle répond 200 avec l'état
-  (`up` ou le problème), l'application qui a répondu (`self`, révision 2) et le temps de réponse,
-  jamais 424.
+- `POST /projects` creates a project with, if given, its applications (12 at most) and its first environment,
+  in one transaction. `PATCH /projects/:id` renames it.
+- `POST /projects/:id/applications` adds an application (409 if its identifier or name is taken, 400 beyond
+  12), in a group or not. `PATCH` renames it and moves it between groups (`group` left out: it stays; `null`:
+  it leaves), while its identifier and type stay. `DELETE` removes it, and each environment forgets its
+  address and its key.
+- `POST /projects/:id/environments` takes what the environment deploys of each application (`deployments`, each
+  one once: a form that does not know one of them is out of date, 409). `PUT …/environments/:id` saves it the
+  same way. An application the environment no longer deploys is forgotten, with its key.
+- `GET` and `PUT /projects/:id/layout` keep the place of the boxes of the Flow, once for the project (64 at
+  most); the last save wins, and the boxes of removed applications are forgotten.
+- `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId`: the saved views of the runs, a name and the
+  conditions of the page, fifty at most.
+- `POST /connection-tests` tries an address before it is saved, with the key in the body (never in the address)
+  or the one the tool keeps for that application, at its own address only. It answers 200 with the state (`up`
+  or the problem), the application that answered (`self`) and the response time, never 424.
 
-- L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
-  au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.
-- Un environnement « Sur votre machine » (`readByBrowser`, Local, ADR 0020) est lu par le
-  navigateur, avec la clé qu'il garde : l'API garde ses adresses, refuse une clé (400) et oublie
-  celles qu'elle gardait, et ne l'appelle jamais : ses routes de lecture lui répondent 409. Un par
-  projet (409), jamais déployé par l'outil (400).
-- La clé `ADMIN_API_KEY` d'un environnement (32 à 512 caractères ASCII visibles) est scellée en
-  AES-256-GCM avec `ENVIRONMENT_KEYS_SECRET`, qu'écrit `pnpm bootstrap` (en production :
-  `openssl rand -hex 32`, gardé à part de la base ; l'API refuse de démarrer sans lui) : une
-  copie de la base ne donne aucune clé. Le scellé (format `v2`) est lié au déploiement et à
-  son adresse : changer l'adresse en base, ou copier la clé dans une autre ligne, la rend
-  illisible (erreur 500) au lieu de l'envoyer ailleurs. Une clé scellée en `v1` est encore lue,
-  et scellée de nouveau en `v2` au premier appel. L'API ne rend jamais une clé, ni dans ses
-  réponses ni dans ses messages d'erreur, et ne l'ouvre que pour appeler l'environnement.
-- Un appel à un environnement attend 5 s au plus, réponse comprise, et ne suit pas les
-  redirections, qui pourraient porter la clé ailleurs : il dit où elle mène (origine et chemin),
-  pour qu'on donne cette adresse. Il lit 16 Mo au plus de réponse, décompressée, et annule le
-  reste. Sa réponse est lue avec le contrat de `@repo/schemas` (`admin.ts`). Les pages qui
-  demandent la même chose au même moment partagent un seul appel, par un pool de connexions
-  gardées ouvertes (undici). Il en ouvre 6 au plus par origine d'un environnement, comme un
-  navigateur vers un hôte : beaucoup de pages qui le lisent à la fois attendent qu'une se libère,
-  dans les 5 s de leur appel, au lieu d'ouvrir autant de connexions.
-- L'outil ne se connecte qu'aux adresses que permet `ENVIRONMENT_ADDRESSES` ; une adresse
-  refusée répond 424 `blocked`, avec l'adresse où elle mène et pourquoi, et la page de
-  l'environnement le dit (« Adresse bloquée »). Il le vérifie au moment de la connexion, sur
-  l'adresse où il se connecte, sans résoudre le nom une seconde fois : toutes les adresses d'un
-  nom doivent être permises, et une adresse IP écrite dans l'adresse de l'environnement, que Node
-  joint sans résolution, est vérifiée aussi.
-  - `any` (par défaut) refuse ce qui n'est jamais une API d'administration : le lien local, où
-    les clouds servent les métadonnées de leurs serveurs (`169.254.0.0/16`, `fe80::/10`), les
-    autres adresses de métadonnées et d'agents qu'ils publient (`fd00:ec2::254` et
-    `fd00:ec2::23` chez AWS, `fd20:ce::254` chez Google, `fd00:c1::a9fe:a9fe` et `192.0.0.192`
-    chez Oracle, `100.100.100.200` chez Alibaba, `168.63.129.16` chez Azure), `0.0.0.0/8` et
-    `::`, qui mènent au serveur lui-même, le multicast (`224.0.0.0/4`, `ff00::/8`) et les
-    adresses réservées (`240.0.0.0/4`, dont `255.255.255.255`), ainsi que les formes IPv6 qui
-    portent une de ces adresses IPv4 (`::ffff:a.b.c.d`, `::a.b.c.d`, `64:ff9b::/96`, 6to4).
-  - `public` refuse en plus toute adresse que l'internet n'achemine pas : la boucle locale
-    (`127.0.0.0/8`, `::1`), les réseaux privés (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
-    `fc00::/7`), `100.64.0.0/10`, les plages de documentation et de tests, et leurs formes IPv6.
-    Choisissez-le pour un outil sur un serveur dont tous les environnements sont sur internet :
-    une adresse d'environnement ne mène alors ni au serveur ni à son réseau. Gardez `any` quand
-    des environnements tournent sur la machine ou le réseau local. Dans l'image de l'outil :
-    `-e ENVIRONMENT_ADDRESSES=public` au `docker run` (`docs/user/installation.md`).
-- Ce qui échoue chez lui répond 424, avec son problème : `unreachable`, `refused`, `closed`,
-  `incompatible`, `failed`, `blocked`, ou `outdated` quand le projet sert une révision trop
-  ancienne pour ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il
-  refuse) repart en 400, avec le début de son message ; ailleurs, c'est l'outil qui a fait la
-  requête, et c'est un `failed`. Un run ou une étape absents répondent 404, sauf si l'API
-  d'administration est fermée (`closed`), ce que dit sa `meta`. Jamais 502 ni 504, pour
-  l'environnement comme pour un dépôt distant : Cloudflare met sa page à leur place, et la
-  console perdrait le problème.
-  `GET …/health` ne répond jamais 424 : le problème d'une application est dans sa ligne.
-- `GET …/runs` relaie les conditions de la révision 3 (plusieurs workflows et statuts, version,
-  période, durée, mots de l'erreur et de l'entrée, étape, tri) et `GET …/runs/facets` leurs
-  comptes ; à un projet plus ancien, ce que seule la révision 3 lit répond `outdated` (ADR 0018).
-- `GET …/stats/runs|durations|steps|errors` relaie les statistiques d'une période (révision 8,
-  ADR 0026) : sa requête vérifiée puis envoyée telle quelle, une 400 du projet (une période qu'il
-  refuse) repartant en 400 ; à un projet plus ancien, `outdated`.
-- `GET …/applications/:applicationId/metrics|logs` relaie ce qu'une API de l'environnement mesure
-  d'elle-même et la fin de ses journaux (révision 9, ADR 0027), lus à cette API seule : sa requête
-  vérifiée puis envoyée telle quelle ; à un projet plus ancien, `outdated`.
-- `POST …/applications/:applicationId/runs/:runId/cancel|pause|resume|retry|relaunch` et
-  `PUT …/applications/:applicationId/workflows/:slug/enabled` relaient les actions sur les runs et
-  les workflows (révision 10, ADR 0028) à l'API qui fait tourner le workflow, une fois chacune :
-  un 404 ou un 409 de l'API (un run d'une autre application, une action qui ne s'applique pas à
-  son statut) repart avec ce qu'elle dit ; à un projet plus ancien, `outdated`. Staging et
-  Production les reçoivent aussi : c'est la console qui demande d'y taper le nom de
-  l'environnement.
-- `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId` : les vues enregistrées des runs
-  du projet, un nom et les conditions de la page, cinquante au plus.
-- `GET …/applications/:applicationId/routes` lit les routes d'une API dans l'OpenAPI qu'elle sert
-  (`/docs-json`), sans sa clé.
-- L'outil lit d'abord la révision de l'environnement (`meta`, gardée 60 s), et ne lui demande que
-  ce qu'elle sait : un projet de révision 0, qui n'a pas de `meta`, répond 404 comme une API
-  fermée, et une page vide de runs les départage. À partir de la révision 1, l'état ne compte que les
-  runs pas finis (`counts=active`) et ce qui s'est passé en 24 h, au lieu de toute la table.
-- Pas de comptes tant que l'outil ne tourne que sur la machine de son propriétaire : la pile de
-  production ne doit pas être publiée avant eux (phase 9) sans un contrôle d'accès devant elle.
-  Une fois hébergé, `ENVIRONMENT_ADDRESSES=public` refuse aussi les adresses d'environnement
-  internes à son serveur (boucle locale, réseau privé).
+An environment "On your machine" (`readByBrowser`, Local, ADR 0020) is read by the browser, with the key the
+browser keeps: the API keeps its addresses, refuses a key (400) and never calls it, so its read routes answer 409. One per project, never deployed by the tool.
 
-Une route de plus : un module dans `AppModule`, ses schémas zod dans `@repo/schemas` (avec un
-`.meta({ id })`, le nom du composant OpenAPI), et des noms de méthodes uniques entre les
-contrôleurs, qui nomment les hooks du front. Puis `pnpm turbo run generate` régénère le client
-du front. Dans les tests, `apiClient(app)` de `src/testing.ts` appelle l'API, connecté quand
-elle demande une session.
+### Reading an environment
 
-## Le dépôt de chaque projet
+- The runs of an environment are a single list, because its APIs share the database. Only one of them reads
+  it: the one with the highest revision that answers. If it fails as an environment fails, the tool goes to the
+  next, and comes back to it after 30 s. Never an API where another application answers (`mismatch`: its `meta`
+  says another identifier).
+- The tool first reads the revision of the environment (`meta`, kept for 60 s), and only asks what it knows. What
+  an older project cannot answer is `outdated`.
+- `GET …/environments/:id/health` says how each application answers, and divides the runs among them by the
+  workflows each one describes. A workflow that two describe counts for the first one declared (`claimedTwice`);
+  one that none describes counts apart (`unattributed`); an application that describes a durable workflow the
+  database does not know probably reads another database (`notInDatabase`), and its figures are not given. The
+  response is shared for 5 s, and never 424: the problem of an application is in its row.
+- `GET …/environments/:id/plan` gives what each API says of itself: read now, or else the last description kept
+  (`deployments.plan`), with the problem of the read.
+- `GET …/runs` relays the conditions of revision 3, and `GET …/runs/facets` their counts (ADR 0018).
+- `GET …/stats/runs|durations|steps|errors` relays the statistics of a period (revision 8, ADR 0026).
+- `GET …/applications/:applicationId/metrics|logs` relays what an API measures of itself and the end of its logs
+  (revision 9, ADR 0027), read from that API alone.
+- `GET …/applications/:applicationId/routes` reads the routes of an API in the OpenAPI it serves
+  (`/docs-json`), without its key.
+- `POST …/applications/:applicationId/runs/:runId/cancel|pause|resume|retry|relaunch` and
+  `PUT …/applications/:applicationId/workflows/:slug/enabled` relay the actions (revision 10, ADR 0028) to the
+  API that runs the workflow, once each: a 404 or a 409 of the API goes back with what it says. Staging and
+  Production receive them too: the console asks for the name of the environment to be typed.
 
-L'exécuteur (`apps/executor`, ADR 0020) tient le dépôt git de chaque projet ; l'API l'appelle à
-`EXECUTOR_URL` avec `EXECUTOR_SECRET`, que `pnpm bootstrap` écrit, le même des deux côtés. La table
-`repositories` garde, par projet qui a un dépôt, l'adresse de son dépôt distant et son jeton,
-scellé avec `ENVIRONMENT_KEYS_SECRET` pour ce projet et cette adresse : ouvert seulement pour la
-requête qui en a besoin, jamais rendu à la page (seuls ses 4 derniers caractères le sont).
+### Failures
 
-- `PUT /projects/:id/repository` donne son dépôt au projet. `start: "empty"` : l'outil écrit le
-  monorepo de départ (la base du générateur et la première API du projet, formatés) et le commite
-  sur `defaultBranch`, puis, si `remote` est donné, le pousse vers ce dépôt, qui doit être vide.
-  `start: "remote"` : le dépôt donné, tel qu'il est, avec sa branche par défaut. Un échec ne laisse
-  rien derrière lui.
-- `PUT …/repository/remote` relie plus tard un dépôt distant vide, et y pousse toutes les
-  branches ; `PUT …/repository/token` remplace le jeton, gardé seulement si une récupération avec
-  lui passe ; `POST …/repository/fetch` reprend les branches du dépôt distant.
-- `POST …/repository/branches`, `GET …/repository/tree` et `GET …/repository/file` : une branche
-  depuis une autre (poussée), un dossier et un fichier d'une branche.
-- Ce qui échoue répond `{ statusCode, problem, message }` : `executor_unavailable` (503),
-  `remote_auth`, `remote_unreachable`, `remote_failed` (424), `remote_moved`, `remote_not_empty`,
-  `has_remote`, `no_remote`, `workspace_exists`, `branch_exists`, `branch_moved` (409),
-  `not_found`, `invalid`, `too_large`. `GET …/repository` répond même quand l'exécuteur se tait,
-  avec `workspace: null`.
-- Supprimer un projet supprime d'abord son espace dans l'exécuteur : s'il ne répond pas, 503, et
-  le projet reste.
-- L'image embarque la base du générateur (`dist/generator-base`, copiée par Rspack) et `oxfmt`,
-  qui formate le monorepo de départ.
+What fails in an environment answers 424 with its problem: `unreachable`, `refused`, `closed`, `incompatible`,
+`failed`, `blocked` or `outdated`. A 400 of the project on a condition goes back as a 400, with the start of its
+message. A missing run or step answers 404, unless the admin API is closed. Never 502 or 504, for an environment
+or for a remote repository: Cloudflare puts its own page in their place, and the console would lose the problem.
 
-### Les brouillons
+### Keys and addresses
 
-La table `drafts` garde les brouillons de l'éditeur, par projet, branche et chemin : leur texte
-(null pour un fichier supprimé), le commit d'où ils partent (`base`) et le blob du fichier à ce
-commit (`baseSha`, null pour un nouveau fichier).
+- The address of an environment is in http(s), without credentials, `?` or `#`, 2,048 characters at most; the
+  tool keeps its origin and its path.
+- The `ADMIN_API_KEY` of an environment (32 to 512 visible ASCII characters) is sealed in AES-256-GCM with
+  `ENVIRONMENT_KEYS_SECRET`, which `pnpm bootstrap` writes (the supervisor does in the image): a copy of the
+  database gives no key. The seal (format `v2`) is bound to the deployment and its address: changing the address
+  in the database, or copying the key to another row, makes it unreadable instead of sending it elsewhere. The
+  API never returns a key, in a response or in an error, and changing the address asks for the key again.
+- A call waits 5 s at most, response included, and does not follow redirects, which could carry the key
+  elsewhere: it says where they lead. It reads 16 MB of response at most, decompressed. Pages that ask for the same
+  thing at the same time share one call, through a pool of open connections (undici), 6 at most per origin.
+- The tool only connects to the addresses `ENVIRONMENT_ADDRESSES` allows; a refused one answers 424 `blocked`,
+  with where it leads and why. It checks at the moment of the connection, on the address it connects to, without
+  resolving the name a second time.
+  - `any` (default) refuses what is never an admin API: the link-local ranges, where clouds serve the metadata of
+    their servers, the other metadata addresses they publish, `0.0.0.0/8`, multicast, the reserved ranges, and the
+    IPv6 forms that carry one of them. The list is in `src/projects/addresses.ts`.
+  - `public` also refuses every address the internet does not route: the loopback, private networks,
+    `100.64.0.0/10`, the documentation and test ranges. Choose it for a tool on a server whose environments are all
+    on the internet (`-e ENVIRONMENT_ADDRESSES=public`, `docs/user/installation.md`). Keep `any` when environments
+    run on the machine or the local network.
 
-- `GET …/repository/drafts?branch=` liste les brouillons d'une branche, avec leur genre (ajouté,
-  modifié, supprimé), s'ils sont dépassés (`stale` : la branche a changé le fichier depuis) et
-  s'ils gardent des marques de conflit. `GET …/drafts/file`, `PUT …/drafts` (le dernier
-  enregistrement gagne) et `DELETE …/drafts` lisent, enregistrent et abandonnent un brouillon.
-- `POST …/drafts/merge` fusionne un brouillon avec le fichier de la tête de la branche
-  (`git merge-file` dans l'exécuteur) : il part alors de la tête.
-- `POST …/repository/commits` commite les brouillons nommés, sur la tête de la branche, avec
-  l'auteur que donne la page : refus `draft_stale` pour un brouillon dépassé, `draft_conflicts`
-  pour un brouillon qui garde des marques. Les brouillons commités partent, sauf ceux enregistrés
-  de nouveau entre-temps.
+The tool has no accounts: never publish it without access control in front of it.
 
-- **Les branches protégées (ADR 0020).** Chaque environnement porte la branche qu'il fait
-  tourner (`branch`) et un drapeau `protected`, réglés dans son formulaire. La branche d'un
-  environnement protégé refuse brouillons, fusions et commits (`branch_protected`, 409) : elle
-  s'ouvre en lecture seule dans l'éditeur. Une fois GitHub ou GitLab reliés, leurs règles
-  prendront le relais.
+## The repository of each project
 
-- **Les vérifications (ADR 0019).** Chaque commit de l'outil lance, en tâche de fond, les
-  vérifications de sa branche dans l'exécuteur : installation (`pnpm install`), puis types et lint.
-  `POST …/repository/checks` les relance, `GET …/repository/jobs` et `…/jobs/:jobId` en donnent
-  l'état et la fin des journaux ; l'éditeur montre le dernier.
+The executor (`apps/executor`, ADR 0020) holds the git repository of each project; the API calls it at
+`EXECUTOR_URL` with `EXECUTOR_SECRET`, which `pnpm bootstrap` writes, the same on both sides. The `repositories`
+table keeps the address of the remote repository and its token, sealed for that project and that address: opened only
+for the request that needs it, and never returned to the page (only its last 4 characters are).
 
-- **Le serveur de langage (ADR 0019).** `…/repository/lsp?branch=<branche>` est un WebSocket que
-  l'éditeur ouvre : l'API le relaie à l'exécuteur avec son secret, que la console ne voit jamais,
-  et lui passe ses fermetures telles quelles (4409 : la branche n'est pas encore installée). Il
-  refuse une page d'un autre site (son `Origin`) et un nom qui n'est pas le sien (`Host`), comme
-  toute requête ; un projet sans dépôt se ferme en 4404.
+- `PUT /projects/:id/repository` gives the project its repository. `start: "empty"`: the tool writes the starter
+  monorepo and commits it on `defaultBranch` then, if `remote` is given, pushes it to that repository, which must
+  be empty. `start: "remote"`: the given repository, as it is. A failure leaves nothing behind.
+- `PUT …/repository/remote` links an empty remote repository later and pushes every branch to it;
+  `PUT …/repository/token` replaces the token, kept only if a fetch with it works; `POST …/repository/fetch`
+  takes the branches of the remote again.
+- `POST …/repository/branches`, `GET …/repository/tree` and `GET …/repository/file`: a branch from another, a
+  folder and a file of a branch.
+- What fails answers `{ statusCode, problem, message }`, with values and a key when the console can say it in its
+  language: `executor_unavailable` (503), `remote_auth`, `remote_unreachable`, `remote_failed` (424),
+  `remote_moved`, `branch_moved`, `branch_protected`… (409), `not_found`, `invalid`, `too_large`.
+  `GET …/repository` answers even when the executor is silent, with `workspace: null`.
+- Deleting a project first deletes its workspace in the executor: if it does not respond, 503, and the project
+  stays.
+- The image holds the base of the generator (`dist/generator-base`, copied by Rspack) and `oxfmt`, which formats the
+  starter monorepo.
 
-- **Dev (ADR 0020, 0021).** Un environnement « déployé par l'outil » (`deployedByTool`, un par
-  projet) est Dev : l'exécuteur construit sa branche et lance chaque API du projet, avec sa base.
-  L'API donne la clé de chaque API et prend l'adresse que l'exécuteur donne ; elle redéploie Dev
-  après chaque commit sur sa branche, une récupération (ou un nouveau jeton) qui l'a déplacée,
-  une API ajoutée ou retirée, ou un changement de branche. Un nouveau nom ne le redéploie pas.
-  Un environnement qui devient Dev oublie les adresses et les clés saisies à la main ; celui qui
-  cesse de l'être est vérifié en entier avant que l'exécuteur n'arrête son Dev.
-  `GET …/environments/:environmentId/dev` dit le commit qui tourne, la tête de sa branche, son
-  dernier déploiement et l'état de chaque API avec ses journaux ;
-  `POST …/environments/:environmentId/dev/deploy` le redéploie. À la création d'un dépôt depuis
-  le monorepo de départ, l'API fait écrire et commiter sa première migration par l'exécuteur ;
-  elle répond une fois ce travail lancé, pour que la console suive aussitôt son installation.
+### Drafts
 
-Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
-et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
-front.
+The `drafts` table keeps the drafts of the editor, by project, branch and path: their text (null for a deleted file),
+the commit they start from (`base`) and the blob of the file at that commit (`baseSha`, null for a new file).
+
+- `GET …/repository/drafts?branch=` lists the drafts of a branch, with their kind, whether they are behind (`stale`:
+  the branch changed the file since) and whether they hold conflict markers. `GET …/drafts/file`, `PUT …/drafts`
+  (the last save wins) and `DELETE …/drafts` read, save and discard a draft.
+- `POST …/drafts/merge` merges a draft with the file at the head of the branch: it then starts from the head.
+- `POST …/repository/commits` commits the named drafts on the head of the branch, with the author the page gives.
+  It refuses a draft that is behind (`draft_stale`) or holds markers (`draft_conflicts`). Committed drafts go, except
+  those saved again in the meantime.
+
+### Branches, checks, language server
+
+- **Protected branches (ADR 0020).** Each environment carries the branch it runs (`branch`) and a `protected` flag.
+  The branch of a protected environment refuses drafts, merges and commits (`branch_protected`, 409): it opens read
+  only in the editor.
+- **Checks (ADR 0019).** Each commit of the tool starts the checks of its branch in the executor, in the background:
+  install, then types and lint. `POST …/repository/checks` runs them again, `GET …/repository/jobs` and
+  `…/jobs/:jobId` give their state and the end of their logs.
+- **Language server (ADR 0019).** `…/repository/lsp?branch=<branch>` is a WebSocket the editor opens: the API relays
+  it to the executor with its secret, which the console never sees, and passes its closings on (4409: the branch is
+  not installed yet). It refuses a page of another site (`Origin`) and a name that is not its own (`Host`).
+
+### Dev
+
+An environment "deployed by the tool" (`deployedByTool`, one per project) is Dev (ADR 0020, 0021): the executor builds
+its branch and runs each API of the project, with its database. The API gives the key of each API and takes the address
+the executor gives. It deploys Dev again after each commit on its branch, a fetch that moved it, an API added or
+removed, or a change of branch; not after a new name.
+
+`GET …/environments/:environmentId/dev` says the commit that runs, the head of its branch, its last deployment and the
+state of each API with its logs; `POST …/environments/:environmentId/dev/deploy` deploys it again. When a repository is
+created from the starter monorepo, the API has the executor write and commit its first migration, and answers once that
+job has started.

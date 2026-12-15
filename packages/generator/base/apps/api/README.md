@@ -1,20 +1,19 @@
 # {{APP_NAME}}
 
-Une API du projet, en NestJS. Ses workflows, ses fonctions et ses événements sont des fichiers
-TypeScript reconnus à leur suffixe (`.workflow.ts`, `.function.ts`, `.event.ts`), dans les modules
-de `src/` qui les fournissent ; les tables sont dans `packages/db`. Les API du projet partagent la
-base, et chacune fait tourner ses propres workflows.
+An API of the project, in NestJS. Its workflows, functions and events are TypeScript files known by
+their suffix (`.workflow.ts`, `.function.ts`, `.event.ts`), in the modules of `src/` that provide
+them; the tables are in `packages/db`. The APIs of the project share the database, and each one runs
+its own workflows.
 
-Pour la lancer, après `pnpm bootstrap` (voir le README du projet) :
+To start it, after `pnpm bootstrap` (see the README of the project):
 
 ```bash
 pnpm turbo run dev --filter={{APP_NAME}}
 ```
 
-Elle écoute sur le `PORT` de son `.env`. Au démarrage, elle applique les migrations en attente,
-puis démarre le moteur de workflows. `/health` vérifie Postgres et Valkey ; `/docs` affiche sa
-documentation OpenAPI, que `pnpm turbo run openapi --filter={{APP_NAME}}` écrit dans
-`openapi.json`.
+It listens on the `PORT` of its `.env`. As it starts, it applies the pending migrations, then starts
+the workflow engine. `/health` checks Postgres and Valkey; `/docs` shows its OpenAPI documentation,
+which `pnpm turbo run openapi --filter={{APP_NAME}}` writes to `openapi.json`.
 
-`/admin/v1` est l'API d'administration que lit l'outil no-code, derrière la clé `ADMIN_API_KEY` du
-`.env` : ses routes sont décrites dans `/docs`, sous « admin ».
+`/admin/v1` is the admin API the no-code tool reads, behind the key `ADMIN_API_KEY` of the `.env`:
+its routes are described in `/docs`, under "admin".

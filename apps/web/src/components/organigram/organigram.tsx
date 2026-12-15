@@ -1,4 +1,4 @@
-import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
+import { type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
 import {
   ChevronDown,
   ChevronRight,
@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { CodeChip } from "#src/components/code-text";
 import {
@@ -30,6 +31,7 @@ import {
 } from "#src/components/organigram/adding";
 import {
   attemptsOf,
+  conditionSaid,
   describe,
   endOf,
   firstLine,
@@ -218,6 +220,7 @@ const NODE =
 
 /** One node: a button that opens its drawer, and for a step, its Pour défaire folded under it. */
 function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection }) {
+  const { t } = useTranslation("parts");
   const [unfolded, setUnfolded] = useState(false);
   const { icon, type, title, detail } = describe(node);
   const chosen = selection.selected === nodeId(node);
@@ -231,7 +234,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
   const counted = node.kind === "step" && acted !== undefined && node.database === undefined;
   // The key in mono, or the condition of a Si in words; the type at the right.
   const keyed = "key" in node || node.kind === "if";
-  const words = node.kind === "if" ? conditionInWords(node.condition) : undefined;
+  const words = node.kind === "if" ? conditionSaid(node.condition) : undefined;
   const inWords = node.kind === "if" && keyOfCondition(node) === undefined;
   const main = (
     <button
@@ -267,7 +270,11 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       ) : node.kind === "if" && words ? (
         !inWords && (
           <Line title={node.condition}>
-            Si <Sentence words={words} />
+            <Trans
+              t={t}
+              i18nKey="ifCondition"
+              components={{ condition: <Sentence words={words} /> }}
+            />
           </Line>
         )
       ) : node.kind === "code" ? (
@@ -288,7 +295,11 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       {node.kind === "step" && attemptsOf(node) && <Line>{attemptsOf(node)}</Line>}
       {node.kind === "step" && node.skipWith !== undefined && (
         <Line>
-          en cas d'échec, continuer avec <CodeChip code={node.skipWith} />
+          <Trans
+            t={t}
+            i18nKey="onFailure"
+            components={{ value: <CodeChip code={node.skipWith} /> }}
+          />
         </Line>
       )}
       {node.kind === "step" &&
@@ -296,15 +307,21 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
         node.emits &&
         node.emits.length > 0 && (
           <Line>
-            émet <span className="font-mono">{node.emits.join(", ")}</span>
+            <Trans
+              t={t}
+              i18nKey="emits"
+              values={{ events: node.emits.join(", ") }}
+              components={{ events: <span className="font-mono" /> }}
+            />
           </Line>
         )}
     </button>
   );
   if (node.kind !== "step" || !framed) return main;
   const [undo] = node.undo;
-  const undoKey = undo && "key" in undo ? undo.key : "défaire";
-  const undoAttempts = undo?.kind === "step" && undo.attempts ? ` · ${undo.attempts} essais` : "";
+  const undoKey = undo && "key" in undo ? undo.key : t("undo.key");
+  const undoAttempts =
+    undo?.kind === "step" && undo.attempts ? ` · ${t("attempts", { count: undo.attempts })}` : "";
   const undoDetail = undo?.kind === "step" && undo.detail ? ` · ${undo.detail}` : "";
   const summary = acted && actionSummary(acted);
   return (
@@ -322,7 +339,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
             <button
               type="button"
               aria-expanded={actionsOpen}
-              aria-label={`${actionsOpen ? "Replier" : "Déplier"} les actions de ${title}`}
+              aria-label={t(actionsOpen ? "actions.fold" : "actions.unfold", { name: title })}
               onClick={() => setActionsOpenAs(!actionsOpen)}
               className="absolute top-[9px] right-2 flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -333,7 +350,10 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
               )}
             </button>
             {actionsOpen ? (
-              <ol aria-label={`Actions de ${title}`} className="flex flex-col gap-1 px-2.5 pb-2.5">
+              <ol
+                aria-label={t("actions.of", { name: title })}
+                className="flex flex-col gap-1 px-2.5 pb-2.5"
+              >
                 {acted.map((row, index) => (
                   <ActionBox
                     key={actionKey(row)}
@@ -369,7 +389,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
           <button
             type="button"
             aria-expanded={unfolded}
-            title={`Pour défaire : ${undoKey}${undoDetail}${undoAttempts}`}
+            title={`${t("undo.named", { name: undoKey })}${undoDetail}${undoAttempts}`}
             onClick={() => setUnfolded(!unfolded)}
             className={cn(
               "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
@@ -382,7 +402,12 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
               <ChevronRight aria-hidden className="size-3" />
             )}
             <Undo2 aria-hidden className="size-3" />
-            Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
+            <Trans
+              t={t}
+              i18nKey="undo.of"
+              values={{ name: undoKey }}
+              components={{ step: <span className="font-mono text-foreground/85" /> }}
+            />
             {undoAttempts}
           </button>
         )}
@@ -391,7 +416,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       {unfolded && (
         <>
           <span aria-hidden className="h-2.5 w-px bg-wire" />
-          <Part label="Pour défaire" tone="muted" icon={Undo2}>
+          <Part label={t("undo.title")} tone="muted" icon={Undo2}>
             <Flow nodes={node.undo} selection={selection} />
           </Part>
         </>
@@ -471,6 +496,7 @@ function FailNode({
   selection: Selection;
   insideTry: boolean;
 }) {
+  const { t } = useTranslation("parts");
   const chosen = selection.selected === nodeId(node);
   return (
     <span className="flex flex-col items-center">
@@ -486,13 +512,22 @@ function FailNode({
       >
         <OctagonX aria-hidden className="size-3.5 flex-none text-destructive" />
         <span className="truncate">
-          Échouer {node.status !== undefined && <span className="font-mono">{node.status}</span>}{" "}
-          {node.message && <span>« {node.message} »</span>}
+          {node.status === undefined ? (
+            t("kinds.fail")
+          ) : (
+            <Trans
+              t={t}
+              i18nKey="failStatus"
+              values={{ status: node.status }}
+              components={{ status: <span className="font-mono" /> }}
+            />
+          )}{" "}
+          {node.message && <span>{t("quoted", { text: node.message })}</span>}
         </span>
       </button>
       {insideTry && (
         <span className="mt-1 text-[11px] whitespace-nowrap text-muted-foreground">
-          va dans « En cas d'échec »
+          {t("toCatch")}
         </span>
       )}
     </span>
@@ -510,8 +545,9 @@ function ReturnNode({
   node: Extract<OutlineNode, { kind: "return" }>;
   selection: Selection;
 }) {
+  const { t } = useTranslation("parts");
   const chosen = selection.selected === nodeId(node);
-  const verb = node.leaves === undefined ? "Rendre" : "Sortir du groupe";
+  const verb = node.leaves === undefined ? t("kinds.return") : t("kinds.leave");
   return (
     <button
       type="button"
@@ -527,22 +563,29 @@ function ReturnNode({
       <CornerDownLeft aria-hidden className="size-3.5 flex-none text-muted-foreground" />
       {node.leaves === undefined ? (
         <span className="truncate">
-          Rendre{" "}
-          {node.value ? (
-            <CodeChip code={node.value} />
-          ) : (
-            <span className="text-muted-foreground">rien</span>
-          )}
+          <Trans
+            t={t}
+            i18nKey="returnValue"
+            components={{
+              value: node.value ? (
+                <CodeChip code={node.value} />
+              ) : (
+                <span className="text-muted-foreground">{t("nothing")}</span>
+              ),
+            }}
+          />
         </span>
       ) : (
         <span className="truncate">
-          Sortir du groupe
           {node.value ? (
-            <>
-              {" "}
-              avec <CodeChip code={node.value} />
-            </>
-          ) : null}
+            <Trans
+              t={t}
+              i18nKey="leaveWith"
+              components={{ value: <CodeChip code={node.value} /> }}
+            />
+          ) : (
+            t("kinds.leave")
+          )}
         </span>
       )}
     </button>
@@ -630,6 +673,7 @@ function Branch({
   merges: boolean;
   into: Into;
 }) {
+  const { t } = useTranslation("parts");
   // Where parts are added, a branch with none says where its first goes, and its wire leaves room
   // for the « + » above its first part.
   const adding = selection.adds !== undefined;
@@ -650,7 +694,9 @@ function Branch({
       />
       <span aria-hidden className="h-2.5 w-px bg-wire" />
       {nodes.length === 0 && !adding ? (
-        <span className={cn(LABEL, "border-dashed text-muted-foreground")}>{label} : rien</span>
+        <span className={cn(LABEL, "border-dashed text-muted-foreground")}>
+          {t("branch.empty", { branch: label })}
+        </span>
       ) : (
         <>
           <span className={cn(LABEL, "bg-card")}>{label}</span>
@@ -690,6 +736,7 @@ function Branches({
   insideTry: boolean;
   followed: boolean;
 }) {
+  const { t } = useTranslation("parts");
   const grid = useRef<HTMLDivElement>(null);
   const [join, setJoin] = useState<{ left: number; right: number }>();
   const leftGoesOn = followed && !stops(node.whenTrue);
@@ -727,26 +774,26 @@ function Branches({
     <div
       ref={grid}
       role="group"
-      aria-label={`Branches de ${describe(node).title}`}
+      aria-label={t("branches", { name: describe(node).title })}
       className="relative grid w-max grid-cols-[max-content_max-content]"
     >
       <Branch
         side="left"
-        label="Alors"
+        label={t("branch.then")}
         nodes={node.whenTrue}
         selection={selection}
         insideTry={insideTry}
         merges={followed}
-        into={{ block: node, branch: "then", label: "dans Alors" }}
+        into={{ block: node, branch: "then", label: t("in.then") }}
       />
       <Branch
         side="right"
-        label="Sinon"
+        label={t("branch.else")}
         nodes={node.whenFalse}
         selection={selection}
         insideTry={insideTry}
         merges={followed}
-        into={{ block: node, branch: "else", label: "dans Sinon" }}
+        into={{ block: node, branch: "else", label: t("in.else") }}
       />
       {join && (
         <span
@@ -843,6 +890,7 @@ function Piece({
   followed: boolean;
   insideTry: boolean;
 }) {
+  const { t } = useTranslation("parts");
   switch (node.kind) {
     case "fail":
       return <FailNode node={node} selection={selection} insideTry={insideTry} />;
@@ -866,11 +914,19 @@ function Piece({
               <span className="truncate text-[11.5px] whitespace-nowrap text-muted-foreground">
                 {node.while === undefined ? (
                   <>
-                    Pour chaque élément de <CodeChip code={node.over} />
+                    <Trans
+                      t={t}
+                      i18nKey="forEachOf"
+                      components={{ items: <CodeChip code={node.over} /> }}
+                    />
                   </>
                 ) : (
                   <>
-                    Répéter tant que <Sentence words={conditionInWords(node.while)} />
+                    <Trans
+                      t={t}
+                      i18nKey="repeatWhile"
+                      components={{ condition: <Sentence words={conditionSaid(node.while)} /> }}
+                    />
                   </>
                 )}
               </span>
@@ -882,7 +938,7 @@ function Piece({
               nodes={node.body}
               selection={selection}
               insideTry={insideTry}
-              into={{ block: node, label: "dans la boucle" }}
+              into={{ block: node, label: t("in.loop") }}
             />
           </div>
         </Frame>
@@ -901,9 +957,9 @@ function Piece({
             >
               <IconSquare icon={Group} chosen={selection.selected === nodeId(node)} />
               <span className="truncate font-mono font-medium">{node.key}</span>
-              <span className="text-[11.5px] text-muted-foreground">Groupe</span>
+              <span className="text-[11.5px] text-muted-foreground">{t("kinds.group")}</span>
               <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">
-                {count} étape{count > 1 ? "s" : ""}
+                {t("stepCount", { count })}
               </span>
             </button>
           }
@@ -913,7 +969,7 @@ function Piece({
               nodes={node.body}
               selection={selection}
               insideTry={insideTry}
-              into={{ block: node, label: "dans le groupe" }}
+              into={{ block: node, label: t("in.group") }}
             />
           </div>
         </Frame>
@@ -932,9 +988,9 @@ function Piece({
               className="-mx-3 flex h-full flex-1 items-center gap-2 rounded-t-[11px] px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <IconSquare icon={Shield} chosen={selection.selected === nodeId(node)} />
-              <span className="text-[11.5px] text-muted-foreground">Essayer</span>
+              <span className="text-[11.5px] text-muted-foreground">{t("kinds.try")}</span>
               <span className="ml-auto text-[11.5px] text-muted-foreground">
-                {count} étape{count > 1 ? "s" : ""}
+                {t("stepCount", { count })}
               </span>
             </button>
           }
@@ -944,26 +1000,26 @@ function Piece({
               nodes={node.try}
               selection={selection}
               insideTry={node.catch.length > 0}
-              into={{ block: node, branch: "try", label: "dans Essayer" }}
+              into={{ block: node, branch: "try", label: t("in.try") }}
             />
           </div>
           {(node.catch.length > 0 || node.finally.length > 0) && (
             <div className="flex flex-col gap-3 border-t px-3 py-3.5">
               {node.catch.length > 0 && (
-                <Part label="En cas d'échec" tone="danger">
+                <Part label={t("branch.catch")} tone="danger">
                   <Flow
                     nodes={node.catch}
                     selection={selection}
-                    into={{ block: node, branch: "catch", label: "dans En cas d'échec" }}
+                    into={{ block: node, branch: "catch", label: t("in.catch") }}
                   />
                 </Part>
               )}
               {node.finally.length > 0 && (
-                <Part label="Toujours" tone="muted">
+                <Part label={t("branch.finally")} tone="muted">
                   <Flow
                     nodes={node.finally}
                     selection={selection}
-                    into={{ block: node, branch: "finally", label: "dans Toujours" }}
+                    into={{ block: node, branch: "finally", label: t("in.finally") }}
                   />
                 </Part>
               )}
@@ -985,6 +1041,7 @@ function TriggerNode({
   workflow: IndexedWorkflow;
   inputFields: string[] | undefined;
 }) {
+  const { t } = useTranslation("parts");
   const { trigger } = workflow;
   const event = trigger.type === "event" ? (trigger.event ?? trigger.reference?.local) : undefined;
   const route =
@@ -996,22 +1053,34 @@ function TriggerNode({
         <span className="truncate">
           {event !== undefined ? (
             <>
-              Quand <span className="font-mono font-medium">{event}</span> est émis
+              <Trans
+                t={t}
+                i18nKey="trigger.event"
+                values={{ event }}
+                components={{ event: <span className="font-mono font-medium" /> }}
+              />
             </>
           ) : route !== undefined ? (
-            "Quand on appelle sa route"
+            t("trigger.route")
           ) : trigger.type === "manual" ? (
-            "Lancé à la main"
+            t("trigger.manual")
           ) : (
-            "Déclencheur inconnu"
+            t("trigger.unknown")
           )}
         </span>
-        <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">Déclencheur</span>
+        <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">
+          {t("trigger.label")}
+        </span>
       </span>
       {route && <HttpLine detail={route} />}
       {inputFields && inputFields.length > 0 && (
         <Line>
-          entrée <span className="font-mono">{inputFields.join(", ")}</span>
+          <Trans
+            t={t}
+            i18nKey="trigger.input"
+            values={{ fields: inputFields.join(", ") }}
+            components={{ fields: <span className="font-mono" /> }}
+          />
         </Line>
       )}
     </div>
@@ -1050,6 +1119,7 @@ export function Organigram({
   /** A merge on its way: the « + » stay where they are, disabled. */
   locked?: boolean;
 }) {
+  const { t } = useTranslation("parts");
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
   // A chart wider than the pane opens on its middle, where its trigger is, not on its left side:
@@ -1066,6 +1136,7 @@ export function Organigram({
   }, [shown]);
   const selection = { selected, action: selectedAction, onSelect, text, adds, locked };
   const end = endOf(workflow.trigger);
+  const named = workflow.slug ?? workflow.declaredAs;
   const zoomTo = (next: number) =>
     setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));
   return (
@@ -1076,7 +1147,9 @@ export function Organigram({
       >
         <div
           role="group"
-          aria-label={`Organigramme de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
+          aria-label={
+            named === undefined ? t("flowchartOfThis") : t("flowchartOf", { name: named })
+          }
           className="flex min-w-max flex-col items-center px-3 pt-5 pb-16"
           style={{ zoom }}
         >
@@ -1100,13 +1173,13 @@ export function Organigram({
       </div>
       <div
         role="group"
-        aria-label="Zoom"
+        aria-label={t("zoom.label")}
         className="absolute bottom-4 left-4 inline-flex items-center gap-0.5 rounded-[9px] border bg-popover p-0.5"
       >
         <button
           type="button"
-          aria-label="Dézoomer"
-          title="Dézoomer"
+          aria-label={t("zoom.out")}
+          title={t("zoom.out")}
           onClick={() => zoomTo(zoom - 0.1)}
           className="flex size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-accent"
         >
@@ -1114,16 +1187,16 @@ export function Organigram({
         </button>
         <button
           type="button"
-          title="Revenir à 100 %"
+          title={t("zoom.reset")}
           onClick={() => setZoom(1)}
           className="h-7 rounded-[7px] px-1.5 font-mono text-xs tabular-nums hover:bg-accent"
         >
-          {Math.round(zoom * 100)} %
+          {t("zoom.level", { percent: Math.round(zoom * 100) })}
         </button>
         <button
           type="button"
-          aria-label="Zoomer"
-          title="Zoomer"
+          aria-label={t("zoom.in")}
+          title={t("zoom.in")}
           onClick={() => zoomTo(zoom + 0.1)}
           className="flex size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-accent"
         >

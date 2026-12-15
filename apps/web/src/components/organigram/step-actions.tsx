@@ -13,11 +13,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { useTranslation } from "react-i18next";
 
 import { CodeText } from "#src/components/code-text";
 import { databaseDetail, lines } from "#src/components/organigram/outline-words";
 import { Button } from "#src/components/ui/button";
 import { SURFACE } from "#src/components/ui/menu";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { cn } from "#src/lib/utils";
 
 // The actions of a step written as a method (P11 C of the big test): a row each, in the order of
@@ -43,15 +46,10 @@ export interface ActionRow {
   kind: StepAction["kind"] | "no-row";
 }
 
-const DATABASE_LABELS = {
-  read: "Lire",
-  list: "Lire des lignes",
-  count: "Compter",
-  sum: "Additionner",
-  insert: "Insérer",
-  update: "Mettre à jour",
-  delete: "Supprimer",
-} as const;
+const DATABASE_LABELS = wordsOf(
+  ["read", "list", "count", "sum", "insert", "update", "delete"],
+  (operation) => i18n.t(`parts:actions.database.${operation}`),
+);
 
 /** The lines of a query's check: after the query, to the end of its action. */
 const checkLines = (action: Location, query: Location): Location => {
@@ -84,7 +82,9 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
         if (!noRow) return [row];
         const failure = [
           noRow.status ?? noRow.asCode?.status,
-          noRow.message === undefined ? noRow.asCode?.message : `« ${noRow.message} »`,
+          noRow.message === undefined
+            ? noRow.asCode?.message
+            : i18n.t("parts:quoted", { text: noRow.message }),
         ]
           .filter((part) => part !== undefined)
           .join(" ");
@@ -92,8 +92,10 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
           row,
           {
             icon: OctagonX,
-            label: "Si absent",
-            detail: failure ? `Échouer ${failure}` : "Échouer",
+            label: i18n.t("parts:actions.noRow"),
+            detail: failure
+              ? i18n.t("parts:actions.failWith", { failure })
+              : i18n.t("parts:kinds.fail"),
             mono: false,
             at: checkLines(action.at, database.at),
             kind: "no-row",
@@ -104,7 +106,7 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
         return [
           {
             icon: Globe,
-            label: "Appel HTTP",
+            label: i18n.t("parts:kinds.http"),
             ...(action.detail ? { detail: action.detail } : {}),
             mono: true,
             at: action.at,
@@ -116,7 +118,7 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
         return [
           {
             icon: Send,
-            label: "Émettre",
+            label: i18n.t("parts:kinds.emit"),
             ...(event ? { detail: event } : {}),
             mono: true,
             at: action.at,
@@ -128,15 +130,23 @@ export function actionRows(actions: readonly StepAction[]): ActionRow[] {
         return [
           {
             icon: CornerDownLeft,
-            label: "Rendre",
-            detail: action.value || "rien",
+            label: i18n.t("parts:kinds.return"),
+            detail: action.value || i18n.t("parts:nothing"),
             mono: action.value !== "",
             at: action.at,
             kind: "return",
           },
         ];
       case "code":
-        return [{ icon: Code, label: "Code", mono: false, at: action.at, kind: "code" }];
+        return [
+          {
+            icon: Code,
+            label: i18n.t("parts:kinds.block"),
+            mono: false,
+            at: action.at,
+            kind: "code",
+          },
+        ];
     }
   });
 }
@@ -246,6 +256,7 @@ export function ActionList({
   text: string | undefined;
   onShowCode: (line: number) => void;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const chosenItem = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -254,7 +265,7 @@ export function ActionList({
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
       <h3 id={id} className="text-xs font-medium text-muted-foreground">
-        Ses actions
+        {t("actions.title")}
       </h3>
       <ol className="flex flex-col gap-1.5">
         {rows.map((row, index) => {
@@ -296,7 +307,7 @@ export function ActionList({
                   variant="ghost"
                   size="xs"
                   className="ml-auto flex-none text-muted-foreground"
-                  title="Voir dans le code"
+                  title={t("drawer.showCode")}
                   onClick={() => onShowCode(row.at.line)}
                 >
                   <Code aria-hidden /> {lines(row.at)}

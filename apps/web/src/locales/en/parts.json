@@ -1,0 +1,366 @@
+{
+  "place": {
+    "start": "at the start of the workflow",
+    "add": "Add a part {{where}}",
+    "end": "at the end of the workflow",
+    "after": "after {{name}}",
+    "addOne": "Add a part",
+    "addIn": "Add {{where}}",
+    "inBlock": "{{place}} of {{name}}"
+  },
+  "add": {
+    "noNumbers": "The table {{table}} has no column of numbers to add up.",
+    "previewOf": "Preview: {{part}}",
+    "preview": "Preview",
+    "whenToUse": "When to use it:",
+    "draft": "A draft until the commit, like the part added.",
+    "code": "The code it writes",
+    "functionNotProvided": "{{file}} is created, but no module of this workflow provides its function: it cannot call it.",
+    "notUsable": "{{file}} is created, but cannot be used here.",
+    "notReadYet": "{{file}} is created as a draft, but the editor does not read it yet: choose it here in a moment.",
+    "filter": "Filter the parts",
+    "filterHint": "Filter: a name, or what it does",
+    "parts": "Parts",
+    "none": "No part matches “{{query}}”.",
+    "enterCreates": "Enter: create",
+    "enter": "Enter",
+    "waiting": "A change is being written: the addition waits for it to finish.",
+    "keys": "↑ ↓ choose · Enter add · Esc close",
+    "groups": {
+      "data": "Data",
+      "control": "Control",
+      "calls": "Calls",
+      "events": "Events",
+      "end": "End",
+      "workflows": "Workflows of the project",
+      "functions": "Functions of the project"
+    },
+    "kinds": {
+      "read": {
+        "label": "Read a row",
+        "does": "Reads the first row of a table that meets its conditions. It is kept under the name of the step, for the steps that follow.",
+        "when": "to find an order, a customer, a product."
+      },
+      "list": {
+        "label": "Read rows",
+        "does": "Reads the rows of a table that meet its conditions, a hundred at most. They are kept together under the name of the step: a list, to go through with “For each”.",
+        "when": "for the tasks of a project, the orders of a customer."
+      },
+      "count": {
+        "label": "Count rows",
+        "does": "Counts the rows of a table that meet its conditions. The number is kept under the name of the step: 0 when none meets them.",
+        "when": "to know how many orders are waiting, or whether a customer has already placed one."
+      },
+      "sum": {
+        "label": "Add up a column",
+        "does": "Adds up a column of numbers over the rows of a table that meet its conditions. The total is kept under the name of the step: 0 when none meets them.",
+        "when": "for the hours of a project, the amount of a customer's orders."
+      },
+      "insert": {
+        "label": "Insert a row",
+        "does": "Writes a row in a table; the columns it does not give take their default value.",
+        "when": "to record an order, a message received."
+      },
+      "update": {
+        "label": "Update",
+        "does": "Changes columns of the rows of a table that meet its conditions, which Postgres checks in the query.",
+        "when": "to mark an order as paid, to reduce a stock."
+      },
+      "delete": {
+        "label": "Delete rows",
+        "does": "Deletes the rows of a table that meet its conditions. It starts with a condition that no row meets: it deletes nothing until you change it.",
+        "when": "to remove a cancelled booking, a draft."
+      },
+      "if": {
+        "label": "If",
+        "does": "Does one thing or another depending on a condition: “Then” when it is true, “Otherwise” when it is not.",
+        "when": "to handle a case apart: an amount too large, a customer who is missing."
+      },
+      "for": {
+        "label": "For each",
+        "does": "Repeats its steps for each item of a list, one after the other.",
+        "when": "to process the rows of an order, or each recipient of a message."
+      },
+      "try": {
+        "label": "Try",
+        "does": "Tries its steps; if one fails, the run goes to “On failure” instead of stopping.",
+        "when": "to repair, or to warn someone, when a step may fail."
+      },
+      "group": {
+        "label": "Group",
+        "does": "Gathers steps under one key: “Undo this block” undoes together what they did.",
+        "when": "for steps that go together, and are undone together."
+      },
+      "sleep": {
+        "label": "Sleep",
+        "does": "Pauses the run for a while. The run costs nothing during the pause.",
+        "when": "to let time pass: contact a customer again the next day."
+      },
+      "http": {
+        "label": "HTTP call",
+        "does": "Calls an address, and tries again if it does not respond. What it responds is kept in the log of the run.",
+        "when": "to talk to another service: a carrier, a means of payment."
+      },
+      "code": {
+        "label": "Code step",
+        "does": "A step written in code, tried again if it fails. What it returns is kept in the log of the run.",
+        "when": "for what no other part does."
+      },
+      "launch": {
+        "label": "Launch a workflow",
+        "does": "Launches another workflow of the application without waiting for its end, by emitting the event it starts on: what the emission sends is its input. The other workflows that start on this event start too.",
+        "when": "to hand over what follows to another workflow: ship a paid order."
+      },
+      "call": {
+        "label": "Call a function",
+        "does": "Calls a step of a function of the project, a class that workflows share: it counts as a step of this one. The class of the workflow receives it in its constructor if it does not have it already; its drawer gives its inputs.",
+        "when": "for what several workflows do in the same way: send an invoice."
+      },
+      "emit": {
+        "label": "Emit",
+        "does": "Emits an event of the application: the workflows that wait for it, or that it starts, receive it.",
+        "when": "to tell the rest of the application: an order paid, a parcel sent."
+      },
+      "wait": {
+        "label": "Wait for an event",
+        "does": "Pauses the run until an event, or until the time limit. The run costs nothing while it waits.",
+        "when": "to wait for an answer that comes later: a payment, a delivery."
+      },
+      "fail": {
+        "label": "Fail",
+        "does": "Stops the run as failed, with a code and a message. In a Try, the run goes to “On failure”.",
+        "when": "to refuse an input, or a case that must not happen."
+      }
+    },
+    "launches": "Launches {{workflow}} without waiting for its end, by emitting {{event}}, the event it starts on: what the emission sends is its input.",
+    "calls": "Calls the step {{method}} of the function {{function}}, a class that workflows share: it counts as a step of this one, under the key {{key}}. The class of the workflow receives it in its constructor if it does not have it already; its drawer gives its inputs.",
+    "named": {
+      "emit": "Emit {{name}}",
+      "wait": "Wait for {{name}}",
+      "read": "Read a row of {{name}}",
+      "list": "Read rows of {{name}}",
+      "count": "Count rows of {{name}}",
+      "sum": "Add up a column of {{name}}",
+      "insert": "Insert a row in {{name}}",
+      "update": "Update {{name}}",
+      "delete": "Delete rows of {{name}}"
+    },
+    "no": {
+      "event": "the application has no event.",
+      "table": "the project has no table.",
+      "workflow": "no other workflow of the application starts on an event without coming back to this one.",
+      "function": "no module of this workflow provides a function that has a step."
+    },
+    "missing": {
+      "table": "The project has no table yet: create one, the part will use it.",
+      "event": "The application has no event yet: create one, the part will use it.",
+      "function": "No module of this workflow provides a function yet: create one, the part will call its first step, run."
+    },
+    "create": {
+      "table": "New table…",
+      "event": "New event…",
+      "function": "New function…"
+    },
+    "nameGiven": "Name given <part>{{name}}</part> <hint>· to change in its drawer, or with a double-click on its row</hint>"
+  },
+  "choice": {
+    "event": "Event",
+    "table": "Table",
+    "function": "Function"
+  },
+  "atMost": "{{value}} at most",
+  "kinds": {
+    "transaction": "Transaction",
+    "code": "Code step",
+    "function": "Function",
+    "sleep": "Sleep",
+    "wait": "Wait",
+    "try": "Try",
+    "group": "Group",
+    "emit": "Emit",
+    "undo": "Undo",
+    "undoRun": "Undo the whole run",
+    "undoBlock": "Undo this block",
+    "if": "If",
+    "for": "For each",
+    "repeat": "Repeat",
+    "fail": "Fail",
+    "return": "Return",
+    "leave": "Leave the group",
+    "block": "Code",
+    "http": "HTTP call"
+  },
+  "ifSentence": "If {{sentence}}",
+  "end": {
+    "http": "End · the response is sent",
+    "httpHint": "Started by HTTP: the response is what the workflow returns.",
+    "event": "End · no response (started by an event)",
+    "eventHint": "Started by an event: nobody waits for a response.",
+    "manual": "End · no response (started by hand)",
+    "manualHint": "Started by hand: what it returns is read in its run.",
+    "unknown": "End",
+    "unknownHint": "Its trigger is not read: nothing says who waits for its end."
+  },
+  "actions": {
+    "of": "Actions of {{name}}",
+    "noRow": "If missing",
+    "title": "Its actions",
+    "count_one": "{{count, number}} action",
+    "count_other": "{{count, number}} actions",
+    "fold": "Collapse the actions of {{name}}",
+    "unfold": "Expand the actions of {{name}}",
+    "database": {
+      "read": "Read",
+      "list": "Read rows",
+      "count": "Count",
+      "sum": "Add up",
+      "insert": "Insert",
+      "update": "Update",
+      "delete": "Delete"
+    },
+    "failWith": "Fail {{failure}}"
+  },
+  "undo": {
+    "title": "To undo",
+    "named": "To undo: {{name}}",
+    "key": "undo",
+    "of": "To undo: <step>{{name}}</step>"
+  },
+  "toCatch": "goes to “On failure”",
+  "branches": "Branches of {{name}}",
+  "branch": {
+    "then": "Then",
+    "else": "Otherwise",
+    "catch": "On failure",
+    "finally": "Always",
+    "empty": "{{branch}}: nothing"
+  },
+  "in": {
+    "then": "in Then",
+    "else": "in Otherwise",
+    "loop": "in the loop",
+    "group": "in the group",
+    "try": "in Try",
+    "catch": "in On failure",
+    "finally": "in Always"
+  },
+  "trigger": {
+    "route": "When its route is called",
+    "manual": "Started by hand",
+    "unknown": "Unknown trigger",
+    "label": "Trigger",
+    "event": "When <event>{{event}}</event> is emitted",
+    "input": "input <fields>{{fields}}</fields>"
+  },
+  "zoom": {
+    "label": "Zoom",
+    "out": "Zoom out",
+    "reset": "Back to 100%",
+    "in": "Zoom in",
+    "level": "{{percent}}%"
+  },
+  "newNameOf": "New name of {{name}}",
+  "drawer": {
+    "width": "Width of the detail",
+    "close": "Close (Esc)",
+    "settings": "Settings",
+    "view": "View of the step",
+    "readOnly": "Read only: {{reason}}.",
+    "key": "Key in the log",
+    "calledFunction": "Function called",
+    "detail": "Detail",
+    "attempts": "Attempts",
+    "emits": "Emits",
+    "condition": "Condition",
+    "forEach": "For each item of",
+    "repeatWhile": "Repeat while",
+    "inCode": "In the code",
+    "method": "Its method",
+    "showCode": "See in the code",
+    "addAndDelete": "Add and delete",
+    "addAfter": "Add after",
+    "delete": "Delete",
+    "deletePart": "Delete this part",
+    "yesDelete": "Yes, delete",
+    "views": {
+      "form": "Form",
+      "code": "Code"
+    },
+    "confirmDelete": "Delete <part>{{name}}</part>? The methods and the imports nothing uses any more go with it. Ctrl Z in the Code view puts it back.",
+    "in": {
+      "group": "In the group",
+      "loop": "In the loop",
+      "try": "In Try",
+      "catch": "In On failure",
+      "finally": "In Always",
+      "then": "In Then",
+      "else": "In Otherwise"
+    }
+  },
+  "database": {
+    "read": "Read a row",
+    "list": "Read rows",
+    "count": "Count rows",
+    "sum": "Add up a column",
+    "insert": "Insert a row",
+    "update": "Update",
+    "delete": "Delete rows"
+  },
+  "operators": {
+    "ilike": "contains",
+    "inArray": "is in",
+    "isNull": "is empty",
+    "isNotNull": "is not empty"
+  },
+  "connectives": {
+    "and": "and",
+    "or": "or"
+  },
+  "condition": {
+    "and": "and",
+    "or": "or",
+    "not": "not",
+    "contains": "contains",
+    "containsNot": "does not contain",
+    "empty": "is empty",
+    "notEmpty": "is not empty",
+    "true": "is true",
+    "false": "is false"
+  },
+  "where": "where {{conditions}}",
+  "values_one": "{{count, number}} value",
+  "values_other": "{{count, number}} values",
+  "attempts_one": "{{count, number}} attempt",
+  "attempts_other": "{{count, number}} attempts",
+  "attemptsDoubled_one": "{{count, number}} attempt, {{delay}} then doubled",
+  "attemptsDoubled_other": "{{count, number}} attempts, {{delay}} then doubled",
+  "stepCount_one": "{{count, number}} step",
+  "stepCount_other": "{{count, number}} steps",
+  "line": "line {{line}}",
+  "lines": "lines {{from}}–{{to}}",
+  "whileSentence": "while {{sentence}}",
+  "quoted": "“{{text}}”",
+  "nothing": "nothing",
+  "ifCondition": "If <condition/>",
+  "whileCondition": "while <condition/>",
+  "repeatWhile": "Repeat while <condition/>",
+  "forEachOf": "For each item of <items/>",
+  "itemOf": "item of <items/>",
+  "onFailure": "on failure, continue with <value/>",
+  "ifStepFails": "if the step fails, continue with <value/>",
+  "emits": "emits <events>{{events}}</events>",
+  "emitsNamed": "emits {{events}}",
+  "failStatus": "Fail <status>{{status}}</status>",
+  "leaveWith": "Leave the group with <value/>",
+  "returnValue": "Return <value/>",
+  "undoes": {
+    "run": "undoes the steps of the run",
+    "group": "undoes the steps of <group>{{name}}</group>"
+  },
+  "flowchartOf": "Flowchart of {{name}}",
+  "flowchartOfThis": "Flowchart of this workflow",
+  "stackOf": "Stack of {{name}}",
+  "stackOfThis": "Stack of this workflow",
+  "fold": "Collapse {{part}}",
+  "unfold": "Expand {{part}}"
+}

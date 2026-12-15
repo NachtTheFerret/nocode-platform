@@ -1,0 +1,371 @@
+{
+  "place": {
+    "start": "au début du workflow",
+    "add": "Ajouter une partie {{where}}",
+    "end": "à la fin du workflow",
+    "after": "après {{name}}",
+    "addOne": "Ajouter une partie",
+    "addIn": "Ajouter {{where}}",
+    "inBlock": "{{place}} {{name, of}}"
+  },
+  "add": {
+    "noNumbers": "La table {{table}} n'a pas de colonne de nombres à additionner.",
+    "previewOf": "Aperçu : {{part}}",
+    "preview": "Aperçu",
+    "whenToUse": "Quand l'utiliser :",
+    "draft": "En brouillon jusqu'au commit, comme l'élément ajouté.",
+    "code": "Le code qu'il écrit",
+    "functionNotProvided": "{{file}} est créé, mais aucun module de ce workflow ne fournit sa fonction : il ne peut pas l'appeler.",
+    "notUsable": "{{file}} est créé, mais ne peut pas servir ici.",
+    "notReadYet": "{{file}} est créé en brouillon, mais l'éditeur ne le lit pas encore : choisissez-le ici dans un instant.",
+    "filter": "Filtrer les éléments",
+    "filterHint": "Filtrer : un nom, ou ce qu'il fait",
+    "parts": "Éléments",
+    "none": "Aucun élément ne répond à « {{query}} ».",
+    "enterCreates": "Entrée : créer",
+    "enter": "Entrée",
+    "waiting": "Une modification s'écrit : l'ajout attend qu'elle finisse.",
+    "keys": "↑ ↓ choisir · Entrée ajouter · Échap fermer",
+    "groups": {
+      "data": "Données",
+      "control": "Contrôle",
+      "calls": "Appels",
+      "events": "Événements",
+      "end": "Fin",
+      "workflows": "Workflows du projet",
+      "functions": "Fonctions du projet"
+    },
+    "kinds": {
+      "read": {
+        "label": "Lire une ligne",
+        "does": "Lit la première ligne d'une table qui remplit ses conditions. Elle est gardée sous le nom de l'étape, pour les étapes suivantes.",
+        "when": "pour retrouver une commande, un client, un produit."
+      },
+      "list": {
+        "label": "Lire des lignes",
+        "does": "Lit les lignes d'une table qui remplissent ses conditions, cent au plus. Elles sont gardées ensemble sous le nom de l'étape : une liste, à parcourir avec « Pour chaque ».",
+        "when": "pour les tâches d'un chantier, les commandes d'un client."
+      },
+      "count": {
+        "label": "Compter des lignes",
+        "does": "Compte les lignes d'une table qui remplissent ses conditions. Le nombre est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
+        "when": "pour savoir combien de commandes attendent, si un client en a déjà passé une."
+      },
+      "sum": {
+        "label": "Additionner une colonne",
+        "does": "Fait le total d'une colonne de nombres sur les lignes d'une table qui remplissent ses conditions. Il est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
+        "when": "pour les heures d'un chantier, le montant des commandes d'un client."
+      },
+      "insert": {
+        "label": "Insérer une ligne",
+        "does": "Écrit une ligne dans une table ; les colonnes qu'elle ne donne pas prennent leur valeur par défaut.",
+        "when": "pour enregistrer une commande, un message reçu."
+      },
+      "update": {
+        "label": "Mettre à jour",
+        "does": "Change des colonnes des lignes d'une table qui remplissent ses conditions, que Postgres vérifie dans la requête.",
+        "when": "pour marquer une commande payée, diminuer un stock."
+      },
+      "delete": {
+        "label": "Supprimer des lignes",
+        "does": "Supprime les lignes d'une table qui remplissent ses conditions. Elle commence par une condition qu'aucune ligne ne remplit : elle ne supprime rien avant que vous la changiez.",
+        "when": "pour retirer une réservation annulée, un brouillon."
+      },
+      "if": {
+        "label": "Si",
+        "does": "Fait une chose ou une autre selon une condition : « Alors » quand elle est vraie, « Sinon » quand elle ne l'est pas.",
+        "when": "pour traiter à part un cas : un montant trop grand, un client absent."
+      },
+      "for": {
+        "label": "Pour chaque",
+        "does": "Répète ses étapes pour chaque élément d'une liste, l'un après l'autre.",
+        "when": "pour traiter les lignes d'une commande, ou chaque destinataire d'un message."
+      },
+      "try": {
+        "label": "Essayer",
+        "does": "Essaie ses étapes ; si l'une échoue, le run passe à « En cas d'échec » au lieu de s'arrêter.",
+        "when": "pour réparer, ou prévenir quelqu'un, quand une étape peut échouer."
+      },
+      "group": {
+        "label": "Groupe",
+        "does": "Réunit des étapes sous une clé : « Défaire ce bloc » défait ensemble ce qu'elles ont fait.",
+        "when": "pour des étapes qui vont ensemble, et se défont ensemble."
+      },
+      "sleep": {
+        "label": "Dormir",
+        "does": "Met le run en pause pour une durée. Le run ne coûte rien pendant la pause.",
+        "when": "pour laisser passer du temps : relancer un client le lendemain."
+      },
+      "http": {
+        "label": "Appel HTTP",
+        "does": "Appelle une adresse, et réessaie si elle ne répond pas. Ce qu'elle répond est gardé dans le journal du run.",
+        "when": "pour parler à un autre service : un transporteur, un moyen de paiement."
+      },
+      "code": {
+        "label": "Étape de code",
+        "does": "Une étape écrite en code, réessayée si elle échoue. Ce qu'elle rend est gardé dans le journal du run.",
+        "when": "pour ce qu'aucun autre élément ne fait."
+      },
+      "launch": {
+        "label": "Lancer un workflow",
+        "does": "Lance un autre workflow de l'application sans attendre sa fin, en émettant l'événement sur lequel il démarre : ce que l'émission envoie est son entrée. Les autres workflows qui démarrent sur cet événement partent aussi.",
+        "when": "pour confier la suite à un autre workflow : expédier une commande payée."
+      },
+      "call": {
+        "label": "Appeler une fonction",
+        "does": "Appelle une étape d'une fonction du projet, une classe que des workflows partagent : elle compte pour une étape de celui-ci. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.",
+        "when": "pour ce que plusieurs workflows font de la même façon : envoyer une facture."
+      },
+      "emit": {
+        "label": "Émettre",
+        "does": "Émet un événement de l'application : les workflows qui l'attendent, ou qu'il lance, le reçoivent.",
+        "when": "pour prévenir le reste de l'application : une commande payée, un colis parti."
+      },
+      "wait": {
+        "label": "Attendre un événement",
+        "does": "Met le run en pause jusqu'à un événement, ou jusqu'au délai. Le run ne coûte rien pendant l'attente.",
+        "when": "pour attendre une réponse qui vient plus tard : un paiement, une livraison."
+      },
+      "fail": {
+        "label": "Échouer",
+        "does": "Arrête le run en échec, avec un code et un message. Dans un Essayer, le run passe à « En cas d'échec ».",
+        "when": "pour refuser une entrée, ou un cas qui ne doit pas arriver."
+      }
+    },
+    "launches": "Lance {{workflow}} sans attendre sa fin, en émettant {{event}}, l'événement sur lequel il démarre : ce que l'émission envoie est son entrée.",
+    "calls": "Appelle l'étape {{method}} de la fonction {{function}}, une classe que des workflows partagent : elle compte pour une étape de celui-ci, sous la clé {{key}}. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.",
+    "named": {
+      "emit": "Émettre {{name}}",
+      "wait": "Attendre {{name}}",
+      "read": "Lire une ligne de {{name}}",
+      "list": "Lire des lignes de {{name}}",
+      "count": "Compter des lignes de {{name}}",
+      "sum": "Additionner une colonne de {{name}}",
+      "insert": "Insérer une ligne dans {{name}}",
+      "update": "Mettre à jour {{name}}",
+      "delete": "Supprimer des lignes de {{name}}"
+    },
+    "no": {
+      "event": "l'application n'a pas d'événement.",
+      "table": "le projet n'a pas de table.",
+      "workflow": "aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.",
+      "function": "aucun module de ce workflow ne fournit de fonction qui ait une étape."
+    },
+    "missing": {
+      "table": "Le projet n'a pas encore de table : créez-en une, l'élément l'utilisera.",
+      "event": "L'application n'a pas encore d'événement : créez-en un, l'élément l'utilisera.",
+      "function": "Aucun module de ce workflow ne fournit encore de fonction : créez-en une, l'élément appellera sa première étape, run."
+    },
+    "create": {
+      "table": "Nouvelle table…",
+      "event": "Nouvel événement…",
+      "function": "Nouvelle fonction…"
+    },
+    "nameGiven": "Nom donné <part>{{name}}</part> <hint>· à changer dans son tiroir, ou d'un double-clic sur sa ligne</hint>"
+  },
+  "choice": {
+    "event": "Événement",
+    "table": "Table",
+    "function": "Fonction"
+  },
+  "atMost": "{{value}} au plus",
+  "kinds": {
+    "transaction": "Transaction",
+    "code": "Étape de code",
+    "function": "Fonction",
+    "sleep": "Dormir",
+    "wait": "Attendre",
+    "try": "Essayer",
+    "group": "Groupe",
+    "emit": "Émettre",
+    "undo": "Défaire",
+    "undoRun": "Défaire tout le run",
+    "undoBlock": "Défaire ce bloc",
+    "if": "Si",
+    "for": "Pour chaque",
+    "repeat": "Répéter",
+    "fail": "Échouer",
+    "return": "Rendre",
+    "leave": "Sortir du groupe",
+    "block": "Code",
+    "http": "Appel HTTP"
+  },
+  "ifSentence": "Si {{sentence}}",
+  "end": {
+    "http": "Fin · la réponse part",
+    "httpHint": "Lancé par HTTP : la réponse est ce que le workflow rend.",
+    "event": "Fin · pas de réponse (lancé par un événement)",
+    "eventHint": "Lancé par un événement : personne n'attend de réponse.",
+    "manual": "Fin · pas de réponse (lancé à la main)",
+    "manualHint": "Lancé à la main : ce qu'il rend se lit dans son run.",
+    "unknown": "Fin",
+    "unknownHint": "Son déclencheur n'est pas lu : rien ne dit qui attend sa fin."
+  },
+  "actions": {
+    "of": "Actions de {{name}}",
+    "noRow": "Si absent",
+    "title": "Ses actions",
+    "count_one": "{{count, number}} action",
+    "count_many": "{{count, number}} actions",
+    "count_other": "{{count, number}} actions",
+    "fold": "Replier les actions de {{name}}",
+    "unfold": "Déplier les actions de {{name}}",
+    "database": {
+      "read": "Lire",
+      "list": "Lire des lignes",
+      "count": "Compter",
+      "sum": "Additionner",
+      "insert": "Insérer",
+      "update": "Mettre à jour",
+      "delete": "Supprimer"
+    },
+    "failWith": "Échouer {{failure}}"
+  },
+  "undo": {
+    "title": "Pour défaire",
+    "named": "Pour défaire : {{name}}",
+    "key": "défaire",
+    "of": "Pour défaire : <step>{{name}}</step>"
+  },
+  "toCatch": "va dans « En cas d'échec »",
+  "branches": "Branches de {{name}}",
+  "branch": {
+    "then": "Alors",
+    "else": "Sinon",
+    "catch": "En cas d'échec",
+    "finally": "Toujours",
+    "empty": "{{branch}} : rien"
+  },
+  "in": {
+    "then": "dans Alors",
+    "else": "dans Sinon",
+    "loop": "dans la boucle",
+    "group": "dans le groupe",
+    "try": "dans Essayer",
+    "catch": "dans En cas d'échec",
+    "finally": "dans Toujours"
+  },
+  "trigger": {
+    "route": "Quand on appelle sa route",
+    "manual": "Lancé à la main",
+    "unknown": "Déclencheur inconnu",
+    "label": "Déclencheur",
+    "event": "Quand <event>{{event}}</event> est émis",
+    "input": "entrée <fields>{{fields}}</fields>"
+  },
+  "zoom": {
+    "label": "Zoom",
+    "out": "Dézoomer",
+    "reset": "Revenir à 100 %",
+    "in": "Zoomer",
+    "level": "{{percent}} %"
+  },
+  "newNameOf": "Nouveau nom de {{name}}",
+  "drawer": {
+    "width": "Largeur du détail",
+    "close": "Fermer (Échap)",
+    "settings": "Réglages",
+    "view": "Vue de l'étape",
+    "readOnly": "Lecture seule : {{reason}}.",
+    "key": "Clé dans le journal",
+    "calledFunction": "Fonction appelée",
+    "detail": "Détail",
+    "attempts": "Essais",
+    "emits": "Émet",
+    "condition": "Condition",
+    "forEach": "Pour chaque élément de",
+    "repeatWhile": "Répéter tant que",
+    "inCode": "Dans le code",
+    "method": "Sa méthode",
+    "showCode": "Voir dans le code",
+    "addAndDelete": "Ajouter et supprimer",
+    "addAfter": "Ajouter après",
+    "delete": "Supprimer",
+    "deletePart": "Supprimer cette partie",
+    "yesDelete": "Oui, supprimer",
+    "views": {
+      "form": "Formulaire",
+      "code": "Code"
+    },
+    "confirmDelete": "Supprimer <part>{{name}}</part> ? Les méthodes et les imports que plus rien n'utilise partent avec. Ctrl Z dans la vue Code la remet.",
+    "in": {
+      "group": "Dans le groupe",
+      "loop": "Dans la boucle",
+      "try": "Dans Essayer",
+      "catch": "Dans En cas d'échec",
+      "finally": "Dans Toujours",
+      "then": "Dans Alors",
+      "else": "Dans Sinon"
+    }
+  },
+  "database": {
+    "read": "Lire une ligne",
+    "list": "Lire des lignes",
+    "count": "Compter des lignes",
+    "sum": "Additionner une colonne",
+    "insert": "Insérer une ligne",
+    "update": "Mettre à jour",
+    "delete": "Supprimer des lignes"
+  },
+  "operators": {
+    "ilike": "contient",
+    "inArray": "est dans",
+    "isNull": "est vide",
+    "isNotNull": "n'est pas vide"
+  },
+  "connectives": {
+    "and": "et",
+    "or": "ou"
+  },
+  "condition": {
+    "and": "et",
+    "or": "ou",
+    "not": "pas",
+    "contains": "contient",
+    "containsNot": "ne contient pas",
+    "empty": "est vide",
+    "notEmpty": "n'est pas vide",
+    "true": "est vrai",
+    "false": "est faux"
+  },
+  "where": "où {{conditions}}",
+  "values_one": "{{count, number}} valeur",
+  "values_many": "{{count, number}} valeurs",
+  "values_other": "{{count, number}} valeurs",
+  "attempts_one": "{{count, number}} essai",
+  "attempts_many": "{{count, number}} essais",
+  "attempts_other": "{{count, number}} essais",
+  "attemptsDoubled_one": "{{count, number}} essai, {{delay}} puis doublé",
+  "attemptsDoubled_many": "{{count, number}} essais, {{delay}} puis doublé",
+  "attemptsDoubled_other": "{{count, number}} essais, {{delay}} puis doublé",
+  "stepCount_one": "{{count, number}} étape",
+  "stepCount_many": "{{count, number}} étapes",
+  "stepCount_other": "{{count, number}} étapes",
+  "line": "ligne {{line}}",
+  "lines": "lignes {{from}}–{{to}}",
+  "whileSentence": "tant que {{sentence}}",
+  "quoted": "« {{text}} »",
+  "nothing": "rien",
+  "ifCondition": "Si <condition/>",
+  "whileCondition": "tant que <condition/>",
+  "repeatWhile": "Répéter tant que <condition/>",
+  "forEachOf": "Pour chaque élément de <items/>",
+  "itemOf": "élément de <items/>",
+  "onFailure": "en cas d'échec, continuer avec <value/>",
+  "ifStepFails": "si l'étape échoue, continuer avec <value/>",
+  "emits": "émet <events>{{events}}</events>",
+  "emitsNamed": "émet {{events}}",
+  "failStatus": "Échouer <status>{{status}}</status>",
+  "leaveWith": "Sortir du groupe avec <value/>",
+  "returnValue": "Rendre <value/>",
+  "undoes": {
+    "run": "défait les étapes du run",
+    "group": "défait les étapes de <group>{{name}}</group>"
+  },
+  "flowchartOf": "Organigramme de {{name}}",
+  "flowchartOfThis": "Organigramme de ce workflow",
+  "stackOf": "Pile de {{name}}",
+  "stackOfThis": "Pile de ce workflow",
+  "fold": "Replier {{part}}",
+  "unfold": "Déplier {{part}}"
+}

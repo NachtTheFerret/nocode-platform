@@ -10,12 +10,12 @@ const said = (condition: string) =>
 
 describe("a condition in words", () => {
   it("says what is empty, its sides in either order", () => {
-    expect(said("delivered === null")).toBe("`delivered` est vide");
-    expect(said("null == delivered")).toBe("`delivered` est vide");
-    expect(said("activated !== null")).toBe("`activated` n'est pas vide");
-    expect(said('input.order_id === ""')).toBe("`input.order_id` est vide");
-    expect(said("orders.length === 0")).toBe("`orders` est vide");
-    expect(said("orders.length > 0")).toBe("`orders` n'est pas vide");
+    expect(said("delivered === null")).toBe("`delivered` is empty");
+    expect(said("null == delivered")).toBe("`delivered` is empty");
+    expect(said("activated !== null")).toBe("`activated` is not empty");
+    expect(said('input.order_id === ""')).toBe("`input.order_id` is empty");
+    expect(said("orders.length === 0")).toBe("`orders` is empty");
+    expect(said("orders.length > 0")).toBe("`orders` is not empty");
   });
 
   it("says a comparison in signs, as the conditions of a database step", () => {
@@ -27,34 +27,34 @@ describe("a condition in words", () => {
     expect(said("payment.score > RISK_REVIEW")).toBe("`payment.score` > `RISK_REVIEW`");
     expect(said("attempt <= TRIES")).toBe("`attempt` ≤ `TRIES`");
     expect(said("70 <= payment.score")).toBe("`70` ≤ `payment.score`");
-    expect(said("null !== order.paid_at")).toBe("`order.paid_at` n'est pas vide");
+    expect(said("null !== order.paid_at")).toBe("`order.paid_at` is not empty");
   });
 
   it("leaves a value alone as it is, and says what is true, false or not", () => {
     expect(said("payment.declined")).toBe("`payment.declined`");
-    expect(said("decision?.approved === true")).toBe("`decision?.approved` est vrai");
-    expect(said("decision?.approved === false")).toBe("`decision?.approved` est faux");
-    expect(said("!renewed")).toBe("pas `renewed`");
-    expect(said("!(a === b)")).toBe("pas (`a` = `b`)");
+    expect(said("decision?.approved === true")).toBe("`decision?.approved` is true");
+    expect(said("decision?.approved === false")).toBe("`decision?.approved` is false");
+    expect(said("!renewed")).toBe("not `renewed`");
+    expect(said("!(a === b)")).toBe("not (`a` = `b`)");
   });
 
   it("says what a list contains, or does not", () => {
     expect(said('["paid", "review"].includes(order.status)')).toBe(
-      '`["paid", "review"]` contient `order.status`',
+      '`["paid", "review"]` contains `order.status`',
     );
-    expect(said('!input.tags.includes("vip")')).toBe('`input.tags` ne contient pas `"vip"`');
+    expect(said('!input.tags.includes("vip")')).toBe('`input.tags` does not contain `"vip"`');
     expect(said("items.includes(a, 1)")).toBe("`items.includes(a, 1)`");
   });
 
-  it("joins with et and ou, in parentheses when they mix", () => {
+  it("joins with and and or, in parentheses when they mix", () => {
     expect(said('order.status === "paid" || order.status === "review"')).toBe(
-      '`order.status` = `"paid"` ou `order.status` = `"review"`',
+      '`order.status` = `"paid"` or `order.status` = `"review"`',
     );
     expect(said("orders.length === 0 && renewals.length === 0")).toBe(
-      "`orders` est vide et `renewals` est vide",
+      "`orders` is empty and `renewals` is empty",
     );
-    expect(said("a && (b || !c)")).toBe("`a` et (`b` ou pas `c`)");
-    expect(said("!(a && b)")).toBe("pas (`a` et `b`)");
+    expect(said("a && (b || !c)")).toBe("`a` and (`b` or not `c`)");
+    expect(said("!(a && b)")).toBe("not (`a` and `b`)");
   });
 
   it("keeps a computation or a call as one piece of code, and a step by its key", () => {
@@ -62,7 +62,7 @@ describe("a condition in words", () => {
     expect(said("total(order) > LIMIT * 2")).toBe("`total(order)` > `LIMIT * 2`");
     expect(said("isLate(order)")).toBe("`isLate(order)`");
     expect(said('await step("late", () => isLate(order))')).toBe("`late`");
-    expect(said('!(await step("late", () => isLate(order)))')).toBe("pas `late`");
+    expect(said('!(await step("late", () => isLate(order)))')).toBe("not `late`");
   });
 
   it("leaves as code what has no words", () => {

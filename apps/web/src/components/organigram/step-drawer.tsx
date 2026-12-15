@@ -1,11 +1,12 @@
 import { blockCode, methodCode, type OutlineNode, type PartPlace } from "@repo/element-index";
 import { Code, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
 import { CodeBlockField } from "#src/components/organigram/code-block-field";
-import { describe, lines, ofName } from "#src/components/organigram/outline-words";
+import { describe, lines } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { ActionList, actionRows, hasActions } from "#src/components/organigram/step-actions";
@@ -29,30 +30,30 @@ const SETTINGS = new Set<OutlineNode["kind"]>([
 /** How the drawer shows a database step: the form of its query, or the code of its method. */
 type View = "form" | "code";
 
-const VIEWS: { value: View; label: string }[] = [
-  { value: "form", label: "Formulaire" },
-  { value: "code", label: "Code" },
-];
+const VIEWS = ["form", "code"] as const satisfies View[];
 
 type Branch = Extract<PartPlace, { first: number }>["branch"];
 
+/** A part of a block: one of its branches, or its only body. */
+type Inside = Branch | "group" | "loop";
+
 /** Where a new part can go in a block: first in each of its parts. */
-function placesIn(node: OutlineNode): { label: string; branch?: Branch }[] {
+function placesIn(node: OutlineNode): { inside: NonNullable<Inside>; branch?: Branch }[] {
   switch (node.kind) {
     case "group":
-      return [{ label: "Dans le groupe" }];
+      return [{ inside: "group" }];
     case "for":
-      return [{ label: "Dans la boucle" }];
+      return [{ inside: "loop" }];
     case "try":
       return [
-        { label: "Dans Essayer", branch: "try" },
-        { label: "Dans En cas d'échec", branch: "catch" },
-        { label: "Dans Toujours", branch: "finally" },
+        { inside: "try", branch: "try" },
+        { inside: "catch", branch: "catch" },
+        { inside: "finally", branch: "finally" },
       ];
     case "if":
       return [
-        { label: "Dans Alors", branch: "then" },
-        { label: "Dans Sinon", branch: "else" },
+        { inside: "then", branch: "then" },
+        { inside: "else", branch: "else" },
       ];
     default:
       return [];
@@ -135,6 +136,7 @@ export function StepDrawer({
   /** The action chosen from its row in the pile, by its place among the rows of the step. */
   action?: number | undefined;
 }) {
+  const { t } = useTranslation(["parts", "common"]);
   const { icon: Icon, type, title, detail } = describe(node);
   // What a step does, a row each (P11 C): its section says it, in place of its detail.
   const acted = hasActions(node) ? actionRows(node.actions) : undefined;
@@ -215,7 +217,7 @@ export function StepDrawer({
       className="absolute inset-y-0 right-0 z-10 flex w-[25rem] max-w-full flex-col border-l bg-popover shadow-lg"
       style={{ width: size.width }}
     >
-      <DrawerEdge label="Largeur du détail" size={size} />
+      <DrawerEdge label={t("drawer.width")} size={size} />
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-4">
         <span className="flex size-6 items-center justify-center rounded-md border bg-muted">
           <Icon aria-hidden className="size-3.5" />
@@ -224,7 +226,7 @@ export function StepDrawer({
           <span className={cn((node.kind !== "if" || detail) && "font-mono")}>{title}</span>{" "}
           <span className="font-medium text-muted-foreground">· {type}</span>
         </h2>
-        <IconButton label="Fermer" title="Fermer (Échap)" onClick={onClose}>
+        <IconButton label={t("common:actions.close")} title={t("drawer.close")} onClick={onClose}>
           <X aria-hidden />
         </IconButton>
       </div>
@@ -233,19 +235,21 @@ export function StepDrawer({
           // Read only, an if has nothing here: its condition is the « Condition » row below.
           (SETTINGS.has(node.kind) ||
             (values && hasValues(node) && !(node.kind === "if" && readOnly !== undefined))) && (
-            <section aria-label="Réglages" className="flex flex-col gap-4">
+            <section aria-label={t("drawer.settings")} className="flex flex-col gap-4">
               {query && (
                 <Segmented
-                  label="Vue de l'étape"
+                  label={t("drawer.view")}
                   size="sm"
                   value={view}
-                  options={VIEWS}
+                  options={VIEWS.map((value) => ({ value, label: t(`drawer.views.${value}`) }))}
                   className="self-start"
                   onChange={setView}
                 />
               )}
               {readOnly !== undefined && (
-                <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("drawer.readOnly", { reason: readOnly })}
+                </p>
               )}
               {values && hasValues(node) && (
                 <PartValues
@@ -277,14 +281,16 @@ export function StepDrawer({
         {acted && <ActionList rows={acted} chosen={action} text={text} onShowCode={onShowCode} />}
         <dl className="flex flex-col gap-4">
           {"fullKey" in node && (
-            <Row term="Clé dans le journal" mono>
+            <Row term={t("drawer.key")} mono>
               {node.fullKey}
             </Row>
           )}
           {detail && node.kind !== "if" && !acted && (
             <Row
               term={
-                node.kind === "step" && node.does === "function" ? "Fonction appelée" : "Détail"
+                node.kind === "step" && node.does === "function"
+                  ? t("drawer.calledFunction")
+                  : t("drawer.detail")
               }
               mono
             >
@@ -297,42 +303,45 @@ export function StepDrawer({
             </Row>
           )}
           {!onEdit && node.kind === "step" && node.attempts !== undefined && (
-            <Row term="Essais">{node.attempts}</Row>
+            <Row term={t("drawer.attempts")}>{node.attempts}</Row>
           )}
           {node.kind === "step" && node.emits && node.emits.length > 0 && (
-            <Row term="Émet" mono>
+            <Row term={t("drawer.emits")} mono>
               {node.emits.join(", ")}
             </Row>
           )}
           {/* Whole, where the drawer does not write it: read only, a long one is cut in a field. */}
           {node.kind === "if" &&
             !(onEdit && values && hasValues(node) && readOnly === undefined) && (
-              <Row term="Condition" mono>
+              <Row term={t("drawer.condition")} mono>
                 {node.condition}
               </Row>
             )}
           {node.kind === "for" &&
             (node.while === undefined ? (
-              <Row term="Pour chaque élément de" mono>
+              <Row term={t("drawer.forEach")} mono>
                 {node.over}
               </Row>
             ) : (
-              <Row term="Répéter tant que" mono>
+              <Row term={t("drawer.repeatWhile")} mono>
                 {node.while}
               </Row>
             ))}
           {/* The way there beside where it is: one line, not a button alone under the list. */}
-          <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>
+          <Row term={place === node.at ? t("drawer.inCode") : t("drawer.method")}>
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>{lines(place)}</span>
               <Button variant="outline" size="xs" onClick={() => onShowCode(place.line)}>
-                <Code aria-hidden /> Voir dans le code
+                <Code aria-hidden /> {t("drawer.showCode")}
               </Button>
             </span>
           </Row>
         </dl>
         {onEdit && onAdd && readOnly === undefined && !undoing && (
-          <section aria-label="Ajouter et supprimer" className="flex flex-col gap-2 border-t pt-4">
+          <section
+            aria-label={t("drawer.addAndDelete")}
+            className="flex flex-col gap-2 border-t pt-4"
+          >
             {/* Side by side, Supprimer last: the drawer stays short (lot 8 of the big test). */}
             <div className="flex flex-wrap gap-2">
               {addsAfter && (
@@ -344,17 +353,17 @@ export function StepDrawer({
                     onAdd(
                       node,
                       (found) => ({ after: found.at.from }),
-                      `après ${title}`,
+                      t("place.after", { name: title }),
                       click.currentTarget,
                     )
                   }
                 >
-                  <Plus aria-hidden /> Ajouter après
+                  <Plus aria-hidden /> {t("drawer.addAfter")}
                 </Button>
               )}
-              {inside.map(({ label, branch }) => (
+              {inside.map(({ inside: part, branch }) => (
                 <Button
-                  key={label}
+                  key={part}
                   variant="outline"
                   size="sm"
                   disabled={locked}
@@ -362,12 +371,12 @@ export function StepDrawer({
                     onAdd(
                       node,
                       (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
-                      `${label.replace(/^Dans/, "dans")} ${ofName(title)}`,
+                      t("place.inBlock", { place: t(`in.${part}`), name: title }),
                       click.currentTarget,
                     )
                   }
                 >
-                  <Plus aria-hidden /> {label}
+                  <Plus aria-hidden /> {t(`drawer.in.${part}`)}
                 </Button>
               ))}
               {!confirming && (
@@ -382,14 +391,14 @@ export function StepDrawer({
                     setConfirming(true);
                   }}
                 >
-                  <Trash2 aria-hidden /> Supprimer
+                  <Trash2 aria-hidden /> {t("drawer.delete")}
                 </Button>
               )}
             </div>
             {confirming && (
               <div
                 role="group"
-                aria-label="Supprimer cette partie"
+                aria-label={t("drawer.deletePart")}
                 className="flex flex-col gap-2 rounded-md border border-destructive/40 p-3"
                 onKeyDown={(event) => {
                   // Échap there answers no, and leaves the drawer open.
@@ -399,8 +408,12 @@ export function StepDrawer({
                 }}
               >
                 <p className="text-sm">
-                  Supprimer <span className="font-mono">{title}</span> ? Les méthodes et les imports
-                  que plus rien n'utilise partent avec. Ctrl Z dans la vue Code la remet.
+                  <Trans
+                    t={t}
+                    i18nKey="drawer.confirmDelete"
+                    values={{ name: title }}
+                    components={{ part: <span className="font-mono" /> }}
+                  />
                 </p>
                 <div className="flex gap-2">
                   <Button
@@ -409,7 +422,7 @@ export function StepDrawer({
                     disabled={busy || removing || locked}
                     onClick={() => void remove()}
                   >
-                    <Trash2 aria-hidden /> Oui, supprimer
+                    <Trash2 aria-hidden /> {t("drawer.yesDelete")}
                   </Button>
                   <Button
                     ref={cancelButton}
@@ -418,7 +431,7 @@ export function StepDrawer({
                     disabled={removing}
                     onClick={cancel}
                   >
-                    Annuler
+                    {t("common:actions.cancel")}
                   </Button>
                 </div>
               </div>

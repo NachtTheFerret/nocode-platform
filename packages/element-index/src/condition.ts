@@ -8,6 +8,31 @@ export interface Words {
   code?: true;
 }
 
+/** The words a condition is said with, in the language of who reads it. */
+export interface ConditionWords {
+  and: string;
+  or: string;
+  not: string;
+  contains: string;
+  containsNot: string;
+  empty: string;
+  notEmpty: string;
+  true: string;
+  false: string;
+}
+
+const ENGLISH: ConditionWords = {
+  and: "and",
+  or: "or",
+  not: "not",
+  contains: "contains",
+  containsNot: "does not contain",
+  empty: "is empty",
+  notEmpty: "is not empty",
+  true: "is true",
+  false: "is false",
+};
+
 const EMPTY = new Set(["null", "undefined", '""', "''", "``"]);
 
 /** A comparison as the drawer writes the conditions of a database step: `>=` is `≥`. */
@@ -24,50 +49,56 @@ const SYMBOLS: Record<string, string> = {
 
 /**
  * A condition as the schemas read it (P10 A, ADR 0019): only its operators turn into words or
- * signs, `&&` « et », `||` « ou », `!x` « pas x », `>=` « ≥ », `x === null` « x est vide »,
- * `list.includes(x)` « list contient x ». The names and values it speaks of stay code, and a
+ * signs, `&&` "and", `||` "or", `!x` "not x", `>=` "≥", `x === null` "x is empty",
+ * `list.includes(x)` "list contains x", in the words given. The names and values it speaks of stay code, and a
  * computation or a call stays one piece of code, so the sentence says no more than the code does.
  */
-export function conditionInWords(condition: string): Words[] {
+export function conditionInWords(condition: string, words: ConditionWords = ENGLISH): Words[] {
   const source = new Source(`(${condition});`);
   const outer = source.top.firstChild?.firstChild;
   const inner = outer?.name === "ParenthesizedExpression" ? children(outer)[0] : undefined;
   if (!inner || inner.to !== outer!.to - 1 || hasError(source.top)) {
     return [{ text: condition, code: true }];
   }
-  return joined(sentence(source, inner));
+  return joined(sentence(source, inner, words));
 }
 
-function sentence(source: Source, node: SyntaxNode): Words[] {
+function sentence(source: Source, node: SyntaxNode, words: ConditionWords): Words[] {
   const [first, operator, second] = children(node);
   switch (node.name) {
     case "ParenthesizedExpression":
-      return first ? sentence(source, first) : code(source, node);
+      return first ? sentence(source, first, words) : code(source, node);
     case "AwaitExpression":
-      return node.lastChild ? sentence(source, node.lastChild) : code(source, node);
+      return node.lastChild ? sentence(source, node.lastChild, words) : code(source, node);
     case "UnaryExpression":
       if (source.of(first!) === "!" && operator) {
         const included = includesOf(source, operator);
         if (included) {
           return [
             ...value(source, included.list),
-            { text: " ne contient pas " },
+            { text: ` ${words.containsNot} ` },
             ...value(source, included.item),
           ];
         }
         return isQuestion(unwrapped(operator))
-          ? [{ text: "pas (" }, ...sentence(source, operator), { text: ")" }]
-          : [{ text: "pas " }, ...value(source, operator)];
+          ? [{ text: `${words.not} (` }, ...sentence(source, operator, words), { text: ")" }]
+          : [{ text: `${words.not} ` }, ...value(source, operator)];
       }
       return code(source, node);
     case "BinaryExpression": {
       if (!first || !operator || !second) return code(source, node);
       const op = source.of(operator);
       if (operator.name === "LogicOp" && (op === "&&" || op === "||")) {
-        const word = op === "&&" ? " et " : " ou ";
-        return [...side(source, first, op), { text: word }, ...side(source, second, op)];
+        const word = ` ${op === "&&" ? words.and : words.or} `;
+        return [
+          ...side(source, first, op, words),
+          { text: word },
+          ...side(source, second, op, words),
+        ];
       }
-      if (operator.name === "CompareOp") return comparison(source, node, first, op, second);
+      if (operator.name === "CompareOp") {
+        return comparison(source, node, first, op, second, words);
+      }
       return code(source, node);
     }
     default: {
@@ -75,11 +106,11 @@ function sentence(source: Source, node: SyntaxNode): Words[] {
       if (included) {
         return [
           ...value(source, included.list),
-          { text: " contient " },
+          { text: ` ${words.contains} ` },
           ...value(source, included.item),
         ];
       }
-      // A value alone reads as it is: « Si `payment.declined` ».
+      // A value alone reads as it is: "If `payment.declined`".
       return value(source, node);
     }
   }
@@ -111,11 +142,12 @@ function comparison(
   left: SyntaxNode,
   op: string,
   right: SyntaxNode,
+  words: ConditionWords,
 ): Words[] {
   // `null === a` reads as `a === null`.
   if (EMPTY.has(source.of(left)) && !EMPTY.has(source.of(right))) {
     const turned = { "<": ">", ">": "<", "<=": ">=", ">=": "<=" }[op] ?? op;
-    return comparison(source, node, right, turned, left);
+    return comparison(source, node, right, turned, left, words);
   }
   const equal = op === "===" || op === "==";
   const unequal = op === "!==" || op === "!=";
@@ -123,14 +155,14 @@ function comparison(
   // A list with no item: `items.length === 0`.
   const counted = lengthOf(source, left);
   if (counted && other === "0" && (equal || unequal || op === ">")) {
-    return [...value(source, counted), { text: equal ? " est vide" : " n'est pas vide" }];
+    return [...value(source, counted), { text: ` ${equal ? words.empty : words.notEmpty}` }];
   }
   if (EMPTY.has(other) && (equal || unequal)) {
-    return [...value(source, left), { text: equal ? " est vide" : " n'est pas vide" }];
+    return [...value(source, left), { text: ` ${equal ? words.empty : words.notEmpty}` }];
   }
   if ((other === "true" || other === "false") && (equal || unequal)) {
     const yes = (other === "true") === equal;
-    return [...value(source, left), { text: yes ? " est vrai" : " est faux" }];
+    return [...value(source, left), { text: ` ${yes ? words.true : words.false}` }];
   }
   const symbol = SYMBOLS[op];
   if (!symbol) return code(source, node);
@@ -138,7 +170,7 @@ function comparison(
 }
 
 /** One side of `&&` or `||`: in parentheses when it joins with the other word. */
-function side(source: Source, node: SyntaxNode, op: string): Words[] {
+function side(source: Source, node: SyntaxNode, op: string, words: ConditionWords): Words[] {
   const bare = unwrapped(node);
   const [, operator] = children(bare);
   const mixed =
@@ -146,8 +178,8 @@ function side(source: Source, node: SyntaxNode, op: string): Words[] {
     operator?.name === "LogicOp" &&
     ["&&", "||"].includes(source.of(operator)) &&
     source.of(operator) !== op;
-  const words = sentence(source, bare);
-  return mixed ? [{ text: "(" }, ...words, { text: ")" }] : words;
+  const said = sentence(source, bare, words);
+  return mixed ? [{ text: "(" }, ...said, { text: ")" }] : said;
 }
 
 /** What a sentence speaks of, as code: the key of a step it calls rather than the whole call. */
@@ -169,7 +201,7 @@ function lengthOf(source: Source, node: SyntaxNode) {
   return bare.firstChild ?? undefined;
 }
 
-/** A comparison or a `&&`/`||`: what « pas » takes in parentheses. */
+/** A comparison or a `&&`/`||`: what "not" takes in parentheses. */
 function isQuestion(node: SyntaxNode) {
   return node.name === "BinaryExpression";
 }

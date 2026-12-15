@@ -1,6 +1,7 @@
 import type { OutlineNode, PartPlace } from "@repo/element-index";
 
-import { describe, ofName } from "#src/components/organigram/outline-words";
+import { describe } from "#src/components/organigram/outline-words";
+import { i18n } from "#src/i18n/i18n";
 
 // Where the pile and the organigramme add a part (P8 of the big test): first in a list, after
 // each of its parts, or in the place of a list with none; each said in words, as the drawer says
@@ -45,18 +46,18 @@ export const ends = (node: OutlineNode) => node.kind === "return" || node.kind =
 export function firstIn(into: Into, adds: Adds | undefined): AddPlace | undefined {
   if (!adds || !into) return undefined;
   if ("run" in into) {
-    const where = "au début du workflow";
+    const where = i18n.t("parts:place.start");
     return {
       where,
-      label: `Ajouter une partie ${where}`,
+      label: i18n.t("parts:place.add", { where }),
       open: (opener) => adds.inRun("first", where, opener),
     };
   }
   const { block, branch, label } = into;
-  const where = `${label} ${ofName(describe(block).title)}`;
+  const where = i18n.t("parts:place.inBlock", { place: label, name: describe(block).title });
   return {
     where,
-    label: `Ajouter une partie ${where}`,
+    label: i18n.t("parts:place.add", { where }),
     open: (opener) =>
       adds.near(
         block,
@@ -80,17 +81,17 @@ export function afterIn(
   const node = nodes[index];
   if (!adds || !into || !node || ends(node)) return undefined;
   if ("run" in into && nodes.slice(index + 1).every(ends)) {
-    const where = "à la fin du workflow";
+    const where = i18n.t("parts:place.end");
     return {
       where,
-      label: `Ajouter une partie ${where}`,
+      label: i18n.t("parts:place.add", { where }),
       open: (opener) => adds.inRun("last", where, opener),
     };
   }
-  const where = `après ${describe(node).title}`;
+  const where = i18n.t("parts:place.after", { name: describe(node).title });
   return {
     where,
-    label: `Ajouter une partie ${where}`,
+    label: i18n.t("parts:place.add", { where }),
     open: (opener) => adds.near(node, (found) => ({ after: found.at.from }), where, opener),
   };
 }
@@ -101,6 +102,9 @@ export function afterIn(
  */
 export function emptyIn(into: Exclude<Into, undefined>, place: AddPlace) {
   return "run" in into
-    ? { text: "Ajouter une partie", label: place.label }
-    : { text: `Ajouter ${into.label}`, label: `Ajouter ${place.where}` };
+    ? { text: i18n.t("parts:place.addOne"), label: place.label }
+    : {
+        text: i18n.t("parts:place.addIn", { where: into.label }),
+        label: i18n.t("parts:place.addIn", { where: place.where }),
+      };
 }

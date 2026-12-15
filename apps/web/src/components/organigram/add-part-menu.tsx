@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { CodeText } from "#src/components/code-text";
@@ -41,6 +42,7 @@ import type { AddPreview } from "#src/components/organigram/use-visual-edits";
 import { Button } from "#src/components/ui/button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
 import { fileName } from "#src/lib/files";
 import { cn } from "#src/lib/utils";
 
@@ -118,6 +120,9 @@ const DATABASE: ReadonlySet<Kind> = new Set([
   "delete",
 ]);
 
+/** A group of the menu. */
+type Section = "data" | "control" | "calls" | "events" | "end";
+
 interface Item {
   kind: Kind;
   /** Which it is in the menu: its kind, unless several items have it. */
@@ -136,10 +141,6 @@ interface Item {
   when: string;
 }
 
-const LAUNCH_DOES =
-  "Lance un autre workflow de l'application sans attendre sa fin, en émettant l'événement sur lequel il démarre : ce que l'émission envoie est son entrée. Les autres workflows qui démarrent sur cet événement partent aussi.";
-const LAUNCH_WHEN = "pour confier la suite à un autre workflow : expédier une commande payée.";
-
 /** The item of « Workflows du projet » that launches `workflow`. */
 const launching = (workflow: KnownWorkflow): Item => ({
   kind: "launch",
@@ -147,13 +148,9 @@ const launching = (workflow: KnownWorkflow): Item => ({
   workflow,
   label: workflow.slug,
   icon: Workflow,
-  does: `Lance ${workflow.slug} sans attendre sa fin, en émettant ${workflow.event.name}, l'événement sur lequel il démarre : ce que l'émission envoie est son entrée.`,
-  when: LAUNCH_WHEN,
+  does: i18n.t("parts:add.launches", { workflow: workflow.slug, event: workflow.event.name }),
+  when: i18n.t("parts:add.kinds.launch.when"),
 });
-
-const CALL_DOES =
-  "Appelle une étape d'une fonction du projet, une classe que des workflows partagent : elle compte pour une étape de celui-ci. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.";
-const CALL_WHEN = "pour ce que plusieurs workflows font de la même façon : envoyer une facture.";
 
 /** The name of a function's step, as its key says it: `invoices.send`. */
 const stepName = (step: KnownFunctionStep) => `${step.slug}.${step.method}`;
@@ -165,8 +162,12 @@ const calling = (step: KnownFunctionStep): Item => ({
   step,
   label: stepName(step),
   icon: SquareFunction,
-  does: `Appelle l'étape ${step.method} de la fonction ${step.slug}, une classe que des workflows partagent : elle compte pour une étape de celui-ci, sous la clé ${stepName(step)}. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.`,
-  when: CALL_WHEN,
+  does: i18n.t("parts:add.calls", {
+    method: step.method,
+    function: step.slug,
+    key: stepName(step),
+  }),
+  when: i18n.t("parts:add.kinds.call.when"),
 });
 
 /** Which an item is in the menu. */
@@ -177,16 +178,21 @@ const idOf = (item: Item) => item.id ?? item.kind;
  * table by its name, not only by what is done with it (« heures » finds « Émettre heures.saisies »,
  * test of 2026-12-13, J25).
  */
-const NAMED: Partial<Record<Kind, (name: string) => string>> = {
-  emit: (name) => `Émettre ${name}`,
-  wait: (name) => `Attendre ${name}`,
-  read: (name) => `Lire une ligne de ${name}`,
-  list: (name) => `Lire des lignes de ${name}`,
-  count: (name) => `Compter des lignes de ${name}`,
-  sum: (name) => `Additionner une colonne de ${name}`,
-  insert: (name) => `Insérer une ligne dans ${name}`,
-  update: (name) => `Mettre à jour ${name}`,
-  delete: (name) => `Supprimer des lignes de ${name}`,
+const NAMED = [
+  "emit",
+  "wait",
+  "read",
+  "list",
+  "count",
+  "sum",
+  "insert",
+  "update",
+  "delete",
+] as const;
+
+const namedOf = (kind: Kind) => {
+  const known = NAMED.find((one) => one === kind);
+  return known && ((name: string) => i18n.t(`parts:add.named.${known}`, { name }));
 };
 
 /**
@@ -194,166 +200,44 @@ const NAMED: Partial<Record<Kind, (name: string) => string>> = {
  * workflows and the functions of the project, each its own item. A transaction: not yet, the
  * writer does not add one.
  */
-const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
-  {
-    label: "Données",
-    items: [
-      {
-        kind: "read",
-        label: "Lire une ligne",
-        icon: Database,
-        does: "Lit la première ligne d'une table qui remplit ses conditions. Elle est gardée sous le nom de l'étape, pour les étapes suivantes.",
-        when: "pour retrouver une commande, un client, un produit.",
-      },
-      {
-        kind: "list",
-        label: "Lire des lignes",
-        icon: Database,
-        does: "Lit les lignes d'une table qui remplissent ses conditions, cent au plus. Elles sont gardées ensemble sous le nom de l'étape : une liste, à parcourir avec « Pour chaque ».",
-        when: "pour les tâches d'un chantier, les commandes d'un client.",
-      },
-      {
-        kind: "count",
-        label: "Compter des lignes",
-        icon: Database,
-        does: "Compte les lignes d'une table qui remplissent ses conditions. Le nombre est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
-        when: "pour savoir combien de commandes attendent, si un client en a déjà passé une.",
-      },
-      {
-        kind: "sum",
-        label: "Additionner une colonne",
-        icon: Database,
-        does: "Fait le total d'une colonne de nombres sur les lignes d'une table qui remplissent ses conditions. Il est gardé sous le nom de l'étape : 0 quand aucune ne les remplit.",
-        when: "pour les heures d'un chantier, le montant des commandes d'un client.",
-      },
-      {
-        kind: "insert",
-        label: "Insérer une ligne",
-        icon: Database,
-        does: "Écrit une ligne dans une table ; les colonnes qu'elle ne donne pas prennent leur valeur par défaut.",
-        when: "pour enregistrer une commande, un message reçu.",
-      },
-      {
-        kind: "update",
-        label: "Mettre à jour",
-        icon: Database,
-        does: "Change des colonnes des lignes d'une table qui remplissent ses conditions, que Postgres vérifie dans la requête.",
-        when: "pour marquer une commande payée, diminuer un stock.",
-      },
-      {
-        kind: "delete",
-        label: "Supprimer des lignes",
-        icon: Database,
-        does: "Supprime les lignes d'une table qui remplissent ses conditions. Elle commence par une condition qu'aucune ligne ne remplit : elle ne supprime rien avant que vous la changiez.",
-        when: "pour retirer une réservation annulée, un brouillon.",
-      },
-    ],
-  },
-  {
-    label: "Contrôle",
-    items: [
-      {
-        kind: "if",
-        label: "Si",
-        icon: Split,
-        does: "Fait une chose ou une autre selon une condition : « Alors » quand elle est vraie, « Sinon » quand elle ne l'est pas.",
-        when: "pour traiter à part un cas : un montant trop grand, un client absent.",
-      },
-      {
-        kind: "for",
-        label: "Pour chaque",
-        icon: Repeat,
-        does: "Répète ses étapes pour chaque élément d'une liste, l'un après l'autre.",
-        when: "pour traiter les lignes d'une commande, ou chaque destinataire d'un message.",
-      },
-      {
-        kind: "try",
-        label: "Essayer",
-        icon: Shield,
-        does: "Essaie ses étapes ; si l'une échoue, le run passe à « En cas d'échec » au lieu de s'arrêter.",
-        when: "pour réparer, ou prévenir quelqu'un, quand une étape peut échouer.",
-      },
-      {
-        kind: "group",
-        label: "Groupe",
-        icon: Group,
-        does: "Réunit des étapes sous une clé : « Défaire ce bloc » défait ensemble ce qu'elles ont fait.",
-        when: "pour des étapes qui vont ensemble, et se défont ensemble.",
-      },
-      {
-        kind: "sleep",
-        label: "Dormir",
-        icon: Moon,
-        does: "Met le run en pause pour une durée. Le run ne coûte rien pendant la pause.",
-        when: "pour laisser passer du temps : relancer un client le lendemain.",
-      },
-    ],
-  },
-  {
-    label: "Appels",
-    items: [
-      {
-        kind: "http",
-        label: "Appel HTTP",
-        icon: Globe,
-        does: "Appelle une adresse, et réessaie si elle ne répond pas. Ce qu'elle répond est gardé dans le journal du run.",
-        when: "pour parler à un autre service : un transporteur, un moyen de paiement.",
-      },
-      {
-        kind: "code",
-        label: "Étape de code",
-        icon: Code,
-        does: "Une étape écrite en code, réessayée si elle échoue. Ce qu'elle rend est gardé dans le journal du run.",
-        when: "pour ce qu'aucun autre élément ne fait.",
-      },
-      {
-        kind: "launch",
-        label: "Lancer un workflow",
-        icon: Workflow,
-        does: LAUNCH_DOES,
-        when: LAUNCH_WHEN,
-      },
-      {
-        kind: "call",
-        label: "Appeler une fonction",
-        icon: SquareFunction,
-        does: CALL_DOES,
-        when: CALL_WHEN,
-      },
-    ],
-  },
-  {
-    label: "Événements",
-    items: [
-      {
-        kind: "emit",
-        label: "Émettre",
-        icon: Send,
-        does: "Émet un événement de l'application : les workflows qui l'attendent, ou qu'il lance, le reçoivent.",
-        when: "pour prévenir le reste de l'application : une commande payée, un colis parti.",
-      },
-      {
-        kind: "wait",
-        label: "Attendre un événement",
-        icon: Hourglass,
-        does: "Met le run en pause jusqu'à un événement, ou jusqu'au délai. Le run ne coûte rien pendant l'attente.",
-        when: "pour attendre une réponse qui vient plus tard : un paiement, une livraison.",
-      },
-    ],
-  },
-  {
-    label: "Fin",
-    items: [
-      {
-        kind: "fail",
-        label: "Échouer",
-        icon: OctagonX,
-        does: "Arrête le run en échec, avec un code et un message. Dans un Essayer, le run passe à « En cas d'échec ».",
-        when: "pour refuser une entrée, ou un cas qui ne doit pas arriver.",
-      },
-    ],
-  },
+const CATALOGUE: readonly { id: Section; kinds: readonly Kind[] }[] = [
+  { id: "data", kinds: ["read", "list", "count", "sum", "insert", "update", "delete"] },
+  { id: "control", kinds: ["if", "for", "try", "group", "sleep"] },
+  { id: "calls", kinds: ["http", "code", "launch", "call"] },
+  { id: "events", kinds: ["emit", "wait"] },
+  { id: "end", kinds: ["fail"] },
 ];
+
+const ICONS: Record<Kind, LucideIcon> = {
+  read: Database,
+  list: Database,
+  count: Database,
+  sum: Database,
+  insert: Database,
+  update: Database,
+  delete: Database,
+  if: Split,
+  for: Repeat,
+  try: Shield,
+  group: Group,
+  sleep: Moon,
+  http: Globe,
+  code: Code,
+  launch: Workflow,
+  call: SquareFunction,
+  emit: Send,
+  wait: Hourglass,
+  fail: OctagonX,
+};
+
+/** The item of a kind, in the language shown. */
+const itemOf = (kind: Kind): Item => ({
+  kind,
+  icon: ICONS[kind],
+  label: i18n.t(`parts:add.kinds.${kind}.label`),
+  does: i18n.t(`parts:add.kinds.${kind}.does`),
+  when: i18n.t(`parts:add.kinds.${kind}.when`),
+});
 
 /**
  * The part a kind adds, before it is named: what the writer needs, each value one the drawer then
@@ -368,8 +252,8 @@ function partOf(
   workflow: KnownWorkflow | undefined,
   step: KnownFunctionStep | undefined,
 ): NewPart | string {
-  const imported = event ? { local: event.local, from: event.from } : NO_EVENT;
-  const row = table ? { local: table.local, from: table.from } : NO_TABLE;
+  const imported = event ? { local: event.local, from: event.from } : i18n.t("parts:add.no.event");
+  const row = table ? { local: table.local, from: table.from } : i18n.t("parts:add.no.table");
   switch (kind) {
     case "read":
       return typeof row === "string"
@@ -396,7 +280,7 @@ function partOf(
       if (typeof row === "string") return row;
       const column = table?.numbers?.[0];
       return column === undefined
-        ? `La table ${table?.name ?? ""} n'a pas de colonne de nombres à additionner.`
+        ? i18n.t("parts:add.noNumbers", { table: table?.name ?? "" })
         : { kind: "step", name: "total", does: "sum", table: row, column };
     }
     // Its first condition, on the key of the table as the generator names it, holds no row.
@@ -434,7 +318,7 @@ function partOf(
     case "launch":
       return workflow
         ? { kind: "emit", event: { local: workflow.event.local, from: workflow.event.from } }
-        : NO_WORKFLOW;
+        : i18n.t("parts:add.no.workflow");
     case "call":
       return step
         ? {
@@ -443,7 +327,7 @@ function partOf(
             field: step.field,
             method: step.method,
           }
-        : NO_FUNCTION;
+        : i18n.t("parts:add.no.function");
     case "fail":
       return { kind: "fail", status: 500, message: "Failed" };
   }
@@ -472,12 +356,6 @@ const folded = (text: string) =>
     .replaceAll(/\p{Diacritic}/gu, "")
     .toLowerCase();
 
-const NO_EVENT = "l'application n'a pas d'événement.";
-const NO_TABLE = "le projet n'a pas de table.";
-const NO_WORKFLOW =
-  "aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.";
-const NO_FUNCTION = "aucun module de ce workflow ne fournit de fonction qui ait une étape.";
-
 /** What a kind needs that the project may lack, and the menu then creates. */
 type Need = "table" | "event" | "function";
 
@@ -489,23 +367,6 @@ const needOf = (kind: Kind): Need | undefined =>
       : kind === "call"
         ? "function"
         : undefined;
-
-/** What the preview says of a need the project lacks, and the button that creates one. */
-const NEEDS: Record<Need, { missing: string; create: string }> = {
-  table: {
-    missing: "Le projet n'a pas encore de table : créez-en une, l'élément l'utilisera.",
-    create: "Nouvelle table…",
-  },
-  event: {
-    missing: "L'application n'a pas encore d'événement : créez-en un, l'élément l'utilisera.",
-    create: "Nouvel événement…",
-  },
-  function: {
-    missing:
-      "Aucun module de ce workflow ne fournit encore de fonction : créez-en une, l'élément appellera sa première étape, run.",
-    create: "Nouvelle fonction…",
-  },
-};
 
 /** Where what the menu creates is saved, and what is drafted already. */
 export interface CreateHere {
@@ -653,6 +514,7 @@ function Preview({
   /** Creates what a kind needs, then adds the part on it; undefined where nothing is created. */
   onCreate: ((need: Need) => void) | undefined;
 }) {
+  const { t } = useTranslation(["parts", "common"]);
   const id = useId();
   const heading = "text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
   const name = "part" in preview ? nameOf(preview.part) : undefined;
@@ -661,15 +523,15 @@ function Preview({
     onCreate && (
       <Button type="button" variant="ghost" size="xs" onClick={() => onCreate(need)}>
         <Plus aria-hidden />
-        {NEEDS[need].create}
+        {t(`add.create.${need}`)}
       </Button>
     );
   return (
     <section
-      aria-label={`Aperçu : ${item.label}`}
+      aria-label={t("add.previewOf", { part: item.label })}
       className="flex min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 pt-3 pb-3.5 max-sm:hidden"
     >
-      <h3 className={heading}>Aperçu</h3>
+      <h3 className={heading}>{t("add.preview")}</h3>
       {"refused" in preview ? (
         <FormError message={preview.refused} />
       ) : (
@@ -683,11 +545,11 @@ function Preview({
           )}
           <p className="text-[13px] leading-normal">{item.does}</p>
           <p className="text-[12.5px] leading-normal text-muted-foreground">
-            <span className="text-foreground/80">Quand l'utiliser :</span> {item.when}
+            <span className="text-foreground/80">{t("add.whenToUse")}</span> {item.when}
           </p>
           {"needs" in preview ? (
             <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
-              <p className="text-[12.5px] leading-normal">{NEEDS[preview.needs].missing}</p>
+              <p className="text-[12.5px] leading-normal">{t(`add.missing.${preview.needs}`)}</p>
               {onCreate && (
                 <Button
                   type="button"
@@ -696,19 +558,17 @@ function Preview({
                   onClick={() => onCreate(preview.needs)}
                 >
                   <Plus aria-hidden />
-                  {NEEDS[preview.needs].create}
+                  {t(`add.create.${preview.needs}`)}
                 </Button>
               )}
-              <p className="text-xs text-muted-foreground">
-                En brouillon jusqu'au commit, comme l'élément ajouté.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("add.draft")}</p>
             </div>
           ) : (
             <>
               {(item.kind === "wait" || item.kind === "emit") && !item.event && event && (
                 <Choice
                   id={`${id}-event`}
-                  label="Événement"
+                  label={t("choice.event")}
                   value={event.name}
                   options={events.map((known) => known.name)}
                   onChange={onEvent}
@@ -718,7 +578,7 @@ function Preview({
               {DATABASE.has(item.kind) && !item.table && table && (
                 <Choice
                   id={`${id}-table`}
-                  label="Table"
+                  label={t("choice.table")}
                   value={table.name}
                   options={(item.kind === "sum"
                     ? tables.filter((known) => known.numbers?.length)
@@ -731,7 +591,7 @@ function Preview({
               {item.kind === "launch" && !item.workflow && workflow && (
                 <Choice
                   id={`${id}-workflow`}
-                  label="Workflow"
+                  label={t("common:words.workflow")}
                   value={workflow.slug}
                   options={workflows.map((known) => known.slug)}
                   onChange={onWorkflow}
@@ -741,7 +601,7 @@ function Preview({
               {item.kind === "call" && !item.step && step && (
                 <Choice
                   id={`${id}-function`}
-                  label="Fonction"
+                  label={t("choice.function")}
                   value={stepName(step)}
                   options={functions.map(stepName)}
                   onChange={onStep}
@@ -750,15 +610,22 @@ function Preview({
               )}
               {"code" in preview && (
                 <>
-                  <h3 className={heading}>Le code qu'il écrit</h3>
+                  <h3 className={heading}>{t("add.code")}</h3>
                   <CodeText code={preview.code} className="text-xs" />
                 </>
               )}
               {name !== undefined && (
                 <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   <Type aria-hidden className="size-3.5" />
-                  Nom donné <span className="font-mono text-foreground">{name}</span>
-                  <span>· à changer dans son tiroir, ou d'un double-clic sur sa ligne</span>
+                  <Trans
+                    t={t}
+                    i18nKey="add.nameGiven"
+                    values={{ name }}
+                    components={{
+                      part: <span className="font-mono text-foreground" />,
+                      hint: <span />,
+                    }}
+                  />
                 </p>
               )}
             </>
@@ -815,6 +682,7 @@ export function AddPartMenu({
   /** Adds the part; why it could not be, said in the menu. */
   onAdd: (part: NewPart) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -854,20 +722,16 @@ export function AddPartMenu({
   // (V3-ajouter-etape).
   const catalogue = useMemo(
     () =>
-      CATALOGUE.flatMap((group) =>
-        group.label === "Appels"
-          ? [
-              group,
-              ...(workflows.length > 0
-                ? [{ label: "Workflows du projet", items: workflows.map(launching) }]
-                : []),
-              ...(functions.length > 0
-                ? [{ label: "Fonctions du projet", items: functions.map(calling) }]
-                : []),
-            ]
-          : [group],
-      ),
-    [workflows, functions],
+      CATALOGUE.flatMap(({ id: section, kinds }) => [
+        { label: t(`add.groups.${section}`), items: kinds.map(itemOf) },
+        ...(section === "calls" && workflows.length > 0
+          ? [{ label: t("add.groups.workflows"), items: workflows.map(launching) }]
+          : []),
+        ...(section === "calls" && functions.length > 0
+          ? [{ label: t("add.groups.functions"), items: functions.map(calling) }]
+          : []),
+      ]),
+    [workflows, functions, t],
   );
 
   // What each item would write here: once per reading of the code, and per event, table,
@@ -912,7 +776,7 @@ export function AddPartMenu({
     if (words === "") return { items, offers };
     for (const group of catalogue) {
       for (const item of group.items) {
-        const label = NAMED[item.kind];
+        const label = namedOf(item.kind);
         if (!label) continue;
         const kindFound = folded(`${item.label} ${item.does}`).includes(words);
         const found: Item[] = [];
@@ -1008,8 +872,8 @@ export function AddPartMenu({
         setAwaiting(undefined);
         reopen(
           need === "function"
-            ? `${fileName(path)} est créé, mais aucun module de ce workflow ne fournit sa fonction : il ne peut pas l'appeler.`
-            : `${fileName(path)} est créé, mais ne peut pas servir ici.`,
+            ? t("add.functionNotProvided", { file: fileName(path) })
+            : t("add.notUsable", { file: fileName(path) }),
         );
       }
       return;
@@ -1046,9 +910,7 @@ export function AddPartMenu({
     if (!awaiting) return;
     const timer = setTimeout(() => {
       setAwaiting(undefined);
-      reopen(
-        `${fileName(awaiting.path)} est créé en brouillon, mais l'éditeur ne le lit pas encore : choisissez-le ici dans un instant.`,
-      );
+      reopen(t("add.notReadYet", { file: fileName(awaiting.path) }));
     }, CREATED_READ_MS);
     return () => clearTimeout(timer);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the creation awaited, once
@@ -1121,7 +983,7 @@ export function AddPartMenu({
       >
         <PopoverPopup
           anchor={anchor}
-          label={`Ajouter ${where}`}
+          label={t("place.addIn", { where })}
           initialFocus={field}
           // Back to what opened it, while it is still in the page.
           finalFocus={() => (anchor?.isConnected ? anchor : true)}
@@ -1133,13 +995,13 @@ export function AddPartMenu({
               <input
                 ref={field}
                 role="combobox"
-                aria-label="Filtrer les éléments"
+                aria-label={t("add.filter")}
                 aria-expanded
                 aria-controls={`${id}-list`}
                 aria-activedescendant={current ? optionId(current) : undefined}
                 aria-autocomplete="list"
                 value={query}
-                placeholder="Filtrer : un nom, ou ce qu'il fait"
+                placeholder={t("add.filterHint")}
                 onChange={(change) => {
                   setQuery(change.target.value);
                   setActive(undefined);
@@ -1155,12 +1017,12 @@ export function AddPartMenu({
             <div
               id={`${id}-list`}
               role="listbox"
-              aria-label="Éléments"
+              aria-label={t("add.parts")}
               className="flex w-60 flex-none flex-col overflow-y-auto border-r px-1.5 pt-0.5 pb-2 max-sm:w-full max-sm:border-r-0"
             >
               {shown.length === 0 && (
                 <p className="px-2.5 py-3 text-xs text-muted-foreground">
-                  Aucun élément ne répond à « {query.trim()} ».
+                  {t("add.none", { query: query.trim() })}
                 </p>
               )}
               {groups.map((group, place) => (
@@ -1207,7 +1069,7 @@ export function AddPartMenu({
                         {chosen && (
                           // The hint repeats the keys of the footer: it is not part of the name.
                           <span aria-hidden className="ml-auto text-[11px] text-muted-foreground">
-                            {needs && "needs" in needs ? "Entrée : créer" : "Entrée"}
+                            {needs && "needs" in needs ? t("add.enterCreates") : t("add.enter")}
                           </span>
                         )}
                       </div>
@@ -1238,12 +1100,8 @@ export function AddPartMenu({
           </div>
           <div className="flex flex-col gap-1.5 border-t px-3 py-2 text-[11.5px] text-muted-foreground">
             {error && <FormError message={error} />}
-            {waiting && (
-              <p role="status">Une modification s'écrit : l'ajout attend qu'elle finisse.</p>
-            )}
-            <p className="self-end whitespace-nowrap max-sm:hidden">
-              ↑ ↓ choisir · Entrée ajouter · Échap fermer
-            </p>
+            {waiting && <p role="status">{t("add.waiting")}</p>}
+            <p className="self-end whitespace-nowrap max-sm:hidden">{t("add.keys")}</p>
           </div>
         </PopoverPopup>
       </PopoverRoot>

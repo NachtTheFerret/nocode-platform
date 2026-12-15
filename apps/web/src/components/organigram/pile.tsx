@@ -1,4 +1,4 @@
-import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
+import { type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,6 +12,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { CodeChip } from "#src/components/code-text";
 import {
@@ -24,6 +25,7 @@ import {
 } from "#src/components/organigram/adding";
 import {
   attemptsOf,
+  conditionSaid,
   describe,
   endOf,
   firstLine,
@@ -115,13 +117,14 @@ function Chevron({
   label: string;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation("parts");
   if (open === undefined) return <span aria-hidden className="w-4 flex-none" />;
   const Icon = open ? ChevronDown : ChevronRight;
   return (
     <button
       type="button"
       aria-expanded={open}
-      aria-label={`${open ? "Replier" : "Déplier"} ${label}`}
+      aria-label={t(open ? "fold" : "unfold", { part: label })}
       onClick={onToggle}
       className="flex size-4 flex-none items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -183,6 +186,7 @@ function HttpDetail({ detail, more }: { detail: string; more: ReactNode[] }) {
 
 /** What a part says after its type, on its row. */
 function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
+  const { t } = useTranslation("parts");
   const { detail } = describe(node);
   switch (node.kind) {
     case "step": {
@@ -190,10 +194,16 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
         attemptsOf(node),
         node.skipWith !== undefined && (
           <>
-            si l'étape échoue, continuer avec <CodeChip code={node.skipWith} />
+            <Trans
+              t={t}
+              i18nKey="ifStepFails"
+              components={{ value: <CodeChip code={node.skipWith} /> }}
+            />
           </>
         ),
-        node.does === "transaction" && node.emits?.length ? `émet ${node.emits.join(", ")}` : "",
+        node.does === "transaction" && node.emits?.length
+          ? t("emitsNamed", { events: node.emits.join(", ") })
+          : "",
       ].filter(Boolean);
       if (node.does === "http" && !node.actions && detail) {
         return <HttpDetail detail={detail} more={more} />;
@@ -211,25 +221,25 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
     case "group":
     case "try": {
       const count = stepsIn(node.kind === "group" ? node.body : node.try);
-      return (
-        <Detail>
-          {count} étape{count > 1 ? "s" : ""}
-        </Detail>
-      );
+      return <Detail>{t("stepCount", { count })}</Detail>;
     }
     case "if": {
       const key = keyOfCondition(node);
       const empty =
         node.whenFalse.length === 0
-          ? "Sinon : rien"
+          ? t("branch.empty", { branch: t("branch.else") })
           : node.whenTrue.length === 0
-            ? "Alors : rien"
+            ? t("branch.empty", { branch: t("branch.then") })
             : undefined;
       return (
         <Detail>
           {key !== undefined && (
             <>
-              Si <Sentence words={conditionInWords(node.condition)} />
+              <Trans
+                t={t}
+                i18nKey="ifCondition"
+                components={{ condition: <Sentence words={conditionSaid(node.condition)} /> }}
+              />
             </>
           )}
           {key !== undefined && empty && " · "}
@@ -241,24 +251,33 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
       // A loop over a list says what it goes over; one that repeats, its condition (J36).
       return node.while === undefined ? (
         <Detail>
-          élément de <CodeChip code={node.over} />
+          <Trans t={t} i18nKey="itemOf" components={{ items: <CodeChip code={node.over} /> }} />
         </Detail>
       ) : (
         <Detail>
-          tant que <Sentence words={conditionInWords(node.while)} />
+          <Trans
+            t={t}
+            i18nKey="whileCondition"
+            components={{ condition: <Sentence words={conditionSaid(node.while)} /> }}
+          />
         </Detail>
       );
     case "rollback":
       // `rollback()` undoes the steps of the nearest group, or of the run (ADR 0023).
       return node.scope === "run" || place.group === undefined ? (
-        <Detail>défait les étapes du run</Detail>
+        <Detail>{t("undoes.run")}</Detail>
       ) : (
         <Detail>
-          défait les étapes de <span className="font-mono text-foreground/85">{place.group}</span>
+          <Trans
+            t={t}
+            i18nKey="undoes.group"
+            values={{ name: place.group }}
+            components={{ group: <span className="font-mono text-foreground/85" /> }}
+          />
         </Detail>
       );
     case "return":
-      return <Detail>{node.value ? <CodeChip code={node.value} /> : "rien"}</Detail>;
+      return <Detail>{node.value ? <CodeChip code={node.value} /> : t("nothing")}</Detail>;
     case "code":
       // Its first line, which the row reads in the text of the file.
       return null;
@@ -281,6 +300,7 @@ function After({ children }: { children: ReactNode }) {
  * says it, or the type alone for what has no key.
  */
 function Name({ node }: { node: OutlineNode }) {
+  const { t } = useTranslation("parts");
   const { type, title } = describe(node);
   const key = (text: string) => (
     <span className="max-w-[40%] flex-none truncate font-mono font-semibold" title={text}>
@@ -304,7 +324,7 @@ function Name({ node }: { node: OutlineNode }) {
         <>
           {checked === undefined ? (
             <span className="min-w-0 truncate" title={node.condition}>
-              <Sentence words={conditionInWords(node.condition)} strong />
+              <Sentence words={conditionSaid(node.condition)} strong />
             </span>
           ) : (
             key(checked)
@@ -316,7 +336,16 @@ function Name({ node }: { node: OutlineNode }) {
     case "fail":
       return (
         <span className="flex-none">
-          Échouer {node.status !== undefined && <span className="font-mono">{node.status}</span>}
+          {node.status === undefined ? (
+            t("kinds.fail")
+          ) : (
+            <Trans
+              t={t}
+              i18nKey="failStatus"
+              values={{ status: node.status }}
+              components={{ status: <span className="font-mono" /> }}
+            />
+          )}
         </span>
       );
     case "rollback":
@@ -437,6 +466,7 @@ function Row({
   open: boolean | undefined;
   lead: ReactNode;
 }) {
+  const { t } = useTranslation("parts");
   const { icon: Icon, title, type } = describe(node);
   const id = nodeId(node);
   const chosen = context.selected === id;
@@ -518,7 +548,7 @@ function Row({
           ) : (
             <NodeDetail node={node} place={place} />
           )}
-          {failing && place.caught && <After>va dans « En cas d'échec »</After>}
+          {failing && place.caught && <After>{t("toCatch")}</After>}
           {node.kind === "code" && <After>{lines(node.at)}</After>}
         </button>
       )}
@@ -541,6 +571,7 @@ function NameField({
   /** The field goes: renamed, or given up. */
   onDone: (renamed: boolean) => void;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const [refusal, setRefusal] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -574,7 +605,7 @@ function NameField({
     <span className="flex min-w-0 flex-col gap-0.5 py-1">
       <input
         ref={field}
-        aria-label={`Nouveau nom de ${name}`}
+        aria-label={t("newNameOf", { name })}
         defaultValue={name}
         spellCheck={false}
         readOnly={busy}
@@ -760,11 +791,13 @@ function UndoRow({
   place: Place;
   context: Context;
 }) {
+  const { t } = useTranslation("parts");
   const id = `undo:${nodeId(node)}`;
   const open = isOpen(context, id, false);
   const [undo] = node.undo;
-  const undoKey = undo && "key" in undo ? undo.key : "défaire";
-  const undoAttempts = undo?.kind === "step" && undo.attempts ? ` · ${undo.attempts} essais` : "";
+  const undoKey = undo && "key" in undo ? undo.key : t("undo.key");
+  const undoAttempts =
+    undo?.kind === "step" && undo.attempts ? ` · ${t("attempts", { count: undo.attempts })}` : "";
   return (
     <li>
       <div
@@ -773,12 +806,17 @@ function UndoRow({
       >
         <Chevron
           open={open}
-          label={`Pour défaire : ${undoKey}`}
+          label={t("undo.named", { name: undoKey })}
           onToggle={() => context.toggle(id, !open)}
         />
         <Undo2 aria-hidden className="size-3.5 flex-none" />
         <span className="truncate whitespace-nowrap">
-          Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
+          <Trans
+            t={t}
+            i18nKey="undo.of"
+            values={{ name: undoKey }}
+            components={{ step: <span className="font-mono text-foreground/85" /> }}
+          />
           {undoAttempts}
         </span>
       </div>
@@ -813,6 +851,7 @@ function Item({
   before?: ReactNode;
   after?: ReactNode;
 }) {
+  const { t } = useTranslation("parts");
   const id = nodeId(node);
   const inner = { ...place, depth: place.depth + 1 };
   // What a step does, a row each: folded at once beyond three (P11 C).
@@ -847,7 +886,7 @@ function Item({
               nodes={node.body}
               place={{ ...inner, group: node.key }}
               context={context}
-              into={{ block: node, label: "dans le groupe" }}
+              into={{ block: node, label: t("in.group") }}
             />
           </>
         );
@@ -859,7 +898,7 @@ function Item({
               nodes={node.body}
               place={inner}
               context={context}
-              into={{ block: node, label: "dans la boucle" }}
+              into={{ block: node, label: t("in.loop") }}
             />
           </>
         );
@@ -871,30 +910,30 @@ function Item({
               nodes={node.try}
               place={{ ...inner, caught: node.catch.length > 0 }}
               context={context}
-              into={{ block: node, branch: "try", label: "dans Essayer" }}
+              into={{ block: node, branch: "try", label: t("in.try") }}
             />
             {(node.catch.length > 0 || node.finally.length > 0) && (
               <ol className="flex flex-col" style={guide(inner.depth)}>
                 {node.catch.length > 0 && (
                   <Section
                     id={`catch:${id}`}
-                    label="En cas d'échec"
+                    label={t("branch.catch")}
                     tone="danger"
                     nodes={node.catch}
                     place={inner}
                     context={context}
-                    into={{ block: node, branch: "catch", label: "dans En cas d'échec" }}
+                    into={{ block: node, branch: "catch", label: t("in.catch") }}
                   />
                 )}
                 {node.finally.length > 0 && (
                   <Section
                     id={`finally:${id}`}
-                    label="Toujours"
+                    label={t("branch.finally")}
                     tone="muted"
                     nodes={node.finally}
                     place={inner}
                     context={context}
-                    into={{ block: node, branch: "finally", label: "dans Toujours" }}
+                    into={{ block: node, branch: "finally", label: t("in.finally") }}
                   />
                 )}
               </ol>
@@ -909,15 +948,15 @@ function Item({
               nodes={node.whenTrue}
               place={inner}
               context={context}
-              lead="Alors"
-              into={{ block: node, branch: "then", label: "dans Alors" }}
+              lead={t("branch.then")}
+              into={{ block: node, branch: "then", label: t("in.then") }}
             />
             <Rows
               nodes={node.whenFalse}
               place={inner}
               context={context}
-              lead="Sinon"
-              into={{ block: node, branch: "else", label: "dans Sinon" }}
+              lead={t("branch.else")}
+              into={{ block: node, branch: "else", label: t("in.else") }}
             />
           </>
         );
@@ -1050,6 +1089,7 @@ function TriggerRow({
   workflow: IndexedWorkflow;
   inputFields: string[] | undefined;
 }) {
+  const { t } = useTranslation("parts");
   const { trigger } = workflow;
   const event = trigger.type === "event" ? (trigger.event ?? trigger.reference?.local) : undefined;
   const route =
@@ -1064,23 +1104,33 @@ function TriggerRow({
       <span className="flex-none">
         {event !== undefined ? (
           <>
-            Quand <span className="font-mono font-semibold">{event}</span> est émis
+            <Trans
+              t={t}
+              i18nKey="trigger.event"
+              values={{ event }}
+              components={{ event: <span className="font-mono font-semibold" /> }}
+            />
           </>
         ) : route !== undefined ? (
-          "Quand on appelle sa route"
+          t("trigger.route")
         ) : trigger.type === "manual" ? (
-          "Lancé à la main"
+          t("trigger.manual")
         ) : (
-          "Déclencheur inconnu"
+          t("trigger.unknown")
         )}
       </span>
       {route && <HttpDetail detail={route} more={[]} />}
       {inputFields && inputFields.length > 0 && (
         <Detail>
-          entrée <span className="font-mono">{inputFields.join(", ")}</span>
+          <Trans
+            t={t}
+            i18nKey="trigger.input"
+            values={{ fields: inputFields.join(", ") }}
+            components={{ fields: <span className="font-mono" /> }}
+          />
         </Detail>
       )}
-      <After>Déclencheur</After>
+      <After>{t("trigger.label")}</After>
     </li>
   );
 }
@@ -1126,6 +1176,7 @@ export function Pile({
   /** In a page, left where its section is, rather than a pane of its own that scrolls. */
   inPage?: boolean;
 }) {
+  const { t } = useTranslation("parts");
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const renamedAt = useRef<number | undefined>(undefined);
   const renamed = useMemo(
@@ -1154,9 +1205,10 @@ export function Pile({
     locked,
   };
   const end = endOf(workflow.trigger);
+  const named = workflow.slug ?? workflow.declaredAs;
   const pile = (
     <ol
-      aria-label={label ?? `Pile de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
+      aria-label={label ?? (named === undefined ? t("stackOfThis") : t("stackOf", { name: named }))}
       className={cn("flex max-w-[56rem] flex-col", !inPage && "px-4 pt-3 pb-16")}
       // Centred, and left where it is when the drawer opens, which takes its right: a row moves
       // not from under the pointer, and a double-click on a name renames the part.

@@ -107,8 +107,8 @@ export const HOST_NAMES: Record<RepositoryHost, string> = {
   git: "Serveur git sans interface",
 };
 
-/** The hosts whose merge requests the tool mirrors (ADR 0029): GitLab, Gitea and Forgejo come next. */
-const MIRRORED = new Set<RepositoryHost>(["github"]);
+/** The hosts whose merge requests the tool mirrors (ADR 0029): Gitea and Forgejo come next. */
+const MIRRORED = new Set<RepositoryHost>(["github", "gitlab"]);
 
 /**
  * Who holds the merge requests of a repository (ADR 0029): the tool, with no remote or a git
@@ -305,9 +305,16 @@ function RemoteFields({
 
 /** The rights a token needs, at the host it is for (ADR 0029). */
 function tokenRights(host: RepositoryHost | null) {
-  return host === "github"
-    ? "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre."
-    : "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre.";
+  switch (host) {
+    case "github":
+      return "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre.";
+    case "gitlab":
+      // Its merge requests need the scope `api`, which reaches every project of its account: a
+      // project's token keeps it to this one.
+      return "Droits nécessaires : lire et pousser sur ce dépôt, et ses merge requests. Sur GitLab, un jeton avec la portée « api » ; un jeton de projet la limite à ce dépôt, avec un rôle qui peut fusionner dans ses branches protégées.";
+    default:
+      return "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre.";
+  }
 }
 
 export function TokenField({

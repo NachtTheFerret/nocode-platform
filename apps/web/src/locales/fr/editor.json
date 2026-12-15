@@ -363,6 +363,58 @@
     "importing_one": "<b>{{file}}</b> n'est pas coché : il importe encore {{others}}, que ce commit supprime.",
     "importing_many": "<b>{{file}}</b> n'est pas coché : il importe encore {{others}}, que ce commit supprime.",
     "importing_other": "<b>{{file}}</b> n'est pas coché : il importe encore {{others}}, que ce commit supprime.",
+    "data": {
+      "inDev": "Ce que ce commit fait aux données de Dev :",
+      "later": "Ce que la migration de ce commit fera aux données, une fois appliquée :",
+      "agree": "J'ai compris : ces données seront effacées de Dev dès ce commit.",
+      "agreeFirst": "Cochez cette case pour confirmer, ou abandonnez le changement de la table.",
+      "dropTable": {
+        "said": "La table <code>{{name}}</code> est supprimée, avec ses lignes.",
+        "none": "La table <code>{{name}}</code> est supprimée : elle est vide dans Dev.",
+        "renamed": "La table <code>{{name}}</code> disparaît, et ce commit ajoute {{others}} : l'outil vous demandera si c'est un renommage. Sinon, ses lignes seront effacées.",
+        "counted_one": "La table <code>{{name}}</code> est supprimée, avec sa ligne dans Dev.",
+        "counted_many": "La table <code>{{name}}</code> est supprimée, avec ses {{count, number}} lignes dans Dev.",
+        "counted_other": "La table <code>{{name}}</code> est supprimée, avec ses {{count, number}} lignes dans Dev."
+      },
+      "dropColumn": {
+        "said": "<code>{{name}}</code> est supprimée, avec ses valeurs.",
+        "none": "<code>{{name}}</code> est supprimée : aucune ligne de Dev n'y a de valeur.",
+        "renamed": "<code>{{name}}</code> disparaît, et ce commit ajoute {{others}} : l'outil vous demandera si c'est un renommage. Sinon, ses valeurs seront effacées.",
+        "counted_one": "<code>{{name}}</code> est supprimée : {{count, number}} ligne de Dev y perd sa valeur.",
+        "counted_many": "<code>{{name}}</code> est supprimée : {{count, number}} lignes de Dev y perdent leur valeur.",
+        "counted_other": "<code>{{name}}</code> est supprimée : {{count, number}} lignes de Dev y perdent leur valeur."
+      },
+      "dropValue": {
+        "said": "<code>{{name}}</code> n'accepte plus « {{value}} » : la migration échoue si une ligne l'utilise.",
+        "counted_one": "<code>{{name}}</code> n'accepte plus « {{value}} » : {{count, number}} ligne de Dev l'utilise, la migration échouera.",
+        "counted_many": "<code>{{name}}</code> n'accepte plus « {{value}} » : {{count, number}} lignes de Dev l'utilisent, la migration échouera.",
+        "counted_other": "<code>{{name}}</code> n'accepte plus « {{value}} » : {{count, number}} lignes de Dev l'utilisent, la migration échouera."
+      },
+      "setNotNull": {
+        "said": "<code>{{name}}</code> devient obligatoire : la migration échoue si une ligne n'en a pas.",
+        "counted_one": "<code>{{name}}</code> devient obligatoire : {{count, number}} ligne de Dev n'en a pas, la migration échouera.",
+        "counted_many": "<code>{{name}}</code> devient obligatoire : {{count, number}} lignes de Dev n'en ont pas, la migration échouera.",
+        "counted_other": "<code>{{name}}</code> devient obligatoire : {{count, number}} lignes de Dev n'en ont pas, la migration échouera."
+      },
+      "notNullWithoutDefault": {
+        "said": "<code>{{name}}</code> est ajoutée obligatoire, sans valeur par défaut : la migration échoue si la table a des lignes.",
+        "counted_one": "<code>{{name}}</code> est ajoutée obligatoire, sans valeur par défaut : la table a {{count, number}} ligne dans Dev, la migration échouera.",
+        "counted_many": "<code>{{name}}</code> est ajoutée obligatoire, sans valeur par défaut : la table a {{count, number}} lignes dans Dev, la migration échouera.",
+        "counted_other": "<code>{{name}}</code> est ajoutée obligatoire, sans valeur par défaut : la table a {{count, number}} lignes dans Dev, la migration échouera."
+      },
+      "typeChange": {
+        "said": "<code>{{name}}</code> change de type : la migration échoue si une valeur ne se convertit pas.",
+        "counted_one": "<code>{{name}}</code> change de type : {{count, number}} ligne de Dev a une valeur, et la migration échoue si elle ne se convertit pas.",
+        "counted_many": "<code>{{name}}</code> change de type : {{count, number}} lignes de Dev ont une valeur, et la migration échoue si l'une d'elles ne se convertit pas.",
+        "counted_other": "<code>{{name}}</code> change de type : {{count, number}} lignes de Dev ont une valeur, et la migration échoue si l'une d'elles ne se convertit pas."
+      },
+      "addUnique": {
+        "said": "<code>{{name}}</code> devient sans doublon : la migration échoue si deux lignes ont la même valeur."
+      },
+      "addCheck": {
+        "said": "<code>{{name}}</code> a une nouvelle règle : la migration échoue si une ligne ne la respecte pas."
+      }
+    },
     "submit_one": "Commiter {{count, number}} fichier",
     "submit_many": "Commiter {{count, number}} fichiers",
     "submit_other": "Commiter {{count, number}} fichiers",

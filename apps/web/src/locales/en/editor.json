@@ -341,6 +341,52 @@
     "needed_other": "<b>{{file}}</b> is not ticked: {{others}} need it.",
     "importing_one": "<b>{{file}}</b> is not ticked: it still imports {{others}}, which this commit deletes.",
     "importing_other": "<b>{{file}}</b> is not ticked: it still imports {{others}}, which this commit deletes.",
+    "data": {
+      "inDev": "What this commit does to the data of Dev:",
+      "later": "What the migration of this commit will do to the data, once applied:",
+      "agree": "I understand: this data will be erased from Dev as soon as this is committed.",
+      "agreeFirst": "Check this box to confirm, or discard the change of the table.",
+      "dropTable": {
+        "said": "The table <code>{{name}}</code> is dropped, with its rows.",
+        "none": "The table <code>{{name}}</code> is dropped: it is empty in Dev.",
+        "renamed": "The table <code>{{name}}</code> goes, and this commit adds {{others}}: the tool will ask you whether it is a rename. Otherwise, its rows will be erased.",
+        "counted_one": "The table <code>{{name}}</code> is dropped, with its row in Dev.",
+        "counted_other": "The table <code>{{name}}</code> is dropped, with its {{count, number}} rows in Dev."
+      },
+      "dropColumn": {
+        "said": "<code>{{name}}</code> is dropped, with its values.",
+        "none": "<code>{{name}}</code> is dropped: no row of Dev has a value there.",
+        "renamed": "<code>{{name}}</code> goes, and this commit adds {{others}}: the tool will ask you whether it is a rename. Otherwise, its values will be erased.",
+        "counted_one": "<code>{{name}}</code> is dropped: {{count, number}} row of Dev loses its value.",
+        "counted_other": "<code>{{name}}</code> is dropped: {{count, number}} rows of Dev lose their value."
+      },
+      "dropValue": {
+        "said": "<code>{{name}}</code> no longer takes “{{value}}”: the migration fails if a row uses it.",
+        "counted_one": "<code>{{name}}</code> no longer takes “{{value}}”: {{count, number}} row of Dev uses it, the migration will fail.",
+        "counted_other": "<code>{{name}}</code> no longer takes “{{value}}”: {{count, number}} rows of Dev use it, the migration will fail."
+      },
+      "setNotNull": {
+        "said": "<code>{{name}}</code> becomes required: the migration fails if a row has none.",
+        "counted_one": "<code>{{name}}</code> becomes required: {{count, number}} row of Dev has none, the migration will fail.",
+        "counted_other": "<code>{{name}}</code> becomes required: {{count, number}} rows of Dev have none, the migration will fail."
+      },
+      "notNullWithoutDefault": {
+        "said": "<code>{{name}}</code> is added as required, with no default value: the migration fails if the table has rows.",
+        "counted_one": "<code>{{name}}</code> is added as required, with no default value: the table has {{count, number}} row in Dev, the migration will fail.",
+        "counted_other": "<code>{{name}}</code> is added as required, with no default value: the table has {{count, number}} rows in Dev, the migration will fail."
+      },
+      "typeChange": {
+        "said": "<code>{{name}}</code> changes type: the migration fails if a value does not convert.",
+        "counted_one": "<code>{{name}}</code> changes type: {{count, number}} row of Dev has a value, and the migration fails if it does not convert.",
+        "counted_other": "<code>{{name}}</code> changes type: {{count, number}} rows of Dev have a value, and the migration fails if one of them does not convert."
+      },
+      "addUnique": {
+        "said": "<code>{{name}}</code> no longer takes duplicates: the migration fails if two rows have the same value."
+      },
+      "addCheck": {
+        "said": "<code>{{name}}</code> has a new rule: the migration fails if a row breaks it."
+      }
+    },
     "submit_one": "Commit {{count, number}} file",
     "submit_other": "Commit {{count, number}} files",
     "submitAnyway_one": "Commit {{count, number}} file anyway",

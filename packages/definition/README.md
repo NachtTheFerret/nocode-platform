@@ -1,7 +1,7 @@
 # @repo/definition
 
 The format of the definition of a no-code project: what the generator reads. It depends only on Zod,
-so it also works in the browser. `docs/nocode/conception.md`, section 3, explains the choices.
+so it also works in the browser. `docs/nocode/design.md`, section 3, explains the choices.
 
 A definition is a set of documents, one per element:
 

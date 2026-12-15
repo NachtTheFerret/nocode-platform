@@ -18,4 +18,4 @@ it keeps (`apps/web/src/lib/local/relay.ts`, ADR 0020).
 
 To use it elsewhere: `"@repo/environment-reader": "workspace:*"` in the dependencies. An app bundled
 by Rspack must also declare the external dependencies of this package, here `zod` (see
-`docs/decisions/0004-dependances-des-apps-bundlees.md`).
+`docs/decisions/0004-dependencies-of-bundled-apps.md`).

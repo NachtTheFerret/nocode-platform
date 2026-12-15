@@ -107,7 +107,7 @@ export function oldVersionsUsing(
 
 /**
  * A column an old version of a workflow reads or writes that its table no longer has (step 9 of
- * the conception): the runs still on that version would fail at that step. An error, as a
+ * the design): the runs still on that version would fail at that step. An error, as a
  * breaking change without a new version is: the column comes back, or the version is retired
  * once no run uses it.
  */

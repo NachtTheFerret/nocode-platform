@@ -119,7 +119,7 @@ const applicationOf = (path: string) => /^apps\/([^/]+)\//.exec(path)?.[1];
 const nameOf = (route: IndexedRoute) => `${route.method} ${route.route}`;
 
 /**
- * A route another one takes, which never gets a request (step 9 of the conception): an error when
+ * A route another one takes, which never gets a request (step 9 of the design): an error when
  * the other is declared before it in the same controller, Express taking the first that matches;
  * a warning when it is in another controller, whose order the modules set. Said once, on the route
  * never reached.

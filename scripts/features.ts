@@ -69,7 +69,7 @@ function projectState(): State {
   if (!state) {
     throw new Error(
       "No template.json: this is the template itself, or a project made before its features " +
-        "(see docs/decisions/0012-fonctionnalites-optionnelles.md).",
+        "(see docs/decisions/0012-optional-features.md).",
     );
   }
   return state;

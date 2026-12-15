@@ -1,7 +1,7 @@
 # @repo/executor
 
 The execution server of the tool
-([ADR 0020](../../docs/decisions/0020-environnements-executeur-et-conventions.md)): it holds the git repository of each
+([ADR 0020](../../docs/decisions/0020-environments-executor-and-conventions.md)): it holds the git repository of each
 project, and runs its Dev. A NestJS 12 app, built by the Nest CLI with Rspack, like the API.
 
 Only the API calls it, with the secret `EXECUTOR_SECRET` in `Authorization: Bearer`: without it, 401; while it is not
@@ -148,5 +148,5 @@ and its Valkey user after the job in progress.
   at a time.
 - Some tests run only on Linux: `pnpm test:linux`.
 - The `@repo/*` packages are bundled: their external dependencies must also be declared here (see
-  `docs/decisions/0004-dependances-des-apps-bundlees.md`).
+  `docs/decisions/0004-dependencies-of-bundled-apps.md`).
 - Image: that of the tool, the `Dockerfile` at the root (`docs/user/installation.md`).

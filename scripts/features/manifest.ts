@@ -70,7 +70,7 @@ export const FEATURES: Record<string, Feature> = {
     requires: ["queue"],
     paths: [
       "apps/api/src/workflows",
-      "docs/decisions/0016-workflows-durables.md",
+      "docs/decisions/0016-durable-workflows.md",
       "packages/workflow",
     ],
     dependencies: {

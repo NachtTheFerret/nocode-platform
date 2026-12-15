@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { captures, indexProject, normalRoute, readFile, sameRoute } from "./index";
 
-// Step 9 of the conception: a route with a parameter that takes the requests of another, which
+// Step 9 of the design: a route with a parameter that takes the requests of another, which
 // Express gives to the first route registered that matches.
 
 const ORDERS = "apps/api/src/orders/orders.controller.ts";

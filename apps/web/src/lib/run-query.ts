@@ -50,7 +50,7 @@ export type RunQuery = z.infer<typeof runQuerySchema>;
 export const ORDER_SAID = wordsOf(RUN_ORDERS, (order) => i18n.t(`runs:orderSaid.${order}`));
 
 /**
- * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
+ * The statuses a project filters on today. `paused` comes with the actions on runs (design,
  * phase 3, step 3): a project before them answers 400 to `status=paused`.
  */
 export const FILTERED_STATUSES = RUN_STATUSES.filter(

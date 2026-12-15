@@ -73,9 +73,10 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
 - The full check leaves out e2e and the generator check. Run `pnpm turbo run e2e` when a change
   touches the API contract, routing or the app shell, and `check-project` when it touches
   `packages/generator`; say in the pull request which ones ran.
-- Tests: `docs/plan-de-tests.md` (French) lists each use case under eight conditions (nominal,
+- Tests: `docs/test-plan.md` lists each use case under eight conditions (nominal,
   bounds, invalid input, dependency down, interruption, concurrency, environment, security).
-  A new use case or test goes there; a fix starts with the test that fails without it.
+  A new use case or test goes there, in the row that already says the idea or in a short new one;
+  a fix starts with the test that fails without it.
 - `pnpm format` fixes what `pnpm format:check` reports.
 - Tests that use the database or another service need `pnpm infra:up` (`docker/compose.yaml`).
   They write in a database of their own, that of dev with `_test` (`@repo/vitest-config`
@@ -153,7 +154,7 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
 - Tests are the contract. Never weaken one to make it pass: no edited assertion, skip, `.only`,
   deletion or looser matcher unless the task is about that test. When a test fails after your
   change, assume the code is wrong: fix it, or stop and say why the test should change.
-- Write tests from `docs/plan-de-tests.md` and the expected behavior, not from your
+- Write tests from `docs/test-plan.md` and the expected behavior, not from your
   implementation. A test that would pass whatever the code returns tests nothing.
 - Behavior that neither the task nor the plan settles (a business rule, an edge case, a message
   shown to the user) is not yours to decide: ask, or pick the least surprising option and list
@@ -178,7 +179,7 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   - what you decided alone, and what you are unsure of;
   - on a line of its own each, any change to the data model (tables, migrations), the API
     contract (routes, schemas, `operationId`s), dependencies, environment variables or features;
-  - tests added or changed, and the use cases of `docs/plan-de-tests.md` they cover;
+  - tests added or changed, and the use cases of `docs/test-plan.md` they cover;
   - the checks that ran and their result, and how to try the change by hand.
 - Then comment your own diff where the reviewer should look: a non-obvious choice, a trade-off,
   a test you changed and why, a part you are unsure of. One comment per point, on the line

@@ -107,4 +107,4 @@ workflow asks for it ([ADR 0031](0031-one-run-at-a-time.md))._
   code leaves it to another: the code of a version must be kept while it has runs.
 - Without a purge, the `steps` and `event_occurrences` tables grow indefinitely.
 - The torture tests run against a real Postgres and a real Valkey, whose test data they empty
-  (`docs/plan-de-tests.md`).
+  (`docs/test-plan.md`).

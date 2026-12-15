@@ -138,14 +138,15 @@ export class PayOrder {
     );
     expect(before.name).toBe("Payer");
     expect(before.rollbackOnFailure).toBe(false);
-    expect(before.asCode).toEqual({ description: "...defaults" });
-    expect(before.inCodeOnly).toEqual(["description"]);
+    expect(before.asCode).toEqual({ description: "...defaults", oneAtATime: "...defaults" });
+    expect(before.inCodeOnly).toEqual(["description", "oneAtATime"]);
     const after = spread('slug: "pay-order", rollbackOnFailure: false, ...defaults');
     expect(after.rollbackOnFailure).toBeUndefined();
     expect(after.asCode).toEqual({
       name: "...defaults",
       description: "...defaults",
       rollbackOnFailure: "...defaults",
+      oneAtATime: "...defaults",
     });
     const computed = spread('slug: "pay-order", name: "Payer", [key]: false');
     expect(computed.name).toBeUndefined();
@@ -295,6 +296,34 @@ export class PayOrder {
       refused:
         "Les réglages de ce workflow ne sont pas écrits tels quels : modifiez-les dans la vue Code.",
     });
+  });
+
+  it("writes whether its runs go one at a time: by a field, all of them, or together (K19)", () => {
+    const set = (oneAtATime: boolean | string, text?: string) =>
+      apply(FULFILL, { kind: "workflow-one-at-a-time", workflow: 0, oneAtATime }, text) as string;
+    expect(workflowOf(FULFILL, textOf(FULFILL)).oneAtATime).toBeUndefined();
+
+    const byOrder = set("order.id");
+    expect(byOrder).toContain('oneAtATime: "order.id",');
+    expect(workflowOf(FULFILL, byOrder).oneAtATime).toBe("order.id");
+    const whole = set(true, byOrder);
+    expect(whole).toContain("oneAtATime: true,");
+    expect(workflowOf(FULFILL, whole).oneAtATime).toBe(true);
+    // Together is what the engine does unless told otherwise: the code says nothing.
+    expect(set(false, whole)).not.toContain("oneAtATime");
+
+    // A constant is a value the writer replaces, and the console shows as code.
+    const constant = byOrder.replace('"order.id"', "BY");
+    expect(workflowOf(FULFILL, constant).oneAtATime).toBeUndefined();
+    expect(workflowOf(FULFILL, constant).asCode).toEqual({ oneAtATime: "BY" });
+    expect(set("order_id", constant)).toContain('oneAtATime: "order_id",');
+    expect(set('a"b')).toEqual({
+      refused: "Un run à la fois se règle par le nom d'un champ de l'entrée.",
+    });
+    // `defineWorkflow` takes it too.
+    expect(
+      apply(LEGACY, { kind: "workflow-one-at-a-time", workflow: 0, oneAtATime: true }),
+    ).toContain("oneAtATime: true,");
   });
 
   it("writes its name, and refuses an empty one", () => {

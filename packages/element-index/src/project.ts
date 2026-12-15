@@ -1,4 +1,6 @@
+import { KEPT_VERSION } from "./keep-version";
 import { columnsGoneForOldVersions } from "./old-versions";
+import { turnProblems } from "./one-at-a-time";
 import { placeOf, withoutExtension } from "./places";
 import { readFile } from "./read-file";
 import { type KnownElement, resolveWorkflow } from "./resolve";
@@ -198,6 +200,13 @@ export function combine(read: IndexedFile[]): ProjectIndex {
   }
 
   problems.push(...workflows.flatMap(declarationGaps).map((gap) => gap.problem));
+
+  // An old version starts no run.
+  problems.push(
+    ...workflows
+      .filter((workflow) => !KEPT_VERSION.test(workflow.path))
+      .flatMap((workflow) => turnProblems(workflow, elements)),
+  );
 
   problems.push(...columnsGoneForOldVersions(elements));
   problems.push(...capturedRoutes(read.flatMap((file) => file.routes ?? [])));

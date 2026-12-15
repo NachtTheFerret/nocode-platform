@@ -166,6 +166,11 @@ export type WorkflowEdit =
   | { kind: "workflow-name"; workflow: number; name: string }
   | { kind: "workflow-description"; workflow: number; description: string }
   | { kind: "workflow-rollback"; workflow: number; rollbackOnFailure: boolean }
+  /**
+   * Whether its runs go one at a time (ADR 0031): all of them (`true`), by a field of its input, by
+   * its path, or together (`false`, which says nothing in the code).
+   */
+  | { kind: "workflow-one-at-a-time"; workflow: number; oneAtATime: boolean | string }
   | { kind: "workflow-event"; workflow: number; event: Imported }
   /**
    * An event its code emits or waits for, added to what its decorator declares (K21), after those
@@ -346,6 +351,7 @@ function make(writer: Writer, edit: Edit) {
     case "workflow-name":
     case "workflow-description":
     case "workflow-rollback":
+    case "workflow-one-at-a-time":
     case "workflow-event":
     case "workflow-declares":
       editWorkflowSetting(writer, edit);

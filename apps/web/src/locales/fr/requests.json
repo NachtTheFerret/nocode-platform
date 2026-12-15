@@ -40,6 +40,7 @@
     "action": "Fusionner",
     "warnings": "Les migrations qu'elle apporte peuvent toucher aux lignes :",
     "merging": "Fusion…",
+    "moved": "Une des branches vient de changer : la page les a relues, vérifiez avant de fusionner.",
     "typeAll": "Le bouton s'active quand le nom est tapé en entier.",
     "type": "Tapez {{name}}.",
     "typeCapitals_one": "Tapez {{name}}, avec sa majuscule.",
@@ -59,7 +60,11 @@
     "sourceGone": "La branche {{branch}} n'existe plus : la demande ne peut que se fermer.",
     "fork": "Cette demande vient d'un fork : {{branch}} est la branche d'un autre dépôt, que l'outil n'a pas. Relisez-la et fusionnez-la sur {{host}}.",
     "conflicts": "Fichiers en conflit",
-    "label": "Ce que la fusion apporte"
+    "label": "Ce que la fusion apporte",
+    "writing": {
+      "migrations": "L'outil met à jour les migrations de {{branch}} : la page se relira toute seule.",
+      "lockfile": "L'outil met à jour les versions des paquets de {{branch}} : la page se relira toute seule."
+    }
   },
   "checks": {
     "title": "Vérifications",

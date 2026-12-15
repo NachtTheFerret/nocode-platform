@@ -547,7 +547,7 @@ ADR 0030.
 | B     | A conflict, or a target that has everything, disables "Merge". The proposed title follows the branches until one is typed.                      | covered: `web/merge-requests.test.tsx`                                  |
 | I     | A branch with itself, a second request or a forged number is said.                                                                              | covered: `web/merge-requests.test.tsx`                                  |
 | P     | A binary file, an unreadable one, or a refusal of the host is said, in its words.                                                               | covered: `web/merge-requests.test.tsx`                                  |
-| C     | A branch that moved: the page reads it again and says so.                                                                                       | covered: `web/merge-requests.test.tsx`                                  |
+| C     | A branch that moved, by a migration the tool still writes for example: the page reads it again and says so, in the merge dialog too.            | covered: `web/merge-requests.test.tsx`                                  |
 | E     | Without a repository the page leads to the settings. A promotion already open replaces the button; Dev has none.                                | covered: `web/merge-requests.test.tsx`                                  |
 | S     | Merging into a protected environment asks for its name.                                                                                         | covered: `web/merge-requests.test.tsx`                                  |
 

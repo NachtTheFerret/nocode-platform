@@ -12,7 +12,7 @@ import {
   type LucideIcon,
   Plus,
 } from "lucide-react";
-import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 
 import {
@@ -69,6 +69,7 @@ import { diffLines } from "#src/lib/diff";
 import { fieldErrors } from "#src/lib/field-errors";
 import { sizeOf } from "#src/lib/format";
 import { mergeRequestLink, projectEditorLink, projectSettingsLink } from "#src/lib/links";
+import { POLL_MS } from "#src/lib/polling";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -835,6 +836,7 @@ function OpenRequest({
   const read = comparison.data;
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   const migrations = useMigrationCheck(project, request, read);
+  useMovedBranches(project.id, request.number, read, comparison.dataUpdatedAt, checks.busy);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -887,6 +889,11 @@ function OpenRequest({
               {migrations.data !== undefined && (
                 <FailingMigration check={migrations.data} target={request.target} />
               )}
+              {checks.writing !== undefined && (
+                <p role="status" className="text-muted-foreground">
+                  {t(`compare.writing.${checks.writing}`, { branch: request.source })}
+                </p>
+              )}
             </div>
             <PageTabs
               label={t("compare.label")}
@@ -921,9 +928,46 @@ function OpenRequest({
 }
 
 /**
+ * Reads what merging would do again once a branch moves. The tool writes the migration and the
+ * lockfile of a commit seconds after it, so after a request opened on that commit: its page kept
+ * « Migrations 0 » and a commit to check that was not the last (test of 2026-12-15, M1). The heads
+ * cost less than the comparison: they are what is read again, sooner while the tool works there.
+ */
+function useMovedBranches(
+  projectId: string,
+  number: number,
+  compared: BranchComparison | undefined,
+  comparedAt: number,
+  busy: boolean,
+) {
+  const queryClient = useQueryClient();
+  const repository = useGetRepository(projectId, {
+    query: { refetchInterval: busy ? 2000 : POLL_MS.environment },
+  });
+  const branches = repository.data?.workspace?.branches;
+  const moved =
+    compared !== undefined &&
+    branches !== undefined &&
+    // Heads read before the comparison are older than its own.
+    repository.dataUpdatedAt > comparedAt &&
+    [compared.source, compared.target].some(
+      ({ name, head }) => head !== (branches.find((branch) => branch.name === name)?.head ?? null),
+    );
+  useEffect(() => {
+    if (!moved) return;
+    void queryClient.invalidateQueries({
+      queryKey: getCompareMergeRequestQueryKey(projectId, number),
+    });
+    // Those of the new head: its checks, and what the tool still writes after it.
+    void queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
+  }, [moved, projectId, number, queryClient]);
+}
+
+/**
  * The checks of the head of the source (ADR 0019), its commit alone: those « Vérifier » runs in the
  * editor, read again while they run. A job not read yet has no commit: the latest of those that
- * run stands for it.
+ * run stands for it. Before them, the tool may still be `writing` its migration or its lockfile on
+ * the source, which moves it.
  */
 function useSourceChecks(projectId: string, branch: string, head: string | null) {
   const of = (jobs: Job[] | undefined) => {
@@ -933,17 +977,24 @@ function useSourceChecks(projectId: string, branch: string, head: string | null)
       checks.find((job) => job.commit === null && running(job))
     );
   };
+  // What may move the head, and the checks that follow it: a deploy of Dev changes no branch.
+  const working = (all: Job[] | undefined) =>
+    (all ?? []).filter((job) => job.kind !== "dev" && running(job));
   const jobs = useListJobs(
     projectId,
     { branch },
     {
       query: {
         enabled: head !== null,
-        refetchInterval: (query) => (running(of(query.state.data?.jobs)) ? 2000 : false),
+        refetchInterval: (query) => (working(query.state.data?.jobs).length > 0 ? 2000 : false),
       },
     },
   );
-  return { jobs, job: of(jobs.data?.jobs) };
+  const now = working(jobs.data?.jobs);
+  const writing = (["migrations", "lockfile"] as const).find((kind) =>
+    now.some((job) => job.kind === kind),
+  );
+  return { jobs, job: of(jobs.data?.jobs), busy: now.length > 0, writing };
 }
 
 function SourceChecks({
@@ -1501,10 +1552,14 @@ function MergeButton({
   const field = useRef<HTMLInputElement>(null);
   const savedAuthor = usePreference((preferences) => preferences.author);
   const [open, setOpen] = useState(false);
+  // The heads it opened on: the page reads the branches again behind it, which is said there.
+  const [openedOn, setOpenedOn] = useState<string>();
   const [typed, setTyped] = useState("");
   const [author, setAuthor] = useState(savedAuthor);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const heads = `${comparison.source.head} ${comparison.target.head}`;
+  const said = failure ?? (busy || openedOn === heads ? undefined : t("merge.moved"));
   const environment = project.environments.find(
     (candidate) => candidate.protected && candidate.branch === request.target,
   );
@@ -1529,6 +1584,7 @@ function MergeButton({
           setTyped("");
           setFailure(undefined);
           setAuthor(savedAuthor);
+          setOpenedOn(heads);
           setOpen(true);
         }}
       >
@@ -1665,7 +1721,7 @@ function MergeButton({
               <FieldDescription id={`${id}-hint`}>{typeHint(environment.name)}</FieldDescription>
             </Field>
           )}
-          {failure !== undefined && <Failure>{failure}</Failure>}
+          {said !== undefined && <Failure>{said}</Failure>}
           <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
             <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
               {t("back")}

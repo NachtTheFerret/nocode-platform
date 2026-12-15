@@ -4,7 +4,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
@@ -758,9 +758,7 @@ describe("a new table", () => {
       .not.toBeChecked();
     await columns.getByRole("combobox", { name: "Par défaut pour urgent" }).selectOptions("Non");
     expect(batches).toEqual([]);
-    await page.screenshot({ path: ".vitest/shot-table-1.png" });
     await dialog.getByRole("textbox", { name: "Nom" }).click();
-    await page.screenshot({ path: ".vitest/shot-table-0.png" });
 
     await dialog.getByRole("button", { name: "Créer" }).click();
 

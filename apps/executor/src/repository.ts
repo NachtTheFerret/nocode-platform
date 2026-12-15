@@ -138,6 +138,41 @@ export type ResolutionInput = Omit<MergeInput, "expected"> & {
   }[];
 };
 
+/** A file the tool writes, whole. */
+export type ToolFile = { path: string; content: string };
+
+/** How the commits of the tool's code are known in a history: their author and their subject. */
+export type ToolMarks = { email: string; subjects: string[] };
+
+/**
+ * What the tool writes today for a project (ADR 0030, K2), over the last commit of its code the
+ * branch has. `model`: the application `app` of that commit as the tool writes it today, from
+ * which what it wrote for an application added since is worked out.
+ */
+export type ToolCodeInput = {
+  branch: string;
+  commit: string;
+  /** The applications the branch has: one deleted since is not brought back. */
+  apps: string[];
+  files: ToolFile[];
+  model?: { app: string; files: ToolFile[] } | undefined;
+  message: string;
+  baseMessage: string;
+  author: { name: string; email: string };
+};
+
+/** The tool's code merged into a branch: what it wrote last, and what it writes now, as commits. */
+export type ToolCodeMerge = { head: string; base: string; update: string };
+
+/** The merge of the tool's code, its conflicts settled, as the first commit of a branch `name`. */
+export type ToolCodeUpdate = ToolCodeMerge & {
+  branch: string;
+  name: string;
+  files: ResolutionInput["files"];
+  message: string;
+  author: { name: string; email: string };
+};
+
 export type GitOptions = {
   input?: string | Buffer;
   env?: Record<string, string>;
@@ -1505,6 +1540,7 @@ export class Repository {
         left.map((file) => file.path),
       );
     }
+    if (pair.files.length === 0) return pair.tree;
     const blobs = await this.writeBlobs(
       [...chosen].flatMap(([path, { content }]) =>
         content === undefined ? [] : [{ path, content }],
@@ -1532,6 +1568,213 @@ export class Repository {
     } finally {
       await rm(index, { force: true });
     }
+  }
+
+  /**
+   * Where the tool last wrote its code in the history of a branch (K2): its starter, or the update
+   * merged since; null in a repository the tool did not make. With the applications it had there.
+   */
+  async toolCode(branch: string, marks: ToolMarks) {
+    const head = await this.requireHead(branch);
+    const { stdout } = await this.git([
+      "log",
+      "-z",
+      // Children before their parents: an update comes before the one it was made on.
+      "--date-order",
+      "--fixed-strings",
+      `--author=<${marks.email}>`,
+      "--format=%H%x00%ae%x00%s",
+      head,
+      "--",
+    ]);
+    const fields = stdout.toString().split("\0");
+    const subjects = new Set(marks.subjects);
+    let commit: string | null = null;
+    for (let at = 0; commit === null && at + 2 < fields.length; at += 3) {
+      const [sha, email, subject] = fields.slice(at, at + 3) as [string, string, string];
+      if (email === marks.email && subjects.has(subject)) commit = objectId(sha);
+    }
+    return { head, commit, apps: commit === null ? [] : await this.appsOf(commit) };
+  }
+
+  /** The folders of `apps/` in a commit. */
+  private async appsOf(commit: string) {
+    const { stdout } = await this.git(["ls-tree", "-d", "-z", "--name-only", commit, "apps/"]);
+    return stdout
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+      .map((path) => path.slice("apps/".length));
+  }
+
+  /**
+   * What bringing the code of the tool up to date would do to a branch (K2): the three-way merge
+   * of what it wrote last, what it writes now and what the project made of it. Both first ones are
+   * written as commits, the second over the first and the first in the history of the branch: once
+   * merged, the next update starts from there. Nothing points to them until then.
+   */
+  async prepareToolCode(input: ToolCodeInput, limits: { files: number; bytes: number }) {
+    const head = await this.requireHead(input.branch);
+    const last = await this.requireCommit(input.commit);
+    if ((await this.mergeBase(head, last)) !== last) {
+      throw new Conflict(`The branch ${input.branch} does not have ${last}`, "branch_moved");
+    }
+    const changes = await this.lastToolCode(last, input, limits.bytes);
+    const base =
+      changes.length === 0
+        ? last
+        : await this.commitOf(await this.treeOf(last, changes), [last], {
+            author: input.author,
+            message: input.baseMessage,
+          });
+    const tree = await this.treeWith(null, input.files, changedPaths(input.files));
+    if (tree === (await this.treeIn(base))) {
+      // The tool writes today what it wrote then.
+      return { head, base, update: base, files: { total: 0, items: [] }, conflicts: [] };
+    }
+    const update = await this.commitOf(tree, [base], input);
+    const { tree: result, files: unmerged } = await this.merged(update, head, base);
+    const conflicts = await this.conflictFiles(unmerged, limits.bytes);
+    const listed = new Set(conflicts.map((file) => file.path));
+    const changed = await this.filesBetween(head, result, Infinity);
+    const items = changed.items.filter((file) => !listed.has(file.path));
+    return {
+      head,
+      base,
+      update,
+      files: { total: items.length, items: items.slice(0, limits.files) },
+      conflicts,
+    };
+  }
+
+  /**
+   * What to change in the tree of the last commit of the tool's code for it to hold what the tool
+   * would have written then for the applications the branch has now: those deleted since are taken
+   * out; those added since take the files of one that was there, with what names them in place.
+   */
+  private async lastToolCode(last: string, input: ToolCodeInput, maxBytes: number) {
+    const had = await this.appsOf(last);
+    const gone = had.filter((app) => !input.apps.includes(app));
+    const added = input.apps.filter((app) => !had.includes(app));
+    const changes: Change[] = [];
+    for (const app of gone) {
+      for (const path of await this.pathsUnder(last, `apps/${app}`)) {
+        changes.push({ path, content: null });
+      }
+    }
+    const { model } = input;
+    if (added.length === 0 || model === undefined || !had.includes(model.app)) return changes;
+    const folder = `apps/${model.app}/`;
+    const paths = await this.pathsUnder(last, `apps/${model.app}`);
+    const texts = await this.readTexts(
+      paths.map((path) => `${last}:${path}`),
+      maxBytes,
+    );
+    const today = new Map(model.files.map((file) => [file.path, file.content]));
+    const written = new Map(input.files.map((file) => [file.path, file.content]));
+    for (const app of added) {
+      for (const [index, path] of paths.entries()) {
+        const then = texts[index];
+        if (typeof then !== "string") continue;
+        const own = `apps/${app}/${path.slice(folder.length)}`;
+        const asModel = today.get(path);
+        const asOwn = written.get(own);
+        changes.push({
+          path: own,
+          content:
+            asModel === undefined || asOwn === undefined || asModel === asOwn
+              ? then
+              : await this.withChanges(then, asModel, asOwn),
+        });
+      }
+    }
+    return changes;
+  }
+
+  /** `text` with what changes from `before` to `after`; a line they changed too stays as it is. */
+  private async withChanges(text: string, before: string, after: string) {
+    const blobs = await this.writeBlobs([
+      { path: "text", content: text },
+      { path: "before", content: before },
+      { path: "after", content: after },
+    ]);
+    const { stdout } = await this.git([
+      "merge-file",
+      "-p",
+      "--ours",
+      "--object-id",
+      blobs.get("text")!,
+      blobs.get("before")!,
+      blobs.get("after")!,
+    ]);
+    return stdout.toString();
+  }
+
+  /** The files under a folder of a commit. */
+  private async pathsUnder(commit: string, folder: string) {
+    const { stdout } = await this.git([
+      "ls-tree",
+      "-r",
+      "-z",
+      "--name-only",
+      commit,
+      "--",
+      `${repoPath(folder)}/`,
+    ]);
+    return stdout.toString().split("\0").filter(Boolean);
+  }
+
+  /** The tree of a commit. */
+  private async treeIn(commit: string) {
+    return objectId(
+      (await this.git(["rev-parse", "--verify", `${commit}^{tree}`])).stdout.toString().trim(),
+    );
+  }
+
+  /** A file both the project and the tool changed: its text in each, `names` in git's marks. */
+  async toolCodeConflict(
+    input: ToolCodeMerge & { path: string },
+    names: { source: string; target: string },
+    maxBytes: number,
+  ) {
+    const { files } = await this.mergedToolCode(input);
+    return this.conflictTexts({ ...names, files }, input.path, maxBytes);
+  }
+
+  /**
+   * Makes the branch that brings the code of the tool up to date: one merge commit, of the branch
+   * it was read on and of what the tool writes now, every file in conflict as chosen.
+   */
+  async updateToolCode(input: ToolCodeUpdate, target: string, publish?: Publish) {
+    const source = branchName(input.branch);
+    const head = await this.requireHead(source);
+    if (head !== objectId(input.head)) {
+      throw new Conflict(`The branch ${source} moved: it is at ${head}`, "branch_moved");
+    }
+    const merged = await this.mergedToolCode(input);
+    const tree = await this.settledTree({ source, target, ...merged }, input.files);
+    if (tree === (await this.treeIn(head))) {
+      throw new Conflict(`${source} has the code of the tool already`, "up_to_date");
+    }
+    const commit = await this.commitOf(tree, [head, input.update], input);
+    const name = branchName(input.name);
+    try {
+      await this.move(name, commit, null, publish);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${name} already exists`, "branch_exists");
+      }
+      throw error;
+    }
+    const { items } = await this.filesBetween(head, commit, Infinity);
+    return { name, commit, paths: items.map((file) => file.path) };
+  }
+
+  private async mergedToolCode(input: ToolCodeMerge) {
+    const head = await this.requireCommit(input.head);
+    const base = await this.requireCommit(input.base);
+    const update = await this.requireCommit(input.update);
+    return this.merged(update, head, base);
   }
 
   /** A commit of a tree, signed by the one who makes it. */
@@ -1586,11 +1829,19 @@ export class Repository {
   /**
    * The merge of two commits as `git merge-tree` tells it: its tree; the entries of the index left
    * unmerged (stage 1 the common ancestor, 2 the target, 3 the source), then why, in words of its
-   * own for each file.
+   * own for each file. From the commit git finds they share, or from `base`.
    */
-  private async merged(target: string, source: string) {
+  private async merged(target: string, source: string, base?: string) {
     const { stdout } = await this.git(
-      ["merge-tree", "--write-tree", "-z", "--messages", target, source],
+      [
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--messages",
+        ...(base === undefined ? [] : [`--merge-base=${base}`]),
+        target,
+        source,
+      ],
       { accept: (code) => code === 1 },
     );
     return unmergedOf(stdout.toString());

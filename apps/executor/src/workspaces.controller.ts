@@ -251,6 +251,45 @@ const conflictResolutionSchema = branchMergeSchema.extend({
     .max(1000),
 });
 
+const toolFilesSchema = z
+  .array(z.object({ path: z.string().min(1).max(1000), content: z.string() }))
+  .min(1)
+  .max(5000);
+
+/** How the commits of the tool's code are known: their author, and their subjects. */
+const toolMarksSchema = indexSchema.extend({
+  email: z.string().min(3).max(320),
+  subjects: z.array(z.string().min(1).max(200)).min(1).max(10),
+});
+
+/** What the tool writes today for a project, over the last commit of its code (K2). */
+const toolCodeSchema = z.object({
+  branch: z.string().min(1).max(200),
+  commit: commitId,
+  apps: z.array(z.string().min(1).max(200)).max(1000),
+  files: toolFilesSchema,
+  model: z.object({ app: z.string().min(1).max(200), files: toolFilesSchema }).optional(),
+  message: branchMergeSchema.shape.message,
+  /** Of the commit that says what the tool wrote last, when the last one does not hold it all. */
+  baseMessage: branchMergeSchema.shape.message,
+  author: branchMergeSchema.shape.author,
+});
+
+const toolCodeMergeSchema = z.object({ head: commitId, base: commitId, update: commitId });
+
+const toolCodeConflictSchema = toolCodeMergeSchema.extend(conflictSchema.shape);
+
+/** The branch that brings it up to date. `label`: how git's marks name the side of the tool. */
+const toolCodeBranchSchema = toolCodeMergeSchema.extend({
+  branch: z.string().min(1).max(200),
+  name: z.string().min(1).max(200),
+  label: z.string().min(1).max(200),
+  files: conflictResolutionSchema.shape.files,
+  message: branchMergeSchema.shape.message,
+  author: branchMergeSchema.shape.author,
+  token: z.string().min(1).max(4096).optional(),
+});
+
 const jobSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("checks"),
@@ -510,6 +549,45 @@ export class WorkspacesController {
     @Body({ schema: conflictResolutionSchema }) body: z.output<typeof conflictResolutionSchema>,
   ) {
     return this.workspaces.resolveConflicts(projectId, body);
+  }
+
+  /** The last commit of the tool's code a branch has, and the applications it had there (K2). */
+  @Post("tool-code/search")
+  @HttpCode(200)
+  toolCode(
+    @Param("projectId") projectId: string,
+    @Body({ schema: toolMarksSchema }) body: z.output<typeof toolMarksSchema>,
+  ) {
+    return this.workspaces.toolCode(projectId, body);
+  }
+
+  /** What bringing it up to date would change, and what would conflict: no branch moves. */
+  @Post("tool-code")
+  @HttpCode(200)
+  prepareToolCode(
+    @Param("projectId") projectId: string,
+    @Body({ schema: toolCodeSchema }) body: z.output<typeof toolCodeSchema>,
+  ) {
+    return this.workspaces.prepareToolCode(projectId, body);
+  }
+
+  /** A file both the project and the tool changed: its two texts, and both put together. */
+  @Get("tool-code/conflict")
+  toolCodeConflict(
+    @Param("projectId") projectId: string,
+    @Query({ schema: toolCodeConflictSchema }) query: z.output<typeof toolCodeConflictSchema>,
+  ) {
+    return this.workspaces.toolCodeConflict(projectId, query);
+  }
+
+  /** Makes the branch that brings it up to date, its conflicts settled, and pushes it. */
+  @Post("tool-code/branches")
+  @HttpCode(201)
+  updateToolCode(
+    @Param("projectId") projectId: string,
+    @Body({ schema: toolCodeBranchSchema }) body: z.output<typeof toolCodeBranchSchema>,
+  ) {
+    return this.workspaces.updateToolCode(projectId, body);
   }
 
   /** Merges a branch into another: a fast-forward, or a merge commit; then the target is pushed. */

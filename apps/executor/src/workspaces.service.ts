@@ -54,6 +54,10 @@ import {
   Repository,
   type Change,
   type ResolutionInput,
+  type ToolCodeInput,
+  type ToolCodeMerge,
+  type ToolCodeUpdate,
+  type ToolMarks,
 } from "#src/repository";
 import { patternOf, type SearchQuery } from "#src/search";
 import { runSearch } from "#src/searcher";
@@ -122,6 +126,9 @@ export type RemoteInput = { url: string; token?: string | undefined };
  * output it resolves with takes its place.
  */
 type StepRun = (live: Live) => Promise<{ exitCode: number; output: string }>;
+
+/** A file in conflict to read, and the names git's marks give its two sides. */
+type ToolCodeConflictInput = { path: string; source: string; target: string };
 
 /** Hears what a step's command writes as it comes. */
 type Live = (text: string) => void;
@@ -1722,6 +1729,45 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       return this.published(repository, input.token, (publish) =>
         repository.resolveConflicts(input, publish),
+      );
+    });
+  }
+
+  /** Where the tool last wrote its code in the history of a branch (ADR 0030, K2). */
+  toolCode(projectId: string, input: ToolMarks & { branch: string }) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.toolCode(branchName(input.branch), input);
+    });
+  }
+
+  /** What bringing it up to date would do: the files it changes, and those in conflict. */
+  prepareToolCode(projectId: string, input: ToolCodeInput) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.prepareToolCode(input, {
+        files: COMPARE_LIMITS.files,
+        bytes: MAX_FILE_BYTES,
+      });
+    });
+  }
+
+  toolCodeConflict(projectId: string, input: ToolCodeMerge & ToolCodeConflictInput) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.toolCodeConflict(input, input, MAX_FILE_BYTES);
+    });
+  }
+
+  /** Makes the branch that brings it up to date, pushed when the project has a remote. */
+  updateToolCode(
+    projectId: string,
+    input: ToolCodeUpdate & { label: string; token?: string | undefined },
+  ) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return this.published(repository, input.token, (publish) =>
+        repository.updateToolCode(input, input.label, publish),
       );
     });
   }

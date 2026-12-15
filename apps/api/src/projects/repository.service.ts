@@ -41,6 +41,7 @@ import {
   type ExecutorCommit,
   ExecutorError,
   type ExecutorMergeInput,
+  type ExecutorResolution,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
@@ -453,6 +454,12 @@ export class RepositoryService {
   async mergeBranches(projectId: string, input: ExecutorMergeInput) {
     const row = await this.existing(projectId);
     return this.executor.mergeBranches(projectId, { ...input, token: this.token(row) });
+  }
+
+  /** Settles the conflicts of a merge on its source (K27), and pushes it with the token kept. */
+  async resolveConflicts(projectId: string, input: ExecutorResolution) {
+    const row = await this.existing(projectId);
+    return this.executor.resolveConflicts(projectId, { ...input, token: this.token(row) });
   }
 
   /** The host of the remote chosen by hand, or recognized again (`auto`). */

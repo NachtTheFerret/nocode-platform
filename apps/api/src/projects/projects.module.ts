@@ -7,6 +7,7 @@ import { AdminClient } from "#src/projects/admin-client";
 import { ApplicationsService } from "#src/projects/applications.service";
 import { BranchCommits } from "#src/projects/branch-commits.service";
 import { BranchesService } from "#src/projects/branches.service";
+import { ConflictsService } from "#src/projects/conflicts.service";
 import { ConnectionTestsController } from "#src/projects/connection-tests.controller";
 import { DevController } from "#src/projects/dev.controller";
 import { DevService } from "#src/projects/dev.service";
@@ -62,6 +63,7 @@ import { ViewsService } from "#src/projects/views.service";
     MergeRequestsService,
     BranchCommits,
     BranchesService,
+    ConflictsService,
     DraftsService,
     DevService,
     LanguageServerRelay,

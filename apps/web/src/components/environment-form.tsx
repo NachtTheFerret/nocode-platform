@@ -36,7 +36,6 @@ import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
 import { textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
-import { isProduction } from "#src/lib/environment";
 import { fieldErrors } from "#src/lib/field-errors";
 import { overviewLink } from "#src/lib/links";
 import { useStaysOn } from "#src/lib/stays-on";
@@ -510,40 +509,6 @@ export function EnvironmentForm({
                   />
                 );
               })}
-          </section>
-
-          <section
-            aria-labelledby={`${id}-guards`}
-            className="flex flex-col gap-3 rounded-xl border bg-card p-4"
-          >
-            <div className="flex items-center gap-2">
-              <h2 id={`${id}-guards`} className="text-base font-semibold">
-                {t("form.safeguards")}
-              </h2>
-              <span
-                id={`${id}-guards-later`}
-                className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
-              >
-                {t("common:upcoming")}
-              </span>
-            </div>
-            <div className="flex items-start gap-3 text-sm">
-              <Switch
-                disabled
-                checked={isProduction(name)}
-                aria-labelledby={`${id}-guard-name`}
-                aria-describedby={`${id}-guards-why ${id}-guards-later`}
-                className="mt-0.5"
-              />
-              <span className="flex flex-col gap-0.5">
-                <span id={`${id}-guard-name`} className="font-medium">
-                  {t("form.guarded")}
-                </span>
-                <span id={`${id}-guards-why`} className="text-muted-foreground">
-                  {t("form.guardedHint")}
-                </span>
-              </span>
-            </div>
           </section>
 
           {!byTool && !byBrowser && (

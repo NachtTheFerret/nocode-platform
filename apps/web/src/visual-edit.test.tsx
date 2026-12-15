@@ -1375,6 +1375,10 @@ describe("adding, removing and renaming parts", () => {
     await userEvent.keyboard("{Enter}");
     await expect.poll(code, SOON).toContain("@Step()\n  async runCode() {}");
     await expect.element(menu).not.toBeInTheDocument();
+    // Its row is there too: it moves the button at the end, and another would take the click.
+    await expect
+      .element(screen.getByRole("complementary", { name: "runCode · Étape de code" }), SOON)
+      .toBeVisible();
 
     menu = await addAtEnd();
     await expect

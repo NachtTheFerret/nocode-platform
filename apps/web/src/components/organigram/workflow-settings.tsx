@@ -1,11 +1,13 @@
 import type { IndexedWorkflow, SchemaShape, WorkflowEdit } from "@repo/element-index";
-import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
+import { Code, Fingerprint, ListOrdered, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AddRule, EditRule } from "#src/components/code-rules";
 import type { Constrain } from "#src/components/field-constraints";
 import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import type { KnownEvent } from "#src/components/organigram/add-part-menu";
+import { OneAtATime } from "#src/components/organigram/one-at-a-time";
 import {
   ChoiceSelect,
   InCode,
@@ -241,12 +243,14 @@ function EventChoice({
 
 /**
  * The settings of a workflow: what starts it (the event, or the route that calls it, read only),
- * its input, whether a run that fails undoes, its identity. Read only on a protected branch.
+ * its input, whether its runs go one at a time, whether one that fails undoes, its identity. Read
+ * only on a protected branch.
  */
 export function WorkflowSettings({
   workflow,
   started,
   events,
+  engineKnowsTurns,
   locked,
   onEdit,
   onConstrain,
@@ -261,6 +265,8 @@ export function WorkflowSettings({
   started: StartedBy | undefined;
   /** The events of its application, with their fields. */
   events: readonly KnownEvent[];
+  /** Whether the engine of the project can have runs go one at a time; undefined until known. */
+  engineKnowsTurns?: boolean | undefined;
   /** Nothing is written here now: the file is read only, or a merge is on its way. */
   locked: boolean;
   onEdit: MakeWorkflowEdit;
@@ -275,6 +281,7 @@ export function WorkflowSettings({
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
+  const { t } = useTranslation("workflows");
   const { trigger } = workflow;
   // Its input is the schema of the event that starts it: it changes in the file of that event.
   const fromEvent = workflow.inputOf === "event";
@@ -352,6 +359,15 @@ export function WorkflowSettings({
             )}
           </>
         )}
+      </Card>
+      <Card icon={ListOrdered} title={t("oneAtATime.title")}>
+        <OneAtATime
+          workflow={workflow}
+          eventSchema={started?.schema}
+          engineKnows={engineKnowsTurns}
+          disabled={locked}
+          onChoose={(oneAtATime) => onEdit({ kind: "workflow-one-at-a-time", oneAtATime })}
+        />
       </Card>
       <Card icon={Undo2} title="Si le run échoue">
         <RollbackSwitch workflow={workflow} disabled={locked} onEdit={onEdit} />

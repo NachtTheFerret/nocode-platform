@@ -139,6 +139,12 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
             muted("un appel")
           )}
         </Fact>
+        {run.turn?.behind && (
+          <Fact label="Attend son tour après">
+            <OtherRun id={run.turn.behind.id} />
+            {muted(` · ${runStatus(run.turn.behind.status).label}`)}
+          </Fact>
+        )}
         {/* Before revision 17 the API does not say them: no fact rather than a false « aucune ». */}
         {run.relaunches && (
           <Fact label="Relances">

@@ -65,5 +65,16 @@
     "table": "Table change",
     "discord": "Discord message",
     "other": "Other trigger"
+  },
+  "oneAtATime": {
+    "title": "Runs at the same time",
+    "label": "One at a time",
+    "together": "No, they run together",
+    "whole": "Yes, for the whole workflow",
+    "byField": "Yes, by {{field}}",
+    "hint": "By a field, the runs that have the same value in it go one after the other, the others run together. Choose it when the workflow reads a table, decides, then writes to it: otherwise, two requests at the same time both go through.",
+    "engineTooOld": "The engine of this project does not have this setting yet: update the tool's code, in the project's settings.",
+    "inCode": "Change it in the Code view.",
+    "open": "Open its settings"
   }
 }

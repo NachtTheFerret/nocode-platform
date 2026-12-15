@@ -528,6 +528,30 @@ describe("the page of a run", () => {
       .toBe(`/projects/boutique/environments/local/runs/${later}`);
   });
 
+  it("says the run whose turn it waits for, a link, when its workflow runs one at a time (K19)", async () => {
+    const ahead = "01a271a3-0000-7000-8000-000000000001";
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        status: "pending",
+        wakeAt: null,
+        turn: {
+          value: '"van"',
+          behind: { id: ahead, status: "running", createdAt: "2026-11-10T09:00:00.000Z" },
+        },
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect.element(screen.getByText(/^Attend son tour derrière le run/)).toBeVisible();
+    const fact = screen.getByText("Attend son tour après", { exact: true });
+    expect(fact.element().nextElementSibling?.textContent).toBe("01a271a3…0001 · En cours");
+    await screen.getByRole("link", { name: "01a271a3…0001" }).click();
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe(`/projects/boutique/environments/local/runs/${ahead}`);
+  });
+
   it("says a run no relaunch came from as before, and none relaunching it (J38)", async () => {
     worker.use(getReadEnvironmentRunMockHandler({ ...run, relaunchOf: null, relaunches: [] }));
     const screen = await renderApp(page);

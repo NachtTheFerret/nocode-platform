@@ -9,7 +9,7 @@ import {
 import { i18n } from "#src/i18n/i18n";
 import { wordsOf } from "#src/i18n/words";
 import { causeWords } from "#src/lib/error-causes";
-import { plural } from "#src/lib/format";
+import { plural, shortId } from "#src/lib/format";
 import { absolute, ago, fromNow } from "#src/lib/time";
 
 // The words of the runs, in French, in one place: the statuses, the problems of an environment,
@@ -210,6 +210,25 @@ export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
 }
 
 /**
+ * Why a run whose workflow runs one at a time waits for its turn (revision 18, K19): behind which
+ * run, or a request. One paused or blocked keeps its turn until somebody acts: a warning then.
+ */
+function turnWords({ value, behind }: NonNullable<AdminRun["turn"]>): { tone: Tone; text: string } {
+  const who = behind
+    ? `le run ${shortId(behind.id)}, pas encore fini (${runStatus(behind.status).label.toLowerCase()})`
+    : "une demande en cours";
+  // A long value is known by its hash, which says nothing to a reader.
+  const said = value.startsWith("sha256:") ? "" : ` (${value})`;
+  return {
+    tone: behind?.status === "paused" || behind?.status === "blocked" ? "warning" : "neutral",
+    text:
+      value === ""
+        ? `Attend son tour : les runs de ce workflow vont un par un, et ${who}, passe avant lui.`
+        : `Attend son tour derrière ${who} : les runs de même valeur${said} vont un par un.`,
+  };
+}
+
+/**
  * Why a run that is not finished is where it is, from what the admin API returns: the first thing
  * an operator looks for. `now` is the clock of Postgres when it can be had, which every delay
  * follows. `absentIn` names the environment whose code has lost the version of the run: whatever
@@ -234,6 +253,7 @@ export function diagnosis(
   const late = (iso: string | null) => iso !== null && Date.parse(iso) < now - 5000;
   switch (run.status) {
     case "pending":
+      if (run.turn) return turnWords(run.turn);
       return late(run.wakeAt)
         ? {
             tone: "warning",

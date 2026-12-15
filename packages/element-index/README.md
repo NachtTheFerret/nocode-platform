@@ -35,7 +35,9 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
     ligne tapée (CRLF, CR) s'y lit `\n`.
   - `rollbackOnFailure` dit si un run qui échoue défait ce que ses étapes ont fait (absent : oui,
     comme le moteur).
-  - Un nom, une description ou un `rollbackOnFailure` écrits autrement (une constante, un autre
+  - `oneAtATime` dit si ses runs passent un par un (ADR 0031) : `true`, ou le chemin d'un champ de
+    l'entrée ; absent, ils vont ensemble.
+  - Un nom, une description, un `rollbackOnFailure` ou un `oneAtATime` écrits autrement (une constante, un autre
     échappement comme `\x41`, `\0` ou une ligne continuée) sont dans `asCode`, tels qu'écrits. Le
     rédacteur écrit par-dessus : une valeur tapée les remplace.
   - Écrits en raccourci (`{ rollbackOnFailure }`) ou en méthode, ou quand un `...defaults` ou une
@@ -75,6 +77,11 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   (`items[]`). Un champ d'une autre sorte (union, littéral, record) a le type `code` et garde son
   zod ; un objet avec un `...`, refait (`.extend(…)`) ou tiré d'un nom qui ne vient pas de zod
   n'a pas de schéma : ses champs lus ne seraient pas tous.
+- **Ce que deux runs feraient tous les deux** (`decidedWrites`, ADR 0031) : les écritures d'une table
+  que le workflow décide d'après ce qu'il y a lu, dans une étape ou de l'une à l'autre. L'index suit
+  les noms que reçoit ce qui est lu, jusqu'aux conditions. Il ne dit rien de ce qu'il ne lit pas :
+  une requête écrite en code, une étape d'une fonction d'un autre fichier. `turnProblems` en fait un
+  avertissement (`read-then-write`), pour un workflow HTTP sans `oneAtATime`.
 - **Le plan d'un workflow**, dans l'ordre de son code : chaque appel au contexte (`step`, `sleep`,
   `waitFor`, `emit`, `try`, `rollback`) avec sa clé telle que le journal la garde
   (`shipping.try.label`, `undo:shipping.try.label.cancel_label`, `survey.*.ask` dans une boucle), ce

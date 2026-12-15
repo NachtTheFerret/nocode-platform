@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { checkClass, checkDefinedRun } from "./checks";
+import { decidedWrites } from "./decided-writes";
 import { runFollows } from "./event-schema";
 import { CONTROLLER_FILE, readRoutes } from "./routes";
 import { shapeOf } from "./schema-fields";
@@ -274,11 +275,16 @@ function workflowFrom(
     name: settingOf(source, found.object, "name"),
     description: settingOf(source, found.object, "description"),
     rollbackOnFailure: settingOf(source, found.object, "rollbackOnFailure"),
+    oneAtATime: settingOf(source, found.object, "oneAtATime"),
   };
   const name = source.cooked(nodes.name);
   const description = source.cooked(nodes.description);
   const rollback = source.literal(nodes.rollbackOnFailure);
   const rollbackOnFailure = typeof rollback === "boolean" ? rollback : undefined;
+  const turns = source.literal(nodes.oneAtATime);
+  const oneAtATime = typeof turns === "number" ? undefined : turns;
+  const writes =
+    found.run && found.klass ? decidedWrites(found.run, outline, found.klass, source) : [];
   // A whole property: neither the reader nor the writer reads it after a colon.
   const inCodeOnly = (Object.keys(nodes) as WorkflowCodeSetting[]).filter(
     (key) => nodes[key]?.name === "Property",
@@ -337,11 +343,14 @@ function workflowFrom(
     trigger,
     ...(description === undefined ? {} : { description }),
     ...(rollbackOnFailure === undefined ? {} : { rollbackOnFailure }),
+    ...(oneAtATime === undefined ? {} : { oneAtATime }),
+    ...(writes.length > 0 ? { decidedWrites: writes } : {}),
     // What is there, but not as the literal the reader reads.
     ...asCodeOf<WorkflowCodeSetting>(source, {
       name: name === undefined ? nodes.name : undefined,
       description: description === undefined ? nodes.description : undefined,
       rollbackOnFailure: rollbackOnFailure === undefined ? nodes.rollbackOnFailure : undefined,
+      oneAtATime: oneAtATime === undefined ? nodes.oneAtATime : undefined,
     }),
     ...(inCodeOnly.length > 0 ? { inCodeOnly } : {}),
     ...(inputOf ? { inputOf: "event" as const } : {}),

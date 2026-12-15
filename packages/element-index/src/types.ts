@@ -341,7 +341,23 @@ export type KeyedNode = {
 );
 
 /** A setting of a workflow the reader reads as a literal. */
-export type WorkflowCodeSetting = "name" | "description" | "rollbackOnFailure";
+export type WorkflowCodeSetting = "name" | "description" | "rollbackOnFailure" | "oneAtATime";
+
+/**
+ * A write a workflow decides on from what it read of the same table before: two runs at the same
+ * time would both make it (ADR 0031).
+ */
+export interface DecidedWrite {
+  table: Reference;
+  operation: "insert" | "update" | "delete";
+  /** The query that writes. */
+  at: Location;
+  /**
+   * Made because no row was found: the columns that row was looked for by. One that no two rows
+   * share has the database refuse the second.
+   */
+  absentBy?: string[];
+}
 
 export interface IndexedWorkflow {
   kind: "workflow";
@@ -362,6 +378,13 @@ export interface IndexedWorkflow {
   description?: string;
   /** Whether a run that fails undoes what its steps did; absent, the engine's default: yes. */
   rollbackOnFailure?: boolean;
+  /**
+   * Whether its runs go one at a time (ADR 0031): `true`, or by the value of a field of its input,
+   * by its path (`equipmentId`, `order.id`); absent, or `false`, they go together.
+   */
+  oneAtATime?: boolean | string;
+  /** Its writes that two runs at the same time would both decide on. */
+  decidedWrites?: DecidedWrite[];
   /**
    * Its settings written in another form than the literal the reader reads (a constant, a
    * template with `${}`, an escape it does not read): their text, as written. One the code gives

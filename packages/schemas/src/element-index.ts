@@ -94,6 +94,9 @@ const tableColumnSchema = z.object({
   required: z.literal(true).optional(),
   /** The database or Drizzle fills it when an insert gives none: a default, a serial. */
   filled: z.literal(true).optional(),
+  /** No two rows hold the same value: what `read-then-write` is not said for. */
+  unique: z.literal(true).optional(),
+  primaryKey: z.literal(true).optional(),
 });
 
 const common = {

@@ -50,12 +50,18 @@ L'éditeur l'écrit depuis les réglages du workflow (« Un seul à la fois »).
 
 ### Un avertissement quand le réglage manque
 
-L'index des éléments avertit quand un workflow lit une table, décide d'après ce qu'il a lu, puis écrit
-la même table, sans `oneAtATime`. C'est un avertissement : deux demandes ensemble peuvent être sans
-danger, et le code seul ne le dit pas.
+L'index des éléments avertit quand un workflow HTTP lit une table, décide d'après ce qu'il a lu, puis
+écrit la même table, sans `oneAtATime`. C'est un avertissement : deux demandes ensemble peuvent être
+sans danger, et le code seul ne le dit pas.
 
-Il se tait pour « lire, 404 si la ligne n'existe pas, la modifier », de loin la forme la plus courante :
-une ligne qui existe existe encore une seconde après.
+Il se tait dans quatre cas :
+
+- « lire, 404 si la ligne n'existe pas, la modifier », de loin la forme la plus courante : une ligne qui
+  existe existe encore une seconde après ;
+- la ligne cherchée l'est par une colonne unique : la base refuse la seconde ;
+- la modification regarde de nouveau ce qui a décidé (`where status = 'free'`) ;
+- un événement lance le workflow : deux événements d'une même commande au même instant sont rares, et un
+  avertissement sur chaque workflow qui marque une commande ne serait plus lu. Le réglage y est aussi.
 
 ## Options écartées
 

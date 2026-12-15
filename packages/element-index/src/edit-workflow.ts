@@ -66,6 +66,20 @@ export function editWorkflowSetting(writer: Writer, edit: WorkflowEdit) {
         "true",
       );
       return;
+    case "workflow-one-at-a-time": {
+      const { oneAtATime } = edit;
+      if (typeof oneAtATime === "string" && !/^[\w$-]+(?:\.[\w$-]+)*$/.test(oneAtATime)) {
+        refuse("Un run à la fois se règle par le nom d'un champ de l'entrée.");
+      }
+      setSetting(
+        writer,
+        settings,
+        "oneAtATime",
+        oneAtATime === false ? undefined : oneAtATime === true ? "true" : quoted(oneAtATime),
+        "false",
+      );
+      return;
+    }
     case "workflow-event":
       setEvent(writer, workflow, settings, edit.event);
       return;

@@ -199,7 +199,11 @@ export function TableForm({
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
               {/* The names read whole; the constraints, as chips, take the room left. */}
-              <th scope="col" className={`${head} w-1/4`}>
+              <th
+                scope="col"
+                // Over the card, as its row is: the cells pass under it.
+                className={`${head} sticky left-0 z-1 w-1/4 bg-card bg-linear-to-r from-muted/50 to-muted/50`}
+              >
                 Colonne
               </th>
               <th scope="col" className={head}>
@@ -386,7 +390,8 @@ function ColumnLine({
   const fill = defaultOf(column);
   return (
     <tr className="border-t">
-      <th scope="row" className="px-2 py-1 text-left font-normal">
+      {/* In sight while the rest scrolls: whose constraints these are. */}
+      <th scope="row" className="sticky left-0 z-1 bg-card px-2 py-1 text-left font-normal">
         <Input
           variant="inline"
           value={name}

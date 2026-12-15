@@ -7,7 +7,7 @@
 import "./styles.css";
 import { HttpResponse, http, ws } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
@@ -497,6 +497,34 @@ describe("the form of a table", () => {
     await expect
       .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
       .toContain("nom: text().notNull(),");
+  });
+});
+
+// At 1440 px the form kept to 48rem: to reach the constraints of a column one scrolled its name out
+// of sight (test of 2026-12-15, K7).
+describe("the width of the form", () => {
+  it("takes the room of the page, and keeps the names in sight when it scrolls all the same (K7)", async () => {
+    await page.viewport(1440, 900);
+    onTestFinished(() => page.viewport(1280, 800));
+    const screen = await renderApp(
+      `/projects/boutique/editor?path=${encodeURIComponent(CHANTIERS)}`,
+    );
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await expect.element(columns, SOON).toBeVisible();
+    const scroller = columns.element().parentElement!;
+    expect(scroller.scrollWidth).toBe(scroller.clientWidth);
+
+    // In a narrow window: scrolled to its end, the last buttons and the names are both in sight.
+    await page.viewport(1100, 900);
+    await expect.poll(() => scroller.scrollWidth - scroller.clientWidth, SOON).toBeGreaterThan(40);
+    scroller.scrollLeft = scroller.scrollWidth;
+    const name = columns.getByRole("textbox", { name: "Nom de la colonne nom" }).element();
+    await expect
+      .poll(() => name.getBoundingClientRect().left - scroller.getBoundingClientRect().left)
+      .toBeGreaterThanOrEqual(0);
+    // Above the cells that pass under it, not behind them.
+    const at = name.getBoundingClientRect();
+    expect(document.elementFromPoint(at.left + 20, at.top + at.height / 2)).toBe(name);
   });
 });
 

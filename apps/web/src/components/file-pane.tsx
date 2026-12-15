@@ -1545,7 +1545,9 @@ export function FilePane({
       )}
       {tableForm && (
         <div className="min-h-0 flex-1 overflow-auto" data-scroll="">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+          {/* Wider than a form of one column: the constraints and their buttons at the end of a row
+              were out of sight, in a page with room for them. */}
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4">
             {tablesHere.map((table, place) => (
               <TableForm
                 key={table.declaredAs ?? place}

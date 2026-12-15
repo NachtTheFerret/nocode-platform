@@ -539,6 +539,7 @@ export function EditorWorkspace({
           >
             <FileExplorer
               projectId={project.id}
+              environments={project.environments}
               branch={branch}
               applications={project.applications}
               selected={path}
@@ -650,6 +651,7 @@ export function EditorWorkspace({
       {retiring && (
         <DeleteFileDialog
           projectId={project.id}
+          environments={project.environments}
           path={retiring.path}
           branch={branch}
           kind={drafts.data?.drafts.find((draft) => draft.path === retiring.path)?.kind}

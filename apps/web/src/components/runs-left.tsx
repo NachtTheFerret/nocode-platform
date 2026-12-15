@@ -5,8 +5,10 @@ import {
   getReadEnvironmentHealthQueryOptions,
 } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
+import { InlineCode } from "#src/components/ui/inline-code";
 import { upOf } from "#src/lib/environment";
-import type { EnvironmentReading } from "#src/lib/retiring";
+import { countOf } from "#src/lib/format";
+import { type EnvironmentReading, type RunsLeft } from "#src/lib/retiring";
 
 /**
  * Every environment of a project read for its unfinished runs by version (ADR 0022): its check,
@@ -40,4 +42,26 @@ export function useEnvironmentReadings(
     health: healths[at]!,
     workflows: workflows[at]!,
   }));
+}
+
+const names = new Intl.ListFormat("fr", { type: "conjunction" });
+
+/** The runs a deletion leaves without the code of their version, in words. */
+export function RunsLeftSaid({
+  slug,
+  version,
+  left,
+}: {
+  slug: string;
+  version: number;
+  left: RunsLeft[];
+}) {
+  const alone = left.length === 1 && left[0]!.unfinished === 1;
+  return (
+    <>
+      {names.format(left.map(({ name, unfinished }) => `${countOf(unfinished, "run")} de ${name}`))}{" "}
+      {alone ? "utilise" : "utilisent"} encore la v{version} de <InlineCode>{slug}</InlineCode> :
+      sans ce fichier, {alone ? "il sera bloqué" : "ils seront bloqués"}.
+    </>
+  );
 }

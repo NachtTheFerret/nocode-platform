@@ -3,13 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import type { DraftsDraftsItemKind } from "#src/api/generated/api.schemas";
+import { useReadElementIndex } from "#src/api/generated/api";
+import type { DraftsDraftsItemKind, Project } from "#src/api/generated/api.schemas";
 import { type DeletionPlan, DeletionWaits, deletionPlan } from "#src/components/deletion-plan";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { RunsLeftSaid, useEnvironmentReadings } from "#src/components/runs-left";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { fileName } from "#src/lib/files";
+import { retiringOf, runsLeftOf } from "#src/lib/retiring";
 
 /**
  * The red of a destructive button on a dialog, a little lighter in the dark theme, as the other
@@ -25,10 +28,13 @@ const SHOWN_LINES = 3;
  * until the next commit, which « Garder le fichier » gives up. What it does lose is said: the
  * changes of a file modified, the whole of a file that only a draft adds. Before it is asked, the
  * other files are read (the owner's ask of 2026-12-09): what creating its element wrote in them
- * goes with it, said here; what still names it is listed, each line opening its file there.
+ * goes with it, said here; what still names it is listed, each line opening its file there. The
+ * code of a version that unfinished runs still use says how many, and where: without it they are
+ * blocked (test of 2026-12-15, K22).
  */
 export function DeleteFileDialog({
   projectId,
+  environments,
   path,
   branch,
   kind,
@@ -39,6 +45,8 @@ export function DeleteFileDialog({
   finalFocus,
 }: {
   projectId: string;
+  /** Those of the project, whose runs may need the file. */
+  environments: Project["environments"];
   /** The file, kept while the dialog closes. */
   path: string;
   branch: string;
@@ -69,6 +77,23 @@ export function DeleteFileDialog({
     gcTime: 0,
     retry: false,
   });
+  const index = useReadElementIndex(
+    projectId,
+    { branch },
+    { query: { enabled: open, staleTime: 30_000 } },
+  );
+  // A workflow run in a request leaves no run to go on with.
+  const workflow = index.data?.elements.find(
+    (element) =>
+      element.path === path && element.kind === "workflow" && element.trigger?.type !== "http",
+  );
+  const code =
+    workflow?.kind === "workflow" && workflow.slug !== undefined
+      ? { slug: workflow.slug, version: workflow.version }
+      : undefined;
+  const readings = useEnvironmentReadings(projectId, environments, open && code !== undefined);
+  const left = code ? runsLeftOf(code.slug, code.version, readings) : [];
+  const retiring = code ? retiringOf(code.slug, code.version, readings) : undefined;
   const ready = plan.data !== undefined && !plan.isFetching && !plan.isError;
 
   const confirm = async () => {
@@ -117,6 +142,21 @@ export function DeleteFileDialog({
         )}
       </Dialog.Description>
       <div className="flex min-h-0 flex-col gap-3 overflow-y-auto text-sm">
+        {code && left.length > 0 ? (
+          <p role="alert" className="rounded-lg bg-status-failed/12 px-3 py-2">
+            <RunsLeftSaid {...code} left={left} />
+          </p>
+        ) : (
+          retiring?.kind === "waiting" && (
+            <p className="text-muted-foreground">
+              L'outil ne sait pas si des runs l'utilisent encore :{" "}
+              {retiring.environments
+                .map((environment) => `${environment.name} ${environment.why}`)
+                .join(", ")}
+              .
+            </p>
+          )
+        )}
         {/* Even over the plan of a former opening: deleting takes the one read now. */}
         {plan.isError ? (
           <div role="alert" className="flex flex-col items-start gap-2">
@@ -144,7 +184,7 @@ export function DeleteFileDialog({
       )}
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
         <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-          Annuler
+          {left.length > 0 ? "Garder le fichier" : "Annuler"}
         </Dialog.Close>
         <Button
           variant="destructive"
@@ -152,7 +192,8 @@ export function DeleteFileDialog({
           disabled={sending || !ready}
           onClick={() => void confirm()}
         >
-          <Trash2 aria-hidden /> {sending ? "Suppression…" : "Supprimer"}
+          <Trash2 aria-hidden />{" "}
+          {sending ? "Suppression…" : `Supprimer${left.length > 0 ? " quand même" : ""}`}
         </Button>
       </div>
     </DialogShell>

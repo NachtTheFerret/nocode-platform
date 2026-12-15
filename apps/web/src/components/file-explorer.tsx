@@ -59,7 +59,7 @@ import {
 } from "react";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
-import type { RepositoryTree } from "#src/api/generated/api.schemas";
+import type { Project, RepositoryTree } from "#src/api/generated/api.schemas";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import type { DeletionPlan } from "#src/components/deletion-plan";
 import { MoveFileDialog } from "#src/components/move-file-dialog";
@@ -439,6 +439,7 @@ function movedSentence(from: string, to: string) {
  */
 export function FileExplorer({
   projectId,
+  environments,
   branch,
   applications = [],
   selected,
@@ -461,6 +462,8 @@ export function FileExplorer({
   onMoveFile,
 }: {
   projectId: string;
+  /** Those of the project: a file deleted may hold the code of their runs. */
+  environments: Project["environments"];
   branch: string;
   /** The applications of the project, whose folders show their type. */
   applications?: readonly ExplorerApplication[];
@@ -1197,6 +1200,7 @@ export function FileExplorer({
       {deleting && onDeleteFile && (
         <DeleteFileDialog
           projectId={projectId}
+          environments={environments}
           path={deleting.path}
           branch={branch}
           kind={deleting.kind}

@@ -1,5 +1,6 @@
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { getListEnvironmentRowsQueryOptions, useListEnvironmentRows } from "#src/api/generated/api";
 import {
@@ -78,6 +79,7 @@ export function RelationField({
   /** What names the row of the value, once known: said under the field with its key. */
   onLabel: (label: string | undefined) => void;
 }) {
+  const { t } = useTranslation("database");
   const listId = useId();
   const target = relation.table;
   const label = labelColumnOf(target);
@@ -200,7 +202,7 @@ export function RelationField({
         autoComplete="off"
         spellCheck={false}
         value={shown}
-        placeholder={placeholder ?? `Chercher dans ${target.name}`}
+        placeholder={placeholder ?? t("relation.search", { name: target.name })}
         readOnly={readOnly}
         disabled={disabled}
         onFocus={(event) => {
@@ -229,7 +231,7 @@ export function RelationField({
         <div
           id={listId}
           role="listbox"
-          aria-label={`Lignes de ${target.name}`}
+          aria-label={t("relation.rowsOf", { name: target.name })}
           className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1 text-sm shadow-md"
         >
           {rows.map((row, index) => {
@@ -265,12 +267,12 @@ export function RelationField({
           {rows.length === 0 && (
             <p className="px-2 py-1 text-muted-foreground">
               {found.isError
-                ? "Les lignes ne se lisent pas : tapez la clé."
+                ? t("relation.unread")
                 : found.isFetching || (typed ?? "") !== asked
-                  ? "Recherche…"
+                  ? t("relation.searching")
                   : words === ""
-                    ? `La table ${target.name} n'a aucune ligne.`
-                    : `Aucune ligne de ${target.name} ne contient « ${words} ».`}
+                    ? t("emptyTable", { name: target.name })
+                    : t("relation.noMatch", { name: target.name, words })}
             </p>
           )}
         </div>

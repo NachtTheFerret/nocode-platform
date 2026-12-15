@@ -1,4 +1,4 @@
-import { formatCount } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
 import { postgresRefusal, type WrittenTable } from "#src/lib/postgres-words";
 import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
 
@@ -14,7 +14,7 @@ function messageOf(error: unknown) {
 
 /**
  * What to say of a write of rows that failed: the words of Postgres for values it refuses, said
- * in French for the common ones (they came in English, test of 2026-12-13), why the
+ * in the language shown for the common ones (they came in English, test of 2026-12-13), why the
  * data is read only here, a row gone. A write without an answer may have been made: sent again, it
  * could be made twice, so the page says to read the table first.
  *
@@ -29,37 +29,41 @@ export function writeFailure(
   const { before, count } = sending;
   if (status === 400) {
     const message = messageOf(error);
-    if (message === "") return "Le projet refuse ces valeurs.";
+    if (message === "") return i18n.t("database:writes.refused");
     // Rows added together: the refusal says which, numbered from 1 (revision 15).
     const numbered = /^Row (\d+): ([\s\S]*)$/.exec(message);
     if (numbered) {
       const [, row, why] = numbered as unknown as [string, string, string];
       const said = postgresRefusal(why, table) ?? why;
       return before === 0
-        ? `Le projet refuse la ligne ${row} : ${said} Aucune ligne n'est ajoutée.`
-        : `Le projet refuse la ligne ${formatCount(before + Number(row))}, la ${row} de celles qui restent : ${said}`;
+        ? i18n.t("database:writes.rowRefused", { row, why: said })
+        : i18n.t("database:writes.laterRowRefused", {
+            row: before + Number(row),
+            left: row,
+            why: said,
+          });
     }
-    return `Le projet refuse : ${postgresRefusal(message, table) ?? message}`;
+    return i18n.t("database:writes.refusedWhy", {
+      why: postgresRefusal(message, table) ?? message,
+    });
   }
   if (status === 403) {
     return /protected/.test(messageOf(error))
-      ? "Cet environnement est protégé : ses données se lisent seulement."
-      : "L'API de ce projet n'écrit pas ses données ici : ADMIN_DATA_WRITES les ferme.";
+      ? i18n.t("database:writes.protected")
+      : i18n.t("database:writes.closed");
   }
   if (status === 404) {
-    return "Cette ligne n'est plus là, ou sa table : relisez la table.";
+    return i18n.t("database:writes.gone");
   }
   const problem = problemOf(error);
   if (before > 0 && answerLost(error)) {
-    const why = problem ? PROBLEM[problem] : "L'outil n'a pas répondu";
-    return `${why}. ${
-      count === 1 ? "La suivante a pu l'être" : `Les ${count} suivantes ont pu l'être`
-    } aussi : relisez la table avant de recommencer.`;
+    const why = problem ? PROBLEM[problem] : i18n.t("database:writes.noAnswer");
+    return i18n.t("database:writes.nextMaybe", { why, count });
   }
   if (problem === "unreachable") {
-    return `${PROBLEM.unreachable}. L'écriture a pu se faire : relisez la table avant de recommencer.`;
+    return i18n.t("database:writes.maybe", { why: PROBLEM.unreachable });
   }
-  return problem ? `${PROBLEM[problem]}.` : "L'outil n'a pas pu écrire dans cet environnement.";
+  return problem ? `${PROBLEM[problem]}.` : i18n.t("database:writes.failed");
 }
 
 /**

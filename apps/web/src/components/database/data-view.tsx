@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, Fragment, useCallback, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   getListEnvironmentRowsQueryKey,
@@ -62,8 +63,9 @@ import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
 import { Switch } from "#src/components/ui/switch";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { answerLost, writeFailure } from "#src/lib/data-writes";
-import { countOf } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink } from "#src/lib/links";
 import { failureOf, retryUnlessEnvironment } from "#src/lib/runs";
 import {
@@ -107,17 +109,7 @@ export interface DataSearch {
   filters?: DataFilter[] | undefined;
 }
 
-const OP_SAID: Record<FilterOp, string> = {
-  eq: "est égal à",
-  ne: "est différent de",
-  lt: "est inférieur à",
-  lte: "est inférieur ou égal à",
-  gt: "est supérieur à",
-  gte: "est supérieur ou égal à",
-  contains: "contient",
-  null: "est vide",
-  notNull: "n'est pas vide",
-};
+const OP_SAID = wordsOf<FilterOp>(FILTER_OPS, (op) => i18n.t(`database:filters.ops.${op}`));
 
 /** The operators that compare with no value. */
 const NO_VALUE = new Set<FilterOp>(["null", "notNull"]);
@@ -152,7 +144,7 @@ function valueSaid(column: AdminTablesTablesItemColumnsItem | undefined, filter:
   if (choices.length > 0) return value;
   if (kind === "boolean") {
     const yes = booleanOf(value);
-    return yes === undefined ? value : yes ? "Oui" : "Non";
+    return yes === undefined ? value : yes ? i18n.t("database:yes") : i18n.t("database:no");
   }
   if (kind === "instant") return fieldOf("instant", value)?.replace("T", " ") ?? value;
   return value;
@@ -173,18 +165,19 @@ function FilterValue({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation("database");
   const zone = useId();
   const { kind, choices } = filterKind(column, op);
   if (choices.length > 0) {
     return (
       <Select
-        aria-label="Valeur"
+        aria-label={t("filters.value")}
         value={choices.includes(value) ? value : ""}
         onChange={(event) => onChange(event.target.value)}
         className="font-mono"
       >
         <option value="" disabled>
-          Choisir une valeur
+          {t("filters.choose")}
         </option>
         {choices.map((choice) => (
           <option key={choice} value={choice}>
@@ -199,18 +192,18 @@ function FilterValue({
     return (
       <div className="flex items-center gap-2 text-sm">
         <Switch
-          aria-label="Valeur"
+          aria-label={t("filters.value")}
           checked={yes}
           onCheckedChange={(checked) => onChange(String(checked))}
         />
-        <span>{yes ? "Oui" : "Non"}</span>
+        <span>{yes ? t("yes") : t("no")}</span>
       </div>
     );
   }
   if (kind === "text") {
     return (
       <Input
-        aria-label="Valeur"
+        aria-label={t("filters.value")}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="font-mono"
@@ -220,7 +213,7 @@ function FilterValue({
   return (
     <>
       <Input
-        aria-label="Valeur"
+        aria-label={t("filters.value")}
         aria-describedby={kind === "instant" ? zone : undefined}
         type={CLOCK_INPUT[kind]}
         step={kind === "date" ? undefined : 1}
@@ -233,7 +226,7 @@ function FilterValue({
       />
       {kind === "instant" && (
         <p id={zone} className="text-xs text-muted-foreground">
-          À l'heure de {browserZone()}
+          {t("filters.zone", { zone: browserZone() })}
         </p>
       )}
     </>
@@ -296,15 +289,14 @@ export function cellText(value: unknown) {
 
 /** The way a column is sorted, said under its name: a date, recent first; else up or down. */
 function orderSaid(type: string, order: "asc" | "desc") {
-  if (TIME.test(type)) return order === "desc" ? "récent d'abord" : "ancien d'abord";
-  return order === "desc" ? "décroissant" : "croissant";
+  return i18n.t(`database:order.${TIME.test(type) ? "time" : "value"}.${order}`);
 }
 
 /** What a column is, under its name: its type, its key. */
 function columnSaid(table: AdminTablesTablesItem, column: AdminTablesTablesItemColumnsItem) {
   const key = table.foreignKeys.find((item) => item.columns.includes(column.name));
   const parts = [column.type];
-  if (table.primaryKey.includes(column.name)) parts.push("clé primaire");
+  if (table.primaryKey.includes(column.name)) parts.push(i18n.t("database:primaryKey"));
   if (key) {
     const index = key.columns.indexOf(column.name);
     parts.push(`→ ${key.table}.${key.foreignColumns[index]}`);
@@ -313,8 +305,6 @@ function columnSaid(table: AdminTablesTablesItem, column: AdminTablesTablesItemC
 }
 
 const helper = createColumnHelper<typeof layoutFeatures, AdminRowsRowsItem>();
-
-const numbers = new Intl.NumberFormat("fr-FR");
 
 /** A filter asked from the menu of a column: on it, from the button that opened the menu. */
 export interface FilterAsked {
@@ -342,6 +332,7 @@ function FiltersPanel({
   onOpenChange: (open: boolean) => void;
   asked: FilterAsked | undefined;
 }) {
+  const { t } = useTranslation("database");
   const columnOf = (name: string) => table.columns.find((item) => item.name === name);
   const [column, setColumn] = useState(table.columns[0]?.name ?? "");
   const [op, setOp] = useState<FilterOp>("eq");
@@ -384,7 +375,7 @@ function FiltersPanel({
         render={
           <Button variant="outline" size="sm">
             <Filter aria-hidden />
-            Filtrer
+            {t("filters.open")}
             {filters.length > 0 && (
               <span className="rounded bg-primary/12 px-1.5 font-mono text-xs text-primary">
                 {filters.length}
@@ -397,16 +388,18 @@ function FiltersPanel({
         anchor={asked?.from}
         initialFocus={
           asked
-            ? () => valueBox.current?.querySelector<HTMLElement>("[aria-label='Valeur']") ?? true
+            ? () => valueBox.current?.querySelector<HTMLElement>("[aria-label]") ?? true
             : undefined
         }
         // Back to the menu of the column, while it is still there.
         finalFocus={asked ? () => (asked.from.isConnected ? asked.from : true) : undefined}
         className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
       >
-        <Popover.Title className="text-sm font-semibold">Filtres de {table.name}</Popover.Title>
+        <Popover.Title className="text-sm font-semibold">
+          {t("filters.title", { name: table.name })}
+        </Popover.Title>
         {filters.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Toutes les lignes, sans filtre.</p>
+          <p className="text-sm text-muted-foreground">{t("filters.none")}</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {filters.map((filter, index) => {
@@ -419,7 +412,7 @@ function FiltersPanel({
                   </span>
                   <IconButton
                     size="icon-sm"
-                    label={`Retirer le filtre ${said}`}
+                    label={t("filters.remove", { filter: said })}
                     onClick={() => onChange(filters.filter((_, other) => other !== index))}
                   >
                     <X aria-hidden />
@@ -432,7 +425,7 @@ function FiltersPanel({
         <form onSubmit={add} className="flex flex-col gap-2 border-t pt-3">
           <div className="grid grid-cols-2 gap-2">
             <Select
-              aria-label="Colonne"
+              aria-label={t("filters.column")}
               value={column}
               onChange={(event) => choose(event.target.value, op)}
             >
@@ -443,7 +436,7 @@ function FiltersPanel({
               ))}
             </Select>
             <Select
-              aria-label="Comparaison"
+              aria-label={t("filters.comparison")}
               value={op}
               onChange={(event) => choose(column, event.target.value as FilterOp)}
             >
@@ -467,11 +460,11 @@ function FiltersPanel({
               disabled={filters.length === 0}
               onClick={() => onChange([])}
             >
-              Tout retirer
+              {t("filters.removeAll")}
             </Button>
             <Button type="submit" size="sm" disabled={column === "" || !ready}>
               <Plus aria-hidden />
-              Ajouter le filtre
+              {t("filters.add")}
             </Button>
           </div>
         </form>
@@ -495,13 +488,13 @@ function readOnlyWhy({
   isProtected: boolean;
 }) {
   if (isProtected) {
-    return "Lecture seule : environnement protégé. Les données se modifient en Local et dans les environnements non protégés.";
+    return i18n.t("database:readOnly.protected");
   }
   if (!writes) {
-    return "Lecture seule : l'API de ce projet n'écrit pas ses données ici. En production, ADMIN_DATA_WRITES=on les ouvre.";
+    return i18n.t("database:readOnly.closed");
   }
   if (table.primaryKey.length === 0) {
-    return `Lecture seule : la table ${table.name} n'a pas de clé primaire, qui nommerait ses lignes.`;
+    return i18n.t("database:readOnly.noKey", { name: table.name });
   }
   return undefined;
 }
@@ -540,9 +533,10 @@ export function DataView({
   search: DataSearch;
   onSearch: (search: DataSearch) => void;
 }) {
+  const { t } = useTranslation("database");
   const table = tables.find((item) => item.name === search.table) ?? tables[0];
   if (!table) {
-    return <p className="text-sm text-muted-foreground">Le code ne déclare aucune table.</p>;
+    return <p className="text-sm text-muted-foreground">{t("noTable")}</p>;
   }
   return (
     // Another table, another grid: its layout, its filters typed, nothing chosen.
@@ -586,6 +580,7 @@ function TableRows({
   search: DataSearch;
   onSearch: (search: DataSearch) => void;
 }) {
+  const { t } = useTranslation("database");
   const writable = readOnly === undefined;
   const names = table.columns.map((column) => column.name);
   // What the address asks of another table, or of a column gone, is not asked.
@@ -644,7 +639,10 @@ function TableRows({
               return (
                 <button
                   type="button"
-                  title={`${name === undefined ? "" : `${name} · `}${text} : sa ligne de ${relation.table.name}`}
+                  title={i18n.t("database:relation.rowIn", {
+                    value: name === undefined ? text : `${name} · ${text}`,
+                    table: relation.table.name,
+                  })}
                   onClick={() => showRelated(relation, text)}
                   data-relation=""
                   className={cn(
@@ -756,7 +754,7 @@ function TableRows({
   };
   /** Read again once for all the rows pasted, and even with none: an answer may be lost. */
   const onRowsAdded = (added: number) => {
-    if (added > 0) setSaid(`${countOf(added, "ligne ajoutée", "lignes ajoutées")}.`);
+    if (added > 0) setSaid(t("rows.added", { count: added }));
     void reread();
   };
 
@@ -770,13 +768,13 @@ function TableRows({
       const gone = new Set(doomed.map((row) => keyText(table, row)));
       setChosen(new Set([...chosen].filter((key) => !gone.has(key))));
       if (opened?.mode === "row" && gone.has(keyText(table, opened.row))) setOpened(undefined);
-      setSaid(`${countOf(deleted, "ligne supprimée", "lignes supprimées")}.`);
+      setSaid(t("rows.deleted", { count: deleted }));
     } catch (error) {
       // A statement refused deleted nothing; only a request left without an answer may have.
       throw new Error(
         answerLost(error)
-          ? `Rien n'est supprimé, sauf si la réponse s'est perdue : ${writeFailure(error, table)}`
-          : `Rien n'est supprimé. ${writeFailure(error, table)}`,
+          ? t("delete.maybe", { why: writeFailure(error, table) })
+          : t("delete.failed", { why: writeFailure(error, table) }),
       );
     } finally {
       void reread();
@@ -800,7 +798,7 @@ function TableRows({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex items-center gap-2 text-sm">
-          <label htmlFor="data-table">Table</label>
+          <label htmlFor="data-table">{t("table")}</label>
           <Select
             id="data-table"
             value={table.name}
@@ -836,7 +834,7 @@ function TableRows({
                 setOpened({ mode: "new", side: opened?.side ?? "form" });
               }}
             >
-              <Plus aria-hidden /> Ajouter une ligne
+              <Plus aria-hidden /> {t("rows.add")}
             </Button>
             <Button
               size="sm"
@@ -846,11 +844,11 @@ function TableRows({
                 setBulkOpen(true);
               }}
             >
-              <ListPlus aria-hidden /> Ajouter en lot
+              <ListPlus aria-hidden /> {t("rows.addMany")}
             </Button>
             {picked.length > 0 && (
               <Button variant="destructive" size="sm" onClick={() => askDelete(picked)}>
-                <Trash2 aria-hidden /> Supprimer {countOf(picked.length, "ligne")}
+                <Trash2 aria-hidden /> {t("rows.delete", { count: picked.length })}
               </Button>
             )}
           </>
@@ -869,16 +867,14 @@ function TableRows({
         rows.isError ? (
           <LoadError onRetry={rows.refetch}>{failureOf(rows.error)}</LoadError>
         ) : (
-          <p className="text-sm text-muted-foreground">Lecture des lignes…</p>
+          <p className="text-sm text-muted-foreground">{t("rows.loading")}</p>
         )
       ) : (
         <>
-          <StaleNotice query={rows}>
-            Les lignes n'ont pas pu être relues : la page montre la dernière lecture.
-          </StaleNotice>
+          <StaleNotice query={rows}>{t("rows.stale")}</StaleNotice>
           <div className="min-w-0 overflow-x-auto rounded-xl border">
             <table
-              aria-label={`Lignes de ${table.name}`}
+              aria-label={t("rows.of", { name: table.name })}
               aria-busy={rows.isPlaceholderData}
               className={cn(
                 "w-full border-separate border-spacing-0 text-sm transition-opacity duration-base ease-move",
@@ -898,7 +894,7 @@ function TableRows({
                         // of a checkbox draws in Chromium only.
                         <label className={box}>
                           <Checkbox
-                            aria-label="Choisir les lignes de la page"
+                            aria-label={t("rows.pickPage")}
                             checked={shown.length > 0 && picked.length === shown.length}
                             indeterminate={picked.length > 0 && picked.length < shown.length}
                             disabled={shown.length === 0}
@@ -912,7 +908,7 @@ function TableRows({
                           />
                         </label>
                       ) : (
-                        <span className="sr-only">Ligne</span>
+                        <span className="sr-only">{t("rows.one")}</span>
                       )}
                     </th>
                     {group.headers.map((header) => {
@@ -1022,23 +1018,23 @@ function TableRows({
                           {writable && (
                             <label className={box}>
                               <Checkbox
-                                aria-label={`Choisir la ligne ${named}`}
+                                aria-label={t("rows.pick", { name: named })}
                                 checked={pickedHere}
                                 onChange={(event) => choose(values, event.target.checked)}
                               />
                             </label>
                           )}
                           <IconButton
-                            label={`Ouvrir la ligne ${named}`}
-                            title="Ouvrir la ligne"
+                            label={t("rows.openNamed", { name: named })}
+                            title={t("rows.open")}
                             aria-pressed={open && opened.side === "form"}
                             onClick={() => show("form")}
                           >
                             <PanelRight aria-hidden />
                           </IconButton>
                           <IconButton
-                            label={`Voir la ligne ${named} en JSON`}
-                            title="Voir la ligne en JSON"
+                            label={t("rows.jsonNamed", { name: named })}
+                            title={t("rows.json")}
                             aria-pressed={open && opened.side === "json"}
                             onClick={() => show("json")}
                           >
@@ -1062,20 +1058,17 @@ function TableRows({
             </table>
             {rows.data.rows.length === 0 && (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                {filters.length > 0
-                  ? "Aucune ligne ne passe ces filtres."
-                  : `La table ${table.name} n'a aucune ligne.`}
+                {filters.length > 0 ? t("rows.noMatch") : t("emptyTable", { name: table.name })}
               </p>
             )}
           </div>
-          <nav aria-label="Pages de lignes" className="flex items-center gap-2 text-sm">
+          <nav aria-label={t("rows.pages")} className="flex items-center gap-2 text-sm">
             <span className="text-muted-foreground">
-              {numbers.format(total ?? 0)} {total === 1 ? "ligne" : "lignes"} · page{" "}
-              {numbers.format(page)} sur {numbers.format(pages ?? 1)}
+              {t("rows.page", { count: total ?? 0, page, pages: pages ?? 1 })}
             </span>
             <IconButton
               size="icon-sm"
-              label="Page précédente"
+              label={t("rows.previous")}
               disabled={page <= 1}
               onClick={() => go({ page: page - 1 > 1 ? page - 1 : undefined })}
             >
@@ -1083,7 +1076,7 @@ function TableRows({
             </IconButton>
             <IconButton
               size="icon-sm"
-              label="Page suivante"
+              label={t("rows.next")}
               disabled={pages === undefined || page >= pages}
               onClick={() => go({ page: page + 1 })}
             >

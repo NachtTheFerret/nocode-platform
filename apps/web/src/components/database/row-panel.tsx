@@ -1,5 +1,6 @@
 import { Braces, ListTree, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type {
   AdminRowsRowsItem,
@@ -30,6 +31,8 @@ import { Select } from "#src/components/ui/select";
 import { Switch } from "#src/components/ui/switch";
 import { Textarea } from "#src/components/ui/textarea";
 import { pressable } from "#src/components/ui/toggle-chip";
+import { i18n } from "#src/i18n/i18n";
+import { listOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
@@ -41,8 +44,8 @@ export type RowOpened =
   | { mode: "row"; row: AdminRowsRowsItem; side: RowSide }
   | { mode: "new"; side: RowSide };
 
-const SIDES: { value: RowSide; label: string; icon: React.ReactNode }[] = [
-  { value: "form", label: "Formulaire", icon: <ListTree aria-hidden /> },
+const sides = (): { value: RowSide; label: string; icon: React.ReactNode }[] => [
+  { value: "form", label: i18n.t("database:row.form"), icon: <ListTree aria-hidden /> },
   { value: "json", label: "JSON", icon: <Braces aria-hidden /> },
 ];
 
@@ -136,6 +139,7 @@ function ColumnField({
   readOnly: boolean;
   onChange: (value: unknown) => void;
 }) {
+  const { t } = useTranslation("database");
   const id = useId();
   // What names the row a relation points at: its field shows it, its description the key.
   const [pointed, setPointed] = useState<string>();
@@ -164,17 +168,20 @@ function ColumnField({
     relation !== undefined && (value === undefined || value === null || typeof value !== "object");
   const described = [
     said,
-    required && "obligatoire",
+    required && t("row.required"),
     asRelation && pointed !== undefined && given && fieldText(value),
-    asClock && clockKind === "instant" && `à l'heure de ${browserZone()}`,
-    asClock && clockKind === "timestamp" && "sans fuseau",
-    asClock && toDefault && "vide : sa valeur par défaut",
+    asClock && clockKind === "instant" && t("row.zone", { zone: browserZone() }),
+    asClock && clockKind === "timestamp" && t("row.noZone"),
+    asClock && toDefault && t("row.emptyIsDefault"),
     // Its words in the list, its value as the code writes it here.
-    asChoice && given && choiceSaid(value as string) !== value && `en base : ${value as string}`,
+    asChoice &&
+      given &&
+      choiceSaid(value as string) !== value &&
+      t("row.stored", { value: value as string }),
   ]
     .filter(Boolean)
     .join(" · ");
-  const placeholder = isNull ? "null" : toDefault ? "Valeur par défaut" : undefined;
+  const placeholder = isNull ? "null" : toDefault ? t("row.defaultValue") : undefined;
   const field = {
     "aria-describedby": `${id}-type`,
     readOnly,
@@ -219,8 +226,8 @@ function ColumnField({
             {isNull
               ? "null"
               : creating && column.hasDefault
-                ? "Valeur par défaut"
-                : "Aucune valeur"}
+                ? t("row.defaultValue")
+                : t("row.noValue")}
           </option>
         )}
         {choices.map((choice) => (
@@ -244,20 +251,20 @@ function ColumnField({
             ? "null"
             : given
               ? switched
-                ? "Oui"
-                : "Non"
+                ? t("yes")
+                : t("no")
               : toDefault
-                ? "Valeur par défaut"
-                : "Aucune valeur"}
+                ? t("row.defaultValue")
+                : t("row.noValue")}
         </span>
         {creating && column.hasDefault && given && !readOnly && (
           <button
             type="button"
-            aria-label={`${column.name} prend sa valeur par défaut`}
+            aria-label={t("row.takesDefault", { name: column.name })}
             onClick={() => onChange(undefined)}
             className={besideField}
           >
-            Par défaut
+            {t("row.byDefault")}
           </button>
         )}
       </>
@@ -311,7 +318,7 @@ function ColumnField({
           <button
             type="button"
             aria-pressed={isNull}
-            aria-label={`${column.name} vaut null`}
+            aria-label={t("row.isNull", { name: column.name })}
             // Given a value again, a row starts where its field can show it: a boolean at
             // « Non », an enum at its first value.
             onClick={() => onChange(isNull ? (creating ? undefined : restarted) : null)}
@@ -343,6 +350,7 @@ function JsonSide({
   writable: boolean;
   onChange: (draft: Record<string, unknown>) => void;
 }) {
+  const { t } = useTranslation("database");
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -364,7 +372,7 @@ function JsonSide({
               setEditing(true);
             }}
           >
-            Modifier le JSON
+            {t("row.editJson")}
           </Button>
         )}
       </div>
@@ -372,7 +380,7 @@ function JsonSide({
   }
   return (
     <Field data-invalid={invalid !== undefined}>
-      <FieldLabel htmlFor={id}>La ligne en JSON</FieldLabel>
+      <FieldLabel htmlFor={id}>{t("row.inJson")}</FieldLabel>
       <Textarea
         id={id}
         value={text}
@@ -386,20 +394,19 @@ function JsonSide({
           try {
             const parsed = JSON.parse(next) as unknown;
             if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-              setInvalid('Une ligne s\'écrit en objet : { "colonne": valeur }.');
+              setInvalid(t("row.notObject"));
               return;
             }
             setInvalid(undefined);
             onChange(parsed as Record<string, unknown>);
           } catch {
-            setInvalid("Ce n'est pas du JSON : la ligne garde sa dernière forme valide.");
+            setInvalid(t("row.notJson"));
           }
         }}
         className="font-mono text-xs md:text-xs"
       />
       <FieldDescription id={`${id}-help`} className="text-xs">
-        {invalid ??
-          "Chaque colonne par son nom ; une valeur en texte se lit dans le type de sa colonne."}
+        {invalid ?? t("row.jsonHint")}
       </FieldDescription>
     </Field>
   );
@@ -437,6 +444,7 @@ export function RowPanel({
   onDelete: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(["database", "common"]);
   const heading = useRef<HTMLHeadingElement>(null);
   const size = useDrawerWidth("data-row");
   const row = opened.mode === "row" ? opened.row : undefined;
@@ -483,11 +491,7 @@ export function RowPanel({
       : [];
     if (missing.length > 0) {
       const names = missing.map((column) => column.name);
-      setFailure(
-        names.length === 1
-          ? `Il manque ${names[0]}, obligatoire.`
-          : `Il manque ${names.slice(0, -1).join(", ")} et ${names.at(-1)}, obligatoires.`,
-      );
+      setFailure(t("row.missing", { count: names.length, names: listOf(names) }));
       return;
     }
     const wrong = table.columns.filter(
@@ -495,7 +499,10 @@ export function RowPanel({
     );
     if (wrong.length > 0) {
       setFailure(
-        `${wrong.map((column) => column.name).join(", ")} : ${wrong.length === 1 ? "pas un nombre" : "pas des nombres"}.`,
+        t("row.notNumbers", {
+          count: wrong.length,
+          names: wrong.map((column) => column.name).join(", "),
+        }),
       );
       return;
     }
@@ -512,7 +519,7 @@ export function RowPanel({
     try {
       const written = await onSave(sent);
       setDone({
-        said: creating ? "Ligne ajoutée." : "Ligne enregistrée.",
+        said: creating ? t("row.added") : t("row.saved"),
         row: keyText(table, written),
       });
     } catch (error) {
@@ -522,14 +529,16 @@ export function RowPanel({
     }
   };
 
-  const title = creating ? `Nouvelle ligne de ${table.name}` : `Ligne ${keySaid(table, row!)}`;
+  const title = creating
+    ? t("row.new", { name: table.name })
+    : t("row.title", { key: keySaid(table, row!) });
   return (
     <section
       aria-labelledby="data-row-panel"
       className="fixed top-(--header-h) right-0 bottom-0 z-20 flex w-[min(var(--pane-w,26rem),calc(100vw-2rem))] flex-col border-l bg-card pr-(--safe-right) pb-(--safe-bottom) shadow-[-16px_0_40px_-8px_var(--pane-shadow)] [--pane-shadow:var(--edge-shadow)] dark:[--pane-shadow:oklch(0_0_0/0.85)]"
       style={size.width === undefined ? undefined : { width: size.width }}
     >
-      <DrawerEdge label="Largeur de la ligne" size={size} />
+      <DrawerEdge label={t("row.width")} size={size} />
       <div className="flex items-start gap-2 border-b p-3">
         <h2
           ref={heading}
@@ -540,21 +549,21 @@ export function RowPanel({
         >
           {title}
         </h2>
-        <IconButton size="icon-sm" label="Fermer" onClick={onClose}>
+        <IconButton size="icon-sm" label={t("common:actions.close")} onClick={onClose}>
           <X aria-hidden />
         </IconButton>
       </div>
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
         <Segmented
           size="sm"
-          label="Vue de la ligne"
+          label={t("row.view")}
           value={opened.side}
-          options={SIDES}
+          options={sides()}
           onChange={onSide}
         />
         {!creating && writable && (
           <Button variant="ghost" size="sm" className="text-destructive" onClick={onDelete}>
-            <Trash2 aria-hidden /> Supprimer
+            <Trash2 aria-hidden /> {t("delete.action")}
           </Button>
         )}
       </div>
@@ -613,11 +622,11 @@ export function RowPanel({
                   setDrafts(drafts + 1);
                 }}
               >
-                Annuler les changements
+                {t("row.undo")}
               </Button>
             )}
             <Button disabled={sending || (!creating && !changed)} onClick={() => void save()}>
-              {sending ? "Envoi…" : creating ? "Ajouter la ligne" : "Enregistrer"}
+              {sending ? t("row.sending") : creating ? t("row.add") : t("common:actions.save")}
             </Button>
           </div>
         </div>

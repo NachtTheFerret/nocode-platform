@@ -12,6 +12,7 @@ import {
   Filter,
 } from "lucide-react";
 import { useRef } from "react";
+import { useTranslation } from "react-i18next";
 
 import { IconButton } from "#src/components/ui/icon-button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
@@ -47,6 +48,7 @@ export function ColumnMenu({
   /** Its table's file in the editor, at its line. */
   editor: ReturnType<typeof projectEditorLink>;
 }) {
+  const { t } = useTranslation("database");
   const trigger = useRef<HTMLButtonElement>(null);
   // « Filtrer sur cette colonne » gives the focus to the filters: the menu does not take it back.
   const away = useRef(false);
@@ -67,8 +69,8 @@ export function ColumnMenu({
         render={
           <IconButton
             size="icon-xs"
-            label={`Actions sur la colonne ${name}`}
-            title="Actions sur la colonne"
+            label={t("column.actionsOf", { name })}
+            title={t("column.actions")}
           />
         }
         className="shrink-0 text-muted-foreground"
@@ -85,13 +87,13 @@ export function ColumnMenu({
       >
         <Menu.RadioGroup value={sorted ?? null} onValueChange={(value: SortOrder) => onSort(value)}>
           <Menu.RadioItem value="asc" closeOnClick className={item}>
-            <ArrowUp aria-hidden /> Trier par ordre croissant
+            <ArrowUp aria-hidden /> {t("column.ascending")}
             <Menu.RadioItemIndicator className="ml-auto">
               <Check aria-hidden />
             </Menu.RadioItemIndicator>
           </Menu.RadioItem>
           <Menu.RadioItem value="desc" closeOnClick className={item}>
-            <ArrowDown aria-hidden /> Trier par ordre décroissant
+            <ArrowDown aria-hidden /> {t("column.descending")}
             <Menu.RadioItemIndicator className="ml-auto">
               <Check aria-hidden />
             </Menu.RadioItemIndicator>
@@ -104,21 +106,21 @@ export function ColumnMenu({
             onFilter(trigger.current!);
           }}
         >
-          <Filter aria-hidden /> Filtrer sur cette colonne
+          <Filter aria-hidden /> {t("column.filter")}
         </Menu.Item>
         <Menu.Separator className="my-1 h-px bg-border" />
         <Menu.Item className={item} onClick={onHide}>
-          <EyeOff aria-hidden /> Masquer la colonne
+          <EyeOff aria-hidden /> {t("column.hide")}
         </Menu.Item>
         <Menu.Item className={item} disabled={!moves.left} onClick={() => onMove(-1)}>
-          <ArrowLeft aria-hidden /> Déplacer à gauche
+          <ArrowLeft aria-hidden /> {t("column.left")}
         </Menu.Item>
         <Menu.Item className={item} disabled={!moves.right} onClick={() => onMove(1)}>
-          <ArrowRight aria-hidden /> Déplacer à droite
+          <ArrowRight aria-hidden /> {t("column.right")}
         </Menu.Item>
         <Menu.Separator className="my-1 h-px bg-border" />
         <Menu.LinkItem className={item} render={<Link {...editor} />}>
-          <CodeXml aria-hidden /> Modifier la colonne dans l'éditeur
+          <CodeXml aria-hidden /> {t("column.edit")}
         </Menu.LinkItem>
       </MenuPopup>
     </MenuRoot>

@@ -8,6 +8,7 @@ import type {
   AdminTablesTablesItemForeignKeysItemOnDelete,
 } from "#src/api/generated/api.schemas";
 import { RELATIONS_REVISION } from "#src/components/database/relations";
+import { i18n } from "#src/i18n/i18n";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { retryUnlessEnvironment } from "#src/lib/runs";
 
@@ -125,43 +126,33 @@ export function usePointingRows({
   });
 }
 
-/** « une ligne de orders » … « 3 lignes de orders ». */
-function linesOf(pointing: Pointing) {
-  return pointing.count === 1
-    ? `1 ligne de ${pointing.table} renvoie`
-    : `${pointing.count} lignes de ${pointing.table} renvoient`;
-}
-
 /**
  * What deleting the rows does to those that point at them, in a sentence: refused, deleted with
  * them, emptied, set to their default, or unknown before revision 15.
  */
 export function pointingSaid(pointing: Pointing, deleted: number) {
-  const one = pointing.count === 1;
-  const them = deleted === 1 ? "celle-ci" : "celles-ci";
-  const with_ = deleted === 1 ? "elle" : "elles";
-  const columns = pointing.columns.join(", ");
-  const start = `${linesOf(pointing)} à ${them} par ${columns}`;
+  const values = {
+    count: pointing.count,
+    table: pointing.table,
+    columns: pointing.columns.join(", "),
+  };
+  const them = deleted === 1 ? "one" : "several";
   switch (pointing.onDelete) {
     case "no action":
     case "restrict": {
-      return `${start} : le projet refusera la suppression. ${
-        one ? "Changez-la ou supprimez-la" : "Changez-les ou supprimez-les"
-      } d'abord.`;
+      return i18n.t(`database:pointing.${them}.refused`, values);
     }
     case "cascade": {
-      return `${start} : ${one ? "elle sera supprimée" : "elles seront supprimées"} avec ${with_}.`;
+      return i18n.t(`database:pointing.${them}.deleted`, values);
     }
     case "set null": {
-      return `${start} : ${one ? "sa" : "leur"} colonne ${columns} sera vidée.`;
+      return i18n.t(`database:pointing.${them}.emptied`, values);
     }
     case "set default": {
-      return `${start} : ${one ? "sa" : "leur"} colonne ${columns} reprendra sa valeur par défaut.`;
+      return i18n.t(`database:pointing.${them}.reset`, values);
     }
     default: {
-      return `${start}. Selon ce que le code déclare, le projet refusera la suppression, ou ${
-        one ? "la supprimera ou la changera" : "les supprimera ou les changera"
-      } avec ${with_}.`;
+      return i18n.t(`database:pointing.${them}.unknown`, values);
     }
   }
 }

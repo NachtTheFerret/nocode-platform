@@ -2,6 +2,7 @@ import application from "../locales/en/application.json";
 import checks from "../locales/en/checks.json";
 import common from "../locales/en/common.json";
 import dashboard from "../locales/en/dashboard.json";
+import database from "../locales/en/database.json";
 import environments from "../locales/en/environments.json";
 import errors from "../locales/en/errors.json";
 import events from "../locales/en/events.json";
@@ -25,6 +26,7 @@ export const SOURCE_WORDS = {
   checks,
   common,
   dashboard,
+  database,
   environments,
   errors,
   events,

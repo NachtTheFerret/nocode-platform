@@ -5,8 +5,8 @@ import {
   numberOf,
   pastedDateOf,
 } from "#src/components/database/column-kinds";
+import { i18n } from "#src/i18n/i18n";
 import { delimiterOf, parseCsv } from "#src/lib/csv";
-import { formatCount } from "#src/lib/format";
 
 // Rows pasted to be added at once (gardening test of 2026-12-13, J11): a list of objects in JSON,
 // or rows copied from a spreadsheet or a CSV file, the names of the columns on the first line.
@@ -38,13 +38,13 @@ function fromJson(text: string): { rows: Record<string, unknown>[] } | { error: 
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    return { error: `Ce JSON ne se lit pas : ${(error as Error).message}` };
+    return { error: i18n.t("database:pasted.notJson", { why: (error as Error).message }) };
   }
   const items = Array.isArray(parsed) ? parsed : [parsed];
   const wrong = items.findIndex((item) => !isObject(item));
   if (wrong >= 0) {
     return {
-      error: `L'élément ${wrong + 1} n'est pas un objet : chaque ligne s'écrit { "colonne": valeur }.`,
+      error: i18n.t("database:pasted.notObject", { position: wrong + 1 }),
     };
   }
   return { rows: items as Record<string, unknown>[] };
@@ -62,13 +62,17 @@ function fromCsv(text: string): { rows: Record<string, unknown>[] } | { error: s
   const [names = [], ...cells] = csvLines(text);
   const header = names.map((name) => name.trim());
   const empty = header.findIndex((name) => name === "");
-  if (empty >= 0) return { error: `La colonne ${empty + 1} de la première ligne n'a pas de nom.` };
+  if (empty >= 0) return { error: i18n.t("database:pasted.unnamed", { position: empty + 1 }) };
   const twice = header.find((name, index) => header.indexOf(name) !== index);
-  if (twice !== undefined) return { error: `La colonne ${twice} revient deux fois.` };
+  if (twice !== undefined) return { error: i18n.t("database:pasted.twice", { name: twice }) };
   const long = cells.findIndex((row) => row.length > header.length);
   if (long >= 0) {
     return {
-      error: `La ligne ${long + 1} a plus de valeurs (${cells[long]!.length}) que de colonnes (${header.length}).`,
+      error: i18n.t("database:pasted.tooLong", {
+        row: long + 1,
+        values: cells[long]!.length,
+        columns: header.length,
+      }),
     };
   }
   return {
@@ -104,9 +108,12 @@ function converted(
       if (kind === "date" || kind === "timestamp" || kind === "instant") {
         sent = pastedDateOf(kind, value);
         if (sent === undefined) {
-          const hour = kind === "date" ? "" : ", et l'heure après un espace : 05/12/2026 14:30";
+          const at = { row: index + 1, column: name, value };
           return {
-            error: `Ligne ${index + 1}, colonne ${name} : « ${value} » n'est pas une date. Écrivez 2026-12-05 ou 05/12/2026 (jour, mois, année)${hour}.`,
+            error:
+              kind === "date"
+                ? i18n.t("database:pasted.notDate", at)
+                : i18n.t("database:pasted.notDateTime", at),
           };
         }
       } else if (number) {
@@ -156,12 +163,14 @@ export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkRe
   if (rows.length === 0) {
     return {
       error:
-        format === "json" ? "La liste est vide." : "Aucune ligne sous celle des noms des colonnes.",
+        format === "json"
+          ? i18n.t("database:pasted.emptyList")
+          : i18n.t("database:pasted.onlyNames"),
     };
   }
   if (rows.length > MAX_PASTED_ROWS) {
     return {
-      error: `${formatCount(MAX_PASTED_ROWS)} lignes au plus à la fois : ${formatCount(rows.length)} sont collées.`,
+      error: i18n.t("database:pasted.tooMany", { max: MAX_PASTED_ROWS, count: rows.length }),
     };
   }
   const known = new Set(table.columns.map((column) => column.name));
@@ -169,7 +178,11 @@ export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkRe
   const unknown = [...used].filter((name) => !known.has(name));
   if (unknown.length > 0) {
     return {
-      error: `${unknown.length === 1 ? "Colonne inconnue" : "Colonnes inconnues"} de ${table.name} : ${unknown.join(", ")}.`,
+      error: i18n.t("database:pasted.unknown", {
+        count: unknown.length,
+        table: table.name,
+        names: unknown.join(", "),
+      }),
     };
   }
   const sent = converted(rows, table);

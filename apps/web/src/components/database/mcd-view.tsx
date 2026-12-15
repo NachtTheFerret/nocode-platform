@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { CodeXml } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
 import { shortType } from "#src/components/database/column-kinds";
 import { buttonVariants } from "#src/components/ui/button";
+import { i18n } from "#src/i18n/i18n";
 import { projectEditorLink } from "#src/lib/links";
 import {
   BOX_WIDTH,
@@ -65,11 +67,13 @@ export function relationSaid(relation: Relation) {
         `${relation.from}.${column} → ${relation.to}.${relation.foreignColumns[index]}`,
     )
     .join(", ");
-  return `${pairs} · ${relation.one ? "1 à 1" : "1 à N"}`;
+  const many = i18n.t(`database:schema.${relation.one ? "oneToOne" : "oneToMany"}`);
+  return `${pairs} · ${many}`;
 }
 
 /** A table in its box: its name and how many columns, then each column, its keys marked. */
 function TableBox({ placed }: { placed: PlacedTable }) {
+  const { t } = useTranslation("database");
   const { table } = placed;
   const foreign = new Set(table.foreignKeys.flatMap((key) => key.columns));
   const id = `mcd-${table.name}`;
@@ -93,7 +97,7 @@ function TableBox({ placed }: { placed: PlacedTable }) {
           {table.name}
         </h3>
         <span className="shrink-0 text-xs text-muted-foreground">
-          {table.columns.length} {table.columns.length === 1 ? "colonne" : "colonnes"}
+          {t("schema.columns", { count: table.columns.length })}
         </span>
       </div>
       <ul>
@@ -115,7 +119,7 @@ function TableBox({ placed }: { placed: PlacedTable }) {
                 {keys.map((key) => (
                   <abbr
                     key={key}
-                    title={key === "PK" ? "clé primaire" : "clé étrangère"}
+                    title={key === "PK" ? t("primaryKey") : t("foreignKey")}
                     className={cn(
                       "rounded px-1 font-mono text-[0.625rem] font-semibold no-underline",
                       key === "PK" ? "bg-primary/12 text-primary" : "bg-muted text-foreground",
@@ -157,19 +161,20 @@ export function McdView({
   /** The branch of the environment; its default branch when it follows none. */
   branch: string | undefined;
 }) {
+  const { t } = useTranslation("database");
   const diagram: Diagram = diagramOf(tables);
   const byName = new Map(diagram.tables.map((placed) => [placed.table.name, placed]));
   const width = diagram.width + MARGIN * 2 + LOOP * 2;
   const height = diagram.height + MARGIN * 2;
   if (tables.length === 0) {
-    return <p className="text-sm text-muted-foreground">Le code ne déclare aucune table.</p>;
+    return <p className="text-sm text-muted-foreground">{t("noTable")}</p>;
   }
   return (
     <div className="flex flex-col gap-4">
       {/* A scroller of its own, reached by the keyboard too: the arrows scroll a wide diagram. */}
       <div
         role="group"
-        aria-label="Schéma des tables"
+        aria-label={t("schema.label")}
         tabIndex={0}
         data-scroll=""
         className="overflow-auto rounded-xl border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -212,21 +217,21 @@ export function McdView({
           <abbr className="mr-1 rounded bg-primary/12 px-1 font-mono font-semibold text-primary no-underline">
             PK
           </abbr>
-          clé primaire
+          {t("primaryKey")}
         </span>
         <span>
           <abbr className="mr-1 rounded bg-muted px-1 font-mono font-semibold text-foreground no-underline">
             FK
           </abbr>
-          clé étrangère
+          {t("foreignKey")}
         </span>
       </div>
       <section aria-labelledby="mcd-relations" className="flex flex-col gap-1.5">
         <h3 id="mcd-relations" className="text-sm font-semibold">
-          Relations
+          {t("schema.relations")}
         </h3>
         {diagram.relations.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucune table ne pointe vers une autre.</p>
+          <p className="text-sm text-muted-foreground">{t("schema.noRelation")}</p>
         ) : (
           <ul className="flex flex-col gap-1 font-mono text-xs">
             {diagram.relations.map((relation) => (
@@ -238,14 +243,12 @@ export function McdView({
         )}
       </section>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
-        <p className="text-sm text-muted-foreground">
-          Le schéma se change dans l'éditeur, sur ses tables : la migration part au commit.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("schema.hint")}</p>
         <Link
           {...projectEditorLink(project, { branch })}
           className={buttonVariants({ variant: "outline", size: "sm" })}
         >
-          <CodeXml aria-hidden /> Modifier dans l'éditeur
+          <CodeXml aria-hidden /> {t("schema.edit")}
         </Link>
       </div>
     </div>

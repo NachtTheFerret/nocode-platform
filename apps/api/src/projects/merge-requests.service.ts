@@ -16,6 +16,7 @@ import { bestEffort, inBackground } from "#src/projects/background";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { gitHubRepository, GitHubRequests } from "#src/projects/github-requests";
+import { gitLabProject, GitLabRequests } from "#src/projects/gitlab-requests";
 import type { HostRequest, HostRequests } from "#src/projects/host-requests";
 import { HostClient } from "#src/projects/repository-hosts";
 import { RepositoryService } from "#src/projects/repository.service";
@@ -29,8 +30,7 @@ const OPEN_PAIR_INDEX = "merge_requests_open_pair_index";
 const NUMBER_ATTEMPTS = 5;
 
 /** The hosts whose own requests the tool will mirror, their mirror not built yet. */
-const HOST_NAMES: Record<Exclude<RepositoryHost, "git" | "github">, string> = {
-  gitlab: "GitLab",
+const HOST_NAMES: Record<Exclude<RepositoryHost, "git" | "github" | "gitlab">, string> = {
   gitea: "Gitea",
   forgejo: "Forgejo",
 };
@@ -81,8 +81,9 @@ const viewOf = (row: Row): MergeRequest => ({
 /**
  * The merge requests of a project (ADR 0029). The tool keeps those of a project without a remote,
  * or whose remote is a git server with none. A host it mirrors has its own, read there each time and
- * kept nowhere else: GitHub's pull requests. GitLab, Gitea and Forgejo have theirs too: until their
- * mirror is built, the console sends people to them, and the tool never merges in their place.
+ * kept nowhere else: GitHub's pull requests, GitLab's merge requests. Gitea and Forgejo have theirs
+ * too: until their mirror is built, the console sends people to them, and the tool never merges in
+ * their place.
  */
 @Injectable()
 export class MergeRequestsService {
@@ -106,6 +107,10 @@ export class MergeRequestsService {
     if (host === "github") {
       const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
       return new GitHubRequests(this.hosts, gitHubRepository(remoteUrl), token);
+    }
+    if (host === "gitlab") {
+      const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
+      return new GitLabRequests(this.hosts, gitLabProject(remoteUrl), token);
     }
     if (host !== null && host !== "git") {
       throw new ExecutorError(

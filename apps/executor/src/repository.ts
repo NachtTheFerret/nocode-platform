@@ -28,7 +28,9 @@ export type ConflictCode =
   | "remote_not_empty"
   | "merge_conflict"
   | "unrelated_histories"
-  | "up_to_date";
+  | "up_to_date"
+  | "default_branch"
+  | "branch_not_merged";
 
 /**
  * What the API asked for clashes with the state of the repository: a 409, with its code, and the
@@ -276,6 +278,56 @@ export class Repository {
     } catch (error) {
       if (error instanceof CommandError)
         throw new Conflict(`The branch ${name} already exists`, "branch_exists");
+      throw error;
+    }
+    return { name, head };
+  }
+
+  /**
+   * The commits a branch has and no other does, the newest first: what its deletion would lose. The
+   * first `limit`, and how many.
+   */
+  async ownCommits(name: string, limit: number) {
+    const branch = branchName(name);
+    const head = await this.requireHead(branch);
+    return { branch, head, ...(await this.commitsOf([head, ...notIn(branch)], limit)) };
+  }
+
+  /**
+   * Deletes a branch, at the head the page showed: one that moved since is a conflict. The default
+   * branch stays, which the repository starts from; so does one with commits no other branch has,
+   * unless `unmerged` says they may go. `unpublish` runs before: a remote that keeps the branch
+   * would bring it back at the next fetch.
+   */
+  async deleteBranch(
+    input: { name: string; expected: string; unmerged: boolean },
+    unpublish?: Publish,
+  ) {
+    const name = branchName(input.name);
+    const expected = objectId(input.expected);
+    const head = await this.requireHead(name);
+    if (name === (await this.defaultBranch())) {
+      throw new Conflict(`${name} is the default branch`, "default_branch");
+    }
+    if (head !== expected) {
+      throw new Conflict(`The branch ${name} moved: it is at ${head}`, "branch_moved");
+    }
+    if (!input.unmerged) {
+      const { total } = await this.commitsOf([head, ...notIn(name)], 1);
+      if (total > 0) {
+        throw new Conflict(
+          `The branch ${name} has ${total} commits no other branch has`,
+          "branch_not_merged",
+        );
+      }
+    }
+    await unpublish?.(name, head);
+    try {
+      await this.git(["update-ref", "-d", `refs/heads/${name}`, head]);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${name} moved`, "branch_moved");
+      }
       throw error;
     }
     return { name, head };
@@ -1094,10 +1146,12 @@ export class Repository {
    * failure, with what it said.
    */
   async push(branch: string, commit: string, auth: RemoteAuth) {
+    await this.pushed(["origin", `${commit}:refs/heads/${branchName(branch)}`], auth);
+  }
+
+  private async pushed(args: string[], auth: RemoteAuth) {
     try {
-      await this.git(["push", "origin", `${commit}:refs/heads/${branchName(branch)}`], {
-        env: authEnv(auth),
-      });
+      await this.git(["push", ...args], { env: authEnv(auth) });
     } catch (error) {
       if (error instanceof CommandError) {
         // `! [remote rejected] main -> main (pre-receive hook declined)`: read before `rejected`,
@@ -1126,6 +1180,15 @@ export class Repository {
       }
       remoteFailure(error);
     }
+  }
+
+  /**
+   * Deletes a branch of the remote, only if it is there as it was read: one with a commit more, or
+   * gone already, is a conflict, which the caller resolves by a fetch.
+   */
+  async pushDeletion(branch: string, commit: string, auth: RemoteAuth) {
+    const ref = `refs/heads/${branchName(branch)}`;
+    await this.pushed([`--force-with-lease=${ref}:${objectId(commit)}`, "origin", `:${ref}`], auth);
   }
 
   /** Pushes every branch to the empty repository at an address, when a project links it. */
@@ -1299,8 +1362,12 @@ export class Repository {
   }
 
   /** The commits of `source` that `target` lacks, the newest first: the first `limit`, and all. */
-  private async commitsBetween(source: string, target: string | null, limit: number) {
-    const range = target === null ? [source] : [source, `^${target}`];
+  private commitsBetween(source: string, target: string | null, limit: number) {
+    return this.commitsOf(target === null ? [source] : [source, `^${target}`], limit);
+  }
+
+  /** The commits `range` selects, as `git log` takes it: the first `limit`, and all. */
+  private async commitsOf(range: string[], limit: number) {
     const total = Number(
       (await this.git(["rev-list", "--count", ...range, "--"])).stdout.toString().trim(),
     );
@@ -1399,6 +1466,11 @@ export class Repository {
     );
     return paths.map((path, index) => ({ path, sql: texts[index] ?? null }));
   }
+}
+
+/** The arguments of `git log` that leave out what any branch but `name` has. */
+function notIn(name: string) {
+  return ["--not", `--exclude=${name}`, "--branches", "--not"];
 }
 
 /** What `git cat-file --batch-command` says of an object: `info <object>` and its answer. */

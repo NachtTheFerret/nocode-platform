@@ -188,6 +188,17 @@ const mergeSchema = z.object({
 
 const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 
+/**
+ * A branch to delete, at the head the page showed. `unmerged`: with the commits no other branch
+ * has, which go with it.
+ */
+const branchDeletionSchema = z.object({
+  name: z.string().min(1).max(200),
+  expected: commitId,
+  unmerged: z.boolean().default(false),
+  token: z.string().min(1).max(4096).optional(),
+});
+
 const mergedBranchesSchema = z.object({
   source: z.string().min(1).max(200),
   target: z.string().min(1).max(200),
@@ -305,6 +316,25 @@ export class WorkspacesController {
     @Body({ schema: branchSchema }) body: z.output<typeof branchSchema>,
   ) {
     return this.workspaces.createBranch(projectId, body);
+  }
+
+  /** The commits a branch has and no other does: what its deletion would lose. */
+  @Get("own-commits")
+  readOwnCommits(
+    @Param("projectId") projectId: string,
+    @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
+  ) {
+    return this.workspaces.ownCommits(projectId, query.branch);
+  }
+
+  /** Deletes a branch, on the remote first when the project has one. */
+  @Post("branch-deletions")
+  @HttpCode(200)
+  deleteBranch(
+    @Param("projectId") projectId: string,
+    @Body({ schema: branchDeletionSchema }) body: z.output<typeof branchDeletionSchema>,
+  ) {
+    return this.workspaces.deleteBranch(projectId, body);
   }
 
   @Get("tree")

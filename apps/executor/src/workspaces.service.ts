@@ -167,6 +167,9 @@ const COMPARE_LIMITS = {
   migrations: { folder: MIGRATIONS, files: MAX_MIGRATION_FILES, bytes: MAX_FILE_BYTES },
 };
 
+/** The most commits listed of those a branch alone has, before its deletion (K32). */
+const OWN_COMMITS = 50;
+
 /**
  * The git index of a checkout's folder, next to it. No folder of a branch takes that name: a `~`
  * in it stands for a `/` of the branch name, and no part of a branch name starts with `.`.
@@ -1314,6 +1317,62 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     if ((await repository.remoteUrl()) === null) return { ...(await move()), pushed: false };
     const moved = await move((branch, commit) => repository.push(branch, commit, this.auth(token)));
     return { ...moved, pushed: true };
+  }
+
+  /** The commits a branch has and no other does: what its deletion would lose (K32). */
+  ownCommits(projectId: string, branch: string) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.ownCommits(branchName(branch), OWN_COMMITS);
+    });
+  }
+
+  /**
+   * Deletes a branch (K32), on the remote first when the project has one: a branch kept there would
+   * come back with the next fetch. It stays in both when the remote refuses.
+   */
+  deleteBranch(
+    projectId: string,
+    input: { name: string; expected: string; unmerged: boolean; token?: string | undefined },
+  ) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const remote = (await repository.remoteUrl()) !== null;
+      const deleted = await repository.deleteBranch(
+        input,
+        remote
+          ? (branch, commit) => repository.pushDeletion(branch, commit, this.auth(input.token))
+          : undefined,
+      );
+      this.forgetWork(projectId, deleted.name);
+      return { ...deleted, pushed: remote };
+    });
+  }
+
+  /**
+   * Removes the folders the jobs of a deleted branch ran in, after the job that runs: each holds
+   * its dependencies, and nothing would remove them before the project goes. One left behind (a
+   * file still open) takes room and nothing else.
+   */
+  private forgetWork(projectId: string, branch: string) {
+    void this.locks
+      .run(`${projectId}#work`, async () => {
+        const { repository } = await this.repository(projectId);
+        // Made again meanwhile: the folders are its own.
+        if (await repository.head(branch)) return;
+        for (const folder of [
+          this.workFolder(projectId, branch),
+          this.draftsFolder(projectId, branch),
+        ]) {
+          await rm(folder, { recursive: true, force: true });
+          await rm(indexFile(folder), { force: true });
+        }
+      })
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `The folders of ${branch} of ${projectId} were not removed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
   }
 
   tree(projectId: string, branch: string, path: string) {

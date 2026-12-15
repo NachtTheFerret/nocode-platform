@@ -391,7 +391,7 @@ export function EnvironmentForm({
             </p>
             {/* Its colour is the accent of its pages: where one is, at a glance. */}
             <AppearanceFields
-              what="de l'environnement"
+              of="environment"
               icon={look.icon}
               color={look.color}
               onChange={(value) => {

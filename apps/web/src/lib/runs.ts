@@ -6,6 +6,8 @@ import {
   type StepRole,
 } from "@repo/schemas";
 
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { causeWords } from "#src/lib/error-causes";
 import { plural } from "#src/lib/format";
 import { absolute, ago } from "#src/lib/time";
@@ -86,31 +88,28 @@ export function roleOf(step: { key: string; kind: string; role?: StepRole | unde
   return /(?:^|\.)emit:.+#\d+$/.test(step.key) ? "emit" : "step";
 }
 
-export const PROBLEM: Record<EnvironmentProblem, string> = {
-  unreachable: "Injoignable : pas de réponse",
-  refused: "Clé refusée : vérifiez la clé ADMIN_API_KEY",
-  closed: "API d'administration fermée : pas de clé ADMIN_API_KEY dans son .env",
-  incompatible: "Réponse illisible : le projet suit une autre version de l'API d'administration",
-  failed: "L'API du projet a échoué",
-  outdated: "Version ancienne de l'API d'administration : régénérez le projet",
-  blocked: "Adresse bloquée : l'outil ne se connecte pas à cette adresse",
-  mismatch: "Une autre application répond à cette adresse",
-};
+const PROBLEMS = [
+  "unreachable",
+  "refused",
+  "closed",
+  "incompatible",
+  "failed",
+  "outdated",
+  "blocked",
+  "mismatch",
+] as const satisfies EnvironmentProblem[];
+
+export const PROBLEM: Record<EnvironmentProblem, string> = wordsOf(PROBLEMS, (problem) =>
+  i18n.t(`environments:problem.${problem}`),
+);
 
 /**
  * The same in a word or two, where a line has no room for more: under the name of an environment
  * in the sidebar of a touch screen, which has no tooltip for the rest.
  */
-export const PROBLEM_SHORT: Record<EnvironmentProblem, string> = {
-  unreachable: "Injoignable",
-  refused: "Clé refusée",
-  closed: "Admin fermée",
-  incompatible: "Réponse illisible",
-  failed: "API en échec",
-  outdated: "Version ancienne",
-  blocked: "Adresse bloquée",
-  mismatch: "Autre application",
-};
+export const PROBLEM_SHORT: Record<EnvironmentProblem, string> = wordsOf(PROBLEMS, (problem) =>
+  i18n.t(`environments:problemShort.${problem}`),
+);
 
 /** A run the environment does not have (404), on its page and in the side pane. */
 export const NO_SUCH_RUN = "Cet environnement n'a pas de run avec cet identifiant.";

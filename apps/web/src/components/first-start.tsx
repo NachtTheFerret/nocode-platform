@@ -1,5 +1,6 @@
 import { Check, Circle, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { readElementIndex, useListJobs, useReadElementIndex } from "#src/api/generated/api";
 import type { Job, JobStepsItemName } from "#src/api/generated/api.schemas";
@@ -7,19 +8,11 @@ import { running } from "#src/components/checks-status";
 import { Button } from "#src/components/ui/button";
 import { withoutAnsi } from "#src/lib/ansi";
 import { useApplicationsRead } from "#src/lib/applications-read";
-import { countOf, formatMs } from "#src/lib/format";
+import { formatMs } from "#src/lib/format";
 import { duration } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 export type StepState = "waiting" | "running" | "done" | "failed" | "skipped";
-
-const STATE_WORD: Record<StepState, string> = {
-  waiting: "À venir",
-  running: "En cours",
-  done: "Terminé",
-  failed: "Échec",
-  skipped: "Non lancé",
-};
 
 /** A step of the first start: what it does, where it is, and how long it took or takes. */
 export type StartStep = { label: string; state: StepState; detail?: string; duration?: string };
@@ -53,6 +46,7 @@ export function FirstStart({
   note?: ReactNode;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   return (
     <section
@@ -61,9 +55,9 @@ export function FirstStart({
     >
       <div className="flex flex-col gap-0.5">
         <h2 id={`${id}-title`} className="text-base font-semibold">
-          Premier démarrage
+          {t("firstStart.title")}
         </h2>
-        <p className="text-sm text-muted-foreground">Création du projet {name}</p>
+        <p className="text-sm text-muted-foreground">{t("firstStart.creating", { name })}</p>
       </div>
       <ol className="flex flex-col gap-2">
         {steps.map(({ label, state, detail, duration: took }) => (
@@ -88,7 +82,7 @@ export function FirstStart({
             )}
             <span className="flex min-w-0 flex-1 flex-col">
               <span>
-                {STATE_WORD[state]} : {label}
+                {t("common:labelled", { label: t(`firstStart.states.${state}`), text: label })}
               </span>
               {detail !== undefined && (
                 <span className="text-xs text-muted-foreground">{detail}</span>
@@ -103,7 +97,7 @@ export function FirstStart({
       {journal !== undefined && journal.length > 0 && (
         <figure aria-labelledby={`${id}-journal`} className="flex flex-col gap-1">
           <figcaption id={`${id}-journal`} className="text-xs font-medium text-muted-foreground">
-            Journal · {JOURNAL_LINES} dernières lignes
+            {t("firstStart.journal", { lines: JOURNAL_LINES })}
           </figcaption>
           <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs">
             {journal.join("\n")}
@@ -195,10 +189,6 @@ function useOpenWhen(when: boolean, open: () => void) {
   }, [when, open]);
 }
 
-const INSTALL = "Installer les dépendances (pnpm install)";
-const MIGRATION = "Écrire la première migration des tables";
-const READ = "Lire les éléments du projet";
-
 /**
  * The first start of a new monorepo once its repository is made: the job the API started with
  * it (the install, then the first migration, committed), followed until it ends, then the first
@@ -218,6 +208,10 @@ export function FollowInstall({
   done: StartStep[];
   onOpen: () => void;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
+  const installing = t("firstStart.install");
+  const migrating = t("firstStart.migration");
+  const readingElements = t("firstStart.read");
   const jobs = useListJobs(
     projectId,
     { branch, kind: "migrations" },
@@ -236,19 +230,19 @@ export function FollowInstall({
   let journal: string[] = [];
   if (lost) {
     followed.push(
-      { label: INSTALL, state: "failed", detail: "Son suivi n'a pas pu être lu." },
-      { label: MIGRATION, state: "skipped" },
+      { label: installing, state: "failed", detail: t("firstStart.lost") },
+      { label: migrating, state: "skipped" },
     );
   } else if (jobs.data === undefined) {
-    followed.push({ label: INSTALL, state: "running" }, { label: MIGRATION, state: "waiting" });
+    followed.push({ label: installing, state: "running" }, { label: migrating, state: "waiting" });
   } else if (job !== undefined) {
     const install = stageOf(job, ["checkout", "install"], now);
     const migration = stageOf(job, ["generate", "commit"], now);
     followed.push(
       job.status === "queued"
-        ? { label: INSTALL, state: "running", detail: "En attente du serveur d'exécution." }
-        : { label: INSTALL, state: install.state, duration: install.duration },
-      { label: MIGRATION, state: migration.state, duration: migration.duration },
+        ? { label: installing, state: "running", detail: t("firstStart.queued") }
+        : { label: installing, state: install.state, duration: install.duration },
+      { label: migrating, state: migration.state, duration: migration.duration },
     );
     const shown = [install, migration].find(
       (stage) => stage.state === "running" || stage.state === "failed",
@@ -257,19 +251,19 @@ export function FollowInstall({
   }
   followed.push(
     stopped
-      ? { label: READ, state: "skipped" }
+      ? { label: readingElements, state: "skipped" }
       : !reading
-        ? { label: READ, state: "waiting" }
+        ? { label: readingElements, state: "waiting" }
         : index.data
-          ? { label: READ, state: "done", duration: took }
+          ? { label: readingElements, state: "done", duration: took }
           : index.isError
             ? {
-                label: READ,
+                label: readingElements,
                 state: "failed",
-                detail: "L'éditeur les lira à son ouverture.",
+                detail: t("firstStart.readLater"),
                 duration: took,
               }
-            : { label: READ, state: "running" },
+            : { label: readingElements, state: "running" },
   );
 
   return (
@@ -277,16 +271,14 @@ export function FollowInstall({
       name={name}
       steps={[...done, ...followed]}
       journal={journal}
-      note={stopped ? undefined : "Le projet s'ouvrira dans l'éditeur à la fin."}
+      note={stopped ? undefined : t("firstStart.opensAtEnd")}
     >
       {stopped && (
         <div className="flex flex-col items-start gap-2">
           <p role="alert" className="text-sm text-destructive">
-            {lost
-              ? "Le suivi du premier démarrage n'a pas pu être lu : l'éditeur montre où il en est."
-              : "Le premier démarrage s'est arrêté. L'éditeur montre ce que chaque étape a écrit, et permet de relancer la migration."}
+            {lost ? t("firstStart.lostAll") : t("firstStart.stopped")}
           </p>
-          <Button onClick={onOpen}>Ouvrir l'éditeur</Button>
+          <Button onClick={onOpen}>{t("common:actions.openEditor")}</Button>
         </div>
       )}
     </FirstStart>
@@ -324,16 +316,18 @@ export function FollowLink({
   done: StartStep[];
   onOpen: () => void;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   const { index, took } = useTimedIndex(projectId, branch, true);
   const applications = useApplicationsRead(projectId);
   const indexed = index.data !== undefined || index.isError;
   const listed = applications.data !== undefined || applications.isError;
+  const readingElements = t("firstStart.read");
   const read: StartStep = !(indexed && listed)
-    ? { label: READ, state: "running" }
+    ? { label: readingElements, state: "running" }
     : index.data
-      ? { label: READ, state: "done", duration: took }
-      : { label: READ, state: "failed", duration: took };
+      ? { label: readingElements, state: "done", duration: took }
+      : { label: readingElements, state: "failed", duration: took };
 
   const elements = index.data?.elements ?? [];
   const count = (kind: string) => elements.filter((element) => element.kind === kind).length;
@@ -350,20 +344,20 @@ export function FollowLink({
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 id={`${id}-found`} className="text-sm font-semibold">
-              Ce que l'outil a trouvé
+              {t("firstStart.found")}
             </h3>
             <span className="font-mono text-xs text-muted-foreground">{repositoryName(url)}</span>
           </div>
           {(apps !== undefined || index.data !== undefined) && (
             <p className="text-sm">
               {[
-                ...(apps ? [countOf(found.length, "application")] : []),
+                ...(apps ? [t("common:counts.application", { count: found.length })] : []),
                 ...(index.data
                   ? [
-                      countOf(count("workflow"), "workflow"),
-                      countOf(count("event"), "événement"),
-                      countOf(count("table"), "table"),
-                      countOf(count("function"), "fonction"),
+                      t("common:counts.workflow", { count: count("workflow") }),
+                      t("common:counts.event", { count: count("event") }),
+                      t("common:counts.table", { count: count("table") }),
+                      t("common:counts.function", { count: count("function") }),
                     ]
                   : []),
               ].join(" · ")}
@@ -372,34 +366,40 @@ export function FollowLink({
           {apps ? (
             <p className="text-sm text-muted-foreground">
               {found.length === 0 ? (
-                "Aucune application dans apps/*."
+                t("firstStart.noApplication")
               ) : (
-                <>
-                  Applications lues dans apps/* :{" "}
-                  {found.map((app, at) => (
-                    <span key={app.id}>
-                      {at > 0 && ", "}
-                      <code className="font-mono text-foreground">{app.slug}</code>
-                    </span>
-                  ))}
-                </>
+                <Trans
+                  t={t}
+                  i18nKey="firstStart.applications"
+                  components={{
+                    list: (
+                      <>
+                        {found.map((app, at) => (
+                          <span key={app.id}>
+                            {at > 0 && ", "}
+                            <code className="font-mono text-foreground">{app.slug}</code>
+                          </span>
+                        ))}
+                      </>
+                    ),
+                  }}
+                />
               )}
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              Les dossiers apps/* n'ont pas pu être lus : l'éditeur les lira à son ouverture.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("firstStart.foldersLater")}</p>
           )}
           {apps && apps.unrecognised.length > 0 && (
             <p className="text-sm text-muted-foreground">
-              Ignorés dans apps/* :{" "}
-              {apps.unrecognised.map(({ folder, reason }) => `${folder} (${reason})`).join(", ")}
+              {t("firstStart.ignored", {
+                list: apps.unrecognised
+                  .map(({ folder, reason }) => `${folder} (${reason})`)
+                  .join(", "),
+              })}
             </p>
           )}
           {!index.data && (
-            <p className="text-sm text-muted-foreground">
-              Les éléments n'ont pas pu être lus : l'éditeur les lira à son ouverture.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("firstStart.elementsLater")}</p>
           )}
           {problems.length > 0 && (
             <ul className="flex flex-col gap-1.5">
@@ -417,8 +417,13 @@ export function FollowLink({
                   />
                   <span className="flex min-w-0 flex-col">
                     <span>
-                      {problem.severity === "error" ? "Erreur" : "Avertissement"} :{" "}
-                      {problem.message}
+                      {t("common:labelled", {
+                        label:
+                          problem.severity === "error"
+                            ? t("common:words.error")
+                            : t("common:words.warning"),
+                        text: problem.message,
+                      })}
                     </span>
                     <code className="truncate font-mono text-xs text-muted-foreground">
                       {problem.path}
@@ -430,16 +435,14 @@ export function FollowLink({
           )}
           {problems.length > PROBLEMS_SHOWN && (
             <p className="text-sm text-muted-foreground">
-              Et {countOf(problems.length - PROBLEMS_SHOWN, "autre")}, dans l'éditeur.
+              {t("firstStart.moreProblems", { count: problems.length - PROBLEMS_SHOWN })}
             </p>
           )}
           {index.data?.truncated && (
-            <p className="text-sm text-muted-foreground">
-              Certains fichiers n'ont pas été lus : trop nombreux, ou trop gros.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("firstStart.truncated")}</p>
           )}
           <Button className="self-end" onClick={onOpen}>
-            Ouvrir l'éditeur
+            {t("common:actions.openEditor")}
           </Button>
         </section>
       )}

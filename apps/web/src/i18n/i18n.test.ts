@@ -78,6 +78,33 @@ describe("the texts", () => {
   }
 });
 
+/** The formats a text asks for: « number » of `{{count, number}}`. */
+const formatsIn = (text: string) =>
+  [...text.matchAll(/\{\{\s*\w+\s*,\s*(\w+)/g)].map((match) => match[1]!);
+
+describe("the formats of the values", () => {
+  it("are all known: i18next writes the value as it is for one it does not know", () => {
+    const asked = new Set(
+      Object.values(files).flatMap((words) =>
+        textsOf(words).flatMap(([, text]) => formatsIn(text)),
+      ),
+    );
+    expect(sorted(asked)).toEqual(["number", "of"]);
+  });
+
+  it("join « de » to a name in French, and not in English", async () => {
+    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    const said = (application: string) =>
+      i18n.t("projects:matrix.replaceKey", { application, environment: "Local" });
+
+    await showLanguage("fr");
+    expect(said("Boutique")).toContain("de Boutique dans Local");
+    expect(said("Atelier")).toContain("d'Atelier dans Local");
+    await showLanguage("en");
+    expect(said("Atelier")).toContain("of Atelier in Local");
+  });
+});
+
 describe("the language shown", () => {
   it("is the last one asked for, and the page says it", async () => {
     onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));

@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Layers, Server, Settings } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
 
 import {
   getReadEnvironmentHealthQueryOptions,
@@ -18,10 +19,11 @@ import { ProductionMark } from "#src/components/page-header";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
 import { useApplicationsRead } from "#src/lib/applications-read";
-import { countOf, ofName } from "#src/lib/format";
+import { listOf } from "#src/lib/format";
 import {
   applicationLink,
   environmentSettingsLink,
@@ -68,9 +70,12 @@ function servesOf(plans: (EnvironmentPlan | undefined)[], applicationId: string)
   if (!described) {
     return undefined;
   }
-  const parts = [...(described.serves.root ? ["la racine"] : []), ...described.serves.modules];
+  const parts = [
+    ...(described.serves.root ? [i18n.t("projects:matrix.root")] : []),
+    ...described.serves.modules,
+  ];
   return {
-    serves: parts.length === 0 ? "rien encore" : parts.join(parts.length > 2 ? ", " : " et "),
+    serves: parts.length === 0 ? i18n.t("projects:matrix.servesNothing") : listOf(parts),
     port: described.port,
   };
 }
@@ -84,6 +89,7 @@ const deploymentOf = (environment: Environment, applicationId: string) =>
  * has them. On a phone, one card per application.
  */
 export function ProjectMatrix({ project }: { project: Project }) {
+  const { t } = useTranslation(["projects", "common"]);
   const healths = useHealths(project);
   const plans = usePlans(project);
   const read = useApplicationsRead(project.id).data;
@@ -93,7 +99,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
     <div className="flex flex-col gap-6">
       <section aria-labelledby="matrix" className="flex flex-col gap-3">
         <h2 id="matrix" className="text-base font-semibold">
-          Applications et environnements
+          {t("matrix.title")}
         </h2>
         {project.environments.length === 0 ? null : (
           <>
@@ -108,7 +114,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
                       scope="col"
                       className="sticky left-0 z-1 w-56 min-w-48 border-b bg-card px-3 py-2 text-left text-xs font-medium text-muted-foreground"
                     >
-                      Application
+                      {t("matrix.application")}
                     </th>
                     {project.environments.map((environment, index) => (
                       <th
@@ -218,20 +224,20 @@ export function ProjectMatrix({ project }: { project: Project }) {
       <section aria-labelledby="declared" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 id="declared" className="text-base font-semibold">
-            Applications du dépôt
+            {t("matrix.repositoryApplications")}
           </h2>
           <Link
             {...projectSettingsLink(project.slug, "applications")}
             className={cn("hit-area text-sm", sentenceLink)}
           >
-            Modifier les applications
+            {t("matrix.edit")}
           </Link>
         </div>
         {/* It scrolls sideways on a phone, with nothing in it to focus: the keyboard scrolls it. */}
         <div
           tabIndex={0}
           role="region"
-          aria-label="Tableau des applications du dépôt"
+          aria-label={t("matrix.tableLabel")}
           className="min-w-0 overflow-x-auto rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-ring"
           data-scroll=""
         >
@@ -239,22 +245,22 @@ export function ProjectMatrix({ project }: { project: Project }) {
             <thead>
               <tr className="text-left text-xs text-muted-foreground">
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Nom
+                  {t("common:fields.name")}
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Dossier
+                  {t("common:fields.folder")}
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Type
+                  {t("common:fields.type")}
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Groupe
+                  {t("common:fields.group")}
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Sert
+                  {t("matrix.serves")}
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Port
+                  {t("matrix.port")}
                 </th>
               </tr>
             </thead>
@@ -271,12 +277,12 @@ export function ProjectMatrix({ project }: { project: Project }) {
                       <span className="font-mono text-xs">apps/{application.slug}</span>
                       {application.upcoming ? (
                         <span className="block text-xs text-muted-foreground">
-                          À venir : pas encore de dossier dans le dépôt
+                          {t("common:application.upcoming")}
                         </span>
                       ) : (
                         application.missingSince !== null && (
                           <span className="block text-xs text-status-waiting">
-                            Pas de dossier dans le dépôt
+                            {t("common:application.noFolder")}
                           </span>
                         )
                       )}
@@ -293,8 +299,8 @@ export function ProjectMatrix({ project }: { project: Project }) {
         </div>
         <p className="text-sm text-muted-foreground">
           {read?.problem === "no_repository"
-            ? "Ce projet n'a pas encore de dépôt : ses applications viendront de ses dossiers apps/*."
-            : `Lues dans les dossiers apps/* de la branche ${read?.branch ?? "par défaut"} du dépôt.`}
+            ? t("common:application.noRepository")
+            : t("matrix.readFrom", { branch: read?.branch ?? t("common:defaultBranch") })}
         </p>
       </section>
     </div>
@@ -321,9 +327,10 @@ function EnvironmentHead({
   environment: Environment;
   health: Health;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const place = placeOf(project, environment);
   const look = overallOf(health.data, health.failed);
-  const EnvironmentIcon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
+  const EnvironmentIcon = environment.icon ? PLACE_ICON[environment.icon] : Layers;
   const recent =
     !health.failed && health.data?.environment.state === "up"
       ? health.data.environment.recent
@@ -349,8 +356,8 @@ function EnvironmentHead({
         )}
         <Link
           {...environmentSettingsLink(place)}
-          aria-label={`Réglages de ${environment.name}`}
-          title={`Réglages de ${environment.name}`}
+          aria-label={t("matrix.settingsOf", { name: environment.name })}
+          title={t("matrix.settingsOf", { name: environment.name })}
           className="hit-area ml-auto text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
         >
           <Settings aria-hidden />
@@ -359,15 +366,15 @@ function EnvironmentHead({
       <p className="text-xs text-muted-foreground">
         {look.words}
         {down.length > 0 && down.length < (health.data?.applications.length ?? 0) && firstName
-          ? ` · ${firstName} : ${PROBLEM_SHORT[first!.state as keyof typeof PROBLEM_SHORT].toLowerCase()}`
+          ? ` · ${t("common:labelled", { label: firstName, text: PROBLEM_SHORT[first!.state as keyof typeof PROBLEM_SHORT].toLowerCase() })}`
           : ""}
       </p>
       <Link
         {...overviewLink(place)}
-        aria-label={`Tableau de bord de ${environment.name}`}
+        aria-label={t("matrix.dashboardOf", { name: environment.name })}
         className={cn("hit-area self-start text-xs", textLink)}
       >
-        Tableau de bord ›
+        {t("matrix.dashboard")}
       </Link>
     </div>
   );
@@ -384,20 +391,24 @@ function Cell({
   application: Application;
   health: Health;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const place = placeOf(project, environment);
   const deployment = deploymentOf(environment, application.id);
   if (!deployment) {
     return (
       <div className="flex flex-col gap-1 rounded-md border border-dashed p-2 text-xs text-muted-foreground">
-        <span>Non déployée</span>
+        <span>{t("common:application.notDeployed")}</span>
         <Link
           {...environmentSettingsLink(place)}
           hash={application.slug}
           className={cn("hit-area self-start", sentenceLink)}
-          aria-label={`Ajouter l'adresse de ${application.name} dans ${environment.name}`}
+          aria-label={t("matrix.addAddressOf", {
+            application: application.name,
+            environment: environment.name,
+          })}
         >
           {/* Its visible words first in its name, as a voice control reads it. */}
-          Ajouter l'adresse
+          {t("matrix.addAddress")}
         </Link>
       </div>
     );
@@ -420,10 +431,9 @@ function Cell({
           className={cn("hit-area font-medium underline-offset-4 hover:underline", look.tone)}
         >
           {/* Its visible word first in its name, as a voice control reads it. */}
-          {look.short}
+          {look.short}{" "}
           <span className="sr-only">
-            {" "}
-            : {application.name} dans {environment.name}
+            {t("matrix.where", { application: application.name, environment: environment.name })}
           </span>
         </Link>
       </span>
@@ -438,25 +448,31 @@ function Cell({
             hash={application.slug}
             className={cn("hit-area", sentenceLink)}
           >
-            Remplacer la clé
-            <span className="sr-only">
-              {" "}
-              {ofName(application.name)} dans {environment.name}
-            </span>
+            <Trans
+              t={t}
+              i18nKey="matrix.replaceKey"
+              values={{ application: application.name, environment: environment.name }}
+              components={{ span: <span className="sr-only" /> }}
+            />
           </Link>
         ) : state?.state === "up" ? (
           application.type === "web" ? (
             state.http && `HTTP ${state.http.status}`
           ) : figures?.recent ? (
             figures.recent.failed === 0 ? (
-              `aucun échec en ${figures.recent.hours} h`
+              t("matrix.noFailure", { hours: figures.recent.hours })
             ) : (
               <>
-                {countOf(figures.recent.failed, "échec")} en {figures.recent.hours} h
+                {t("matrix.failures", {
+                  count: figures.recent.failed,
+                  hours: figures.recent.hours,
+                })}
                 {figures.lastFailedAt && (
-                  <>
-                    , dernier <Time value={figures.lastFailedAt} />
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="matrix.lastFailure"
+                    components={{ date: <Time value={figures.lastFailedAt} /> }}
+                  />
                 )}
               </>
             )

@@ -1,0 +1,115 @@
+{
+  "hosts": {
+    "github": "GitHub",
+    "gitlab": "GitLab",
+    "gitea": "Gitea",
+    "forgejo": "Forgejo",
+    "git": "Serveur git sans interface"
+  },
+  "refusal": {
+    "forbidden": "L'hébergeur refuse. Le jeton doit pouvoir lire, ouvrir et fusionner ses demandes de fusion : remplacez-le s'il ne le peut pas.",
+    "forbiddenSaying": "L'hébergeur refuse : « {{said}} ». Le jeton doit pouvoir lire, ouvrir et fusionner ses demandes de fusion : remplacez-le s'il ne le peut pas.",
+    "refused": "L'hébergeur a refusé, sans dire pourquoi. Rien n'a changé.",
+    "refusedSaying": "L'hébergeur a refusé : « {{said}} ». Rien n'a changé.",
+    "executorUnavailable": "Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+    "remoteAuth": "Le dépôt distant refuse le jeton : il doit pouvoir lire et pousser sur ce dépôt.",
+    "remoteUnavailable": "Le dépôt distant ne répond pas : vérifiez son adresse.",
+    "remoteRejected": "Le dépôt distant a refusé l'opération.",
+    "remoteMoved": "Le dépôt distant a changé : récupérez-le, puis recommencez.",
+    "notEmpty": "Ce dépôt n'est pas vide : donnez un dépôt vide, ou partez d'un dépôt existant.",
+    "remoteLinked": "Ce projet a déjà un dépôt distant.",
+    "noRemote": "Ce projet n'a pas de dépôt distant.",
+    "repositoryExists": "Ce projet a déjà un dépôt.",
+    "branchExists": "Cette branche existe déjà.",
+    "branchMoved": "La branche a changé entre-temps : rechargez la page.",
+    "notFound": "Introuvable : la branche n'existe pas, ou plus.",
+    "protected": "Lecture seule : branche protégée.",
+    "fileExists": "Ce fichier existe déjà sur la branche, ou en brouillon.",
+    "draftMoved": "Le brouillon a été enregistré ailleurs entre-temps (un autre onglet, ou une autre personne) : recommencez.",
+    "devUnavailable": "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.",
+    "targetAbsent": "La cible n'existe pas chez l'hébergeur : une demande a besoin d'une branche cible. Créez-la d'abord.",
+    "forkRequest": "Cette demande vient d'un fork, la branche d'un autre dépôt : elle se relit et se fusionne chez l'hébergeur."
+  },
+  "remote": {
+    "urlOptional": "Adresse du dépôt<optional> (facultatif)</optional>",
+    "hostChosen": "{{host}} · choisi",
+    "hostRecognised": "{{host}} · reconnu",
+    "saveHost": "Enregistrer<hidden> l'hébergeur</hidden>",
+    "urlOptionalHint": "Un dépôt vide, chez n'importe quel hébergeur ; vide : le projet démarre sans dépôt distant.",
+    "urlHint": "En https, chez n'importe quel hébergeur.",
+    "linkHint": "Reliez un dépôt vide : l'outil y pousse toutes les branches.",
+    "pushing": "Envoi des branches…",
+    "link": "Relier le dépôt",
+    "address": "Adresse",
+    "host": "Hébergeur",
+    "hostUnknown": "Pas encore reconnu : il le sera à sa première demande de fusion.",
+    "heldByTool": "L'outil tient ses demandes de fusion, puis pousse la branche fusionnée.",
+    "heldByHost": "Ses demandes de fusion sont celles de {{host}} : l'outil les lit, les ouvre et les fusionne là-bas.",
+    "lastFetch": "Dernière récupération",
+    "fetching": "Récupération…",
+    "fetch": "Récupérer maintenant",
+    "correctHost": "Corriger l'hébergeur",
+    "recogniseHost": "Le reconnaître depuis l'adresse",
+    "recogniseHint": "Le reconnaître interroge l'adresse du dépôt, avec son jeton. Un hébergeur inconnu se choisit comme un serveur git sans interface."
+  },
+  "token": {
+    "label": "Jeton d'accès",
+    "hidden": "Il est chiffré, et ne revient jamais à la page.",
+    "masked": "Masqué, se terminant par <code>{{end}}</code> · ajouté <date/>",
+    "rights": {
+      "github": "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre.",
+      "gitlab": "Droits nécessaires : lire et pousser sur ce dépôt, et ses merge requests. Sur GitLab, un jeton avec la portée « api » ; un jeton de projet la limite à ce dépôt, avec un rôle qui peut fusionner dans ses branches protégées.",
+      "gitea": "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur {{host}}, un jeton avec la portée « repository » en lecture et écriture, rien d'autre.",
+      "other": "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre."
+    },
+    "short": "Jeton",
+    "none": "Aucun : le dépôt se lit sans jeton, et l'outil ne peut pas y pousser.",
+    "give": "Donner un jeton",
+    "replace": "Remplacer le jeton",
+    "new": "Nouveau jeton",
+    "checkHint": "L'outil récupère le dépôt avec ce jeton avant de le garder : un jeton refusé n'est jamais enregistré."
+  },
+  "branches": {
+    "edit": "Modifier<hidden> {{name}}</hidden>",
+    "ofEnvironments": "Branches des environnements",
+    "protected": "Protégé",
+    "setting": "Réglage",
+    "absentUntilPromotion": "absente : créée à la première promotion",
+    "absent": "absente du dépôt",
+    "hint": "La branche et la protection se règlent dans le formulaire de chaque environnement. Une branche protégée s'ouvre en lecture seule dans l'éditeur.",
+    "unreadable": "Le serveur d'exécution ne répond pas : les branches ne se lisent pas pour l'instant.",
+    "title": "Branches",
+    "empty": "Aucune branche : le dépôt est vide.",
+    "download": "Télécharger le code de {{name}} (.zip)",
+    "downloadHint": "Télécharger le code de {{name}} (.zip), sans les changements pas encore commités",
+    "new": "Nouvelle branche",
+    "from": "Partir de",
+    "create": "Créer la branche"
+  },
+  "convention": {
+    "kinds": {
+      "none": "Aucune",
+      "conventional": "Conventional Commits",
+      "pattern": "Expression régulière"
+    },
+    "hints": {
+      "conventional": "Le titre de chaque commit s'écrit type(portée): description, comme « feat(commandes): prévenir le client ».",
+      "pattern": "Le titre de chaque commit, sa première ligne, doit vérifier cette expression.",
+      "none": "Les titres des commits s'écrivent librement."
+    },
+    "toolExempt": "Les commits que l'outil écrit lui-même (ses migrations) n'y sont pas tenus.",
+    "title": "Convention des commits",
+    "label": "Convention des titres de commit",
+    "patternHint": "Une expression de JavaScript, que le titre du commit doit vérifier."
+  },
+  "start": {
+    "title": "Point de départ",
+    "scratchHint": "L'outil écrit un monorepo de départ, avec la première API du projet, et le commite.",
+    "linkHint": "Un monorepo créé par l'outil, ou écrit à la main avec ses conventions : l'outil en reprend toutes les branches.",
+    "noRemoteHint": "Sans dépôt distant, le code ne vit que dans le serveur d'exécution : l'outil vous le rappellera tant qu'il n'est pas relié."
+  },
+  "loading": "Chargement du dépôt…",
+  "failed": "Le dépôt n'a pas pu se lire : le serveur de l'outil n'a pas répondu.",
+  "none": "Ce projet n'a pas encore de dépôt.",
+  "creating": "Création du dépôt…"
+}

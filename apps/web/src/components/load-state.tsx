@@ -8,11 +8,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { PageBody, PageTitle, type PageWidth } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button, buttonVariants } from "#src/components/ui/button";
+import { i18n } from "#src/i18n/i18n";
 import { handOffFocus } from "#src/lib/focus";
 import { homeLink } from "#src/lib/links";
 import { failureOf } from "#src/lib/runs";
@@ -39,6 +41,7 @@ export function LoadError({
   actions?: ReactNode;
   onRetry: () => unknown;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const alert = useHandOff();
   return (
     <div
@@ -53,7 +56,12 @@ export function LoadError({
         </p>
         {detail !== undefined && detail !== "" && (
           <p className="pl-6 text-xs text-muted-foreground">
-            Détail technique : <code className="font-mono wrap-anywhere">{detail}</code>
+            <Trans
+              t={t}
+              i18nKey="common:technicalDetail"
+              values={{ detail }}
+              components={{ code: <code className="font-mono wrap-anywhere" /> }}
+            />
           </p>
         )}
       </div>
@@ -86,6 +94,7 @@ function useHandOff() {
 
 /** `primary` where it is the one way on: the action of a page that failed. */
 function RetryButton({ onRetry, primary = false }: { onRetry: () => unknown; primary?: boolean }) {
+  const { t } = useTranslation(["shell", "common"]);
   // The retries of a query may take seconds: the button says it is on it.
   const [busy, setBusy] = useState(false);
   return (
@@ -97,7 +106,7 @@ function RetryButton({ onRetry, primary = false }: { onRetry: () => unknown; pri
         void Promise.resolve(onRetry()).finally(() => setBusy(false));
       }}
     >
-      {busy ? "Nouvel essai…" : "Réessayer"}
+      {busy ? t("common:actions.retrying") : t("common:actions.retry")}
     </Button>
   );
 }
@@ -192,6 +201,7 @@ export function PageLoadError({
   /** A server that did not answer, by default. */
   icon?: LucideIcon;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const alert = useHandOff();
   return (
     <PageState icon={icon} tone="failed" heading={heading}>
@@ -199,7 +209,12 @@ export function PageLoadError({
         <p className="font-medium text-status-failed">{children}</p>
         {detail !== undefined && detail !== "" && (
           <p className="text-xs">
-            Détail technique : <code className="font-mono wrap-anywhere">{detail}</code>
+            <Trans
+              t={t}
+              i18nKey="common:technicalDetail"
+              values={{ detail }}
+              components={{ code: <code className="font-mono wrap-anywhere" /> }}
+            />
           </p>
         )}
         <div className="flex flex-wrap items-center justify-center gap-2">
@@ -224,10 +239,11 @@ export function BackLink({ children, ...link }: LinkProps & { children: ReactNod
  * While data loads. Invisible for a quarter of a second, then it fades in: a fast read never
  * flashes it. It is in the page from the start, for a screen reader.
  */
-export function Loading({ children = "Chargement…" }: { children?: ReactNode }) {
+export function Loading({ children }: { children?: ReactNode }) {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <p role="status" className="animate-appear text-muted-foreground">
-      {children}
+      {children ?? t("common:loading.default")}
     </p>
   );
 }
@@ -293,14 +309,15 @@ export function MissingProject({
   heading?: string;
   width?: PageWidth;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   if (query.data !== undefined) {
     return (
       <PageState
         icon={SearchX}
-        heading={<PageHeading>Projet introuvable</PageHeading>}
-        actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
+        heading={<PageHeading>{t("common:missing.project")}</PageHeading>}
+        actions={<BackLink {...homeLink()}>{t("common:actions.backToProjects")}</BackLink>}
       >
-        <p>Ce projet n'existe pas, ou plus.</p>
+        <p>{t("common:missing.projectHint")}</p>
       </PageState>
     );
   }
@@ -308,16 +325,16 @@ export function MissingProject({
     return (
       <PageBody width={width}>
         {heading !== undefined && <PageHeading>{heading}</PageHeading>}
-        <Loading>Chargement du projet…</Loading>
+        <Loading>{t("common:loading.project")}</Loading>
       </PageBody>
     );
   }
   return (
     <PageLoadError
-      heading={<PageHeading>{heading ?? "Projet"}</PageHeading>}
+      heading={<PageHeading>{heading ?? t("common:words.project")}</PageHeading>}
       onRetry={query.refetch}
     >
-      Le projet n'a pas pu se charger.
+      {t("common:failed.project")}
     </PageLoadError>
   );
 }
@@ -332,8 +349,8 @@ export function MissingEnvironment({
   heading,
   headingClassName,
   width,
-  loading = "Chargement…",
-  error = "L'environnement n'a pas pu se charger.",
+  loading,
+  error,
 }: {
   query: QueryLike<unknown>;
   /** The heading of the page, as it will be once it is known: « Runs ». */
@@ -346,14 +363,15 @@ export function MissingEnvironment({
   /** What a failure says, of the page: « Les runs n'ont pas pu se charger. ». */
   error?: ReactNode;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   if (query.data !== undefined) {
     return (
       <PageState
         icon={SearchX}
-        heading={<PageHeading>Environnement introuvable</PageHeading>}
-        actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
+        heading={<PageHeading>{t("common:missing.environment")}</PageHeading>}
+        actions={<BackLink {...homeLink()}>{t("common:actions.backToProjects")}</BackLink>}
       >
-        <p>Cet environnement n'existe pas, ou plus.</p>
+        <p>{t("common:missing.environmentHint")}</p>
       </PageState>
     );
   }
@@ -368,7 +386,7 @@ export function MissingEnvironment({
   }
   return (
     <PageLoadError heading={title} onRetry={query.refetch}>
-      {error}
+      {error ?? t("common:failed.environment")}
     </PageLoadError>
   );
 }
@@ -377,7 +395,9 @@ export function MissingEnvironment({
  * Why the tool's own data (its projects) could not be read: its server, not an environment. One
  * sentence for an error and for no answer: behind its proxy, an API that is down answers a 502.
  */
-export const TOOL_FAILED = "Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.";
+export function toolFailed() {
+  return i18n.t("common:failed.server");
+}
 
 /**
  * Data that could not be read again, kept on the page: said one way everywhere, with why. Nothing
@@ -416,17 +436,18 @@ export function StaleNotice({
 
 /** In place of a page that fails as it loads or renders: the default of the router. */
 export function RouteError() {
+  const { t } = useTranslation(["shell", "common"]);
   const router = useRouter();
   return (
     <>
-      <PageTitle parts={["Erreur"]} />
-      <PageHeader crumbs={[{ label: "Erreur" }]} />
+      <PageTitle parts={[t("common:words.error")]} />
+      <PageHeader crumbs={[{ label: t("common:words.error") }]} />
       <PageLoadError
         icon={CircleX}
-        heading={<PageHeading>Erreur</PageHeading>}
+        heading={<PageHeading>{t("common:words.error")}</PageHeading>}
         onRetry={() => router.invalidate()}
       >
-        Cette page n'a pas pu se charger.
+        {t("common:failed.page")}
       </PageLoadError>
     </>
   );
@@ -434,16 +455,17 @@ export function RouteError() {
 
 /** An address that names no page: an old link, a typo. */
 export function NotFound() {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <>
-      <PageTitle parts={["Page introuvable"]} />
-      <PageHeader crumbs={[{ label: "Page introuvable" }]} />
+      <PageTitle parts={[t("common:missing.page")]} />
+      <PageHeader crumbs={[{ label: t("common:missing.page") }]} />
       <PageState
         icon={SearchX}
-        heading={<PageHeading>Page introuvable</PageHeading>}
-        actions={<BackLink to="/">Revenir à l'accueil</BackLink>}
+        heading={<PageHeading>{t("common:missing.page")}</PageHeading>}
+        actions={<BackLink to="/">{t("common:actions.backHome")}</BackLink>}
       >
-        <p>Il n'y a pas de page ici : le lien est peut-être ancien, ou l'adresse mal recopiée.</p>
+        <p>{t("common:missing.pageHint")}</p>
       </PageState>
     </>
   );
@@ -451,9 +473,10 @@ export function NotFound() {
 
 /** While the code or the data of a page loads, past a second: never a blank page. */
 export function PendingPage() {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <>
-      <PageHeader crumbs={[{ label: "Chargement…" }]} />
+      <PageHeader crumbs={[{ label: t("common:loading.default") }]} />
       <PageBody>
         <Loading />
       </PageBody>

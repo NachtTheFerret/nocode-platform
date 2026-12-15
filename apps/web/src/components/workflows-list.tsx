@@ -20,7 +20,7 @@ import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { byGroup, filedBy } from "#src/lib/application-groups";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
-import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
+import { lastUpOf, staleHealth, unverified, upOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -166,14 +166,14 @@ export function WorkflowsList({
   function content() {
     if (!health.data) {
       return health.isError ? (
-        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : (
         <Loading>Vérification de l'environnement…</Loading>
       );
     }
     const stale = (
-      <StaleNotice query={health} why={UNVERIFIED}>
-        {STALE_HEALTH}
+      <StaleNotice query={health} why={unverified()}>
+        {staleHealth()}
       </StaleNotice>
     );
     if (health.data.environment.state === "none") {
@@ -205,7 +205,7 @@ export function WorkflowsList({
       return workflows.isError ? (
         <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
       ) : health.isError ? (
-        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : (
         <Loading>Chargement des workflows…</Loading>
       );

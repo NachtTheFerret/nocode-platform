@@ -7,7 +7,7 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
-import { UNVERIFIED } from "#src/lib/environment";
+import { unverified } from "#src/lib/environment";
 import { sentIds, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 
 /** Where an emission comes from, as the test mode says it. */
@@ -113,7 +113,7 @@ function TestLogs({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi
   }
   if (!health.data) {
     return health.isError ? (
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
       <Loading>Vérification de l'environnement…</Loading>
     );

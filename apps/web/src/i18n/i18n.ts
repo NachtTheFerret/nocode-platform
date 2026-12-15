@@ -1,6 +1,7 @@
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 
+import { ofName } from "#src/i18n/formats";
 import { type Language, LANGUAGE_CODES, SOURCE_LANGUAGE } from "#src/i18n/languages";
 import { SOURCE_WORDS } from "#src/i18n/source";
 
@@ -29,6 +30,9 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
   react: { useSuspense: false },
 });
+
+// `{{name, of}}`, for the languages that join the two (formats.ts).
+i18n.services.formatter?.add("of", (name: unknown) => ofName(String(name)));
 
 async function load(language: Language) {
   const folder = `../locales/${language}/`;

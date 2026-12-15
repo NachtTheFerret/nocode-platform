@@ -21,7 +21,7 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { sentenceLink } from "#src/components/ui/text-link";
-import { lastUpOf, STALE_HEALTH, UNVERIFIED } from "#src/lib/environment";
+import { lastUpOf, staleHealth, unverified } from "#src/lib/environment";
 import { environmentSettingsLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { lastLocalHealth } from "#src/lib/local/relay";
 import { PROBLEM } from "#src/lib/runs";
@@ -141,7 +141,7 @@ function EnvironmentPage() {
         {hidden ? null : !data ? (
           health.isError ? (
             <LoadError onRetry={health.refetch} actions={toSettings}>
-              {UNVERIFIED}.
+              {unverified()}.
             </LoadError>
           ) : (
             <Loading>Vérification de l'environnement…</Loading>
@@ -155,8 +155,8 @@ function EnvironmentPage() {
           >
             {/* Asleep, Local says already that these are its last values. */}
             {!asleep && (
-              <StaleNotice query={health} why={UNVERIFIED}>
-                {STALE_HEALTH}
+              <StaleNotice query={health} why={unverified()}>
+                {staleHealth()}
               </StaleNotice>
             )}
             {asleep && (

@@ -15,7 +15,7 @@ import { environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import { lastUpOf, STALE_HEALTH, UNVERIFIED } from "#src/lib/environment";
+import { lastUpOf, staleHealth, unverified } from "#src/lib/environment";
 import { formatMs } from "#src/lib/format";
 import { applicationLink, type EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -64,7 +64,7 @@ function ThroughAnApi({
 }) {
   if (!health.data) {
     return health.isError ? (
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
       <Loading>Vérification de l'environnement…</Loading>
     );
@@ -72,8 +72,8 @@ function ThroughAnApi({
   const up = lastUpOf(health.data);
   return (
     <>
-      <StaleNotice query={health} why={UNVERIFIED}>
-        {STALE_HEALTH}
+      <StaleNotice query={health} why={unverified()}>
+        {staleHealth()}
       </StaleNotice>
       {up ? (
         children(up)

@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export type SortDirection = "ascending" | "descending";
 
@@ -24,11 +25,12 @@ export function SortButton({
   /** What it shows, its label by default: a name with its places to break, say. */
   children?: React.ReactNode;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={`Trier par ${label}`}
+      aria-label={t("common:sortBy", { label })}
       className="hit-area inline-flex min-h-[24px] items-center gap-1 rounded-sm transition-colors duration-fast ease-move outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span>{children}</span>

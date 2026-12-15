@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { formatCount } from "#src/lib/format";
 import { setDrawerWidth, usePreference } from "#src/lib/preferences";
@@ -63,6 +64,7 @@ export function DrawerEdge({
   /** The narrowest the drawer gets. */
   min?: number;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const edge = useRef<HTMLSpanElement>(null);
   /** The width of the drawer as drawn, and the widest it may be where it is. */
   const [drawn, setDrawn] = useState({ now: 0, max: DRAWER_MAX });
@@ -98,7 +100,7 @@ export function DrawerEdge({
       aria-valuemin={min}
       aria-valuemax={drawn.max}
       aria-valuetext={`${formatCount(drawn.now)} pixels`}
-      title="Glisser pour changer la largeur, double-clic pour la largeur d'origine"
+      title={t("common:drawer.resize")}
       tabIndex={0}
       onPointerDown={(event) => {
         if (event.button !== 0) return;

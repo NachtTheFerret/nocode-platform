@@ -1,12 +1,13 @@
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 
 /**
  * Copies `text` and says whether it did, in the one live region: « Identifiant copié », or « La
  * copie a échoué ». Every copy goes through it: a button, a menu, a shortcut.
  */
-export async function copyAndAnnounce(text: string, done = "Copié") {
+export async function copyAndAnnounce(text: string, done?: string) {
   const copied = await copyText(text);
-  announce(copied ? done : "La copie a échoué");
+  announce(copied ? (done ?? i18n.t("common:copy.done")) : i18n.t("common:copy.failed"));
   return copied;
 }
 

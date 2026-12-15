@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "#src/lib/utils";
 
 /** A key, or a chord, as it is pressed: « Ctrl K », « ? », « Entrée ». */
-export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
+export function Kbd({ children, className }: { children?: ReactNode; className?: string }) {
   return (
     <kbd
       className={cn(

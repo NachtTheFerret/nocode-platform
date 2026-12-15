@@ -19,7 +19,7 @@ import type {
   EnvironmentHealth,
   Project,
 } from "#src/api/generated/api.schemas";
-import { UNVERIFIED } from "#src/lib/environment";
+import { unverified } from "#src/lib/environment";
 import { PREFERENCES_KEY } from "#src/lib/preferences";
 import { health, LOCAL, MAIN_API, PRODUCTION, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
@@ -503,7 +503,7 @@ describe("the monitoring of an environment", () => {
       .toBeVisible();
     // Not checked is not « no API answers »: the runs are not read, and why.
     for (const title of ["Runs par heure, 24 h", "Échecs par workflow, 24 h"]) {
-      await expect.element(panelOf(screen, title).getByText(`${UNVERIFIED}.`)).toBeVisible();
+      await expect.element(panelOf(screen, title).getByText(`${unverified()}.`)).toBeVisible();
       expect(
         panelOf(screen, title)
           .getByText(/Aucune API ne répond/)

@@ -1,0 +1,82 @@
+{
+  "summary": {
+    "noApi": "Aucune API déployée",
+    "quiet": "Rien en cours, rien en échec"
+  },
+  "overall": {
+    "notChecked": "Non vérifié",
+    "checkingNow": "Vérification…",
+    "checking": "Vérification",
+    "noAnswer": "Aucune application ne répond",
+    "up": "Répond",
+    "some": "{{up}} sur {{total}} répondent",
+    "noApi": "Aucune API",
+    "withFailures_one": "{{state}}, {{count, number}} échec en {{hours}} h",
+    "withFailures_many": "{{state}}, {{count, number}} échecs en {{hours}} h",
+    "withFailures_other": "{{state}}, {{count, number}} échecs en {{hours}} h"
+  },
+  "problemShort": {
+    "unreachable": "Injoignable",
+    "refused": "Clé refusée",
+    "closed": "Admin fermée",
+    "incompatible": "Réponse illisible",
+    "failed": "API en échec",
+    "outdated": "Version ancienne",
+    "blocked": "Adresse bloquée",
+    "mismatch": "Autre application"
+  },
+  "switch": {
+    "label": "Environnement {{name}} : changer d'environnement",
+    "current": "Environnement courant"
+  },
+  "health": {
+    "unverified": "L'outil n'a pas pu vérifier cet environnement",
+    "stale": "L'état de l'environnement n'a pas pu être relu : la page le montre tel qu'il était.",
+    "up": "Joignable"
+  },
+  "uncounted": {
+    "notNow": "Ses runs ne se lisent pas en ce moment.",
+    "notInDatabase": "Ses runs ne se comptent pas ici : elle déclare des workflows que la base de l'environnement ne connaît pas.",
+    "outdated": "Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet pour la révision 2 de l'API d'administration.",
+    "unread": "Ses runs ne se comptent pas à part : sa description ne se lit pas en ce moment."
+  },
+  "counts": {
+    "blocked_one": "{{count, number}} bloqué",
+    "blocked_many": "{{count, number}} bloqués",
+    "blocked_other": "{{count, number}} bloqués",
+    "failed_one": "{{count, number}} échoué",
+    "failed_many": "{{count, number}} échoués",
+    "failed_other": "{{count, number}} échoués",
+    "failedIn_one": "{{count, number}} échoué en {{hours}} h",
+    "failedIn_many": "{{count, number}} échoués en {{hours}} h",
+    "failedIn_other": "{{count, number}} échoués en {{hours}} h",
+    "running_one": "{{count, number}} en cours",
+    "running_many": "{{count, number}} en cours",
+    "running_other": "{{count, number}} en cours",
+    "waiting_one": "{{count, number}} en attente d'un événement",
+    "waiting_many": "{{count, number}} en attente d'un événement",
+    "waiting_other": "{{count, number}} en attente d'un événement",
+    "sleeping_one": "{{count, number}} en sommeil",
+    "sleeping_many": "{{count, number}} en sommeil",
+    "sleeping_other": "{{count, number}} en sommeil",
+    "paused_one": "{{count, number}} en pause",
+    "paused_many": "{{count, number}} en pause",
+    "paused_other": "{{count, number}} en pause",
+    "pending_one": "{{count, number}} en file",
+    "pending_many": "{{count, number}} en file",
+    "pending_other": "{{count, number}} en file"
+  },
+  "failuresAfterCount_one": "échec en {{hours}} h",
+  "failuresAfterCount_many": "échecs en {{hours}} h",
+  "failuresAfterCount_other": "échecs en {{hours}} h",
+  "problem": {
+    "unreachable": "Injoignable : pas de réponse",
+    "refused": "Clé refusée : vérifiez la clé ADMIN_API_KEY",
+    "closed": "API d'administration fermée : pas de clé ADMIN_API_KEY dans son .env",
+    "incompatible": "Réponse illisible : le projet suit une autre version de l'API d'administration",
+    "failed": "L'API du projet a échoué",
+    "outdated": "Version ancienne de l'API d'administration : régénérez le projet",
+    "blocked": "Adresse bloquée : l'outil ne se connecte pas à cette adresse",
+    "mismatch": "Une autre application répond à cette adresse"
+  }
+}

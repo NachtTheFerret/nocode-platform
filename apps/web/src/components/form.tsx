@@ -1,8 +1,11 @@
+import { i18n } from "#src/i18n/i18n";
 // What the forms of the console say of a failure. TanStack Form is in app-form.tsx: a page that
 // imports only these does not load it.
 
 /** What a form says when the server cannot be reached. */
-export const UNREACHABLE = "Le serveur ne répond pas : réessayez.";
+export function unreachable() {
+  return i18n.t("common:failed.unreachable");
+}
 
 /** The message of an error of the API, which the generated client keeps as `info`. */
 function apiMessage(info: unknown) {
@@ -19,9 +22,13 @@ function apiMessage(info: unknown) {
  */
 export function errorMessage(error: Error & { status?: number; info?: unknown }) {
   if (error.status === undefined) {
-    return UNREACHABLE;
+    return unreachable();
   }
-  return error.message || apiMessage(error.info) || `Le serveur a répondu ${error.status}.`;
+  return (
+    error.message ||
+    apiMessage(error.info) ||
+    i18n.t("common:failed.status", { status: error.status })
+  );
 }
 
 /** What the server refused, said next to the form. */

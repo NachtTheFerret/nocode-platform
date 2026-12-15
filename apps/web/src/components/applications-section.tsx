@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { MAX_APPLICATIONS, renameApplicationSchema } from "@repo/schemas";
 import { AppWindow, Check, FolderPlus, FolderX, GripVertical, Plus, Server } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { deleteApplication, renameApplication } from "#src/api/generated/api";
 import type { Application, ApplicationsRead, Project } from "#src/api/generated/api.schemas";
@@ -14,7 +15,6 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { byGroup } from "#src/lib/application-groups";
-import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /** A group of the table: a name, or the applications on their own (`null`). */
@@ -59,6 +59,7 @@ export function ApplicationsSection({
   isError: boolean;
   write: WriteProject;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // The groups no application is in: made by « Nouveau groupe », or left by their last one. They
@@ -118,7 +119,7 @@ export function ApplicationsSection({
     }
     const refused = await save([{ application, name: application.name, group }]);
     if (refused !== undefined) {
-      setFailure(`${application.name} n'a pas changé de groupe : ${refused}`);
+      setFailure(t("applications.notMoved", { name: application.name, reason: refused }));
       return;
     }
     const left =
@@ -159,13 +160,13 @@ export function ApplicationsSection({
           tabIndex={-1}
           className="text-base font-semibold outline-none"
         >
-          Applications
+          {t("common:nav.applications")}
         </h2>
         <p role="status" className="text-sm text-muted-foreground">
-          {pending > 0 ? "Enregistrement…" : saved ? "Enregistré." : ""}
+          {pending > 0 ? t("common:saving") : saved ? t("common:saved") : ""}
         </p>
         <p className="ml-auto text-sm text-muted-foreground">
-          {countOf(project.applications.length, "application")} sur {MAX_APPLICATIONS} au plus
+          {t("applications.count", { count: project.applications.length, max: MAX_APPLICATIONS })}
         </p>
         {/* Without a repository, no folder to make: its applications come with it. */}
         {read !== undefined && read.problem !== "no_repository" && (
@@ -177,7 +178,7 @@ export function ApplicationsSection({
             onClick={() => setCreating(true)}
           >
             <Plus aria-hidden />
-            Nouvelle application
+            {t("applications.new")}
           </Button>
         )}
       </div>
@@ -198,17 +199,17 @@ export function ApplicationsSection({
               <thead>
                 <tr className="text-left text-xs text-muted-foreground">
                   <th scope="col" className="px-3 py-2 font-medium">
-                    Nom
+                    {t("common:fields.name")}
                   </th>
                   <th scope="col" className="px-3 py-2 font-medium">
-                    Dossier
+                    {t("common:fields.folder")}
                   </th>
                   <th scope="col" className="px-3 py-2 font-medium">
-                    Type
+                    {t("common:fields.type")}
                   </th>
                   {actions && (
                     <th scope="col" className="px-3 py-2 font-medium">
-                      <span className="sr-only">Actions</span>
+                      <span className="sr-only">{t("common:fields.actions")}</span>
                     </th>
                   )}
                 </tr>
@@ -221,7 +222,9 @@ export function ApplicationsSection({
                 return (
                   <tbody
                     key={group ?? ""}
-                    aria-label={group === null ? "Sans groupe" : `Groupe ${group}`}
+                    aria-label={
+                      group === null ? t("common:noGroup") : t("common:groupNamed", { name: group })
+                    }
                     data-drop={landing || undefined}
                     className="data-drop:[&>tr>*]:bg-primary/5"
                     onDragOver={(event) => {
@@ -263,7 +266,7 @@ export function ApplicationsSection({
                         className="border-t bg-muted/40 px-3 py-1.5 text-left text-xs font-medium text-muted-foreground"
                       >
                         {group === null ? (
-                          "Sans groupe"
+                          t("common:noGroup")
                         ) : (
                           <GroupName
                             key={group}
@@ -306,7 +309,10 @@ export function ApplicationsSection({
                       <tr>
                         <td colSpan={columns} className="border-t px-3 py-1.5">
                           <span className="block rounded-md border border-dashed border-primary px-3 py-1.5 text-xs text-primary">
-                            {dragging.name} ira dans {group === null ? "Sans groupe" : group}
+                            {t("applications.willMove", {
+                              name: dragging.name,
+                              group: group === null ? t("common:noGroup") : group,
+                            })}
                           </span>
                         </td>
                       </tr>
@@ -317,8 +323,7 @@ export function ApplicationsSection({
                             colSpan={columns}
                             className="border-t px-3 py-2 text-xs text-muted-foreground"
                           >
-                            Aucune application : glissez-en une ici, ou choisissez ce groupe depuis
-                            sa poignée.
+                            {t("applications.emptyGroup")}
                           </td>
                         </tr>
                       )
@@ -334,13 +339,13 @@ export function ApplicationsSection({
               variant="ghost"
               size="sm"
               onClick={() => {
-                const name = freeName("Nouveau groupe", new Set(named));
+                const name = freeName(t("applications.newGroup"), new Set(named));
                 setEmpty((current) => [...current, name]);
                 setNaming({ group: name, select: true });
               }}
             >
               <FolderPlus aria-hidden />
-              Nouveau groupe
+              {t("applications.newGroup")}
             </Button>
           </div>
         </>
@@ -365,6 +370,7 @@ function GroupName({
   onFocused: () => void;
   onRename: (to: string, how: "enter" | "blur") => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("projects");
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(group);
@@ -411,7 +417,7 @@ function GroupName({
         variant="inline"
         value={value}
         autoComplete="off"
-        aria-label="Nom du groupe"
+        aria-label={t("applications.groupName")}
         aria-invalid={error !== undefined}
         aria-describedby={error === undefined ? undefined : `${id}-error`}
         className="h-6 w-full max-w-64 px-1.5 text-xs font-medium md:text-xs pointer-coarse:h-11"
@@ -471,6 +477,7 @@ function ApplicationRow({
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const Icon = application.type === "web" ? AppWindow : Server;
   // Its folder gone, or no longer an application: why, as the last read says it.
   const missing = application.missingSince !== null;
@@ -509,10 +516,7 @@ function ApplicationRow({
         {upcoming ? (
           <span className="flex items-start gap-1.5 pb-1.5 text-xs text-muted-foreground">
             <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
-            <span>
-              Pas encore de dossier dans le dépôt : ses fichiers attendent dans les changements de
-              leur branche.
-            </span>
+            <span>{t("applications.upcoming")}</span>
           </span>
         ) : (
           missing && (
@@ -520,8 +524,11 @@ function ApplicationRow({
               <FolderX aria-hidden className="mt-px size-3.5 shrink-0" />
               <span>
                 {reason === undefined
-                  ? `Pas de dossier dans le dépôt : apps/${application.slug} n'est plus sur la branche ${read?.branch ?? "par défaut"}. Ses adresses restent jusqu'à ce que vous la supprimiez.`
-                  : `Pas reconnue : ${reason}`}
+                  ? t("applications.folderGone", {
+                      folder: application.slug,
+                      branch: read?.branch ?? t("common:defaultBranch"),
+                    })
+                  : t("applications.unrecognised", { reason })}
               </span>
             </span>
           )
@@ -531,7 +538,9 @@ function ApplicationRow({
         <span className="flex items-center gap-2 py-1 text-xs">
           {application.type === "web" ? "Web" : "API"}
           {upcoming && (
-            <span className="rounded border px-1.5 py-0.5 text-muted-foreground">À venir</span>
+            <span className="rounded border px-1.5 py-0.5 text-muted-foreground">
+              {t("common:upcoming")}
+            </span>
           )}
         </span>
       </td>
@@ -539,40 +548,28 @@ function ApplicationRow({
         <td className="border-t px-2 py-1 text-right align-top">
           {deletable && (
             <ConfirmDeletion
-              what="l'application"
-              noun="Nom de l'application"
+              kind="application"
               name={application.name}
-              label="Supprimer…"
-              triggerLabel={`Supprimer l'application ${application.name}…`}
+              label={t("applications.delete")}
+              triggerLabel={t("applications.deleteNamed", { name: application.name })}
               triggerVariant="ghost"
               focusAfter={focusAfter}
               forgets={[
                 ...(environments.length > 0
                   ? [
-                      environments.length === 1
-                        ? `son adresse dans ${environments[0]!.name}`
-                        : `ses adresses dans ${environments.length} environnements (${environments.map((environment) => environment.name).join(", ")})`,
+                      t("applications.forgets.addresses", {
+                        count: environments.length,
+                        names: environments.map((environment) => environment.name).join(", "),
+                      }),
                     ]
                   : []),
                 ...(keys.length > 0
-                  ? [
-                      keys.length === 1
-                        ? "sa clé d'administration enregistrée"
-                        : `ses ${keys.length} clés d'administration enregistrées`,
-                    ]
+                  ? [t("applications.forgets.keys", { count: keys.length })]
                   : []),
-                "ce que l'outil a lu d'elle (workflows, événements)",
+                t("applications.forgets.read"),
               ]}
-              keeps={
-                upcoming
-                  ? "Ses fichiers restent dans les changements de leur branche, où les abandonner."
-                  : "Rien n'est supprimé dans l'application qui tourne : son code, sa base et ses runs restent où ils sont."
-              }
-              again={
-                keys.length > 0
-                  ? "Si son dossier revient, il faudra saisir ses clés à nouveau."
-                  : undefined
-              }
+              keeps={upcoming ? t("applications.keepsUpcoming") : t("applications.keeps")}
+              again={keys.length > 0 ? t("applications.again") : undefined}
               onDelete={async () => {
                 await deleteApplication(project.id, application.id).catch((failed: unknown) => {
                   if ((failed as { status?: number }).status !== 404) {
@@ -611,6 +608,7 @@ function ApplicationName({
   application: Application;
   save: (changes: Change[]) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("projects");
   const id = useId();
   const [value, setValue] = useState(application.name);
   const [error, setError] = useState<string>();
@@ -655,7 +653,7 @@ function ApplicationName({
         variant="inline"
         value={value}
         autoComplete="off"
-        aria-label={`Nom de l'application du dossier apps/${application.slug}`}
+        aria-label={t("applications.nameOf", { folder: application.slug })}
         aria-invalid={error !== undefined}
         aria-describedby={error === undefined ? undefined : `${id}-error`}
         className="min-w-40 px-1.5"
@@ -704,6 +702,7 @@ function MoveHandle({
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const here = application.group ?? null;
   return (
     <PopoverRoot>
@@ -712,7 +711,7 @@ function MoveHandle({
         nativeButton={false}
         render={
           <IconButton
-            label={`Déplacer ${application.name}`}
+            label={t("applications.move", { name: application.name })}
             nativeButton={false}
             render={<span />}
             className="mt-1 cursor-grab text-muted-foreground active:cursor-grabbing"
@@ -734,9 +733,12 @@ function MoveHandle({
       >
         <GripVertical aria-hidden />
       </Popover.Trigger>
-      <PopoverPopup label={`Déplacer ${application.name} vers`} className="min-w-52 p-1">
+      <PopoverPopup
+        label={t("applications.moveTo", { name: application.name })}
+        className="min-w-52 p-1"
+      >
         <p aria-hidden className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
-          Déplacer vers
+          {t("applications.moveToTitle")}
         </p>
         <ul className="flex flex-col">
           {groups.map((group) => (
@@ -752,7 +754,7 @@ function MoveHandle({
                 }
                 onClick={() => onMove(group)}
               >
-                <span className="min-w-0 flex-1 truncate">{group ?? "Sans groupe"}</span>
+                <span className="min-w-0 flex-1 truncate">{group ?? t("common:noGroup")}</span>
                 {group === here && <Check aria-hidden className="size-4 text-muted-foreground" />}
               </Popover.Close>
             </li>
@@ -777,28 +779,16 @@ function ApplicationsSource({
   /** How many applications the project has. */
   count: number;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   return (
     <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-      <p>
-        Lues dans les dossiers apps/* de la branche {read?.branch ?? "par défaut"} du dépôt. Leur
-        nom et leur groupe se règlent ici ; l'adresse et la clé de chaque environnement, dans le
-        formulaire de l'environnement.
-      </p>
+      <p>{t("applications.readFrom", { branch: read?.branch ?? t("common:defaultBranch") })}</p>
       {read?.problem === null && count === 0 && read.unrecognised.length === 0 && (
-        <p>
-          Le dépôt n'a encore aucun dossier dans apps/ : chaque application du projet y sera un
-          dossier.
-        </p>
+        <p>{t("applications.noFolders")}</p>
       )}
-      {read?.problem === "no_repository" && (
-        <p>
-          Ce projet n'a pas encore de dépôt : ses applications viendront de ses dossiers apps/*.
-        </p>
-      )}
+      {read?.problem === "no_repository" && <p>{t("common:application.noRepository")}</p>}
       {(read?.problem === "executor_unavailable" || isError) && (
-        <p role="status">
-          Le dépôt n'a pas pu être relu : voici les applications telles que lues la dernière fois.
-        </p>
+        <p role="status">{t("applications.stale")}</p>
       )}
     </div>
   );
@@ -815,6 +805,7 @@ function UnrecognisedFolders({
   project: Project;
   read: ApplicationsRead | undefined;
 }) {
+  const { t } = useTranslation("projects");
   const id = useId();
   const folders = (read?.unrecognised ?? []).filter(
     (folder) => !project.applications.some((application) => application.slug === folder.folder),
@@ -825,7 +816,7 @@ function UnrecognisedFolders({
   return (
     <div className="flex flex-col gap-2">
       <h3 id={id} className="text-sm font-semibold">
-        Pas reconnues
+        {t("applications.unrecognisedTitle")}
       </h3>
       <ul aria-labelledby={id} className="flex flex-col gap-2">
         {folders.map((folder) => (

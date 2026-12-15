@@ -40,7 +40,7 @@ import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import { Switch } from "#src/components/ui/switch";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
-import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
+import { lastUpOf, staleHealth, unverified, upOf } from "#src/lib/environment";
 import { countOf, formatCount, shortId } from "#src/lib/format";
 import { useHiddenStats, useToggleHiddenStats } from "#src/lib/hidden-stats";
 import {
@@ -140,7 +140,7 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 function Unreachable({ health, environment }: { health: HealthCheck; environment: Environment }) {
   if (!health.data) {
     return health.isError ? (
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
       <Loading>Vérification de l'environnement…</Loading>
     );
@@ -198,8 +198,8 @@ export function WorkflowView({
   const operator = useOperatorActions({ ids: place, project, environment });
   const history = useVersionHistory(project, environment, slug, durable);
   const stale = (
-    <StaleNotice query={health} why={UNVERIFIED}>
-      {STALE_HEALTH}
+    <StaleNotice query={health} why={unverified()}>
+      {staleHealth()}
     </StaleNotice>
   );
 
@@ -322,7 +322,7 @@ export function WorkflowView({
                   </LoadError>
                 ) : health.isError ? (
                   // Not read while the check fails: the check is what to try again.
-                  <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+                  <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
                 ) : (
                   <Loading>Lecture de ses runs…</Loading>
                 )
@@ -538,7 +538,7 @@ function NotFound({
     return <Loading>Lecture du workflow…</Loading>;
   }
   if (!health.data) {
-    return <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>;
+    return <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>;
   }
   if (plan.isError && !plan.data) {
     return (
@@ -566,7 +566,7 @@ function NotFound({
       </LoadError>
     ) : health.isError ? (
       // Not read while the check fails: the check is what to try again.
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
       <Loading>Lecture du workflow…</Loading>
     );
@@ -712,7 +712,7 @@ function LastRuns({
           <LoadError onRetry={runs.refetch}>Ses runs n'ont pas pu se lire.</LoadError>
         ) : health.isError ? (
           // Not read while the check fails: the check is what to try again.
-          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+          <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
         ) : (
           <Loading>Lecture de ses runs…</Loading>
         )

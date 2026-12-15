@@ -1,0 +1,148 @@
+{
+  "nav": {
+    "label": "Navigation",
+    "close": "Close navigation",
+    "expand": "Expand sidebar",
+    "collapse": "Collapse sidebar",
+    "goToWithKey": "Go to… ({{key}})",
+    "goToHint": "Go to a project, an environment or a run",
+    "goTo": "Go to…",
+    "shortcutsWithKey": "Shortcuts ({{key}})",
+    "shortcuts": "Shortcuts",
+    "open": "Open navigation",
+    "skip": "Skip to content"
+  },
+  "place": {
+    "switchProject": "Switch project",
+    "currentProject": "Current project",
+    "allProjects": "All projects",
+    "newProject": "New project",
+    "consoleEnvironment": "{{name}}, console environment",
+    "switchEnvironment": "Switch environment",
+    "currentEnvironment": "Current environment",
+    "console": "Console",
+    "applicationsIn": "Applications in {{environment}}",
+    "groupIn": "{{group}} in {{environment}}"
+  },
+  "application": {
+    "notDeployed": "Not deployed",
+    "notChecked": "Not checked",
+    "checkingNow": "Checking…",
+    "checking": "Checking",
+    "up": "Responding",
+    "upcomingHint": "Coming soon: no folder in the repository yet",
+    "failures_one": "{{state}} in {{environment}}, {{count, number}} failure in 24 h",
+    "failures_other": "{{state}} in {{environment}}, {{count, number}} failures in 24 h",
+    "stateIn": "{{state}} in {{environment}}"
+  },
+  "palette": {
+    "actions": {
+      "theme-dark": "Dark theme",
+      "theme-light": "Light theme",
+      "theme-system": "System theme",
+      "density-compact": "Compact density",
+      "density-comfort": "Comfortable density"
+    },
+    "hints": {
+      "action": "Action",
+      "file": "File",
+      "page": "Page",
+      "project": "Project",
+      "overview": "Overview",
+      "openRun": "Open this run here",
+      "noEnvironment": "Open an environment first"
+    },
+    "placeholderWithRun": "Project, action, run ID…",
+    "runsOf": "{{project}} / {{environment}} › Runs",
+    "groups": {
+      "run": "Run",
+      "elements": "Elements",
+      "files": "Files",
+      "places": "Go to",
+      "actions": "Actions"
+    },
+    "label": "Command palette",
+    "searchWithRun": "Search for a project, an environment, an element, a file or an action, or paste a run ID",
+    "searchInProject": "Search for a project, an environment, an element, a file or an action",
+    "search": "Search for a project, an environment or an action",
+    "empty": "No matches.",
+    "keys": {
+      "choose": "<kbd>↑</kbd> <kbd2>↓</kbd2> choose",
+      "open": "<kbd>Enter</kbd> open",
+      "close": "<kbd>Esc</kbd> close"
+    },
+    "failed": "The palette could not be loaded.",
+    "placeholder": "Project, action…"
+  },
+  "shortcuts": {
+    "then": "then",
+    "title": "Keyboard shortcuts",
+    "off": "Single-key shortcuts are turned off in <link>settings</link>.",
+    "failed": "The shortcuts could not be loaded.",
+    "groups": {
+      "everywhere": "Everywhere",
+      "runs": "Run list",
+      "editor": "Editor"
+    },
+    "names": {
+      "palette": "Open the palette: go to a project, an environment or a run",
+      "shortcuts": "Show the shortcuts",
+      "sidebar": "Collapse or expand the sidebar; on a narrow screen, open the navigation",
+      "home": "Go to the home page",
+      "overview": "Go to the environment dashboard",
+      "flux": "Go to the environment flow",
+      "workflows": "Go to the environment workflows",
+      "runs": "Go to the environment runs",
+      "settings": "Go to settings",
+      "next": "Next run in the list",
+      "previous": "Previous run in the list",
+      "open": "Open the selected run as a full page",
+      "close": "Close the run panel",
+      "copy": "Copy the selected run's ID",
+      "newer": "Page of newer runs",
+      "older": "Page of older runs",
+      "refresh": "Refresh now",
+      "save": "Save the draft now",
+      "find": "Search in the file",
+      "searchFiles": "Search in the branch files",
+      "explorer": "Back to the file explorer",
+      "format": "Format the file",
+      "comment": "Comment or uncomment the lines",
+      "definition": "Go to definition (or Ctrl-click the name)",
+      "references": "Find references",
+      "rename": "Rename the symbol",
+      "cut": "Cut",
+      "copyCode": "Copy",
+      "paste": "Paste"
+    }
+  },
+  "keys": {
+    "shift": "Shift",
+    "enter": "Enter",
+    "escape": "Esc"
+  },
+  "production": "prod",
+  "environmentNamed": "Environment {{name}}",
+  "productionMark": "PROD",
+  "confirmDeletion": {
+    "hintCapitals_one": "Type {{name}}, including its capital letter.",
+    "hintCapitals_other": "Type {{name}}, including its capital letters.",
+    "failed": "Deletion failed: {{reason}}",
+    "step": "Step {{step}}",
+    "forgets": "The tool will forget:",
+    "want": "I want to delete {{name}}",
+    "delete": "Delete {{name}}",
+    "typeAll": "The button becomes active once you type the full name.",
+    "hint": "Type {{name}}.",
+    "project": {
+      "title": "Delete project {{name}}?",
+      "type": "To confirm, type the project name: <b>{{name}}</b>",
+      "field": "Project name"
+    },
+    "application": {
+      "title": "Delete application {{name}}?",
+      "type": "To confirm, type the application name: <b>{{name}}</b>",
+      "field": "Application name"
+    }
+  }
+}

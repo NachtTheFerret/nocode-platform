@@ -1,14 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Settings2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { useProjectOf } from "#src/components/environment-state";
-import { MissingProject, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
+import { MissingProject, StaleNotice, toolFailed } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
 import { ProjectMatrix } from "#src/components/project-matrix";
-import { countOf } from "#src/lib/format";
 import { homeLink, projectSettingsLink } from "#src/lib/links";
 
 export const Route = createFileRoute("/projects/$project/")({
@@ -16,17 +16,18 @@ export const Route = createFileRoute("/projects/$project/")({
 });
 
 function ProjectPage() {
+  const { t } = useTranslation(["projects", "common"]);
   const params = Route.useParams();
   const { projects, project, missing } = useProjectOf(params.project);
   const crumbs = [
-    { label: "Projets", link: homeLink() },
+    { label: t("common:nav.projects"), link: homeLink() },
     projectCrumb(params.project, { project, missing }),
   ];
 
   // The heading comes before what loads: it takes the focus after a navigation. The data is tested
   // first: a later read that fails keeps the page, and what is typed in it.
   if (!project) {
-    const title = missing ? "Projet introuvable" : "Projet";
+    const title = missing ? t("common:missing.project") : t("common:words.project");
     return (
       <>
         <PageTitle parts={[title]} />
@@ -44,7 +45,7 @@ function ProjectPage() {
         actions={
           <HeaderAction
             icon={<Settings2 aria-hidden />}
-            label="Réglages du projet"
+            label={t("common:nav.projectSettings")}
             link={projectSettingsLink(project.slug)}
           />
         }
@@ -59,13 +60,13 @@ function ProjectPage() {
             </span>
           </PageHeading>
           <p className="text-sm text-muted-foreground">
-            {countOf(project.applications.length, "application")} ·{" "}
-            {countOf(project.environments.length, "environnement")}
-            {project.environments.length > 0 ? " · une base de données par environnement" : ""}
+            {t("common:counts.application", { count: project.applications.length })} ·{" "}
+            {t("common:counts.environment", { count: project.environments.length })}
+            {project.environments.length > 0 ? t("page.databases") : ""}
           </p>
         </div>
-        <StaleNotice query={projects} why={TOOL_FAILED}>
-          Le projet n'a pas pu être relu : il est montré tel qu'il était.
+        <StaleNotice query={projects} why={toolFailed()}>
+          {t("common:stale.project")}
         </StaleNotice>
         <ProjectMatrix project={project} />
       </PageBody>

@@ -14,6 +14,7 @@ import {
   Unplug,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import type { Environment, Project } from "#src/api/generated/api.schemas";
 import { type EnvironmentSummary, summaryOf } from "#src/components/environment-state";
@@ -57,6 +58,7 @@ export function ProjectCard({
   /** `h3` under the heading of its group. */
   heading?: "h2" | "h3";
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const color = project.color ? PLACE_COLOR[project.color] : undefined;
   const opened = usePreference((preferences) => preferences.opened[project.id]);
   const dev = defaultEnvironmentOf(project);
@@ -89,7 +91,10 @@ export function ProjectCard({
           </Link>
         </Heading>
         {project.tags.length > 0 && (
-          <ul aria-label={`Tags de ${project.name}`} className="flex min-w-0 flex-wrap gap-1.5">
+          <ul
+            aria-label={t("card.tags", { name: project.name })}
+            className="flex min-w-0 flex-wrap gap-1.5"
+          >
             {project.tags.map((tag) => (
               <li
                 key={tag}
@@ -108,12 +113,10 @@ export function ProjectCard({
           </p>
         )}
         {project.environments.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Aucun environnement : ajoutez-en un sur la page du projet.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("card.noEnvironment")}</p>
         ) : (
           <ul
-            aria-label={`Environnements de ${project.name}`}
+            aria-label={t("card.environments", { name: project.name })}
             className="flex min-w-0 flex-wrap gap-1.5"
           >
             {project.environments.map((environment) => (
@@ -123,26 +126,30 @@ export function ProjectCard({
         )}
         <div className="mt-auto flex min-w-0 items-center gap-2 border-t pt-2">
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-            {opened ? <OpenedAt at={opened} /> : "Pas encore ouvert ici"}
+            {opened ? <OpenedAt at={opened} /> : t("card.neverOpened")}
           </p>
-          <div role="group" aria-label={`Raccourcis de ${project.name}`} className="flex shrink-0">
+          <div
+            role="group"
+            aria-label={t("card.links", { name: project.name })}
+            className="flex shrink-0"
+          >
             <QuickLink
               link={projectEditorLink(project.slug)}
-              label="Éditeur"
+              label={t("common:nav.editor")}
               project={project.name}
               icon={<CodeXml aria-hidden />}
             />
             {dev && (
               <QuickLink
                 link={runsLink(placeOf(project, dev))}
-                label={`Runs de ${dev.name}`}
+                label={t("card.runsOf", { name: dev.name })}
                 project={project.name}
                 icon={<List aria-hidden />}
               />
             )}
             <QuickLink
               link={projectSettingsLink(project.slug)}
-              label="Réglages"
+              label={t("common:nav.settings")}
               project={project.name}
               icon={<Settings2 aria-hidden />}
             />
@@ -158,18 +165,20 @@ export function ProjectCard({
  * 10/11/2026 18:39:52 », as the viewer reads dates.
  */
 function OpenedAt({ at }: { at: string }) {
+  const { t } = useTranslation("projects");
   const dates = usePreference((preferences) => preferences.dates);
   const now = useNow();
   // Just opened, the clock of the page may still be a few seconds behind: « dans 3 secondes »,
   // or « maintenant », which beside « Ouvert » would read as open now.
   if (dates === "relative" && now - Date.parse(at) < 60_000) {
-    return "Ouvert à l'instant";
+    return t("card.justOpened");
   }
   return (
-    <>
-      {dates === "relative" ? "Ouvert " : "Ouvert le "}
-      <Time value={at} />
-    </>
+    <Trans
+      t={t}
+      i18nKey={dates === "relative" ? "card.openedAgo" : "card.openedOn"}
+      components={{ date: <Time value={at} /> }}
+    />
   );
 }
 
@@ -188,10 +197,11 @@ function QuickLink({
   project: string;
   icon: ReactNode;
 }) {
+  const { t } = useTranslation("projects");
   return (
     <Link
       {...link}
-      aria-label={`${label} de ${project}`}
+      aria-label={t("card.linkOf", { link: label, project })}
       title={label}
       className={cn(buttonVariants({ variant: "ghost", size: "icon-xs" }), "text-muted-foreground")}
     >
@@ -215,10 +225,11 @@ const PROBLEM_ICON: Partial<Record<EnvironmentProblem, LucideIcon>> = {
  * would have to hold the count it shows too (WCAG 2.5.3).
  */
 function EnvironmentPill({ project, environment }: { project: Project; environment: Environment }) {
+  const { t } = useTranslation(["projects", "common"]);
   const ids = placeOf(project, environment);
   const health = useEnvironmentHealth(ids);
   const summary = summaryOf(health.data, health.isError);
-  const label = `${environment.name} : ${summary.text}`;
+  const label = t("common:labelled", { label: environment.name, text: summary.text });
   return (
     <li className="max-w-full min-w-0">
       <Link
@@ -235,7 +246,7 @@ function EnvironmentPill({ project, environment }: { project: Project; environme
         />
         <span className="truncate">{environment.name}</span>
         <SummaryMark summary={summary} />
-        <span className="sr-only"> : {summary.text}</span>
+        <span className="sr-only">{t("common:afterLabel", { text: summary.text })}</span>
       </Link>
     </li>
   );

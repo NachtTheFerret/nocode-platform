@@ -1,11 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderPlus, Plus, Rocket, Search, Tag, Workflow } from "lucide-react";
 import { useId, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useListProjects } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
-import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
+import { QueryState, StaleNotice, toolFailed } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
@@ -15,7 +16,8 @@ import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink } from "#src/components/ui/text-link";
 import { ToggleChip } from "#src/components/ui/toggle-chip";
-import { formatCount, plural } from "#src/lib/format";
+import { shownLanguage } from "#src/i18n/i18n";
+import { formatCount } from "#src/lib/format";
 import { newProjectLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
@@ -32,31 +34,32 @@ export const Route = createFileRoute("/")({
 });
 
 function ProjectsPage() {
+  const { t } = useTranslation(["projects", "common"]);
   const projects = useListProjects();
   return (
     <>
-      <PageTitle parts={["Projets"]} />
+      <PageTitle parts={[t("common:nav.projects")]} />
       <PageHeader
-        crumbs={[{ label: "Projets" }]}
+        crumbs={[{ label: t("common:nav.projects") }]}
         actions={
           <HeaderAction
             icon={<Plus aria-hidden />}
-            label="Nouveau projet"
+            label={t("common:actions.newProject")}
             link={newProjectLink()}
           />
         }
       />
       <PageBody>
-        <PageHeading>Projets</PageHeading>
-        <StaleNotice query={projects} why={TOOL_FAILED}>
-          Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+        <PageHeading>{t("common:nav.projects")}</PageHeading>
+        <StaleNotice query={projects} why={toolFailed()}>
+          {t("common:stale.projects")}
         </StaleNotice>
         {/* The height of a card while it loads. */}
         <div className={cn("min-w-0", projects.isPending && "min-h-40")}>
           <QueryState
             query={projects}
-            loading="Chargement des projets…"
-            error="Les projets n'ont pas pu se charger."
+            loading={t("common:loading.projects")}
+            error={t("common:failed.projects")}
           >
             {(data) =>
               data.projects.length === 0 ? (
@@ -74,12 +77,13 @@ function ProjectsPage() {
 
 /** The steps of a first project, before there is one (F-projets, « Premier lancement »). */
 const STEPS = [
-  { icon: FolderPlus, text: "Créez un projet, avec ou sans dépôt" },
-  { icon: Workflow, text: "Dessinez vos workflows dans l'éditeur" },
-  { icon: Rocket, text: "Testez sur Local, puis déployez" },
-];
+  { icon: FolderPlus, name: "create" },
+  { icon: Workflow, name: "draw" },
+  { icon: Rocket, name: "deploy" },
+] as const;
 
 function FirstLaunch() {
+  const { t } = useTranslation("projects");
   const heading = useId();
   return (
     <section
@@ -87,11 +91,11 @@ function FirstLaunch() {
       className="mx-auto flex max-w-[34rem] flex-col items-center gap-5 py-10 text-center text-balance"
     >
       <h2 id={heading} className="text-base font-semibold">
-        Créez votre premier projet
+        {t("home.first")}
       </h2>
       <ol className="grid w-full gap-4 sm:grid-cols-3">
-        {STEPS.map(({ icon: Icon, text }, index) => (
-          <li key={text} className="flex flex-col items-center gap-2 text-sm">
+        {STEPS.map(({ icon: Icon, name }, index) => (
+          <li key={name} className="flex flex-col items-center gap-2 text-sm">
             <span
               aria-hidden
               className="grid size-16 place-items-center rounded-[14px] bg-primary/10 text-primary"
@@ -103,13 +107,13 @@ function FirstLaunch() {
               <span aria-hidden className="font-mono text-muted-foreground">
                 {index + 1}
               </span>{" "}
-              {text}
+              {t(`home.steps.${name}`)}
             </span>
           </li>
         ))}
       </ol>
       <Link {...newProjectLink()} className={buttonVariants()}>
-        <Plus aria-hidden /> Créer un projet
+        <Plus aria-hidden /> {t("home.create")}
       </Link>
     </section>
   );
@@ -128,8 +132,8 @@ function matches(project: Project, words: string[]) {
   return words.every((word) => haystack.includes(word));
 }
 
-function sortedFr(values: Iterable<string>) {
-  return [...values].toSorted((a, b) => a.localeCompare(b, "fr"));
+function sorted(values: Iterable<string>) {
+  return [...values].toSorted((a, b) => a.localeCompare(b, shownLanguage()));
 }
 
 /** The tags of the projects, each once whatever its case, as the first project gives it. */
@@ -140,7 +144,7 @@ function tagsOf(projects: Project[]) {
       tags.set(plain(tag), tag);
     }
   }
-  return sortedFr(tags.values());
+  return sorted(tags.values());
 }
 
 const sameTag = (a: string, b: string) => plain(a) === plain(b);
@@ -150,6 +154,7 @@ const sameTag = (a: string, b: string) => plain(a) === plain(b);
  * each when one has a group, those with none last.
  */
 function ProjectList({ projects }: { projects: Project[] }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   const filters = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -157,7 +162,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
   const [query, setQuery] = useState(filters.q ?? "");
   const chosen = filters.tags ?? [];
   const tags = tagsOf(projects);
-  const groups = sortedFr(new Set(projects.flatMap((project) => project.group ?? [])));
+  const groups = sorted(new Set(projects.flatMap((project) => project.group ?? [])));
   const group =
     filters.group !== undefined && groups.includes(filters.group) ? filters.group : undefined;
   const words = plain(query).split(/\s+/).filter(Boolean);
@@ -195,7 +200,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="relative flex max-w-full min-w-0 flex-[0_1_18rem] items-center">
           <label htmlFor={`${id}-search`} className="sr-only">
-            Chercher un projet
+            {t("home.search")}
           </label>
           <Search
             aria-hidden
@@ -205,7 +210,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
             id={`${id}-search`}
             type="search"
             value={query}
-            placeholder="Chercher un projet"
+            placeholder={t("home.search")}
             autoComplete="off"
             spellCheck={false}
             className="pl-8"
@@ -218,7 +223,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
         {tags.length > 0 && (
           <div
             role="group"
-            aria-label="Filtrer par tag"
+            aria-label={t("home.filterByTag")}
             className="flex min-w-0 flex-wrap items-center gap-1.5"
           >
             <Tag aria-hidden className="size-3.5 text-muted-foreground" />
@@ -236,7 +241,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
         {groups.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <label htmlFor={`${id}-group`} className="text-sm text-muted-foreground">
-              Groupe
+              {t("common:fields.group")}
             </label>
             <Select
               id={`${id}-group`}
@@ -245,7 +250,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
                 filter({ group: event.target.value === "" ? undefined : event.target.value })
               }
             >
-              <option value="">Tous</option>
+              <option value="">{t("home.allGroups")}</option>
               {groups.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -257,10 +262,13 @@ function ProjectList({ projects }: { projects: Project[] }) {
       </div>
       {shown.length === 0 ? (
         <p className="text-muted-foreground">
-          Aucun projet ne répond à ces filtres.{" "}
-          <button type="button" className={sentenceLink} onClick={clear}>
-            Retirer les filtres
-          </button>
+          <Trans
+            t={t}
+            i18nKey="home.noMatch"
+            components={{
+              button: <button type="button" className={sentenceLink} onClick={clear} />,
+            }}
+          />
         </p>
       ) : sections === undefined ? (
         <CardGrid projects={shown} heading="h2" />
@@ -268,15 +276,22 @@ function ProjectList({ projects }: { projects: Project[] }) {
         sections.map((section) => (
           <section
             key={section.name ?? ""}
-            aria-label={`Groupe ${section.name ?? "sans groupe"}`}
+            aria-label={
+              section.name === null
+                ? t("home.noGroupLabel")
+                : t("common:groupNamed", { name: section.name })
+            }
             className="flex min-w-0 flex-col gap-2"
           >
             <h2 className="flex items-baseline gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              {section.name ?? "Sans groupe"}
+              {section.name ?? t("common:noGroup")}
               <span className="font-mono font-medium tracking-normal">
                 <span className="sr-only">, </span>
                 {formatCount(section.projects.length)}
-                <span className="sr-only"> {plural(section.projects.length, "projet")}</span>
+                <span className="sr-only">
+                  {" "}
+                  {t("home.projectsCounted", { count: section.projects.length })}
+                </span>
               </span>
             </h2>
             <CardGrid projects={section.projects} heading="h3" />

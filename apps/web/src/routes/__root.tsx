@@ -6,6 +6,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { AppSidebar, NavigationDrawer, type Opens } from "#src/components/app-sidebar";
 import { showLanguage } from "#src/i18n/i18n";
@@ -101,6 +102,7 @@ function useEnvironmentShortcut(
 }
 
 function Layout() {
+  const { t } = useTranslation("shell");
   const main = useRef<HTMLElement>(null);
   const page = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
   const first = useRef(true);
@@ -144,11 +146,9 @@ function Layout() {
     showLanguage(language).catch(() => {});
   }, [language]);
 
-  const [palette, setPalette, paletteFocus, paletteFailed] = useDialogState(
-    "La palette n'a pas pu se charger.",
-  );
+  const [palette, setPalette, paletteFocus, paletteFailed] = useDialogState(t("palette.failed"));
   const [shortcuts, setShortcuts, shortcutsFocus, shortcutsFailed] = useDialogState(
-    "Les raccourcis n'ont pas pu se charger.",
+    t("shortcuts.failed"),
   );
   const wide = useWide();
   // A failure here is no one's: the dialog asked for tries again, and says it if it fails.
@@ -203,7 +203,7 @@ function Layout() {
         }}
         className="sr-only z-50 rounded-md bg-background text-sm font-medium ring-2 ring-ring focus:not-sr-only focus:fixed focus:top-(--safe-top) focus:left-2 focus:mt-2 focus:px-3 focus:py-2"
       >
-        Aller au contenu
+        {t("nav.skip")}
       </a>
       {wide && <AppSidebar {...opens} />}
       {/* Its portal mounts only while it is open: it reads nothing until then. */}

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import type { Project, Projects } from "#src/api/generated/api.schemas";
 import { errorMessage } from "#src/components/form";
+import { i18n } from "#src/i18n/i18n";
 
 /** The project in the list of the projects, changed: its pages read it from there. */
 export function useWriteProject() {
@@ -32,10 +33,10 @@ export function refusalOf(error: Error & { status?: number }) {
   const message = errorMessage(error);
   if (error.status === 409) {
     if (/application named/.test(message)) {
-      return "Ce projet a déjà une application de ce nom.";
+      return i18n.t("projects:newApplication.nameTaken");
     }
     if (/has its folder/.test(message)) {
-      return "Son dossier est revenu dans le dépôt : elle n'est plus à supprimer.";
+      return i18n.t("projects:applications.folderBack");
     }
   }
   return message;

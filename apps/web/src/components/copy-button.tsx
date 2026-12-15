@@ -1,5 +1,6 @@
 import { Check, Copy, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { IconButton } from "#src/components/ui/icon-button";
 import { copyAndAnnounce } from "#src/lib/clipboard";
@@ -21,6 +22,7 @@ export function CopyButton({
   label: string;
   className?: string;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state === "idle") {
@@ -34,7 +36,7 @@ export function CopyButton({
   return (
     <IconButton
       label={label}
-      title={state === "failed" ? "La copie a échoué" : label}
+      title={state === "failed" ? t("common:copy.failed") : label}
       data-state={state}
       className={cn("relative text-muted-foreground", className)}
       onClick={async (event) => {
@@ -94,13 +96,14 @@ export function LongValue({
   );
 }
 
-export function ShortId({ id, label = "Copier l'identifiant" }: { id: string; label?: string }) {
+export function ShortId({ id, label }: { id: string; label?: string }) {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <span className="inline-flex items-center gap-0.5">
       <code title={id} className="font-mono text-xs text-muted-foreground">
         {shortId(id)}
       </code>
-      <CopyButton value={id} label={label} />
+      <CopyButton value={id} label={label ?? t("common:copy.id")} />
     </span>
   );
 }

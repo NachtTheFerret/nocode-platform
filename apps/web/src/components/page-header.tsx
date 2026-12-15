@@ -3,11 +3,13 @@ import type { PlaceColor } from "@repo/schemas";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { EnvironmentSwitch } from "#src/components/environment-switch";
 import { PageProjectStatus } from "#src/components/project-status";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { i18n } from "#src/i18n/i18n";
 import { accentOf } from "#src/lib/appearance";
 import { isProduction } from "#src/lib/environment";
 import {
@@ -38,7 +40,9 @@ export function projectCrumb(
   { project, missing }: { project: { name: string } | undefined; missing: boolean },
 ): Crumb {
   return {
-    label: project?.name ?? (missing ? "Projet introuvable" : "Projet"),
+    label:
+      project?.name ??
+      (missing ? i18n.t("common:missing.project") : i18n.t("common:words.project")),
     link: projectLink(ref),
   };
 }
@@ -54,9 +58,10 @@ export function environmentCrumbs(
   ...tail: Crumb[]
 ): Crumb[] {
   const environment =
-    names.environment ?? (names.missing ? "Environnement introuvable" : "Environnement");
+    names.environment ??
+    (names.missing ? i18n.t("common:missing.environment") : i18n.t("common:words.environment"));
   return [
-    { label: names.project ?? "Projet", link: projectLink(ids.project) },
+    { label: names.project ?? i18n.t("common:words.project"), link: projectLink(ids.project) },
     {
       label: environment,
       link: overviewLink(ids),
@@ -68,7 +73,7 @@ export function environmentCrumbs(
 
 /** The crumb of the runs of an environment, under it. */
 export function runsCrumb(ids: EnvironmentPlace): Crumb {
-  return { label: "Runs", link: runsLink(ids) };
+  return { label: i18n.t("common:nav.runs"), link: runsLink(ids) };
 }
 
 /**
@@ -76,9 +81,10 @@ export function runsCrumb(ids: EnvironmentPlace): Crumb {
  * of its own, never the red of a failure, which a healthy production would wear for nothing.
  */
 export function ProductionMark({ name }: { name: string }) {
+  const { t } = useTranslation("shell");
   return isProduction(name) ? (
     <span className="rounded border border-production/50 px-1 font-mono text-[0.68rem] font-medium tracking-wider text-production uppercase">
-      prod
+      {t("production")}
     </span>
   ) : null;
 }
@@ -103,6 +109,7 @@ export function PageHeader({
   /** The state of the project says whether Local answers too: the editor, which tests on it. */
   local?: boolean;
 }) {
+  const { t } = useTranslation("shell");
   const trail = crumbs.length > 1;
   return (
     // Opaque: a blur would be computed again on every frame of a scroll, for a shade hardly seen.
@@ -123,7 +130,7 @@ export function PageHeader({
           render={
             <IconButton
               size="icon-sm"
-              label="Ouvrir la navigation"
+              label={t("nav.open")}
               shortcut="sidebar"
               className="lg:hidden"
             />
@@ -213,10 +220,10 @@ export function PageHeader({
         {/* Production stands out on every page of it; another environment is named by the switch. */}
         {environment && isProduction(environment.name) && (
           <span
-            title={`Environnement ${environment.name}`}
+            title={t("environmentNamed", { name: environment.name })}
             className="shrink-0 rounded border border-production/50 bg-production/10 px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider text-production uppercase"
           >
-            PROD
+            {t("productionMark")}
           </span>
         )}
         <PageProjectStatus local={local} />

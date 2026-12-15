@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, FolderGit2, Sparkles, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import {
   createProject,
@@ -59,13 +60,14 @@ type Started = { project: Project; branch: string; from: string; took: number };
  * without its repository is not saved twice: only the fields of its repository are left.
  */
 function NewProjectPage() {
+  const { t } = useTranslation(["projects", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { here, stays } = useStaysOn();
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState("");
-  const [application, setApplication] = useState("API principale");
+  const [application, setApplication] = useState(() => t("new.defaultApplication"));
   const [repository, setRepository] = useState<RepositoryStart>(NEW_START);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -161,13 +163,11 @@ function NewProjectPage() {
       setPhase("failed");
       const refused = (error as { info?: { problem?: string } }).info?.problem === "remote_auth";
       if (refused) {
-        setErrors({ token: "Refusé par le dépôt distant" });
+        setErrors({ token: t("new.tokenRefused") });
         setRemoteOpen(true);
         setRefusals((count) => count + 1);
       }
-      setFailure(
-        `Le projet est enregistré, mais pas encore son dépôt. ${repositoryRefusal(error)}`,
-      );
+      setFailure(t("new.repositoryFailed", { reason: repositoryRefusal(error) }));
       return;
     }
   };
@@ -182,7 +182,7 @@ function NewProjectPage() {
   const host = hostOf(repository.url);
   const steps: StartStep[] = [
     {
-      label: "Enregistrer le projet",
+      label: t("new.saveProject"),
       state:
         created !== undefined || phase === "repository" || phase === "started"
           ? "done"
@@ -193,10 +193,12 @@ function NewProjectPage() {
     },
     {
       label: !empty
-        ? `Récupérer le dépôt${host ? ` ${host}` : ""}`
+        ? host
+          ? t("new.fetchFrom", { host })
+          : t("new.fetch")
         : host
-          ? `Écrire le monorepo de départ et le pousser vers ${host}`
-          : "Écrire le monorepo de départ",
+          ? t("new.writeAndPush", { host })
+          : t("new.write"),
       state:
         phase === "started"
           ? "done"
@@ -211,7 +213,7 @@ function NewProjectPage() {
 
   const urlField = (
     <Field data-invalid={errors.url !== undefined}>
-      <FieldLabel htmlFor={`${id}-url`}>Adresse du dépôt</FieldLabel>
+      <FieldLabel htmlFor={`${id}-url`}>{t("new.url")}</FieldLabel>
       <Input
         id={`${id}-url`}
         type="url"
@@ -224,9 +226,7 @@ function NewProjectPage() {
         onChange={(event) => set({ url: event.target.value })}
       />
       <FieldDescription id={`${id}-url-hint`}>
-        {empty
-          ? "Un dépôt vide, chez n'importe quel hébergeur."
-          : "En https, chez n'importe quel hébergeur : l'outil en reprend toutes les branches."}
+        {empty ? t("new.emptyUrlHint") : t("new.urlHint")}
       </FieldDescription>
       {errors.url !== undefined && <FieldError errors={[{ message: errors.url }]} />}
     </Field>
@@ -242,10 +242,15 @@ function NewProjectPage() {
 
   return (
     <>
-      <PageTitle parts={["Nouveau projet"]} />
-      <PageHeader crumbs={[{ label: "Projets", link: homeLink() }, { label: "Nouveau projet" }]} />
+      <PageTitle parts={[t("common:actions.newProject")]} />
+      <PageHeader
+        crumbs={[
+          { label: t("common:nav.projects"), link: homeLink() },
+          { label: t("common:actions.newProject") },
+        ]}
+      />
       <PageBody width="form" className="gap-6">
-        <PageHeading>Nouveau projet</PageHeading>
+        <PageHeading>{t("common:actions.newProject")}</PageHeading>
         <form
           ref={form}
           noValidate
@@ -264,7 +269,7 @@ function NewProjectPage() {
                 className="flex flex-col gap-3 rounded-xl border bg-card p-4"
               >
                 <h2 id={`${id}-start`} className="text-base font-semibold">
-                  Point de départ du projet
+                  {t("new.start")}
                 </h2>
                 <RadioGroup
                   value={repository.start}
@@ -279,17 +284,16 @@ function NewProjectPage() {
                   <StartCard
                     value="empty"
                     icon={<Sparkles aria-hidden className="size-4" />}
-                    title="Partir de zéro"
+                    title={t("new.scratch")}
                   >
-                    Le code vit sur le serveur d'exécution, avec son propre git. Vous relierez un
-                    dépôt plus tard.
+                    {t("new.scratchHint")}
                   </StartCard>
                   <StartCard
                     value="remote"
                     icon={<FolderGit2 aria-hidden className="size-4" />}
-                    title="Relier un dépôt existant"
+                    title={t("new.link")}
                   >
-                    Un monorepo créé par l'outil, ou écrit à la main avec ses conventions.
+                    {t("new.linkHint")}
                   </StartCard>
                 </RadioGroup>
               </section>
@@ -300,15 +304,15 @@ function NewProjectPage() {
               className="flex flex-col gap-4 rounded-xl border bg-card p-4"
             >
               <h2 id={`${id}-project`} className="text-base font-semibold">
-                {created === undefined ? "Projet et dépôt" : "Dépôt du projet"}
+                {created === undefined ? t("new.projectAndRepository") : t("new.projectRepository")}
               </h2>
               {created === undefined && (
                 <Field data-invalid={errors.name !== undefined}>
-                  <FieldLabel htmlFor={`${id}-name`}>Nom du projet</FieldLabel>
+                  <FieldLabel htmlFor={`${id}-name`}>{t("new.name")}</FieldLabel>
                   <Input
                     id={`${id}-name`}
                     value={name}
-                    placeholder="Boutique"
+                    placeholder={t("new.namePlaceholder")}
                     autoComplete="off"
                     aria-invalid={errors.name !== undefined}
                     onChange={(event) => setName(event.target.value)}
@@ -319,7 +323,7 @@ function NewProjectPage() {
               {empty ? (
                 <>
                   <Field data-invalid={errors.defaultBranch !== undefined}>
-                    <FieldLabel htmlFor={`${id}-branch`}>Branche principale</FieldLabel>
+                    <FieldLabel htmlFor={`${id}-branch`}>{t("new.mainBranch")}</FieldLabel>
                     <Input
                       id={`${id}-branch`}
                       value={repository.defaultBranch}
@@ -336,17 +340,23 @@ function NewProjectPage() {
                     {/* The editor opens on the branch of Local, which the executor makes from
                         this one when it first needs it (ADR 0020): said before it surprises. */}
                     <FieldDescription id={`${id}-branch-hint`}>
-                      L'outil fait aussi la branche <code>{branchOf("dev")}</code> depuis celle-ci :
-                      l'éditeur y travaille, Local et Dev la suivent. Staging suit{" "}
-                      <code>{branchOf("staging")}</code> et Production{" "}
-                      <code>{repository.defaultBranch || branchOf("production")}</code> : ils
-                      reçoivent le travail de <code>{branchOf("dev")}</code> quand vous le fusionnez
-                      dans ces branches, sur le dépôt distant.
+                      <Trans
+                        t={t}
+                        i18nKey="new.branchHint"
+                        values={{
+                          dev: branchOf("dev"),
+                          staging: branchOf("staging"),
+                          production: repository.defaultBranch || branchOf("production"),
+                        }}
+                        components={{ code: <code /> }}
+                      />
                     </FieldDescription>
                   </Field>
                   {created === undefined && (
                     <Field data-invalid={errors.application !== undefined}>
-                      <FieldLabel htmlFor={`${id}-application`}>Première application</FieldLabel>
+                      <FieldLabel htmlFor={`${id}-application`}>
+                        {t("new.firstApplication")}
+                      </FieldLabel>
                       <div className="flex items-center gap-2">
                         <Input
                           id={`${id}-application`}
@@ -361,7 +371,12 @@ function NewProjectPage() {
                           id={`${id}-application-folder`}
                           className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                         >
-                          <span className="sr-only">Dans le dossier </span>apps/{FIRST_FOLDER}
+                          <Trans
+                            t={t}
+                            i18nKey="new.inFolder"
+                            values={{ folder: `apps/${FIRST_FOLDER}` }}
+                            components={{ hidden: <span className="sr-only" /> }}
+                          />
                         </span>
                       </div>
                       {errors.application !== undefined && (
@@ -379,8 +394,15 @@ function NewProjectPage() {
                         aria-hidden
                         className="size-4 text-muted-foreground transition-transform duration-fast group-open:rotate-90"
                       />
-                      Dépôt distant
-                      <span className="font-normal text-muted-foreground">(facultatif)</span>
+                      <span>
+                        <Trans
+                          t={t}
+                          i18nKey="new.remote"
+                          components={{
+                            optional: <span className="font-normal text-muted-foreground" />,
+                          }}
+                        />
+                      </span>
                     </summary>
                     <div className="grid gap-4 border-t p-3 @lg/page:grid-cols-2">
                       {urlField}
@@ -393,8 +415,7 @@ function NewProjectPage() {
                         aria-hidden
                         className="mt-0.5 size-4 shrink-0 text-status-waiting"
                       />
-                      Sans dépôt distant, le code ne vit que sur le serveur d'exécution. Vous
-                      pourrez en relier un dans Réglages du projet › Dépôt.
+                      {t("new.noRemoteHint")}
                     </p>
                   )}
                 </>
@@ -431,7 +452,7 @@ function NewProjectPage() {
               <FirstStart
                 name={created?.name ?? name}
                 steps={steps}
-                note={empty ? "Le projet s'ouvrira dans l'éditeur à la fin." : undefined}
+                note={empty ? t("firstStart.opensAtEnd") : undefined}
               />
             )
           )}
@@ -439,21 +460,32 @@ function NewProjectPage() {
           <FormError message={failure} />
           {created && phase !== "started" && (
             <p className="text-sm">
-              Réessayez, ou{" "}
-              <Link {...projectSettingsLink(created.slug, "repository")} className={sentenceLink}>
-                créez le dépôt plus tard dans les réglages du projet
-              </Link>
-              .
+              <Trans
+                t={t}
+                i18nKey="new.tryAgain"
+                components={{
+                  settings: (
+                    <Link
+                      {...projectSettingsLink(created.slug, "repository")}
+                      className={sentenceLink}
+                    />
+                  ),
+                }}
+              />
             </p>
           )}
           {/* Made: what is left is followed above, and opens the editor. */}
           {phase !== "started" && (
             <div className="flex flex-wrap items-center justify-end gap-2">
               <Link {...homeLink()} className={buttonVariants({ variant: "ghost" })}>
-                Annuler
+                {t("common:actions.cancel")}
               </Link>
               <Button type="submit" disabled={sending}>
-                {!empty ? "Relier ce dépôt" : created ? "Créer le dépôt" : "Créer le projet"}
+                {!empty
+                  ? t("new.linkAction")
+                  : created
+                    ? t("new.createRepository")
+                    : t("new.create")}
               </Button>
             </div>
           )}

@@ -2,6 +2,7 @@ import { Drawer } from "@base-ui/react/drawer";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Keyboard, PanelLeftClose, PanelLeftOpen, Search, Settings, X } from "lucide-react";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { PlaceLink, RAIL_ITEM, ROW, SidebarPlace } from "#src/components/sidebar-place";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -35,10 +36,11 @@ export interface Opens {
  * check every environment every 10 s.
  */
 export function AppSidebar(opens: Opens) {
+  const { t } = useTranslation("shell");
   const rail = usePreference((preferences) => preferences.sidebar) !== "open";
   return (
     <nav
-      aria-label="Navigation"
+      aria-label={t("nav.label")}
       className={cn(
         "sticky top-0 flex h-dvh shrink-0 flex-col border-r bg-sidebar text-sm text-sidebar-foreground",
         // 44 px targets in the rail of a touch screen, with its padding.
@@ -55,6 +57,7 @@ export function AppSidebar(opens: Opens) {
  * a tap outside, or a link. No swipe from the edge opens it: that is the back gesture of a phone.
  */
 export function NavigationDrawer({ onOpenPalette, onOpenShortcuts }: Opens) {
+  const { t } = useTranslation("shell");
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const shown = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
   const wide = useWide();
@@ -119,10 +122,10 @@ export function NavigationDrawer({ onOpenPalette, onOpenShortcuts }: Opens) {
             onKeyDown={() => (input.current = "keyboard")}
             className="flex h-dvh w-[min(18rem,calc(100vw-3.5rem))] motion-drawer-left flex-col border-r bg-sidebar pt-(--safe-top) pb-(--safe-bottom) pl-(--safe-left) text-sm text-sidebar-foreground shadow-2xl outline-none"
           >
-            <Drawer.Title className="sr-only">Navigation</Drawer.Title>
+            <Drawer.Title className="sr-only">{t("nav.label")}</Drawer.Title>
             {/* Its content: a mouse selects and clicks there; a finger still swipes it away. */}
             <Drawer.Content className="flex min-h-0 flex-1 flex-col" onClick={onClick}>
-              <nav aria-label="Navigation" className="flex min-h-0 flex-1 flex-col">
+              <nav aria-label={t("nav.label")} className="flex min-h-0 flex-1 flex-col">
                 <SidebarContent
                   rail={false}
                   inDrawer
@@ -155,6 +158,7 @@ function SidebarContent({
   onOpenPalette,
   onOpenShortcuts,
 }: Opens & { rail: boolean; inDrawer?: boolean }) {
+  const { t } = useTranslation(["shell", "common"]);
   return (
     <>
       <div className={cn("flex shrink-0 flex-col gap-1 p-2 pb-0", rail && "items-center")}>
@@ -171,13 +175,11 @@ function SidebarContent({
               aria-hidden
               className="grid size-6 shrink-0 place-items-center rounded-md bg-primary text-[0.7rem] font-bold text-primary-foreground before:content-['nc']"
             />
-            {!rail && <span className="truncate">Outil no-code</span>}
+            {!rail && <span className="truncate">{t("common:appName")}</span>}
           </Link>
           {inDrawer ? (
             <Drawer.Close
-              render={
-                <IconButton size="icon-sm" className="ml-auto" label="Fermer la navigation" />
-              }
+              render={<IconButton size="icon-sm" className="ml-auto" label={t("nav.close")} />}
             >
               <X aria-hidden />
             </Drawer.Close>
@@ -185,7 +187,7 @@ function SidebarContent({
             <IconButton
               size="icon-sm"
               className={cn(!rail && "ml-auto")}
-              label={rail ? "Déplier la barre latérale" : "Replier la barre latérale"}
+              label={rail ? t("nav.expand") : t("nav.collapse")}
               shortcut="sidebar"
               onClick={() => setPreferences({ sidebar: rail ? "open" : "closed" })}
             >
@@ -200,8 +202,8 @@ function SidebarContent({
           <button
             type="button"
             onClick={() => onOpenPalette()}
-            title={`Aller à… (${keyLabel(KEYMAP.palette.keys)})`}
-            aria-label="Aller à un projet, un environnement ou un run"
+            title={t("nav.goToWithKey", { key: keyLabel(KEYMAP.palette.keys) })}
+            aria-label={t("nav.goToHint")}
             aria-keyshortcuts={ariaKeyShortcuts(KEYMAP.palette.keys)}
             className={cn(
               "flex items-center gap-2 rounded-md border bg-background/60 text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11",
@@ -209,7 +211,7 @@ function SidebarContent({
             )}
           >
             <Search aria-hidden className="size-4 shrink-0" />
-            {!rail && <span>Aller à…</span>}
+            {!rail && <span>{t("nav.goTo")}</span>}
           </button>
           {!rail && (
             <Kbd className="pointer-events-none absolute top-1/2 right-[calc(0.5rem+1px)] -translate-y-1/2 text-muted-foreground transition-colors group-hover/palette:text-foreground pointer-coarse:hidden">
@@ -231,22 +233,22 @@ function SidebarContent({
         <PlaceLink
           link={settingsLink()}
           icon={<Settings aria-hidden />}
-          label="Réglages"
+          label={t("common:nav.settings")}
           rail={rail}
         />
         {/* A touch screen has no keyboard to learn. */}
         <button
           type="button"
           onClick={() => onOpenShortcuts()}
-          title={`Raccourcis (${keyLabel(KEYMAP.shortcuts.keys)})`}
+          title={t("nav.shortcutsWithKey", { key: keyLabel(KEYMAP.shortcuts.keys) })}
           className={cn(ROW, "pointer-coarse:hidden", rail ? RAIL_ITEM : "px-2 py-1.5")}
         >
           <Keyboard aria-hidden />
           {rail ? (
-            <span className="sr-only">Raccourcis</span>
+            <span className="sr-only">{t("nav.shortcuts")}</span>
           ) : (
             <>
-              <span>Raccourcis</span>
+              <span>{t("nav.shortcuts")}</span>
               <Kbd className="ml-auto">?</Kbd>
             </>
           )}

@@ -163,6 +163,40 @@ class Schema {
   }
 }
 
+/**
+ * The snapshots to rewrite once the migrations of these names are gone: what followed one of them
+ * follows what it followed. For migrations no database has applied (test of 2026-12-15, L6): one
+ * that stays changes nothing of what those that go made.
+ */
+export function without(
+  files: SnapshotFile[],
+  names: ReadonlySet<string>,
+): { path: string; content: string }[] {
+  const snapshots = historyOf(files);
+  const gone = new Map(
+    snapshots
+      .filter((snapshot) => names.has(snapshot.name))
+      .map((snapshot) => [snapshot.raw.id, snapshot.raw.prevIds]),
+  );
+  const standing = (ids: string[]): string[] =>
+    ids.flatMap((id) => {
+      const before = gone.get(id);
+      return before === undefined ? [id] : standing(before);
+    });
+  return changesOf(
+    snapshots
+      .filter((snapshot) => !names.has(snapshot.name))
+      .map((snapshot) => {
+        const prevIds = [...new Set(standing(snapshot.raw.prevIds))];
+        // The first one gone, and not this one: nothing tells what it changes any more.
+        if (snapshot.raw.type === "diff" && prevIds[0] === ORIGIN) {
+          throw new UnknownHistory(snapshot.path);
+        }
+        return { snapshot, raw: { ...snapshot.raw, prevIds } };
+      }),
+  );
+}
+
 /** What a migration follows, near and far, itself included. */
 function ancestorsOf(id: string, byId: Map<string, Snapshot>) {
   const found = new Set<string>();

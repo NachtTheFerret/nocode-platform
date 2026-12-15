@@ -39,7 +39,7 @@ import {
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
-import { chained, UnknownHistory } from "#src/migration-history";
+import { chained, UnknownHistory, without } from "#src/migration-history";
 import { type MigrationCheck, replayMigrations } from "#src/migration-replay";
 import { migrationWarnings, warningLines } from "#src/migration-warnings";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
@@ -172,6 +172,11 @@ export type MigrationsInput = {
    * those drizzle-kit finds in conflict, and writes none after.
    */
   repair?: { message: string } | undefined;
+  /**
+   * Removes these migrations first, by their folders, in a commit of its own with this message:
+   * all those that block Dev (`blockingMigrations`), none else.
+   */
+  remove?: { message: string; migrations: string[] } | undefined;
 };
 
 /** drizzle-kit generate of a project, as its package has it. */
@@ -186,6 +191,8 @@ const MANIFESTS = /(?:^|\/)package\.json$|^pnpm-workspace\.yaml$/;
 
 /** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
 const MIGRATIONS = "packages/db/migrations";
+/** The migration a file belongs to: its folder there, its date and its name. */
+const migrationName = (path: string) => path.slice(MIGRATIONS.length + 1).split("/")[0]!;
 
 /**
  * What the comparison of two branches lists (ADR 0029): enough commits and files for a page to
@@ -719,6 +726,10 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       await repository.requireHead(branch);
     });
+    if (input.remove) {
+      const { message, migrations } = input.remove;
+      await this.removeMigrations(projectId, { ...input, message }, migrations);
+    }
     if (input.repair) await this.repairMigrations(projectId, { ...input, ...input.repair });
     const job = newJob(branch, "migrations");
     if (input.hints && input.hints.length > 0) job.hints = input.hints;
@@ -764,23 +775,90 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       return repository.snapshots(input.branch, COMPARE_LIMITS.migrations);
     });
+    await this.commitHistory(projectId, input, head, () => chained(files));
+  }
+
+  /**
+   * The migration that does not apply in Dev, as its last deploy of this branch that came to them
+   * said, and the ones to remove for the next to go: itself and those after it, of which Dev has
+   * applied none. drizzle applies what is missing in the order of the names, in one transaction:
+   * while it is there, no commit reaches Dev (test of 2026-12-15, L6). None when nothing fails, or
+   * the branch lost it since.
+   */
+  async blockingMigrations(projectId: string, branch: string) {
+    const none = { failed: null, migrations: [] as string[] };
+    const id = validProjectId(projectId);
+    const config = await this.devStore.read(id);
+    if (!config) throw new NotFound("This project has no Dev", "no_dev");
+    if (config.branch !== branchName(branch)) return none;
+    const step = this.board
+      .list(id, branch, "dev")
+      .map((job) => job.steps.find(({ name }) => name === "migrate"))
+      .find((found) => found?.status === "passed" || found?.status === "failed");
+    const failed =
+      step?.status === "failed" ? /^Migration (\S+) failed: /m.exec(step.output)?.[1] : undefined;
+    if (failed === undefined) return none;
+    const { paths } = await this.locks.read(id, async () => {
+      const { repository } = await this.repository(id);
+      return repository.snapshots(branch, COMPARE_LIMITS.migrations);
+    });
+    const names = new Set(paths.map(migrationName));
+    const applied = new Set(
+      await this.devBackends.appliedMigrations(projectUser(id), config.databasePassword),
+    );
+    // Applied since, or no longer there: it blocks nothing.
+    if (!names.has(failed) || applied.has(failed)) return none;
+    return {
+      failed,
+      migrations: [...names].filter((name) => name >= failed && !applied.has(name)).sort(),
+    };
+  }
+
+  /**
+   * Commits a branch without the migrations that block Dev, those the person saw: others since, or
+   * a deploy that may be applying them, refuse it.
+   */
+  private async removeMigrations(projectId: string, input: LockfileInput, names: string[]) {
+    const changed = () =>
+      new Conflict("The migrations that block Dev are not these any more", "migrations_changed");
+    const deploying = this.board
+      .list(projectId, undefined, "dev")
+      .some((job) => job.status === "queued" || job.status === "running");
+    if (deploying) throw changed();
+    const { migrations } = await this.blockingMigrations(projectId, input.branch);
+    if (migrations.length === 0 || migrations.join("\n") !== names.toSorted().join("\n")) {
+      throw changed();
+    }
+    const { head, paths, files } = await this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.snapshots(input.branch, COMPARE_LIMITS.migrations);
+    });
+    const gone = new Set(migrations);
+    await this.commitHistory(projectId, input, head, () => [
+      ...paths
+        .filter((path) => gone.has(migrationName(path)))
+        .map((path) => ({ path, content: null })),
+      ...without(files, gone),
+    ]);
+  }
+
+  /** Commits what a change of the history of the migrations gives, on the head it was read from. */
+  private async commitHistory(
+    projectId: string,
+    { branch, message, author, token }: LockfileInput,
+    head: string,
+    change: () => Change[],
+  ) {
     let changes: Change[];
     try {
-      changes = chained(files);
+      changes = change();
     } catch (error) {
       if (!(error instanceof UnknownHistory)) throw error;
       throw new Conflict(error.message, "migrations_unreadable", [error.path]);
     }
     if (changes.length === 0) return;
-    // On the commit it was read from: a branch that moved meanwhile refuses it.
-    await this.commit(projectId, {
-      branch: input.branch,
-      parent: head,
-      message: input.message,
-      author: input.author,
-      changes,
-      token: input.token,
-    });
+    // A branch that moved meanwhile refuses it.
+    await this.commit(projectId, { branch, parent: head, message, author, changes, token });
   }
 
   /**

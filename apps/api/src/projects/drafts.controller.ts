@@ -28,6 +28,7 @@ import {
   ApiPayloadTooLargeResponse,
 } from "@nestjs/swagger";
 import {
+  blockingMigrationsSchema,
   branchNameSchema,
   commitDraftsSchema,
   committedSchema,
@@ -313,12 +314,33 @@ export class DraftsController {
   @OnTheDrafts()
   @SerializeOptions({ schema: jobSchema })
   @ApiAcceptedResponse({ standardSchema: jobSchema })
-  @ApiConflictResponse({ description: "The branch is protected", standardSchema: error })
+  @ApiConflictResponse({
+    description:
+      "The branch is protected; the history cannot be read (migrations_unreadable), or the migrations to remove are not those that block Dev (migrations_changed), or another environment may have applied one (migrations_elsewhere): nothing is committed",
+    standardSchema: error,
+  })
   startMigrations(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: startMigrationsSchema }) body: z.output<typeof startMigrationsSchema>,
   ) {
     return this.drafts.migrate(projectId, body);
+  }
+
+  /**
+   * The migration that does not apply in Dev, as its last deploy of the branch said, and those to
+   * remove for the next ones to go: asked with `remove`, none else.
+   */
+  @Get("migrations/blocking")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: blockingMigrationsSchema })
+  @ApiOkResponse({
+    standardSchema: blockingMigrationsSchema.meta({ id: "BlockingMigrations" }),
+  })
+  readBlockingMigrations(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: branchQuery }) query: z.output<typeof branchQuery>,
+  ) {
+    return this.drafts.blockingMigrations(projectId, query.branch);
   }
 
   /**

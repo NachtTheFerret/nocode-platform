@@ -228,6 +228,37 @@ export class DevBackends {
     });
   }
 
+  /**
+   * The names of the migrations the database of a project's Dev has applied, as drizzle keeps them
+   * there. Read as the project's own role, in the time of a page; none before the first.
+   */
+  async appliedMigrations(name: string, password: string): Promise<string[]> {
+    const client = new pg.Client({
+      connectionString: this.databaseUrlFor(name, password),
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 10_000,
+    });
+    // Ended by Postgres, or the network: the query that runs says it.
+    client.on("error", () => {});
+    try {
+      await client.connect();
+      const { rows: tables } = await client.query<{ found: string | null }>(
+        "SELECT to_regclass('drizzle.__drizzle_migrations')::text AS found",
+      );
+      if (!tables[0]?.found) return [];
+      const { rows } = await client.query<{ name: string }>(
+        "SELECT name FROM drizzle.__drizzle_migrations WHERE name IS NOT NULL",
+      );
+      return rows.map((row) => row.name);
+    } catch (error) {
+      throw new DevUnavailable("The database of this Dev does not say what it applied", {
+        cause: error,
+      });
+    } finally {
+      await client.end().catch(() => {});
+    }
+  }
+
   /** Removes the database, the role, the Valkey user and the keys of a project's Dev. */
   async drop(name: string) {
     checked(name);

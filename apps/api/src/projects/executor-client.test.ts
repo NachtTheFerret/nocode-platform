@@ -144,7 +144,12 @@ describe("ExecutorClient", () => {
       url: `/v1/projects/${PROJECT}/branch-merges`,
     });
     expect(JSON.parse(received.at(-1)!.body)).toEqual(input);
-    for (const code of ["unrelated_histories", "up_to_date", "migrations_unreadable"] as const) {
+    for (const code of [
+      "unrelated_histories",
+      "up_to_date",
+      "migrations_unreadable",
+      "migrations_changed",
+    ] as const) {
       answer = { status: 409, body: { status: 409, title: "No merge", code } };
       expect(await failure(client.mergeBranches(PROJECT, input))).toMatchObject({
         problem: code,

@@ -34,6 +34,8 @@
     "requestBranch": "A merge request is open on this branch: merge it or close it first.",
     "notMerged": "The branch got a commit no other branch has: read what it holds again before deleting it.",
     "migrationsUnreadable": "The tool cannot read the history of the migrations: a “snapshot.json” is missing, or comes from another version of drizzle-kit. Repair it on your machine.",
+    "migrationsChanged": "These migrations changed since, or a deployment is running: wait for its end, then open this window again.",
+    "migrationsElsewhere": "Another environment may have applied one of these migrations.",
     "remoteRefused": "The remote repository refused: its rules (a protection, a hook) say why. Nothing changed.",
     "tooLarge": "This file is too large for a draft: more than 2 MB.",
     "unformatted": "This code cannot be formatted: {{said}}",

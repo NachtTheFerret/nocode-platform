@@ -489,6 +489,116 @@ describe("the state on the home of the editor", () => {
     expect(said.getByRole("button", { name: "Voir le détail" }).query()).toBeNull();
   });
 
+  // Undoing the change of a table did not free Dev: the migration stayed in the branch, before the
+  // next ones, « Supprimer » greyed on it (test of 2026-12-15, L6).
+  describe("a migration that does not apply (L6)", () => {
+    const [RAYON, BACK] = ["20261215100000_rayon", "20261215110000_rayon_back"];
+    const LIST = "Migrations à retirer";
+    let blocking: { failed: string | null; migrations: string[]; heldBy: string | null };
+    const sent: unknown[] = [];
+
+    /** Opens the window from the badge of a deploy that stopped on it. */
+    async function openRemoval() {
+      sent.length = 0;
+      dev = deployed(
+        job("dev", "failed", [
+          step("build", "passed"),
+          {
+            ...step("migrate", "failed"),
+            output:
+              `api: dist/migrate.js\nMigration ${RAYON} failed: invalid input value for enum ` +
+              'articles_rayon: "boisson"\nStatement: ALTER TABLE …\n',
+          },
+        ]),
+      );
+      worker.use(
+        http.get("*/projects/:projectId/repository/migrations/blocking", ({ request }) =>
+          new URL(request.url).searchParams.get("branch") === "main"
+            ? HttpResponse.json(blocking)
+            : undefined,
+        ),
+        http.post("*/projects/:projectId/repository/migrations", async ({ request }) => {
+          sent.push(await request.json());
+          if (sent.length === 1) {
+            return HttpResponse.json(
+              { problem: "migrations_changed", message: "Not these any more" },
+              { status: 409 },
+            );
+          }
+          dev = deployed(job("dev", "queued", [step("checkout", "pending")]));
+          return HttpResponse.json(job("migrations", "queued", [step("checkout", "pending")]), {
+            status: 202,
+          });
+        }),
+      );
+      const screen = await renderApp(`${editor}?branch=main`);
+      const header = screen.getByRole("group", { name: "État de la branche main" });
+      const badge = header.getByRole("button", {
+        name: "Déploiement de Dev en échec : migrations de la base",
+      });
+      await expect.element(badge, SOON).toBeVisible();
+      await badge.click();
+      const said = screen.getByRole("dialog", { name: "Déploiement de Dev" });
+      await expect
+        .element(said.getByText(/tant qu'elle est dans la branche, aucun commit ne se déploie/))
+        .toMatchTextContent(`La migration ${RAYON} ne s'applique pas à la base de Dev.`);
+      await said.getByRole("button", { name: "Retirer cette migration…" }).click();
+      return {
+        screen,
+        header,
+        removal: screen.getByRole("alertdialog", { name: "Retirer ce qui bloque Dev ?" }),
+      };
+    }
+
+    it("lists it with those after it, removes them, and follows the deploy", async () => {
+      blocking = { failed: RAYON!, migrations: [RAYON!, BACK!], heldBy: null };
+      const { header, removal } = await openRemoval();
+      await expect
+        .element(removal.getByRole("list", { name: LIST }))
+        .toHaveTextContent(`${RAYON}${BACK}`);
+      await expect
+        .element(removal.getByText(/^Dev n'en a rien appliqué : ses données ne bougent pas\./))
+        .toBeVisible();
+
+      const remove = removal.getByRole("button", { name: "Retirer 2 migrations" });
+      await remove.click();
+      await expect
+        .element(removal.getByRole("alert"))
+        .toMatchTextContent("Rien n'est retiré : Ces migrations ont changé depuis");
+      await remove.click();
+      await expect.element(removal).not.toBeInTheDocument();
+      expect(sent).toEqual([
+        { branch: "main", remove: [RAYON, BACK] },
+        { branch: "main", remove: [RAYON, BACK] },
+      ]);
+      await expect
+        .element(header.getByRole("button", { name: /^Déploiement de Dev en cours/ }), SOON)
+        .toBeVisible();
+    });
+
+    it("removes nothing another environment may have applied, and names it", async () => {
+      blocking = { failed: RAYON!, migrations: [RAYON!], heldBy: "Staging" };
+      const { removal } = await openRemoval();
+      await expect
+        .element(removal.getByText(/a peut-être déjà appliqué une de ces migrations/))
+        .toMatchTextContent("Staging a peut-être");
+      await expect.element(removal.getByRole("list", { name: LIST })).toHaveTextContent(RAYON!);
+      expect(removal.getByRole("button", { name: /^Retirer/ }).query()).toBeNull();
+      await removal.getByRole("button", { name: "Fermer" }).click();
+      await expect.element(removal).not.toBeInTheDocument();
+      expect(sent).toEqual([]);
+    });
+
+    it("says there is nothing left to remove, applied since", async () => {
+      blocking = { failed: null, migrations: [], heldBy: null };
+      const { removal } = await openRemoval();
+      await expect
+        .element(removal.getByText(/^Plus rien à retirer : Dev a appliqué cette migration depuis/))
+        .toBeVisible();
+      expect(removal.getByRole("button", { name: /^Retirer/ }).query()).toBeNull();
+    });
+  });
+
   it("says when Dev is not deployed yet, nor the branch checked", async () => {
     dev = { ...deployed(null), commit: null, deployedAt: null };
     checks = [];

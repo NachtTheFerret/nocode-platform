@@ -31,6 +31,7 @@ import {
   useReadDev,
 } from "#src/api/generated/api";
 import type { Job, Project } from "#src/api/generated/api.schemas";
+import { blockingMigration, RemoveMigrationsDialog } from "#src/components/blocking-migrations";
 import { Loading } from "#src/components/load-state";
 import { badgeClassName, type Tone } from "#src/components/project-status";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -500,6 +501,7 @@ export function DevStatus({
   });
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const job = dev.data?.job ?? undefined;
   // A read that fails says nothing here: the home of the editor and the page of Dev say it.
@@ -510,6 +512,7 @@ export function DevStatus({
     : held
       ? t("deploy.held", { environment: environment.name })
       : t("deploy.failed", { environment: environment.name });
+  const blocking = running(job) ? undefined : blockingMigration(job);
   const at = running(job) ? stepAt(job) : held ? t("deploy.heldWhy") : failedStepOf(job);
   const message = at === undefined ? word : t("common:labelled", { label: word, text: at });
   return (
@@ -540,6 +543,31 @@ export function DevStatus({
             ` ${t("deploy.codeBefore", { environment: environment.name })}`}
           {held && ` ${t("deploy.heldUntil")}`}
         </p>
+        {blocking !== undefined && (
+          <>
+            <p className="text-muted-foreground">
+              <Trans
+                t={t}
+                i18nKey="blocking.why"
+                values={{ name: blocking, environment: environment.name }}
+                components={{ code: <code className="font-mono break-all" /> }}
+              />
+            </p>
+            <div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setShown(false);
+                  setRemoving(true);
+                }}
+              >
+                {t("blocking.open")}
+              </Button>
+            </div>
+          </>
+        )}
         <div className="flex items-center gap-1">
           {/* Held, it ran no step: what there is to do is in the badge of the migration. */}
           {!held && (
@@ -576,6 +604,14 @@ export function DevStatus({
             components={{ code: <code className="font-mono" /> }}
           />
         }
+      />
+      <RemoveMigrationsDialog
+        projectId={project.id}
+        branch={job.branch}
+        environment={environment}
+        open={removing}
+        onOpenChange={setRemoving}
+        finalFocus={trigger}
       />
     </>
   );

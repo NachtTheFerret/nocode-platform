@@ -31,7 +31,8 @@ export type ConflictCode =
   | "up_to_date"
   | "default_branch"
   | "branch_not_merged"
-  | "migrations_unreadable";
+  | "migrations_unreadable"
+  | "migrations_changed";
 
 /**
  * What the API asked for clashes with the state of the repository: a 409, with its code, and the
@@ -1991,13 +1992,20 @@ export class Repository {
     return this.readMigrations(source, stdout, limits);
   }
 
-  /** The head of a branch, and the history of its migrations there: each `snapshot.json`. */
+  /**
+   * The head of a branch, the paths of its migrations there, and their history: each
+   * `snapshot.json`.
+   */
   async snapshots(branch: string, limits: CompareLimits["migrations"]) {
     const head = await this.requireHead(branch);
     const folder = repoPath(limits.folder);
     const { stdout } = await this.git(["ls-tree", "-r", "-z", "--name-only", head, "--", folder]);
     const files = await this.readMigrationFiles(head, stdout, "snapshot.json", limits);
-    return { head, files };
+    const paths = stdout
+      .toString()
+      .split("\0")
+      .filter((path) => path !== "");
+    return { head, paths, files };
   }
 
   /** The `migration.sql` files a commit or a tree has, read as `migrationsBetween` reads them. */

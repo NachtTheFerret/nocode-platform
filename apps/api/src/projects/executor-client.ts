@@ -6,6 +6,7 @@ import {
   Injectable,
 } from "@nestjs/common";
 import {
+  type BlockingMigrations,
   type BranchComparison,
   type BranchDeletion,
   type ElementIndex,
@@ -93,6 +94,7 @@ const CODES = new Set<RepositoryProblem>([
   "default_branch",
   "branch_not_merged",
   "migrations_unreadable",
+  "migrations_changed",
 ]);
 
 /** The problem the API reports for an answer of the executor other than 2xx. */
@@ -546,9 +548,18 @@ export class ExecutorClient {
       hints?: MigrationHint[];
       /** Puts migrations in conflict in a row first, in a commit of its own. */
       repair?: { message: string };
+      /** Removes the migrations that block Dev first, in a commit of its own. */
+      remove?: { message: string; migrations: string[] };
     },
   ) {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });
+  }
+
+  /** The migration that does not apply in Dev, and those to remove for the next ones to go. */
+  blockingMigrations(projectId: string, branch: string) {
+    return this.call<Omit<BlockingMigrations, "heldBy">>("GET", projectId, "migrations/blocking", {
+      query: { branch },
+    });
   }
 
   /**

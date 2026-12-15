@@ -7097,6 +7097,72 @@ describe("the checks of a project", () => {
     expect((await repair(409)).body).toMatchObject({ problem: "branch_protected" });
   });
 
+  it("says what blocks Dev, and removes it when no other environment has it (test of 2026-12-15, L6)", async () => {
+    const { id } = await started();
+    const names = ["20261215100000_rayon", "20261215110000_rayon_back"];
+    const path = (name: string) => `packages/db/migrations/${name}/migration.sql`;
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    const blocking = async (branch = "dev") =>
+      (
+        await api()
+          .get(`/projects/${id}/repository/migrations/blocking`)
+          .query({ branch })
+          .expect(200)
+      ).body;
+    const remove = (status: number) =>
+      api()
+        .post(`/projects/${id}/repository/migrations`)
+        .send({ branch: "dev", remove: names })
+        .expect(status);
+
+    const branch = (name: string) =>
+      api().post(`/projects/${id}/repository/branches`).send({ name, from: "main" }).expect(201);
+    expect(await blocking()).toEqual({ failed: null, migrations: [], heldBy: null });
+    expect(await blocking("nope")).toEqual({ failed: null, migrations: [], heldBy: null });
+    executor.blocking.set(id, { failed: names[0]!, migrations: names });
+
+    // Local runs `dev` too, on the machine of the person; Production runs `main`, without them;
+    // Staging, a branch that is not there yet.
+    expect(await blocking()).toEqual({ failed: names[0], migrations: names, heldBy: null });
+    await remove(202);
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "dev",
+      message: "chore: database migration",
+      author: { name: "No-code tool", email: "nocode@localhost" },
+      token: undefined,
+      remove: {
+        message: `chore: remove the migrations that block Dev\n\nNo environment applied them:\n- ${names[0]}\n- ${names[1]}`,
+        migrations: names,
+      },
+    });
+
+    // Staging has its branch, without them; then with one: it may have applied it.
+    await branch("staging");
+    expect((await blocking()).heldBy).toBeNull();
+    const { head } = await executor.status(id, { branch: "staging", paths: [] });
+    await executor.commit(id, {
+      branch: "staging",
+      parent: head,
+      message: "chore: migration",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [{ path: path(names[0]!), content: "-- rayon\n" }],
+    });
+    expect((await blocking()).heldBy).toBe("Staging");
+    const before = asked.mock.calls.length;
+    expect((await remove(409)).body).toMatchObject({ problem: "migrations_elsewhere" });
+    // An environment that runs the branch itself, which the tool does not deploy.
+    await saveFixed(
+      api,
+      id,
+      { name: "Staging", branch: "dev", protected: false },
+      { slug: "staging" },
+    );
+    expect((await blocking()).heldBy).toBe("Staging");
+    expect((await remove(409)).body).toMatchObject({ problem: "migrations_elsewhere" });
+    expect(asked.mock.calls.length).toBe(before);
+  });
+
   it("lists what a migration it committed may do to the rows there (test of 2026-12-14, J33)", async () => {
     const { id } = await started();
     const job = await executor.startMigrations(id, {

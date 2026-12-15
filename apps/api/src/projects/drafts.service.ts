@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { type Db, draftsTable } from "@repo/db";
+import { type Db, draftsTable, environmentsTable } from "@repo/db";
 import {
+  type BlockingMigrations,
   type commitDraftsSchema,
   commitTitleProblem,
   type Draft,
@@ -798,11 +799,22 @@ export class DraftsService {
    * new table or column is one gone renamed, or a new one. Committed by the tool, then the checks
    * and Dev, which the executor runs after it, as after a commit that changed the tables. Not on a
    * protected branch, which the tool commits nothing on. `repair` puts the migrations of two
-   * branches in a row first (test of 2026-12-15, L1).
+   * branches in a row first (test of 2026-12-15, L1); `remove` takes out those that block Dev,
+   * which no environment has applied (L6).
    */
   async migrate(projectId: string, body: z.output<typeof startMigrationsSchema>) {
     await this.repositories.existing(projectId);
     await this.branchCommits.refuseProtected(projectId, body.branch);
+    if (body.remove) {
+      const heldBy = await this.migrationsElsewhere(projectId, body.branch, body.remove);
+      if (heldBy !== null) {
+        throw new ExecutorError(
+          409,
+          "migrations_elsewhere",
+          `${heldBy} may have applied one of these migrations`,
+        );
+      }
+    }
     const job = await this.repositories.startMigrations(
       projectId,
       body.branch,
@@ -810,10 +822,67 @@ export class DraftsService {
       {
         hints: body.hints,
         ...(body.repair ? { repair: { message: "chore: put the migrations in a row" } } : {}),
+        ...(body.remove
+          ? { remove: { message: removalMessage(body.remove), migrations: body.remove } }
+          : {}),
       },
     );
     this.checkAndDeploy(projectId, body.branch);
     return job;
+  }
+
+  /**
+   * The migration of a branch that does not apply in its Dev, and those to remove for the next to
+   * go. None for a project with no Dev, or a branch that is not there.
+   */
+  async blockingMigrations(projectId: string, branch: string): Promise<BlockingMigrations> {
+    await this.repositories.existing(projectId);
+    try {
+      const blocking = await this.executor.blockingMigrations(projectId, branch);
+      return {
+        ...blocking,
+        heldBy: await this.migrationsElsewhere(projectId, branch, blocking.migrations),
+      };
+    } catch (error) {
+      if (!(error instanceof ExecutorError && error.problem === "not_found")) throw error;
+      return { failed: null, migrations: [], heldBy: null };
+    }
+  }
+
+  /**
+   * The environment that may have applied one of these migrations, if any: one the tool does not
+   * deploy, whose branch has it. Dev says what it applied; Local is the machine of the person, who
+   * is told.
+   */
+  private async migrationsElsewhere(projectId: string, branch: string, names: string[]) {
+    if (names.length === 0) return null;
+    const environments = await this.db
+      .select({ name: environmentsTable.name, branch: environmentsTable.branch })
+      .from(environmentsTable)
+      .where(
+        and(
+          eq(environmentsTable.projectId, projectId),
+          eq(environmentsTable.deployedByTool, false),
+          eq(environmentsTable.readByBrowser, false),
+        ),
+      )
+      .orderBy(environmentsTable.createdAt);
+    const paths = names.map((name) => `packages/db/migrations/${name}/migration.sql`);
+    for (const environment of environments) {
+      if (environment.branch === null) continue;
+      if (environment.branch === branch) return environment.name;
+      try {
+        const { files } = await this.executor.status(projectId, {
+          branch: environment.branch,
+          paths,
+        });
+        if (files.some((file) => file.sha !== null)) return environment.name;
+      } catch (error) {
+        // Its branch is not there yet: it runs nothing of this repository.
+        if (!(error instanceof ExecutorError && error.problem === "not_found")) throw error;
+      }
+    }
+    return null;
   }
 
   /**
@@ -855,6 +924,15 @@ function migrationMessage(hints: MigrationHint[]) {
     ...(created.length > 0 ? [`Added: ${created.join(", ")}`] : []),
   ].join("\n");
 }
+
+/** The message of the commit that removes migrations: which ones. */
+const removalMessage = (names: string[]) =>
+  [
+    "chore: remove the migrations that block Dev",
+    "",
+    "No environment applied them:",
+    ...names.map((name) => `- ${name}`),
+  ].join("\n");
 
 /**
  * Whether `row` adds the empty `.gitkeep` of a folder that another file added by the same commit

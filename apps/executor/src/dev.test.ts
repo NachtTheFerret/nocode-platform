@@ -540,8 +540,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     }>;
   }
 
-  beforeAll(async () => {
-    needServices();
+  async function start() {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ENV)
       .useValue(
@@ -563,6 +562,11 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     );
     app.enableShutdownHooks();
     await app.init();
+  }
+
+  beforeAll(async () => {
+    needServices();
+    await start();
   });
 
   afterAll(async () => {
@@ -913,7 +917,10 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     async function stuck() {
       const id = randomUUID();
       await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
-      const first = await commit(id, "dev", null, withDb("v1", "first"));
+      const first = await commit(id, "dev", null, {
+        ...withDb("v1", "first"),
+        "packages/db/migrations/first/migration.sql": "-- first\n",
+      });
       const running = await redeploy(id);
       expect(running.job.status).toBe("passed");
       const second = await commit(id, "dev", first, withDb("v2", "renamed"));
@@ -936,6 +943,56 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         // A commit of something else since: its code still reads what the database lacks.
         await commit(id, "dev", second, { "README.md": "# Essai\n" });
         expect((await redeploy(id)).job.held).toBe("migration");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    // A comment in a migration let the code go, and its routes answered 500 (test of 2026-12-15,
+    // M4).
+    it("keeps holding it when a migration that was there changes, or goes (M4)", async () => {
+      const { id, second, port } = await stuck();
+      try {
+        const sql = "packages/db/migrations/first/migration.sql";
+        const edited = await commit(id, "dev", second, { [sql]: "-- first\n-- a comment\n" });
+        expect((await redeploy(id)).job).toMatchObject({ held: "migration", commit: edited });
+        await commit(id, "dev", edited, { [sql]: null });
+        expect((await redeploy(id)).job.held).toBe("migration");
+        expect((await answer(port)).version).toBe("v1");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    // Each update of the platform is one: the jobs went, and Dev took the next commit (M4).
+    it("holds it after a restart of the executor too, and shows what was not written (M4)", async () => {
+      const { id, second, port } = await stuck();
+      try {
+        const migrations = async () =>
+          (
+            await call("get", `/v1/projects/${id}/jobs`)
+              .query({ branch: "dev", kind: "migrations" })
+              .expect(200)
+          ).body.jobs;
+        const [failed] = await migrations();
+
+        await app.close();
+        await start();
+
+        expect(await migrations()).toEqual([failed]);
+        await vi.waitFor(async () => expect((await answer(port)).version).toBe("v1"), {
+          timeout: 10_000,
+        });
+        const head = await commit(id, "dev", second, { "README.md": "# Essai\n" });
+        expect((await redeploy(id)).job).toMatchObject({ held: "migration", commit: head });
+
+        // Written at last: the next restart has nothing left to say.
+        await commit(id, "dev", head, withDb("v3", "third"));
+        expect((await migrate(id)).status).toBe("passed");
+        expect((await redeploy(id)).job.status).toBe("passed");
+        await app.close();
+        await start();
+        expect(await migrations()).toEqual([]);
       } finally {
         await call("delete", `/v1/projects/${id}/dev`).expect(204);
       }

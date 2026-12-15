@@ -230,6 +230,13 @@ const stepSummary = z.object({
   error: z.object({ name: z.string().nullable(), message: z.string().nullable() }).nullable(),
 });
 
+/** Another run, as one names it: the one it relaunches, or the one whose turn it is. */
+const runNamed = z.object({ id: z.uuid(), status: runStatus, createdAt: instant });
+
+/**
+ * A run whole. What is not declared here is taken out of the answer: `actions.test.ts` holds it to
+ * all that the engine reads.
+ */
 const runResponse = runSummary
   .extend({
     input: value,
@@ -244,6 +251,26 @@ const runResponse = runSummary
     now: instant,
     steps: z.array(stepSummary),
     truncated: z.boolean(),
+    /** Revision 16: its retries, the oldest first, with the steps each started again. */
+    retries: z.array(
+      z.object({
+        at: z.iso.datetime({ offset: true }),
+        steps: z.array(
+          stepSummary.pick({
+            key: true,
+            attempts: true,
+            startedAt: true,
+            finishedAt: true,
+            error: true,
+          }),
+        ),
+      }),
+    ),
+    /** Revision 17: the run it was relaunched from, and those relaunched from it. */
+    relaunchOf: z.uuid().nullable(),
+    relaunches: z.array(runNamed),
+    /** Revision 18: the turn it waits for, when its workflow runs one at a time. */
+    turn: z.object({ value: z.string(), behind: runNamed.nullable() }).nullable(),
   })
   .meta({ id: "AdminRun" });
 

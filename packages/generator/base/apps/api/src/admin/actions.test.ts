@@ -4,12 +4,14 @@ import type { INestApplication } from "@nestjs/common";
 import { Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, sleep, Step } from "@repo/workflow";
+import type { Admin } from "@repo/workflow/admin";
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { RUN_ACTIONS } from "#src/admin/actions.controller";
+import { ADMIN } from "#src/admin/admin.controller";
 import { createOpenApiDocument } from "#src/app.setup";
 import { DB } from "#src/database";
 import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
@@ -65,6 +67,19 @@ class ChargeWorkflow implements WorkflowRun<{ order: number }> {
   }
 }
 
+/** One run at a time for an order: the next one waits for its turn. */
+@Workflow({
+  slug: "actions-probe-line",
+  trigger: { type: "event", event: ordered.name },
+  input: ordered.schema,
+  oneAtATime: "order",
+})
+class LineWorkflow implements WorkflowRun<{ order: number }> {
+  async run() {
+    await sleep("1h", { key: "cool_down" });
+  }
+}
+
 @Workflow({ slug: "actions-probe-lookup", trigger: { type: "http" }, input: z.object({}) })
 class LookupWorkflow implements WorkflowRun {
   async run() {
@@ -74,7 +89,7 @@ class LookupWorkflow implements WorkflowRun {
 
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [ordered] })],
-  providers: [ShipWorkflow, ChargeWorkflow, LookupWorkflow],
+  providers: [ShipWorkflow, ChargeWorkflow, LineWorkflow, LookupWorkflow],
 })
 class ProbeModule {}
 
@@ -86,6 +101,9 @@ describe("the actions of the admin API on the runs", () => {
     const { body } = await call("get", `/admin/v1/runs/${id}`).expect(200);
     return body as { status: string; input: unknown; steps: { key: string; status: string }[] };
   };
+  /** What the engine reads of a run, as JSON; without its clock, which moves from one read to the next. */
+  const readOf = async (id: string) =>
+    JSON.parse(JSON.stringify({ ...(await app.get<Admin>(ADMIN).run(id)), now: undefined }));
   const trigger = (slug: string, order: number) => engine.trigger(slug, { order });
 
   beforeAll(async () => {
@@ -147,6 +165,52 @@ describe("the actions of the admin API on the runs", () => {
     expect(relaunched.id).not.toBe(id);
     expect((await runOf(relaunched.id)).input).toEqual({ order: 9 });
     expect(await engine.execute(relaunched.id)).toBe("completed");
+
+    // Each of the two names the other, and the first one its retry: the answer lost them, though
+    // the engine read them (test of 2026-12-15, M5).
+    const origin = await runOf(id);
+    expect(origin).toMatchObject({
+      relaunchOf: null,
+      relaunches: [{ id: relaunched.id, status: "completed", createdAt: expect.any(String) }],
+      retries: [
+        {
+          at: expect.any(String),
+          steps: [
+            expect.objectContaining({
+              key: "charge",
+              attempts: 1,
+              error: { name: "Error", message: "card declined" },
+            }),
+          ],
+        },
+      ],
+    });
+    expect(await runOf(relaunched.id)).toMatchObject({ relaunchOf: id, relaunches: [] });
+    // Field for field: what a later revision reads of a run is not lost the same way.
+    expect({ ...origin, now: undefined }).toEqual(await readOf(id));
+  });
+
+  it("gives the turn a run waits for, and the run that has it (M5)", async () => {
+    const first = await trigger("actions-probe-line", 5);
+    const second = await trigger("actions-probe-line", 5);
+    try {
+      expect(await engine.execute(first)).toBe("suspended");
+      expect(await engine.execute(second)).toBe("not-its-turn");
+
+      const waiting = await runOf(second);
+      expect(waiting).toMatchObject({
+        turn: {
+          value: "5",
+          behind: { id: first, status: "sleeping", createdAt: expect.any(String) },
+        },
+      });
+      expect({ ...waiting, now: undefined }).toEqual(await readOf(second));
+      expect(await runOf(first)).toMatchObject({ turn: null });
+    } finally {
+      // The line is free again for the next pass of the tests.
+      await call("post", `/admin/v1/runs/${second}/cancel`).expect(200);
+      await call("post", `/admin/v1/runs/${first}/cancel`).expect(200);
+    }
   });
 
   it("refuses to relaunch an input the current version of its workflow refuses: 400, no run", async () => {

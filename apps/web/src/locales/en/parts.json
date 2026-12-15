@@ -655,7 +655,8 @@
   "expression": {
     "none": "Nothing to suggest here.",
     "openAtValue": "Open the Code view at this value",
-    "open": "Open in the code"
+    "open": "Open in the code",
+    "suggestions": "{{label}}: suggestions"
   },
   "writeFailed": "This change could not be written: make it in the Code view."
 }

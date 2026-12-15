@@ -362,5 +362,300 @@
   "stackOf": "Stack of {{name}}",
   "stackOfThis": "Stack of this workflow",
   "fold": "Collapse {{part}}",
-  "unfold": "Expand {{part}}"
+  "unfold": "Expand {{part}}",
+  "value": {
+    "hints": {
+      "listName": "A name that holds a list.",
+      "list": "A list, such as [\"a\", \"b\"].",
+      "texts": "One value per line.",
+      "numbers": "One number per line."
+    },
+    "kindOf": "{{name}}: its kind",
+    "choose": "Choose a value",
+    "confirm": "Confirm",
+    "typeOf": "{{name}}: its type",
+    "yesOrNo": "{{name}}: yes or no",
+    "label": "Value",
+    "emptyChoices": "Tick at least one value.",
+    "emptyList": "Give at least one value.",
+    "notANumber": "A number is written in digits, with a decimal point or a comma: 2.5.",
+    "tooBig": "This number is too large: write it as an expression.",
+    "types": {
+      "enum": "List",
+      "date": "Date",
+      "utc": "UTC date",
+      "text": "Text",
+      "number": "Number",
+      "boolean": "Yes or no",
+      "null": "Nothing (null)"
+    },
+    "modes": {
+      "reference": "Reference",
+      "fixed": "Fixed value",
+      "expression": "Expression"
+    },
+    "yes": "Yes",
+    "no": "No"
+  },
+  "inCode": {
+    "it": "Change it in the Code view.",
+    "method": "Change it in the Code view.",
+    "them": "Change them in the Code view.",
+    "replaces": "A value here replaces it.",
+    "written": "Written in code: <code>{{code}}</code>. {{next}}"
+  },
+  "insert": {
+    "filled": "Filled in by the database",
+    "required": "required",
+    "missing_one": "Required, without a value: <fields>{{fields}}</fields>.",
+    "missing_other": "Required, without a value: <fields>{{fields}}</fields>.",
+    "others": "The other columns take their default value, or null."
+  },
+  "request": {
+    "method": "Method",
+    "address": "Address",
+    "headers": "Headers",
+    "body": "Body",
+    "inCode": "Its options are written in code: <code>{{code}}</code>. Change them in the Code view."
+  },
+  "whole": {
+    "asJson": "{{name}} in JSON",
+    "fields": "Fields",
+    "hint": "{{takes}} Enter starts a line; Ctrl Enter writes it, as leaving the field does; empty, {{empty}}.",
+    "body": {
+      "sides": "Editing the body",
+      "notFields": "The body is not written field by field: change it in JSON.",
+      "takes": "An object, a list or a value, with references.",
+      "empty": "the request sends no body"
+    },
+    "headers": {
+      "sides": "Editing the headers",
+      "notFields": "These headers are not written field by field: change them in JSON.",
+      "takes": "An object of the headers and their values, with references.",
+      "empty": "the request sends none"
+    },
+    "payload": {
+      "sides": "Editing the data sent",
+      "notFields": "This data is not written field by field: change it in JSON.",
+      "takes": "An object of the fields of the event, with references.",
+      "empty": "the Emit sends an empty object"
+    },
+    "match": {
+      "sides": "Editing the match",
+      "notFields": "This match is not written field by field: change it in JSON.",
+      "takes": "An object of the fields of the expected event, with references.",
+      "empty": "the run resumes with the first event that comes"
+    }
+  },
+  "inputs": {
+    "numbered": "Input {{number}}",
+    "title": "Inputs",
+    "byPlace": "By their place: the names of the parameters are in the file of the function.",
+    "parameter": "Parameter <code>{{written}}</code>",
+    "type": "Type <code>{{type}}</code>"
+  },
+  "filter": {
+    "linkHint": "And: both conditions; or: one or the other. The links of one level change together.",
+    "remove": "Remove the condition on {{column}}",
+    "addThis": "Add the condition",
+    "title": "Where",
+    "list": "The rows that meet these conditions; without a condition, all of them.",
+    "count": "The rows counted meet these conditions; without a condition, all of them.",
+    "sum": "The rows added up meet these conditions; without a condition, all of them.",
+    "read": "The first row that meets these conditions; without a condition, the first that comes.",
+    "deletesAll": "Without a condition, it deletes all the rows of its table: add one.",
+    "updatesAll": "Without a condition, it changes all the rows of its table: add one.",
+    "holdsNoRow": "It deletes no row yet: none has {{column}} in an empty list. Change this condition.",
+    "link": "Link between conditions {{first}} and {{second}}",
+    "group": "Group {{number}}",
+    "linkInGroup": "Link between conditions {{first}} and {{second}} of group {{group}}",
+    "addToGroup": "Add a condition to the group",
+    "add": "Add a condition",
+    "groupHint": "A group of conditions, like parentheses: (… {{word}} …)",
+    "addGroup": "Add a group",
+    "newGroup": "A group, like parentheses: its first condition, then those linked to it by “{{word}}”.",
+    "updates": "The rows that meet these conditions. Postgres checks them in the query: it decides between two writes at the same time.",
+    "deletes": "The rows that meet these conditions, deleted. Postgres checks them in the query: it decides between two writes at the same time.",
+    "levels": "Those of one level are all linked by “and” or all by “or”; a group, like parentheses, links its own in its own way."
+  },
+  "column": "Column",
+  "comparison": "Comparison",
+  "chooseColumn": "Choose a column first.",
+  "noRow": {
+    "update": "If no row is changed",
+    "goOn": "Continue",
+    "updateMessage": "No row of {{table}} was changed.",
+    "delete": "If no row is deleted",
+    "deleteMessage": "No row of {{table}} was deleted.",
+    "read": "If no row matches",
+    "goOnEmpty": "Continue with an empty list",
+    "goOnWithout": "Continue without a row",
+    "readMessage": "No row of {{table}} matches."
+  },
+  "fail": {
+    "code": "Code",
+    "statusHint": "An HTTP status, from 100 to 599: that of the response of an HTTP workflow.",
+    "message": "Message"
+  },
+  "kept": {
+    "returned": "Fields returned",
+    "kept": "Fields kept",
+    "all": "All",
+    "none": "None",
+    "unknown": "All the columns: the project does not say which its table has.",
+    "noneReturned": "No field ticked: tick the ones to return. The write does not change before that.",
+    "noneKept": "No field ticked: tick the ones to keep. The read does not change before that.",
+    "eachRow": "Each row: <code>{{shape}}</code>",
+    "oneRow": "One row: <code>{{shape}}</code>"
+  },
+  "table": "Table",
+  "transactionHint": "In a transaction: its writes and its emissions leave together.",
+  "summed": "Column added up",
+  "columnValues": "Values",
+  "noColumn": "The table {{table}} does not have the column {{column}}.",
+  "limit": {
+    "label": "Rows at most",
+    "all": "All",
+    "hint": "The log of the run keeps the rows the step returns. Empty: all of them."
+  },
+  "givesCount": "It returns their number: 0 when no row meets its conditions.",
+  "givesTotal": "It returns the total of the column: 0 when no row meets its conditions.",
+  "payload": "Data sent",
+  "match": {
+    "label": "Match",
+    "hint": "The run resumes with the event whose fields have these values; without a field, the first one that comes."
+  },
+  "origins": {
+    "input": "Input",
+    "parameter": "Parameters",
+    "step": "Steps",
+    "wait": "Events received",
+    "loop": "Loop",
+    "variable": "Variables",
+    "module": "This file"
+  },
+  "fields": {
+    "add": "Add a field",
+    "name": "Name of the field",
+    "remove": "Remove the field {{name}}",
+    "unnamed": "Give the field a name first.",
+    "exists": "This field already exists."
+  },
+  "columns": {
+    "add": "Add a value",
+    "remove": "Remove the value of {{name}}",
+    "exists": "This column already has a value."
+  },
+  "comparisonHints": {
+    "ilike": "Upper and lower case are the same."
+  },
+  "conditionHint": "True: Then; false: Otherwise.",
+  "settings": {
+    "unit": "{{name}}: unit",
+    "identifier": "Identifier",
+    "identifierHint": "Its name in the log; a step written as a method changes its name with its calls.",
+    "ofFunction": "The settings of this step are those of its function, in its file.",
+    "attempts": "Attempts",
+    "fewer": "One attempt fewer",
+    "more": "One more attempt",
+    "attemptsHint": "How many times the step is tried before it fails for good.",
+    "backoff": "Delay between attempts",
+    "backoffHint": "Doubled at each attempt.",
+    "onFailure": "If the step still fails",
+    "stop": "Stop the run",
+    "goOn": "Continue with a value",
+    "skipWith": "Value the run continues with",
+    "skipWithHint": "Code: null, a value, an expression.",
+    "duration": "Duration",
+    "timeout": "Time limit",
+    "scope": "Scope",
+    "block": "This block",
+    "run": "The whole run",
+    "days": "d",
+    "noTimeout": "none",
+    "timeoutHint": "After this time, the value is empty (null).",
+    "timeoutHintAbsent": "After this time, the value is empty (null). Empty: it waits without end."
+  },
+  "workflow": {
+    "readOnly": "Read only",
+    "rollback": "Undo what was done if the run fails",
+    "rollbackHint": "Each completed step runs its “To undo”, from the last to the first.",
+    "eventInCode": "This event is changed in the Code view, with the input of the workflow: the tool does not read the input as drawn from it.",
+    "unknownEvent": "This event is not in the application.",
+    "startedBy": "Started by",
+    "otherKinds": "(scheduled, a table…, or written in code: it is read in the Code view)",
+    "otherStart": "(another kind of start is written in the Code view)",
+    "input": "Input",
+    "inputFields": "Fields of the input",
+    "inputInCode": "Its input is changed in the Code view for now.",
+    "ifFails": "If the run fails",
+    "identity": "Identity",
+    "route": "Route",
+    "routePartly": "It is not read in full in its settings: it is read in the Code view.",
+    "routeHint": "The route is changed in the Code view, in this workflow and in the controller of its module, which serves it: changed on one side only, the one the console shows would respond 404.",
+    "eventNotIndexed": "The event that starts it is not in the index of the branch.",
+    "field": "Field",
+    "noField": "No field read in its schema: open its file to see it.",
+    "slug": "Slug",
+    "slugHint": "The current runs and the log know the workflow by it.",
+    "slugInCode": "Written in code: it is read in the Code view.",
+    "name": "Name",
+    "triggers": {
+      "event": "An event",
+      "http": "An HTTP request",
+      "manual": "By hand",
+      "unknown": "Another kind of start"
+    },
+    "lostFields_one": "<event>{{event}}</event> does not have the field <fields>{{fields}}</fields> of <from>{{from}}</from>: the code of this workflow that reads it will no longer compile. Fix it in the Code view.",
+    "lostFields_other": "<event>{{event}}</event> does not have the fields <fields>{{fields}}</fields> of <from>{{from}}</from>: the code of this workflow that reads them will no longer compile. Fix it in the Code view.",
+    "form": "These settings are written in <form>{{form}}</form>, the form that <file>{{file}}</file> follows.",
+    "change": "Change <event>{{name}}</event>",
+    "inputFromEvent": "The input comes from the event <event>{{name}}</event>: its fields are changed in its file."
+  },
+  "documentation": {
+    "lost": "The documentation typed during the merge of {{file}} could not be written: type it again.",
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "bold": "Bold",
+    "italic": "Italic",
+    "code": "Code",
+    "list": "List",
+    "numberedList": "Numbered list",
+    "codeBlock": "Code block",
+    "writing": "Writing…",
+    "source": "Source",
+    "example": "# What this workflow does",
+    "preview": "Preview",
+    "none": "No documentation yet.",
+    "notInDefine": "A workflow written with <code>defineWorkflow(…)</code> takes no documentation: its type has no <code>description</code>. To document it, write it as a class <code>@Workflow(…)</code> in the Code view.",
+    "inCode": "Written in code: <code>{{code}}</code>. The preview does not show it: change it in the Code view.",
+    "boldText": "bold",
+    "italicText": "italic"
+  },
+  "edits": {
+    "saved": "Change saved in the draft of {{file}}.",
+    "unformatted": "Written without formatting. {{reason}}",
+    "merging": "a merge is in progress",
+    "failed": "A change to {{file}} could not be written: {{reason}}",
+    "notRead": "The file is still being read: try again in a moment.",
+    "stillChanging": "The code is still changing: try again in a moment.",
+    "changedMeanwhile": "The code changed during the edit: try again.",
+    "gone": "This part is no longer in the code: it has changed since."
+  },
+  "links": {
+    "link": "Link",
+    "toElement": "To an element of the project",
+    "search": "Search for an element of the project",
+    "searchHint": "Search for an element",
+    "none": "No element matches.",
+    "web": "Web address…",
+    "text": "text"
+  },
+  "codeHint": "Enter starts a line; Ctrl Enter writes it, as leaving the field does; Esc puts the code back.",
+  "expression": {
+    "none": "Nothing to suggest here.",
+    "openAtValue": "Open the Code view at this value",
+    "open": "Open in the code"
+  },
+  "writeFailed": "This change could not be written: make it in the Code view."
 }

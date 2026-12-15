@@ -1,7 +1,7 @@
 import type { IndexedWorkflow, SchemaShape, WorkflowEdit } from "@repo/element-index";
 import { Code, Fingerprint, ListOrdered, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { AddRule, EditRule } from "#src/components/code-rules";
 import type { Constrain } from "#src/components/field-constraints";
@@ -20,6 +20,8 @@ import { FieldError } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Status } from "#src/components/ui/status";
 import { Switch } from "#src/components/ui/switch";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { fileName } from "#src/lib/files";
 
 // The settings of a workflow (maquette V2-workflow-reglages), written in its `@Workflow({ … })`
@@ -72,10 +74,11 @@ function Card({
 
 /** Said beside what the console shows and does not change: a lock, « Lecture seule ». */
 function ReadOnlyBadge({ id }: { id?: string }) {
+  const { t } = useTranslation("parts");
   return (
     <span id={id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
       <Lock aria-hidden className="size-3" />
-      Lecture seule
+      {t("workflow.readOnly")}
     </span>
   );
 }
@@ -84,12 +87,9 @@ function ReadOnlyBadge({ id }: { id?: string }) {
  * How each kind of start is said. A kind the console does not write (cron, a table…), or a start
  * written in code that it does not read (`trigger: TRIGGER`), is « another ».
  */
-const TRIGGERS = {
-  event: "Un événement",
-  http: "Une requête HTTP",
-  manual: "À la main",
-  unknown: "Une autre sorte de départ",
-} as const;
+const TRIGGERS = wordsOf(["event", "http", "manual", "unknown"], (kind) =>
+  i18n.t(`parts:workflow.triggers.${kind}`),
+);
 
 /** Whether a run that fails undoes what its steps did: a switch, shown until the code reads it. */
 function RollbackSwitch({
@@ -101,13 +101,14 @@ function RollbackSwitch({
   disabled: boolean;
   onEdit: MakeWorkflowEdit;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const { choice, error, choose } = usePendingChoice(
     workflow.rollbackOnFailure ?? true,
     (rollbackOnFailure) => onEdit({ kind: "workflow-rollback", rollbackOnFailure }),
   );
   if (workflow.asCode?.rollbackOnFailure !== undefined) {
-    return <InCode code={workflow.asCode.rollbackOnFailure} then="Modifiez-le dans la vue Code." />;
+    return <InCode code={workflow.asCode.rollbackOnFailure} then={t("inCode.it")} />;
   }
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
@@ -121,10 +122,10 @@ function RollbackSwitch({
         />
         <div className="flex flex-col gap-0.5">
           <label htmlFor={id} className="text-sm font-medium">
-            Défaire ce qui a été fait si le run échoue
+            {t("workflow.rollback")}
           </label>
           <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-            Chaque étape terminée lance son « Pour défaire », de la dernière à la première.
+            {t("workflow.rollbackHint")}
           </p>
         </div>
       </div>
@@ -180,6 +181,7 @@ function EventChoice({
   disabled: boolean;
   onEdit: MakeWorkflowEdit;
 }) {
+  const { t } = useTranslation("parts");
   const { trigger } = workflow;
   // What the last choice that landed lacks of the event the code was written for: said while the
   // code has that choice, not once it is back on another (a draft given up, Ctrl Z in the Code
@@ -189,27 +191,26 @@ function EventChoice({
   if (workflow.inputOf !== "event") {
     return (
       <ReadOnlyField
-        label="Événement"
+        label={t("choice.event")}
         value={trigger.event ?? trigger.reference?.local ?? ""}
         // True of each reason the reader has, which it does not say.
-        hint="Cet événement se change dans la vue Code, avec l'entrée du workflow : l'outil ne la lit pas comme tirée de lui."
+        hint={t("workflow.eventInCode")}
       />
     );
   }
   // The event as the index names it, which the choice names too.
   const shown = lost !== undefined && trigger.event === lost.event ? lost : undefined;
-  const several = (shown?.fields.length ?? 0) > 1;
   return (
     <div className="flex flex-col gap-2">
       <ChoiceSelect
-        label="Événement"
+        label={t("choice.event")}
         value={trigger.event ?? trigger.reference?.local}
         options={events.map((event) => event.name)}
         disabled={disabled}
         className="w-80 max-w-full font-mono"
         onChoose={async (name) => {
           const event = events.find((known) => known.name === name);
-          if (!event) return "Cet événement n'est pas dans l'application.";
+          if (!event) return t("workflow.unknownEvent");
           // While what a choice lacks is said, the code still reads the event it was written for,
           // not the one it names now: a new choice is weighed against that one.
           const from = shown?.from ?? started;
@@ -229,11 +230,21 @@ function EventChoice({
       <Status>
         {shown && (
           <p className="rounded-md border border-status-waiting/40 bg-status-waiting/10 px-3 py-2 text-xs">
-            <span className="font-mono">{shown.event}</span> n'a pas{" "}
-            {several ? "les champs" : "le champ"}{" "}
-            <span className="font-mono">{shown.fields.join(", ")}</span> de{" "}
-            <span className="font-mono">{shown.from.name}</span> : le code de ce workflow qui{" "}
-            {several ? "les" : "le"} lit ne se compilera plus. Corrigez-le dans la vue Code.
+            <Trans
+              t={t}
+              count={shown.fields.length}
+              i18nKey="workflow.lostFields"
+              values={{
+                event: shown.event,
+                fields: shown.fields.join(", "),
+                from: shown.from.name,
+              }}
+              components={{
+                event: <span className="font-mono" />,
+                fields: <span className="font-mono" />,
+                from: <span className="font-mono" />,
+              }}
+            />
           </p>
         )}
       </Status>
@@ -281,7 +292,7 @@ export function WorkflowSettings({
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
-  const { t } = useTranslation("workflows");
+  const { t } = useTranslation(["parts", "workflows"]);
   const { trigger } = workflow;
   // Its input is the schema of the event that starts it: it changes in the file of that event.
   const fromEvent = workflow.inputOf === "event";
@@ -290,21 +301,28 @@ export function WorkflowSettings({
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       <p className="text-xs text-muted-foreground">
         <Code aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
-        Ces réglages s'écrivent dans{" "}
-        <code className="font-mono">
-          {workflow.form === "define" ? "defineWorkflow(…)" : "@Workflow(…)"}
-        </code>
-        , la forme que suit <code className="font-mono">{fileName(workflow.path)}</code>.
+        <Trans
+          t={t}
+          i18nKey="workflow.form"
+          values={{
+            form: workflow.form === "define" ? "defineWorkflow(…)" : "@Workflow(…)",
+            file: fileName(workflow.path),
+          }}
+          components={{
+            form: <code className="font-mono" />,
+            file: <code className="font-mono" />,
+          }}
+        />
       </p>
-      <Card icon={Zap} title="Déclencheur">
+      <Card icon={Zap} title={t("trigger.label")}>
         <p className="text-sm">
-          <span className="text-xs font-medium text-muted-foreground">Lancé par</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("workflow.startedBy")}
+          </span>
           <br />
           {TRIGGERS[trigger.type]}{" "}
           <span className="text-xs text-muted-foreground">
-            {trigger.type === "unknown"
-              ? "(planifié, une table…, ou écrit en code : il se lit dans la vue Code)"
-              : "(une autre sorte de départ s'écrit dans la vue Code)"}
+            {trigger.type === "unknown" ? t("workflow.otherKinds") : t("workflow.otherStart")}
           </span>
         </p>
         <EventChoice
@@ -318,7 +336,7 @@ export function WorkflowSettings({
       </Card>
       <Card
         icon={LogIn}
-        title="Entrée"
+        title={t("workflow.input")}
         aside={
           fromEvent ? (
             <>
@@ -330,7 +348,13 @@ export function WorkflowSettings({
                   className="ml-auto"
                   onClick={() => onOpen(started.path)}
                 >
-                  <Pencil aria-hidden /> Modifier <span className="font-mono">{started.name}</span>
+                  <Pencil aria-hidden />{" "}
+                  <Trans
+                    t={t}
+                    i18nKey="workflow.change"
+                    values={{ name: started.name }}
+                    components={{ event: <span className="font-mono" /> }}
+                  />
                 </Button>
               )}
             </>
@@ -344,7 +368,7 @@ export function WorkflowSettings({
             {workflow.input ? (
               <FieldTable
                 shape={workflow.input}
-                label="Champs de l'entrée"
+                label={t("workflow.inputFields")}
                 onConstrain={onConstrain}
                 onEdit={onField}
                 onAdd={onAddField}
@@ -353,14 +377,12 @@ export function WorkflowSettings({
                 disabled={locked}
               />
             ) : (
-              <p className="text-xs text-muted-foreground">
-                Son entrée se modifie dans la vue Code pour l'instant.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("workflow.inputInCode")}</p>
             )}
           </>
         )}
       </Card>
-      <Card icon={ListOrdered} title={t("oneAtATime.title")}>
+      <Card icon={ListOrdered} title={t("workflows:oneAtATime.title")}>
         <OneAtATime
           workflow={workflow}
           eventSchema={started?.schema}
@@ -369,10 +391,10 @@ export function WorkflowSettings({
           onChoose={(oneAtATime) => onEdit({ kind: "workflow-one-at-a-time", oneAtATime })}
         />
       </Card>
-      <Card icon={Undo2} title="Si le run échoue">
+      <Card icon={Undo2} title={t("workflow.ifFails")}>
         <RollbackSwitch workflow={workflow} disabled={locked} onEdit={onEdit} />
       </Card>
-      <Card icon={Fingerprint} title="Identité">
+      <Card icon={Fingerprint} title={t("workflow.identity")}>
         <Identity workflow={workflow} disabled={locked} onEdit={onEdit} />
       </Card>
     </div>
@@ -384,6 +406,7 @@ export function WorkflowSettings({
  * the admin API, and the controller of its module serves it. Both change together, in code.
  */
 function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const whole = trigger.method !== undefined && trigger.path !== undefined;
   // Read, not a field: its method as a pill of its colour, its path as code (lot 8 of the big test).
@@ -395,7 +418,7 @@ function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
       className="flex flex-col gap-1"
     >
       <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-        Route
+        {t("workflow.route")}
       </span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="flex min-w-0 items-center gap-2">
@@ -409,10 +432,8 @@ function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
         <ReadOnlyBadge id={`${id}-badge`} />
       </div>
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {!whole &&
-          "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. "}
-        La route se change dans la vue Code, dans ce workflow et dans le contrôleur de son module,
-        qui la sert : changée d'un seul côté, celle que dit la console répondrait 404.
+        {!whole && `${t("workflow.routePartly")} `}
+        {t("workflow.routeHint")}
       </p>
     </div>
   );
@@ -420,29 +441,30 @@ function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
 
 /** The input of a workflow an event starts: the fields of the event, read only. */
 function EventInput({ started }: { started: StartedBy | undefined }) {
+  const { t } = useTranslation("parts");
   if (!started) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        L'événement qui le lance n'est pas dans l'index de la branche.
-      </p>
-    );
+    return <p className="text-xs text-muted-foreground">{t("workflow.eventNotIndexed")}</p>;
   }
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        L'entrée vient de l'événement <span className="font-mono">{started.name}</span> : ses champs
-        se changent dans son fichier.
+        <Trans
+          t={t}
+          i18nKey="workflow.inputFromEvent"
+          values={{ name: started.name }}
+          components={{ event: <span className="font-mono" /> }}
+        />
       </p>
       {started.schema ? (
-        <FieldTable shape={started.schema} label="Champs de l'entrée" />
+        <FieldTable shape={started.schema} label={t("workflow.inputFields")} />
       ) : started.fields.length > 0 ? (
         // Names only: the index did not read its schema field by field.
         <div className="overflow-hidden rounded-lg border">
-          <table aria-label="Champs de l'entrée" className="w-full text-sm">
+          <table aria-label={t("workflow.inputFields")} className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className="px-3 py-1.5 font-medium">
-                  Champ
+                  {t("workflow.field")}
                 </th>
               </tr>
             </thead>
@@ -456,9 +478,7 @@ function EventInput({ started }: { started: StartedBy | undefined }) {
           </table>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Aucun champ lu dans son schéma : ouvrez son fichier pour le voir.
-        </p>
+        <p className="text-xs text-muted-foreground">{t("workflow.noField")}</p>
       )}
     </>
   );
@@ -478,30 +498,29 @@ function Identity({
   disabled: boolean;
   onEdit: MakeWorkflowEdit;
 }) {
+  const { t } = useTranslation("parts");
   return (
     <>
       {workflow.slug !== undefined ? (
         <ReadOnlyField
-          label="Slug"
+          label={t("workflow.slug")}
           value={workflow.slug}
-          hint="Les runs en cours et le journal connaissent le workflow par lui."
+          hint={t("workflow.slugHint")}
         />
       ) : (
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Slug</span>
-          <p className="text-xs text-muted-foreground">
-            Écrit en code : il se lit dans la vue Code.
-          </p>
+          <span className="text-xs font-medium text-muted-foreground">{t("workflow.slug")}</span>
+          <p className="text-xs text-muted-foreground">{t("workflow.slugInCode")}</p>
         </div>
       )}
       {workflow.asCode?.name !== undefined && workflow.inCodeOnly?.includes("name") ? (
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Nom</span>
-          <InCode code={workflow.asCode.name} then="Modifiez-le dans la vue Code." />
+          <span className="text-xs font-medium text-muted-foreground">{t("workflow.name")}</span>
+          <InCode code={workflow.asCode.name} then={t("inCode.it")} />
         </div>
       ) : (
         <SettingField
-          label="Nom"
+          label={t("workflow.name")}
           value={workflow.name}
           asCode={workflow.asCode?.name}
           disabled={disabled}

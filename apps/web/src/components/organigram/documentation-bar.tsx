@@ -2,11 +2,13 @@ import { Menu } from "@base-ui/react/menu";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { Globe, Link2, Search } from "lucide-react";
 import { type RefObject, useCallback, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ELEMENT_LINKS, elementHref, type LinkTargets } from "#src/components/element-links";
 import { buttonVariants } from "#src/components/ui/button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Status } from "#src/components/ui/status";
+import { i18n } from "#src/i18n/i18n";
 
 // The parts of the documentation's bar: its buttons, and the menu « Lien ».
 
@@ -36,7 +38,7 @@ const GROUP_LABEL =
   "px-2 pt-2 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase";
 
 /** The row of a link to the web, which the search of elements keeps whatever is typed. */
-const WEB_ROW = "Adresse web…";
+const webRow = () => i18n.t("parts:links.web");
 
 /** What the search of « Lien » finds a row of an element by: its name, then what tells it apart. */
 const rowLabel = (name: string, hint: string | undefined) =>
@@ -64,6 +66,7 @@ export function LinkMenu({
   /** Opened, or closed with a link put in or not. */
   onOpenChange: (open: boolean, linked: boolean) => void;
 }) {
+  const { t } = useTranslation("parts");
   const headingId = useId();
   // A link put in. Set in the row's click, before Base UI closes the menu (after the row's own
   // handler) and before the link goes in, which may close it as it takes the focus.
@@ -82,7 +85,7 @@ export function LinkMenu({
     [contains],
   );
   const filter = useCallback(
-    (text: string, search: string) => text === WEB_ROW || matches(text, search),
+    (text: string, search: string) => text === webRow() || matches(text, search),
     [matches],
   );
   const search = query.trim();
@@ -99,12 +102,12 @@ export function LinkMenu({
           onOpenChange(open, chosen.current);
         }}
       >
-        <FormatButton label="Lien" render={<Menu.Trigger />}>
+        <FormatButton label={t("links.link")} render={<Menu.Trigger />}>
           <Link2 aria-hidden />
         </FormatButton>
         <MenuPopup className="flex w-80 flex-col" finalFocus={() => field.current}>
           <p id={headingId} className={GROUP_LABEL}>
-            Vers un élément du projet
+            {t("links.toElement")}
           </p>
           <div className="relative mx-1 mb-1">
             <Search
@@ -112,20 +115,16 @@ export function LinkMenu({
               className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
             />
             <Menu.Input
-              aria-label="Chercher un élément du projet"
+              aria-label={t("links.search")}
               aria-describedby={headingId}
               // Short enough for the field: its label, and the heading above it, say the rest.
-              placeholder="Chercher un élément"
+              placeholder={t("links.searchHint")}
               className="h-8 w-full rounded-md border border-input bg-transparent pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
             />
           </div>
           {/* No element holds what is typed; « Adresse web… » stays. */}
           <Status>
-            {none && (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                Aucun élément ne correspond.
-              </p>
-            )}
+            {none && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("links.none")}</p>}
           </Status>
           {/* The list scrolls, its groups its own rows (a menu holds no other); « Adresse web… »
               stays in sight at its bottom. Base UI makes it no stop of Tab, which leaves the menu:
@@ -171,9 +170,13 @@ export function LinkMenu({
               );
             })}
             <Menu.Group className="sticky bottom-0 mt-1 border-t bg-popover pt-1">
-              <Menu.Item label={WEB_ROW} className={menuItem} onClick={() => pick("texte", WEB)}>
+              <Menu.Item
+                label={webRow()}
+                className={menuItem}
+                onClick={() => pick(t("links.text"), WEB)}
+              >
                 <Globe aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                {WEB_ROW}
+                {webRow()}
               </Menu.Item>
             </Menu.Group>
           </Menu.List>

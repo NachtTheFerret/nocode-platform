@@ -13,6 +13,7 @@ import {
   walkOutline,
 } from "@repo/element-index";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { formatRepositoryFile } from "#src/api/generated/api";
 import type { FileEditorHandle } from "#src/components/file-editor";
@@ -26,18 +27,14 @@ import {
   refOf,
   unkeyed,
 } from "#src/components/organigram/outline-words";
-import { type MakeEdit, WRITE_FAILED } from "#src/components/organigram/part-settings";
+import { type MakeEdit, writeFailed } from "#src/components/organigram/part-settings";
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { fileName } from "#src/lib/files";
 
 // The visual edits of a workflow (ADR 0019, revised 2026-11-25): the part whose drawer is open,
 // the part being added, and the edits themselves, one at a time, each carried over those that
 // landed since its part was read.
-
-const NOT_READ = "Le fichier se lit encore : réessayez dans un instant.";
-const STILL_CHANGING = "Le code change encore : réessayez dans un instant.";
-const CHANGED_MEANWHILE = "Le code a changé pendant la modification : réessayez.";
-const GONE = "Cette partie n'est plus dans le code : il a changé depuis.";
 
 /** Where an offset of the text before an edit is in the text after; undefined: it went. */
 export type OffsetMap = (offset: number) => number | undefined;
@@ -313,6 +310,7 @@ export function useVisualEdits({
    */
   elements?: readonly KnownElement[] | undefined;
 }) {
+  const { t } = useTranslation("parts");
   // `awaiting`: a part just added, chosen in the text its edit left, found once that is read.
   const [chosenRef, setChosenRef] = useState<PartRef & { serial: number; awaiting?: string }>();
   const serial = useRef(0);
@@ -430,12 +428,12 @@ export function useVisualEdits({
 
   const write = async (asked: Edit, readIn: string | undefined): Promise<string | undefined> => {
     const handle = editor.current;
-    if (!handle || readIn === undefined) return NOT_READ;
+    if (!handle || readIn === undefined) return i18n.t("parts:edits.notRead");
     const text = detached.current ?? handle.text();
     const map = carry(landed.current, readIn, text);
-    if (!map) return STILL_CHANGING;
+    if (!map) return i18n.t("parts:edits.stillChanging");
     const edit = moveEdit(asked, map);
-    if (!edit) return GONE;
+    if (!edit) return i18n.t("parts:edits.gone");
     let result: EditResult;
     try {
       // A new part takes the name of its kind, numbered when the code already has it.
@@ -446,7 +444,7 @@ export function useVisualEdits({
       result = editWorkflow(path, text, named, latest.current.elements);
     } catch (error) {
       console.error(error);
-      return WRITE_FAILED;
+      return writeFailed();
     }
     if ("refused" in result) return result.refused;
     const { changes } = result;
@@ -464,7 +462,7 @@ export function useVisualEdits({
         unformatted = errorMessage(failed);
       }
     }
-    if ((detached.current ?? handle.text()) !== text) return CHANGED_MEANWHILE;
+    if ((detached.current ?? handle.text()) !== text) return i18n.t("parts:edits.changedMeanwhile");
     const byWriter = throughChanges(changes);
     const byFormatter = throughFormat(path, written, next);
     const moves: OffsetMap = (offset) => {
@@ -475,11 +473,13 @@ export function useVisualEdits({
     if (!mounted.current) {
       detached.current = next;
       latest.current.saveDetached(next);
-      announce(`Modification enregistrée dans le brouillon de ${fileName(path)}.`);
+      announce(t("edits.saved", { file: fileName(path) }));
       return undefined;
     }
     if (edit.kind === "rename") setRenamedIn(next);
-    setNotice(unformatted === undefined ? undefined : `Écrit sans mise en forme. ${unformatted}`);
+    setNotice(
+      unformatted === undefined ? undefined : t("edits.unformatted", { reason: unformatted }),
+    );
     handle.replace(next);
     // The part added is chosen: its drawer opens on what is left to set, once its text is read.
     const added = edit.kind === "insert" && insertedPart(path, text, next, moves);
@@ -492,8 +492,8 @@ export function useVisualEdits({
   };
 
   const edit: MakeEdit = (asked) => {
-    const reason = readOnly ?? (lockedNow.current ? "une fusion est en cours" : undefined);
-    if (reason !== undefined) return Promise.resolve(`Lecture seule : ${reason}.`);
+    const reason = readOnly ?? (lockedNow.current ? t("edits.merging") : undefined);
+    if (reason !== undefined) return Promise.resolve(i18n.t("parts:drawer.readOnly", { reason }));
     // The text its offsets were read in: that of the outline of this render, as its drawer's.
     const readIn = outline?.text;
     const shownSerial = chosenRef?.serial;
@@ -503,7 +503,7 @@ export function useVisualEdits({
     // Once the pane is gone, no field is there to say why: said as a landed edit is.
     const failed = (why: string) => {
       if (!mounted.current) {
-        announce(`Une modification de ${fileName(path)} n'a pas pu s'écrire : ${why}`);
+        announce(t("edits.failed", { file: fileName(path), reason: why }));
       }
       return why;
     };
@@ -519,7 +519,7 @@ export function useVisualEdits({
         },
         (error: unknown) => {
           console.error(error);
-          return failed(WRITE_FAILED);
+          return failed(writeFailed());
         },
       )
       .finally(() => setInFlight((count) => count - 1));
@@ -529,9 +529,10 @@ export function useVisualEdits({
   const text = outline?.text;
   const previewAdd = useCallback(
     (part: NewPart): AddPreview => {
-      if (!adding || !nodes || text === undefined) return { refused: NOT_READ };
+      if (!adding || !nodes || text === undefined)
+        return { refused: i18n.t("parts:edits.notRead") };
       const anchor = adding.anchor && findChosen(nodes, adding.anchor);
-      if (adding.anchor && !anchor) return { refused: GONE };
+      if (adding.anchor && !anchor) return { refused: i18n.t("parts:edits.gone") };
       const place = adding.place(anchor);
       const named = freeNamed(path, text, place, part);
       const result = editWorkflow(path, text, { kind: "insert", place, part: named });
@@ -553,9 +554,9 @@ export function useVisualEdits({
 
   /** Adds the part where the menu was opened for, found again in the latest reading. */
   const submitAdd = (part: NewPart): Promise<string | undefined> => {
-    if (!adding || !nodes) return Promise.resolve(NOT_READ);
+    if (!adding || !nodes) return Promise.resolve(i18n.t("parts:edits.notRead"));
     const anchor = adding.anchor && findChosen(nodes, adding.anchor);
-    if (adding.anchor && !anchor) return Promise.resolve(GONE);
+    if (adding.anchor && !anchor) return Promise.resolve(i18n.t("parts:edits.gone"));
     return edit({ kind: "insert", place: adding.place(anchor), part });
   };
 

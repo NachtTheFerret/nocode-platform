@@ -2,6 +2,7 @@ import { Toolbar } from "@base-ui/react/toolbar";
 import type { IndexedWorkflow } from "@repo/element-index";
 import { Bold, Code, Heading, Italic, List, ListOrdered, SquareCode } from "lucide-react";
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { LinkTargets } from "#src/components/element-links";
 import { Markdown } from "#src/components/markdown";
@@ -14,6 +15,7 @@ import {
 import { useCommit } from "#src/components/organigram/part-settings";
 import type { MakeWorkflowEdit } from "#src/components/organigram/workflow-settings";
 import { FieldError } from "#src/components/ui/field";
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { fileName } from "#src/lib/files";
 import { useHoldUnload } from "#src/lib/hold-unload";
@@ -52,6 +54,7 @@ export function WorkflowDocumentation({
   locked: boolean;
   onEdit: MakeWorkflowEdit;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -140,9 +143,7 @@ export function WorkflowDocumentation({
       flush.current();
       // Still waiting: locked, it could not be written, and no lift comes once the pane is gone.
       if (waits.current) {
-        announce(
-          `La documentation tapée pendant la fusion de ${fileName(named.current)} n'a pas pu s'écrire : tapez-la de nouveau.`,
-        );
+        announce(i18n.t("parts:documentation.lost", { file: fileName(named.current) }));
       }
     },
     [],
@@ -212,18 +213,23 @@ export function WorkflowDocumentation({
   if (defined) {
     return (
       <p className="px-4 py-3 text-sm text-muted-foreground">
-        Un workflow écrit avec <code className="font-mono">defineWorkflow(…)</code> ne prend pas de
-        documentation : son type n'a pas de <code className="font-mono">description</code>. Pour le
-        documenter, écrivez-le en classe <code className="font-mono">@Workflow(…)</code> dans la vue
-        Code.
+        <Trans
+          t={t}
+          i18nKey="documentation.notInDefine"
+          components={{ code: <code className="font-mono" /> }}
+        />
       </p>
     );
   }
   if (inCode !== undefined) {
     return (
       <p className="px-4 py-3 text-sm text-muted-foreground">
-        Écrite en code : <code className="font-mono break-all">{inCode}</code>. L'aperçu ne la
-        montre pas : modifiez-la dans la vue Code.
+        <Trans
+          t={t}
+          i18nKey="documentation.inCode"
+          values={{ code: inCode }}
+          components={{ code: <code className="font-mono break-all" /> }}
+        />
       </p>
     );
   }
@@ -237,7 +243,7 @@ export function WorkflowDocumentation({
           would replace. */}
       <Toolbar.Root
         ref={bar}
-        aria-label="Mise en forme"
+        aria-label={t("documentation.formatting")}
         aria-controls={id}
         disabled={disabled}
         className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1"
@@ -258,38 +264,47 @@ export function WorkflowDocumentation({
           if (waits.current) write();
         }}
       >
-        <FormatButton label="Titre" onClick={() => prefixLines(() => "## ")}>
+        <FormatButton label={t("documentation.heading")} onClick={() => prefixLines(() => "## ")}>
           <Heading aria-hidden />
         </FormatButton>
         <BarSeparator />
-        <FormatButton label="Gras" onClick={() => surround("**", "**", "gras")}>
+        <FormatButton
+          label={t("documentation.bold")}
+          onClick={() => surround("**", "**", t("documentation.boldText"))}
+        >
           <Bold aria-hidden />
         </FormatButton>
-        <FormatButton label="Italique" onClick={() => surround("*", "*", "italique")}>
+        <FormatButton
+          label={t("documentation.italic")}
+          onClick={() => surround("*", "*", t("documentation.italicText"))}
+        >
           <Italic aria-hidden />
         </FormatButton>
-        <FormatButton label="Code" onClick={() => surround("`", "`", "code")}>
+        <FormatButton label={t("documentation.code")} onClick={() => surround("`", "`", "code")}>
           <Code aria-hidden />
         </FormatButton>
         <LinkMenu targets={targets} field={area} onLink={link} onOpenChange={linkMenu} />
         <BarSeparator />
-        <FormatButton label="Liste" onClick={() => prefixLines(() => "- ")}>
+        <FormatButton label={t("documentation.list")} onClick={() => prefixLines(() => "- ")}>
           <List aria-hidden />
         </FormatButton>
         <FormatButton
-          label="Liste numérotée"
+          label={t("documentation.numberedList")}
           onClick={() => prefixLines((line) => `${line + 1}. `)}
         >
           <ListOrdered aria-hidden />
         </FormatButton>
         <BarSeparator />
-        <FormatButton label="Bloc de code" onClick={() => surround("```\n", "\n```", "code")}>
+        <FormatButton
+          label={t("documentation.codeBlock")}
+          onClick={() => surround("```\n", "\n```", "code")}
+        >
           <SquareCode aria-hidden />
         </FormatButton>
         {/* Not a live region: the header of the pane says the draft saved, and an error is said
             under the source. */}
         <span className="ml-auto px-2 text-xs text-muted-foreground">
-          {busy ? "Écriture…" : "Markdown"}
+          {busy ? t("documentation.writing") : "Markdown"}
         </span>
       </Toolbar.Root>
       <div className="grid min-h-0 flex-1 grid-rows-2 @2xl:grid-cols-2 @2xl:grid-rows-1">
@@ -298,7 +313,7 @@ export function WorkflowDocumentation({
             htmlFor={id}
             className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase"
           >
-            Source
+            {t("documentation.source")}
           </label>
           <textarea
             ref={area}
@@ -308,7 +323,7 @@ export function WorkflowDocumentation({
             spellCheck
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-error` : undefined}
-            placeholder={disabled ? undefined : "# Ce que fait ce workflow"}
+            placeholder={disabled ? undefined : t("documentation.example")}
             className="min-h-0 flex-1 resize-none bg-transparent px-4 py-2 font-mono text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
             onChange={(event) => change(event.target.value)}
             onBlur={(event) => {
@@ -334,11 +349,11 @@ export function WorkflowDocumentation({
             id={`${id}-preview`}
             className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase"
           >
-            Aperçu
+            {t("documentation.preview")}
           </h2>
           <div className="px-4 py-2">
             {preview.trim() === "" ? (
-              <p className="text-sm text-muted-foreground">Pas encore de documentation.</p>
+              <p className="text-sm text-muted-foreground">{t("documentation.none")}</p>
             ) : (
               // Its headings come under « Aperçu ».
               <Markdown source={preview} level={3} />

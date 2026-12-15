@@ -36,7 +36,7 @@ import { NewEventDialog } from "#src/components/new-event-dialog";
 import { NewFunctionDialog } from "#src/components/new-function-dialog";
 import { NewTableDialog } from "#src/components/new-table-dialog";
 import { describe } from "#src/components/organigram/outline-words";
-import { WRITE_FAILED } from "#src/components/organigram/part-settings";
+import { writeFailed } from "#src/components/organigram/part-settings";
 import type { KnownTable } from "#src/components/organigram/part-values";
 import type { AddPreview } from "#src/components/organigram/use-visual-edits";
 import { Button } from "#src/components/ui/button";
@@ -849,7 +849,7 @@ export function AddPartMenu({
       else onOpenChange(false);
     } catch (failure) {
       console.error(failure);
-      setError(WRITE_FAILED);
+      setError(writeFailed());
     } finally {
       setBusy(false);
     }
@@ -899,7 +899,7 @@ export function AddPartMenu({
         },
         (failure: unknown) => {
           console.error(failure);
-          reopen(WRITE_FAILED);
+          reopen(writeFailed());
         },
       )
       .finally(() => setBusy(false));

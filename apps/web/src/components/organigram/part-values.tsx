@@ -1863,6 +1863,13 @@ const inputOfValue = (value: Value): ValueInput =>
       ? { fixed: value.fixed }
       : { expression: value.code };
 
+/** A condition given back to the writer as the code says it. */
+const inputOfCondition = ({ column, operator, value }: DbCondition): DbConditionInput => ({
+  column,
+  operator,
+  ...(value && { value: inputOfValue(value) }),
+});
+
 const OPERATORS = Object.keys(DB_SYMBOLS) as DbOperator[];
 /** Each comparison as it reads, and the comparison of what is read, in the language shown. */
 const symbols = () => OPERATORS.map((operator) => DB_SYMBOLS[operator]);
@@ -1894,10 +1901,16 @@ const ONE_IN_A_LIST =
  * The value a condition keeps when its comparison changes: put in a list for « est dans », taken
  * out of a list of one for another, as it is else.
  */
-function valueAcross(from: DbOperator, to: DbOperator, value: Value): ValueInput {
-  if (to === "inArray" && from !== "inArray") return { expression: `[${value.code}]` };
-  const one = from === "inArray" ? ONE_IN_A_LIST.exec(value.code)?.[1] : undefined;
-  return one === undefined ? inputOfValue(value) : { expression: one };
+function valueAcross(from: DbOperator, to: DbOperator, value: ValueInput): ValueInput {
+  const code =
+    "reference" in value
+      ? value.reference
+      : "fixed" in value
+        ? JSON.stringify(value.fixed)
+        : value.expression;
+  if (to === "inArray" && from !== "inArray") return { expression: `[${code}]` };
+  const one = from === "inArray" && to !== "inArray" ? ONE_IN_A_LIST.exec(code)?.[1] : undefined;
+  return one === undefined ? value : { expression: one };
 }
 
 /** « et », « ou »: how the conditions of a level hold together, as the drawer offers it. */
@@ -2008,22 +2021,64 @@ function WhereEditor({
     const group = items[into];
     return { group: into, index: group && "conditions" in group ? group.conditions.length : 0 };
   };
+  // One edit of the conditions at a time, in the order they are asked. A change of one writes it
+  // whole, from what it is by then: started from what the drawer shows, it would undo the change
+  // before it, whose code is not read again yet.
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = (make: () => Promise<string | undefined>) => {
+    const made = turn.current.then(make);
+    turn.current = made.catch(() => undefined);
+    return made;
+  };
+  const latest = useRef(items);
+  useLayoutEffect(() => {
+    latest.current = items;
+  });
+  const written = useRef({ read: items, conditions: new Map<string, DbConditionInput>() });
+  /** The conditions written since the code was last read, by their place. */
+  const unread = () => {
+    if (written.current.read !== latest.current) {
+      written.current = { read: latest.current, conditions: new Map() };
+    }
+    return written.current.conditions;
+  };
   const edit = (index: number, condition: DbConditionInput | undefined, group?: number) =>
     onEdit({ kind: "where", ...part, ...(group === undefined ? {} : { group }), index, condition });
-  const link = (next: DbConnective, group?: number) =>
-    onEdit({
-      kind: "connective",
-      ...part,
-      ...(group === undefined ? {} : { group }),
-      connective: next,
+  /** Changes a condition, from what the code holds of it when its turn comes. */
+  const change = (
+    shown: DbCondition,
+    index: number,
+    group: number | undefined,
+    next: (now: DbConditionInput) => DbConditionInput | undefined,
+  ) =>
+    inTurn(async () => {
+      const place = `${group ?? ""}:${index}`;
+      const level = group === undefined ? { conditions: latest.current } : latest.current[group];
+      const read = level && "conditions" in level ? level.conditions[index] : undefined;
+      const condition = next(
+        unread().get(place) ?? inputOfCondition(read && !("conditions" in read) ? read : shown),
+      );
+      if (!condition) return undefined;
+      const why = await edit(index, condition, group);
+      if (why === undefined) unread().set(place, condition);
+      return why;
     });
+  const link = (next: DbConnective, group?: number) =>
+    inTurn(() =>
+      onEdit({
+        kind: "connective",
+        ...part,
+        ...(group === undefined ? {} : { group }),
+        connective: next,
+      }),
+    );
   const takeOff = async (index: number, group?: number) => {
     // The places of the conditions after it change: one on its way would be another's.
     setChoosing(undefined);
     setWriting(true);
     setError(undefined);
     try {
-      const why = await edit(index, undefined, group);
+      const why = await inTurn(() => edit(index, undefined, group));
       setError(why);
       if (why === undefined) refocus.current = true;
     } catch (failure) {
@@ -2065,21 +2120,20 @@ function WhereEditor({
       choosing?.index === index && choosing.group === group ? choosing.operator : undefined;
     const operator = here ?? condition.operator;
     const symbol = DB_SYMBOLS[operator];
-    const kept = condition.value && { value: inputOfValue(condition.value) };
     const expected = OF_THE_COLUMN.has(operator) ? columnType?.(column) : undefined;
     const list = operator === "inArray" ? listOfColumn(columnType?.(column)) : undefined;
     /** Another comparison: with no value, or the value kept; « est vide » waits for one. */
-    const compare = async (next: DbOperator) => {
-      setChoosing(undefined);
-      if (next === condition.operator) return undefined;
-      if (NO_VALUE.has(next)) return edit(index, { column, operator: next }, group);
-      if (!condition.value) {
-        setChoosing({ index, operator: next, ...(group === undefined ? {} : { group }) });
-        return undefined;
-      }
-      const value = valueAcross(condition.operator, next, condition.value);
-      return edit(index, { column, operator: next, value }, group);
-    };
+    const compare = (next: DbOperator) =>
+      change(condition, index, group, (now) => {
+        setChoosing(undefined);
+        if (next === now.operator) return undefined;
+        if (NO_VALUE.has(next)) return { column: now.column, operator: next };
+        if (!now.value) {
+          setChoosing({ index, operator: next, ...(group === undefined ? {} : { group }) });
+          return undefined;
+        }
+        return { ...now, operator: next, value: valueAcross(now.operator, next, now.value) };
+      });
     return (
       <div data-condition={index} className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex items-start gap-2">
@@ -2090,7 +2144,7 @@ function WhereEditor({
             disabled={disabled || busy}
             className="w-full"
             onChoose={(next) =>
-              edit(index, { column: next, operator: condition.operator, ...kept }, group)
+              change(condition, index, group, (now) => ({ ...now, column: next }))
             }
           />
           <ChoiceSelect
@@ -2132,7 +2186,15 @@ function WhereEditor({
               condition: { column, operator, value: typed },
             }))}
             onCommit={async (typed) => {
-              const why = await edit(index, { column, operator, value: typed }, group);
+              const why = await change(condition, index, group, (now) => {
+                // Typed for the comparison shown; another chosen just before takes it as its own.
+                const to = here || NO_VALUE.has(now.operator) ? operator : now.operator;
+                return {
+                  column: now.column,
+                  operator: to,
+                  value: valueAcross(operator, to, typed),
+                };
+              });
               if (why === undefined && here) setChoosing(undefined);
               return why;
             }}
@@ -2169,7 +2231,9 @@ function WhereEditor({
       if (state.column.trim() === "") return t("chooseColumn");
       setWriting(true);
       try {
-        const why = await onEdit({ kind: "where", ...part, ...place, condition: condition(typed) });
+        const why = await inTurn(() =>
+          onEdit({ kind: "where", ...part, ...place, condition: condition(typed) }),
+        );
         if (why === undefined) {
           setAdded(count);
           refocus.current = true;

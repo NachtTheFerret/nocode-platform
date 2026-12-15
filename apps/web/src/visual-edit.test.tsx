@@ -4351,6 +4351,103 @@ type Input = z.output<typeof chargeInput>;
     expect(formats).toHaveLength(4);
   });
 
+  // Each change of a condition writes it whole: it starts from what is being written, not from what
+  // the code said before, or it would undo it.
+  it("keeps another comparison chosen while the first value of « est vide » is written", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const where = drawer.getByRole("region", { name: "Où" });
+    const comparison = where.getByRole("combobox", { name: "Comparaison" }).last();
+    await comparison.selectOptions("est vide");
+    await expect.poll(() => formats.at(-1), SOON).toContain(".where(isNull(ordersTable.id))");
+    const card = screen.getByRole("button", { name: /^order Lire une ligne/ });
+    await expect.poll(() => card.element().textContent, SOON).toMatch(/où id est vide$/);
+    await comparison.selectOptions("contient");
+    const contains = where.getByRole("group", { name: "id contient", exact: true });
+    await contains.getByRole("button", { name: "Valeur fixe" }).click();
+    await contains.getByRole("textbox").fill("A1");
+
+    const release = holdFormat();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formatRequests, SOON).toBe(2);
+    await comparison.selectOptions("est dans");
+    await expect.element(comparison).toHaveValue("est dans");
+    release();
+
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.where(inArray(ordersTable.id, ["A1"]))');
+    await expect.poll(() => card.element().textContent, SOON).toMatch(/où id est dans \["A1"\]$/);
+    await expect.element(comparison).toHaveValue("est dans");
+    expect(formats).toHaveLength(3);
+  });
+
+  it("keeps what is being written of a condition when the rest of it changes meanwhile", async () => {
+    const screen = await open(CHARGE_ORDER);
+    const card = screen.getByRole("button", { name: /^order Lire une ligne/ });
+    await card.click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const where = drawer.getByRole("region", { name: "Où" });
+    const comparison = where.getByRole("combobox", { name: "Comparaison" });
+    const type = async (group: string, value: string) => {
+      const field = where.getByRole("group", { name: group, exact: true });
+      await field.getByRole("button", { name: "Valeur fixe" }).click();
+      await field.getByRole("textbox").fill(value);
+      await userEvent.keyboard("{Enter}");
+    };
+    /** Holds the write of `first`, and lets it go once the others are asked too. */
+    const during = async (
+      first: () => Promise<void>,
+      others: (() => Promise<void>)[],
+      shown: RegExp,
+    ) => {
+      const asked = formatRequests;
+      const release = holdFormat();
+      await first();
+      await expect.poll(() => formatRequests, SOON).toBe(asked + 1);
+      for (const other of others) await other();
+      release();
+      await expect.poll(() => card.element().textContent, SOON).toMatch(shown);
+      expect(formats).toHaveLength(asked + 1 + others.length);
+    };
+    const column = where.getByRole("combobox", { name: "Colonne" });
+
+    // A value, then another comparison.
+    await during(() => type("id =", "A1"), [() => comparison.selectOptions("≠")], /où id ≠ "A1"$/);
+    // A comparison, then another value.
+    await during(() => comparison.selectOptions("="), [() => type("id ≠", "B2")], /où id = "B2"$/);
+    // A column, then another comparison.
+    await during(
+      () => column.selectOptions("status"),
+      [() => comparison.selectOptions("≠")],
+      /où status ≠ "B2"$/,
+    );
+    // The three: the code is read again between two of them.
+    await during(
+      () => type("status ≠", "C3"),
+      [() => comparison.selectOptions("contient"), () => column.selectOptions("id")],
+      /où id contient "C3"$/,
+    );
+
+    // Taken off after all: the condition after it, which takes its place, is not changed for it.
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await column.last().selectOptions("status");
+    await comparison.last().selectOptions("est vide");
+    await where.getByRole("button", { name: "Ajouter la condition" }).click();
+    await expect
+      .poll(() => card.element().textContent, SOON)
+      .toMatch(/où id contient "C3" et status est vide$/);
+    await during(
+      () => type("id contient", "D4"),
+      [
+        () => comparison.first().selectOptions("="),
+        () => where.getByRole("button", { name: "Retirer la condition sur id" }).click(),
+      ],
+      /où status est vide$/,
+    );
+  });
+
   it("gives « est dans » the values of its column to check, and a value per line for another (K14)", async () => {
     const column = (name: string, type: string, more: object = {}) => ({
       name,

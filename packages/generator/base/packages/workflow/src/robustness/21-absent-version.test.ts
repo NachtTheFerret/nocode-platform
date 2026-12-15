@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { createAdmin } from "../admin";
 import { beatInstance } from "../instances";
-import { defineWorkflow } from "../registry";
+import { defineEvent, defineWorkflow } from "../registry";
 import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
@@ -114,6 +114,124 @@ describe("a run whose version is in the code of no process", () => {
     expect(await former.catchUpOnce()).toBe(1);
     expect(await former.execute(runId)).toBe("completed");
     expect(await t.runOf(runId)).toMatchObject({ status: "completed", output: 1 });
+  });
+
+  /** Ages what makes a run due, or its lease expired: the catch-up gives a process time to start. */
+  async function dueFor(runId: string, seconds: number) {
+    await t.db.execute(sql`
+      update wf.runs set
+        wake_at = clock_timestamp() - make_interval(secs => ${seconds}),
+        lease_until = case when status = 'running'
+          then clock_timestamp() - make_interval(secs => ${seconds}) end
+      where id = ${runId}
+    `);
+  }
+
+  it.each(["pending", "sleeping", "waiting", "running"] as const)(
+    "is blocked by the catch-up alone, %s: no wake-up is ever sent for it",
+    async (status) => {
+      const { former, runId } = await runOfAbsentVersion();
+      await t.db.execute(
+        sql`update wf.runs set status = ${status}, lease_owner = 'gone' where id = ${runId}`,
+      );
+      await dueFor(runId, 31);
+      await processWith(1, [2]);
+      const current = await t.engine({
+        workflows: [version(2)],
+        connection: await connected(),
+        roles: false,
+      });
+
+      expect(await current.catchUpOnce()).toBe(0);
+      expect(await t.runOf(runId)).toMatchObject({
+        status: "blocked",
+        leaseOwner: null,
+        leaseUntil: null,
+      });
+
+      // The code comes back, and the run goes on by itself.
+      await processWith(2, [1, 2]);
+      expect(await former.catchUpOnce()).toBe(1);
+      expect(await former.execute(runId)).toBe("completed");
+    },
+  );
+
+  it("is blocked once the event it waits for comes, and goes on with it when its code is back", async () => {
+    const returned = defineEvent("tool.returned", z.object({ id: z.number() }));
+    const waiting = (number: number) =>
+      defineWorkflow({
+        slug: "rolled",
+        version: number,
+        trigger: { type: "cron" },
+        input: z.unknown(),
+        run: (ctx) => ctx.waitFor("returned", "tool.returned", { timeout: "7d" }),
+      });
+    const former = await t.engine({
+      workflows: [waiting(1)],
+      events: [returned],
+      connection: await connected(),
+      roles: false,
+    });
+    const runId = await former.trigger("rolled", {});
+    expect(await former.execute(runId)).toBe("suspended");
+    const current = await t.engine({
+      workflows: [waiting(2)],
+      events: [returned],
+      connection: await connected(),
+      roles: false,
+    });
+    await processWith(1, [2]);
+
+    // Nothing is due yet: its version may come back before it matters.
+    await current.catchUpOnce();
+    expect(await t.runOf(runId)).toMatchObject({ status: "waiting" });
+
+    await current.emit("tool.returned", { id: 7 });
+    await current.dispatchOnce();
+    await dueFor(runId, 31);
+    await current.catchUpOnce();
+    expect(await t.runOf(runId)).toMatchObject({ status: "blocked" });
+
+    await processWith(2, [1, 2]);
+    expect(await former.execute(runId)).toBe("completed");
+    expect(await t.runOf(runId)).toMatchObject({ output: { id: 7 } });
+  });
+
+  it("is left due by the catch-up for 30 s, the time for its app to start again", async () => {
+    const { former, runId } = await runOfAbsentVersion();
+    await processWith(1, [2]);
+    const current = await t.engine({
+      workflows: [version(2)],
+      connection: await connected(),
+      roles: false,
+    });
+    await dueFor(runId, 25);
+
+    await current.catchUpOnce();
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+
+    // An engine with its code never blocks it, even before it has written itself.
+    await dueFor(runId, 60);
+    expect(await former.catchUpOnce()).toBe(1);
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+  });
+
+  it("is left due by the catch-up when a process alive keeps its version, or when none writes itself", async () => {
+    const { runId } = await runOfAbsentVersion();
+    const current = await t.engine({
+      workflows: [version(2)],
+      connection: await connected(),
+      roles: false,
+    });
+    await dueFor(runId, 60);
+
+    await current.catchUpOnce();
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
+
+    await processWith(1, [2]);
+    await processWith(2, [1]);
+    await current.catchUpOnce();
+    expect(await t.runOf(runId)).toMatchObject({ status: "pending" });
   });
 
   it("stays due when a running process keeps its version: that one will run it", async () => {

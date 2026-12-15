@@ -235,6 +235,13 @@ export function createEngine(options: EngineOptions): Engine {
   });
 
   async function catchUpOnce() {
+    const blocked = await store.blockAbsent(CATCH_UP_BATCH);
+    if (blocked.length > 0) {
+      logger.warn(
+        { runs: blocked },
+        "No process alive has the code of the version of these runs: they are blocked",
+      );
+    }
     if ((await wakeQueue.backlog()) >= CATCH_UP_BATCH) {
       return 0;
     }

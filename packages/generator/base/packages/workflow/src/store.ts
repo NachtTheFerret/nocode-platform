@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { Json } from "./codec";
 import type { WorkflowDb } from "./context";
-import { alive, keepsVersion } from "./instances";
+import { alive, INSTANCE_RUNNING_MS, keepsVersion } from "./instances";
 import type { EventDefinition, WorkflowDefinition } from "./registry";
 import {
   wfEventOccurrences,
@@ -81,6 +81,18 @@ const LEASE_EXPIRED = sql`${wfRuns.status} = 'running' and ${wfRuns.leaseUntil} 
  * whose worker died needs no one: its lease is not taken over, as `LEASE_EXPIRED` says.
  */
 const HELD_STATUSES = ["running", "paused", "cancelled"] as const;
+
+/**
+ * Whether processes write themselves in `wf.instances` and none of those alive keeps the code of
+ * a version. With no process written, nothing says the version is absent.
+ */
+function absentVersion(slug: SQL, version: SQL): SQL {
+  return sql`exists (select 1 from wf.instances i where ${alive(sql`i.seen_at`)})
+    and not exists (
+      select 1 from wf.instances i
+      where ${alive(sql`i.seen_at`)} and ${keepsVersion(sql`i.description`, slug, version)}
+    )`;
+}
 
 /** Stopped from the admin API: what the worker writes after it does not change it back. */
 const STOPPED = sql`${wfRuns.status} in ('paused', 'cancelled')`;
@@ -366,10 +378,8 @@ export class Store {
   }
 
   /**
-   * Blocks a run due, or whose lease has expired, when processes write themselves in
-   * `wf.instances` and none of those alive keeps the code of its version: no worker would ever
-   * take it. With no process written, nothing says the version is absent, and it stays due. Gives
-   * whether it was blocked.
+   * Blocks a run due, or whose lease has expired, when its version is in the code of no process
+   * alive: no worker would ever take it. Gives whether it was blocked.
    */
   async block(runId: string): Promise<boolean> {
     const { rows } = await this.db.execute<{ id: string }>(sql`
@@ -378,14 +388,40 @@ export class Store {
       where r.id = ${runId} and w.id = r.workflow_id
         and ((r.status in ('pending', 'sleeping', 'waiting') and r.wake_at <= ${CLOCK})
           or (r.status = 'running' and r.lease_until <= ${CLOCK}))
-        and exists (select 1 from wf.instances i where ${alive(sql`i.seen_at`)})
-        and not exists (
-          select 1 from wf.instances i
-          where ${alive(sql`i.seen_at`)} and ${keepsVersion(sql`i.description`, sql`w.slug`, sql`r.version`)}
-        )
+        and ${absentVersion(sql`w.slug`, sql`r.version`)}
       returning r.id
     `);
     return rows.length > 0;
+  }
+
+  /**
+   * Blocks the runs `dueRuns` leaves out that no process will ever take: those whose version is
+   * in the code of none alive. Nothing else reaches them, as a run is only woken where its code is.
+   *
+   * Due for as long as a process may go unseen and still run: an app that restarts writes itself
+   * again well before, and its runs do not go through `blocked` at each deploy. Never a version of
+   * this engine, which may not have written itself yet. A run locked by someone else is left to
+   * the next pass: waiting for it here, in no order, could deadlock with `releaseWaits`.
+   */
+  async blockAbsent(limit: number): Promise<{ id: string; slug: string; version: number }[]> {
+    const since = sql`(select clock_timestamp() - make_interval(secs => ${INSTANCE_RUNNING_MS / 1000}))`;
+    const { rows } = await this.db.execute<{ id: string; slug: string; version: number }>(sql`
+      update wf.runs r set status = 'blocked', lease_owner = null, lease_until = null
+      from (
+        select d.id, w.slug
+        from wf.runs d
+        join wf.workflows w on w.id = d.workflow_id
+        where ((d.status in ('pending', 'sleeping', 'waiting') and d.wake_at <= ${since})
+            or (d.status = 'running' and d.lease_until <= ${since}))
+          and not ${this.own}
+          and ${absentVersion(sql`w.slug`, sql`d.version`)}
+        limit ${limit}
+        for no key update of d skip locked
+      ) absent
+      where r.id = absent.id
+      returning r.id, absent.slug, r.version
+    `);
+    return rows;
   }
 
   /**

@@ -5,6 +5,8 @@ import { z } from "zod";
 
 const datetime = z.iso.datetime({ offset: true });
 
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
+
 /**
  * A branch name the executor takes: letters, digits, `.`, `_`, `-`, and `/` between parts, none
  * starting with `.` or `-` nor ending with `.lock`, no `..`, no `.` at the end. The same rule as
@@ -79,6 +81,40 @@ export const repositoryBranchSchema = z.object({ name: z.string(), head: z.strin
 
 /** A branch made by the platform: pushed when the project has a remote. */
 export const createdBranchSchema = repositoryBranchSchema.extend({ pushed: z.boolean() });
+
+/** A commit of a branch, as a list of them shows it. */
+const branchCommitSchema = z.object({
+  sha: z.string(),
+  parents: z.array(z.string()),
+  author: z.object({ name: z.string(), email: z.string() }),
+  date: datetime,
+  subject: z.string(),
+});
+
+/** What deleting a branch would take with it, read before it is asked for. */
+export const branchDeletionSchema = z.object({
+  branch: z.string(),
+  head: z.string(),
+  /** The commits no other branch has, the newest first: the first 50, and how many. */
+  commits: z.object({ total: z.int(), items: z.array(branchCommitSchema) }),
+  /** The drafts kept on it: they stay, as those of any branch that is gone (ADR 0019). */
+  drafts: z.int(),
+  /** The open merge requests it is the source or the target of: to merge or close first. */
+  requests: z.array(z.int()),
+});
+
+/**
+ * A branch to delete, at the head the page showed. `unmerged`: with the commits no other branch
+ * has, which are lost.
+ */
+export const deleteBranchSchema = z.object({
+  name: branchNameSchema,
+  expected: commitSha,
+  unmerged: z.boolean().default(false),
+});
+
+/** A branch deleted: on the remote too when the project has one. */
+export const deletedBranchSchema = repositoryBranchSchema.extend({ pushed: z.boolean() });
 
 /** The longest regular expression the titles of commits can be held to. */
 export const MAX_COMMIT_PATTERN = 200;
@@ -276,6 +312,14 @@ export const REPOSITORY_PROBLEMS = [
   "draft_conflicts",
   /** The branch is the one of a protected environment: read only in the tool. */
   "branch_protected",
+  /** The default branch is never deleted: the repository starts from it. */
+  "default_branch",
+  /** An environment runs the branch: it changes branch first. */
+  "branch_of_environment",
+  /** An open merge request starts from the branch, or leads to it. */
+  "branch_in_request",
+  /** The branch has commits no other branch has: deleted only when told so. */
+  "branch_not_merged",
   /** The title of a commit does not follow the convention of the project. */
   "commit_convention",
   /** A file a draft would create is on the branch already, or has a draft. */
@@ -922,8 +966,6 @@ export type MigrationHint = z.infer<typeof migrationHintSchema>;
 export type DevState = z.infer<typeof devStateSchema>;
 
 /** A commit as the executor names it. */
-const commitSha = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
-
 /** Who opens or merges: as the commits of the tool are signed, from the settings of the console. */
 const authorSchema = z.object({
   name: z.string().trim().min(1, "Votre nom, pour l'auteur").max(200),
@@ -957,15 +999,7 @@ export const branchComparisonSchema = z.object({
   /** The commits of the source the target lacks, the newest first: the first 250, and how many. */
   commits: z.object({
     total: z.int(),
-    items: z.array(
-      z.object({
-        sha: z.string(),
-        parents: z.array(z.string()),
-        author: z.object({ name: z.string(), email: z.string() }),
-        date: datetime,
-        subject: z.string(),
-      }),
-    ),
+    items: z.array(branchCommitSchema),
   }),
   /** The files changed since their last commit in common: the first 1,000, and how many. */
   files: z.object({
@@ -1048,5 +1082,6 @@ export const mergeRequestParamsSchema = z.object({
   number: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
+export type BranchDeletion = z.infer<typeof branchDeletionSchema>;
 export type BranchComparison = z.infer<typeof branchComparisonSchema>;
 export type MergeRequest = z.infer<typeof mergeRequestSchema>;

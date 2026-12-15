@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import type {
   BranchComparison,
+  BranchDeletion,
   ElementIndex,
   Job,
   MigrationHint,
@@ -85,6 +86,8 @@ const CODES = new Set<RepositoryProblem>([
   "merge_conflict",
   "unrelated_histories",
   "up_to_date",
+  "default_branch",
+  "branch_not_merged",
 ]);
 
 /** The problem the API reports for an answer of the executor other than 2xx. */
@@ -307,6 +310,26 @@ export class ExecutorClient {
     input: { name: string; from: string; token?: string | undefined },
   ) {
     return this.call<ExecutorBranch & { pushed: boolean }>("POST", projectId, "branches", {
+      body: input,
+    });
+  }
+
+  /** The commits a branch has and no other does: what its deletion would lose (K32). */
+  ownCommits(projectId: string, branch: string) {
+    return this.call<{ branch: string; head: string } & BranchDeletion["commits"]>(
+      "GET",
+      projectId,
+      "own-commits",
+      { query: { branch } },
+    );
+  }
+
+  /** Deletes a branch, on the remote first when the project has one. */
+  deleteBranch(
+    projectId: string,
+    input: { name: string; expected: string; unmerged: boolean; token?: string | undefined },
+  ) {
+    return this.call<ExecutorBranch & { pushed: boolean }>("POST", projectId, "branch-deletions", {
       body: input,
     });
   }

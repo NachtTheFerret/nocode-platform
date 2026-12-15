@@ -21,6 +21,7 @@ import type {
   createRepositorySchema,
   formatFileSchema,
   MigrationHint,
+  deleteBranchSchema,
   newBranchSchema,
   Repository,
   RepositoryHost,
@@ -540,6 +541,12 @@ export class RepositoryService {
   async createBranch(projectId: string, body: z.output<typeof newBranchSchema>) {
     const row = await this.existing(projectId);
     return this.executor.createBranch(projectId, { ...body, token: this.token(row) });
+  }
+
+  /** Deletes a branch (K32), on the remote with the token kept. */
+  async deleteBranch(projectId: string, body: z.output<typeof deleteBranchSchema>) {
+    const row = await this.existing(projectId);
+    return this.executor.deleteBranch(projectId, { ...body, token: this.token(row) });
   }
 
   async tree(projectId: string, branch: string, path: string) {

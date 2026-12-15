@@ -24,7 +24,7 @@ import {
   type Sent,
   type TestCall,
 } from "@repo/environment-reader";
-import type { AdminFeature } from "@repo/schemas";
+import { type AdminFeature, FAILED_DEPENDENCY } from "@repo/schemas";
 import { type Dispatcher, errors, fetch } from "undici";
 import type { z } from "zod";
 
@@ -33,7 +33,7 @@ import { environmentAgent, LOOKUP, RefusedAddress } from "#src/projects/addresse
 
 export { ADMIN_TIMEOUT_MS, EnvironmentError } from "@repo/environment-reader";
 
-/** An environment is not the platform: what fails there is a 502, with what failed. */
+/** An environment is not the platform: what fails there is a 424, with what failed. */
 @Catch(EnvironmentError)
 export class EnvironmentErrorFilter implements ExceptionFilter {
   catch(error: EnvironmentError, host: ArgumentsHost) {
@@ -41,10 +41,14 @@ export class EnvironmentErrorFilter implements ExceptionFilter {
     const response = host
       .switchToHttp()
       .getResponse<{ err?: unknown; status(code: number): { json(body: unknown): void } }>();
-    // pino-http logs this error with the 502, instead of one of its own that says nothing of the
+    // pino-http logs this error with the 424, instead of one of its own that says nothing of the
     // environment. Its message is the one the caller gets, which never holds the key.
     response.err = error;
-    response.status(502).json({ statusCode: 502, problem: error.problem, message: error.message });
+    response.status(FAILED_DEPENDENCY).json({
+      statusCode: FAILED_DEPENDENCY,
+      problem: error.problem,
+      message: error.message,
+    });
   }
 }
 

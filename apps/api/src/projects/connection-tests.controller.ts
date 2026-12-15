@@ -16,7 +16,7 @@ import { ProjectsService } from "#src/projects/projects.service";
 
 /**
  * Tests an address before a form saves it: the admin API of an API, which says which application
- * it is, or the page of a web app. Never a 502: what failed is the state of the answer.
+ * it is, or the page of a web app. Never a 424: what failed is the state of the answer.
  */
 @ApiTags("projects")
 @Controller("connection-tests")

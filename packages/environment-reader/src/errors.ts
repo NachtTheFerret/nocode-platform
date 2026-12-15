@@ -1,6 +1,6 @@
 import type { EnvironmentProblem } from "@repo/schemas";
 
-/** Why the platform could not read an environment: the API answers 502, with the problem. */
+/** Why the platform could not read an environment: the API answers 424, with the problem. */
 export class EnvironmentError extends Error {
   constructor(
     readonly problem: EnvironmentProblem,

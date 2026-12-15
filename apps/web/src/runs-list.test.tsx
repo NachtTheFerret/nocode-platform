@@ -846,8 +846,8 @@ describe("the runs of an environment", () => {
       http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
         refused
           ? HttpResponse.json(
-              { statusCode: 502, problem: "refused", message: "The admin API refused the key" },
-              { status: 502 },
+              { statusCode: 424, problem: "refused", message: "The admin API refused the key" },
+              { status: 424 },
             )
           : HttpResponse.json(runs),
       ),
@@ -889,8 +889,8 @@ describe("the runs of an environment", () => {
       http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
         down
           ? HttpResponse.json(
-              { statusCode: 502, problem: "unreachable", message: "did not answer" },
-              { status: 502 },
+              { statusCode: 424, problem: "unreachable", message: "did not answer" },
+              { status: 424 },
             )
           : HttpResponse.json(runs),
       ),
@@ -1230,8 +1230,8 @@ describe("the runs of an environment", () => {
         return reads === 1
           ? HttpResponse.json({ ...run, status: "running", finishedAt: null, error: null })
           : HttpResponse.json(
-              { statusCode: 502, problem: "unreachable", message: "did not answer" },
-              { status: 502 },
+              { statusCode: 424, problem: "unreachable", message: "did not answer" },
+              { status: 424 },
             );
       }),
     );

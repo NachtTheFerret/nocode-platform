@@ -16,7 +16,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -114,7 +114,7 @@ const OnTheRepository = () =>
       description: "No such project, or it has no repository yet, or no such branch or file",
       standardSchema: error,
     }),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description: "The remote repository refused the token, or could not be reached",
       standardSchema: error,
     }),
@@ -338,7 +338,7 @@ export class RepositoryController {
       "The branch moved, a file is left in conflict (`paths`), or there is nothing to update",
     standardSchema: error,
   })
-  @ApiBadGatewayResponse({
+  @ApiFailedDependencyResponse({
     description: "The remote refused the push or the token, or could not be reached",
     standardSchema: error,
   })

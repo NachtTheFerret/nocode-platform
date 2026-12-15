@@ -316,7 +316,7 @@ describe("the actions on a run", () => {
   it("never offers again a relaunch that got no answer: it may have made its run", async () => {
     runAs("completed");
     answers = {
-      relaunch: { status: 502, body: { problem: "unreachable", message: "No answer" } },
+      relaunch: { status: 424, body: { problem: "unreachable", message: "No answer" } },
     };
     const screen = await renderApp(runPage("local"));
 
@@ -339,8 +339,8 @@ describe("the actions on a run", () => {
   // The app may have made the run before what went wrong: an answer it could not read, a failure
   // after it, or no answer from the tool at all.
   it.each([
-    ["an answer the tool could not read", 502, { problem: "incompatible", message: "Unreadable" }],
-    ["a failure after it acted", 502, { problem: "failed", message: "Bad gateway" }],
+    ["an answer the tool could not read", 424, { problem: "incompatible", message: "Unreadable" }],
+    ["a failure after it acted", 424, { problem: "failed", message: "Bad gateway" }],
     ["no answer from the tool", 0, {}],
   ])("never offers again a relaunch after %s", async (_name, status, body) => {
     runAs("completed");
@@ -364,7 +364,7 @@ describe("the actions on a run", () => {
 
   it("offers again a relaunch refused before it was made: a key refused", async () => {
     runAs("completed");
-    answers = { relaunch: { status: 502, body: { problem: "refused", message: "Refused" } } };
+    answers = { relaunch: { status: 424, body: { problem: "refused", message: "Refused" } } };
     const screen = await renderApp(runPage("local"));
 
     await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
@@ -464,7 +464,7 @@ describe("the rules of the actions", () => {
 
   it("says a key refused on Local as the test mode does: link the local project again", () => {
     const error = Object.assign(new Error("refused"), {
-      status: 502,
+      status: 424,
       info: { problem: "refused" },
     });
     expect(

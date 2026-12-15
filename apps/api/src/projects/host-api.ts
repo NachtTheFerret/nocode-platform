@@ -1,3 +1,5 @@
+import { FAILED_DEPENDENCY } from "@repo/schemas";
+
 import { ExecutorError } from "#src/projects/executor-client";
 import { type HostAnswer, type HostClient, reasonOf } from "#src/projects/repository-hosts";
 
@@ -35,14 +37,14 @@ export abstract class HostApi {
       );
     } catch (error) {
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "remote_unreachable",
         `${this.name} could not be asked: ${reasonOf(error)}`,
       );
     }
     if (answer.status === 401) {
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "remote_auth",
         `${this.name} refused the token of the repository`,
       );
@@ -52,7 +54,7 @@ export abstract class HostApi {
       // words tell them apart.
       const said = this.saidIn(answer);
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "host_forbidden",
         `${this.name} refused the request: ${said}`,
         undefined,
@@ -61,7 +63,7 @@ export abstract class HostApi {
     }
     if (answer.status >= 500 || answer.text === null) {
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "remote_failed",
         `${this.name} failed: ${answer.text === null ? "an answer too large" : this.saidIn(answer)}`,
       );

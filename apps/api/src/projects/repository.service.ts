@@ -29,7 +29,7 @@ import type {
   repositoryHostChoiceSchema,
   remoteSchema,
 } from "@repo/schemas";
-import { FIXED_ENVIRONMENTS, REPOSITORY_HOSTS } from "@repo/schemas";
+import { FAILED_DEPENDENCY, FIXED_ENVIRONMENTS, REPOSITORY_HOSTS } from "@repo/schemas";
 import { and, asc, eq, ne } from "drizzle-orm";
 import type { FormatConfig } from "oxfmt";
 import type { z } from "zod";
@@ -142,7 +142,7 @@ export class RepositoryService {
       return this.vault.open(row.token, repositoryBinding(row.projectId, row.remoteUrl));
     } catch {
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "remote_auth",
         "The token kept for this repository no longer opens (another ENVIRONMENT_KEYS_SECRET?): replace it",
       );
@@ -453,7 +453,7 @@ export class RepositoryService {
 
   /**
    * What serves the remote of a project, null without one: recognized first when it is not yet,
-   * 502 `remote_unreachable` when it cannot be asked.
+   * 424 `remote_unreachable` when it cannot be asked.
    */
   async hostOf(projectId: string): Promise<RepositoryHost | null> {
     const row = await this.existing(projectId);
@@ -493,7 +493,7 @@ export class RepositoryService {
     const row = this.withRemote(await this.existing(projectId));
     let updated: Row;
     if (choice.host === "auto") {
-      // A host that cannot be asked leaves the one there, chosen or not: 502.
+      // A host that cannot be asked leaves the one there, chosen or not: 424.
       updated = await this.recognize(row, true);
     } else {
       [updated] = (await this.db

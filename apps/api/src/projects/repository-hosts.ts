@@ -1,7 +1,7 @@
 import type { LookupFunction } from "node:net";
 
 import { Inject, Injectable, type OnApplicationShutdown } from "@nestjs/common";
-import type { RepositoryHost } from "@repo/schemas";
+import { FAILED_DEPENDENCY, type RepositoryHost } from "@repo/schemas";
 import { type Dispatcher, fetch } from "undici";
 
 import { type ApiEnv, ENV } from "#src/env";
@@ -165,7 +165,7 @@ export function reasonOf(error: unknown): string {
 /**
  * What serves a remote (ADR 0029): told by its address, or asked of its API, with its token. A
  * server that answers none of their routes is a git server with no interface (`git`); one that
- * could not be asked is not recognized (502 `remote_unreachable`), rather than taken for one.
+ * could not be asked is not recognized (424 `remote_unreachable`), rather than taken for one.
  */
 export async function recognizeHost(
   client: Pick<HostClient, "get">,
@@ -193,7 +193,7 @@ export async function recognizeHost(
   const failed = answers.find((answer) => "failure" in answer);
   if (failed && "failure" in failed) {
     throw new ExecutorError(
-      502,
+      FAILED_DEPENDENCY,
       "remote_unreachable",
       `The platform could not ask ${url.origin} what serves it: ${failed.failure}`,
     );

@@ -104,7 +104,7 @@ describe("the calls of the platform to a host", () => {
       undefined,
     ).catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(ExecutorError);
-    expect(refusal).toMatchObject({ statusCode: 502, problem: "remote_unreachable" });
+    expect(refusal).toMatchObject({ statusCode: 424, problem: "remote_unreachable" });
     expect((refusal as Error).message).toContain("does not connect to 127.0.0.1");
     expect(paths).toEqual([]);
   });

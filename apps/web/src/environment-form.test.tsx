@@ -90,8 +90,8 @@ const worker = mockApi(
   ),
   http.get("*/projects/:projectId/environments/:environmentId/*", () =>
     HttpResponse.json(
-      { statusCode: 502, problem: "unreachable", message: "not in the test" },
-      { status: 502 },
+      { statusCode: 424, problem: "unreachable", message: "not in the test" },
+      { status: 424 },
     ),
   ),
 );

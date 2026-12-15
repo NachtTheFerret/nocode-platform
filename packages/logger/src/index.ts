@@ -21,6 +21,12 @@ interface Exchange {
   response: { statusCode: number };
 }
 
+/**
+ * An answer that says something failed, not that the request is refused: a 5xx, and the 424 the API
+ * answers for what it asked and that failed (`FAILED_DEPENDENCY` of `@repo/schemas`).
+ */
+const isFault = (status: number) => status >= 500 || status === 424;
+
 /** pino's options, and those of pino-http, which writes the access log of the Nest apps. */
 export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
   autoLogging: { ignore: (request: Exchange["request"]) => boolean };
@@ -69,7 +75,7 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
     // does not exist answers 404 as well: debug too, which LOG_LEVEL=debug shows.
     customLogLevel: (request, response, error) => {
       const read = request.method === "GET" || request.method === "HEAD";
-      if (response.statusCode >= 500) return "error";
+      if (isFault(response.statusCode)) return "error";
       if (read && response.statusCode === 404) return "debug";
       if (response.statusCode >= 400 || error) return "warn";
       return read ? "debug" : "info";
@@ -77,7 +83,7 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
     // A refusal (a 4xx: a file that is not there, a branch that moved) is an answer, not a fault:
     // its message and its problem say it all, its stack says where the code threw it.
     customErrorObject: (_request, response, error, logged) =>
-      response.statusCode >= 500
+      isFault(response.statusCode)
         ? logged
         : {
             ...logged,

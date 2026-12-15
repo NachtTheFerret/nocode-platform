@@ -27,11 +27,11 @@ const worker = mockApi(
 const environment = `/projects/boutique/environments/local`;
 const unreachable = () =>
   HttpResponse.json(
-    { statusCode: 502, problem: "unreachable", message: "did not answer" },
-    { status: 502 },
+    { statusCode: 424, problem: "unreachable", message: "did not answer" },
+    { status: 424 },
   );
 
-/** `path` answers 502 once, then `data`. */
+/** `path` answers 424 once, then `data`. */
 function failsOnce(path: string, data: object) {
   let asked = 0;
   worker.use(

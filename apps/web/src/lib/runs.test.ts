@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { diagnosis, retryUnlessEnvironment, roleOf, runStatus } from "#src/lib/runs";
+import {
+  diagnosis,
+  isClientError,
+  problemOf,
+  retryUnlessEnvironment,
+  roleOf,
+  runStatus,
+} from "#src/lib/runs";
 import { run } from "#src/test-fixtures";
 
 const now = Date.parse("2026-11-10T12:00:00.000Z");
@@ -29,7 +36,22 @@ describe("retryUnlessEnvironment", () => {
   it("never retries what the platform or the environment refused: it would refuse it again", () => {
     expect(retryUnlessEnvironment(0, { status: 404 })).toBe(false);
     expect(retryUnlessEnvironment(0, { status: 400 })).toBe(false);
-    expect(retryUnlessEnvironment(0, { status: 502, info: { problem: "refused" } })).toBe(false);
+    expect(retryUnlessEnvironment(0, { status: 424, info: { problem: "refused" } })).toBe(false);
+  });
+});
+
+// Cloudflare puts its page in place of a 502: the problem was lost (test of 2026-12-15, L17).
+describe("the answer about an environment that failed", () => {
+  it("gives its problem, and is no refusal of the request: a run that may exist is not said gone", () => {
+    const failed = { status: 424, info: { problem: "unreachable" } };
+    expect(problemOf(failed)).toBe("unreachable");
+    expect(isClientError(failed)).toBe(false);
+    expect(isClientError({ status: 404 })).toBe(true);
+  });
+
+  it("is told from a gateway with nothing behind it, which says no problem", () => {
+    expect(problemOf({ status: 502, info: {} })).toBeUndefined();
+    expect(isClientError({ status: 502 })).toBe(false);
   });
 });
 

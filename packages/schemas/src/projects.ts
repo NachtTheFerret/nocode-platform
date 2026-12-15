@@ -716,7 +716,7 @@ export const environmentPlanSchema = z.object({
   ),
 });
 
-/** What a connection test found: never a 502, a state, with what answered. */
+/** What a connection test found: never a 424, a state, with what answered. */
 export const connectionResultSchema = z.object({
   state: z.union([z.literal("up"), environmentProblemSchema]),
   message: z.string().optional(),
@@ -747,9 +747,17 @@ export const environmentStateSchema = z.discriminatedUnion("state", [
   z.object({ state: environmentProblemSchema, message: z.string() }),
 ]);
 
-/** What the platform answers when it could not read an environment: 502, with the reason. */
+/**
+ * The status of an answer about something the platform asked and that failed: an environment, the
+ * remote of a repository, its host. Never 502 nor 504, which say it best: Cloudflare puts a page
+ * of its own in place of these two, and the reason the console reads in the body was lost (test of
+ * 2026-12-15, L17).
+ */
+export const FAILED_DEPENDENCY = 424;
+
+/** What the platform answers when it could not read an environment: 424, with the reason. */
 export const environmentErrorSchema = z.object({
-  statusCode: z.literal(502),
+  statusCode: z.literal(FAILED_DEPENDENCY),
   problem: environmentProblemSchema,
   message: z.string(),
 });

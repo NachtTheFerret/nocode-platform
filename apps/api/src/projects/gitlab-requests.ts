@@ -1,4 +1,4 @@
-import type { MergeRequest } from "@repo/schemas";
+import { FAILED_DEPENDENCY, type MergeRequest } from "@repo/schemas";
 
 import { ExecutorError } from "#src/projects/executor-client";
 import { HostApi } from "#src/projects/host-api";
@@ -158,7 +158,7 @@ export class GitLabRequests extends HostApi implements HostRequests {
     if (answer.status === 404) {
       // A project the token cannot see is not found to it.
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "host_forbidden",
         `GitLab shows no project ${this.project.path} to this token`,
       );
@@ -260,7 +260,7 @@ export class GitLabRequests extends HostApi implements HostRequests {
       // 401 here is also a role that may not merge: the token itself serves the other calls.
       if (error instanceof ExecutorError && error.problem === "remote_auth") {
         throw new ExecutorError(
-          502,
+          FAILED_DEPENDENCY,
           "host_forbidden",
           "GitLab refused the merge to this token",
           undefined,

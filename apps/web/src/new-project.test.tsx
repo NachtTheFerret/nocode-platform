@@ -394,11 +394,11 @@ describe("the first start of a new project", () => {
       sent.repository.length === 1
         ? HttpResponse.json(
             {
-              statusCode: 502,
+              statusCode: 424,
               problem: "remote_auth",
               message: "The remote repository refused the token",
             },
-            { status: 502 },
+            { status: 424 },
           )
         : HttpResponse.json(linkedRepository, { status: 201 }),
     );

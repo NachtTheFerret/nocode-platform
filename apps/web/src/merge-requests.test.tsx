@@ -1529,12 +1529,12 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
       http.get("*/projects/:projectId/merge-requests", () =>
         HttpResponse.json(
           {
-            statusCode: 502,
+            statusCode: 424,
             problem: "host_forbidden",
             message: "GitHub refused the request: Resource not accessible by personal access token",
             said: "Resource not accessible by personal access token",
           },
-          { status: 502 },
+          { status: 424 },
         ),
       ),
     );
@@ -1556,7 +1556,7 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
       http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
       http.post("*/projects/:projectId/repository/branches", async ({ request: posted }) => {
         created.push(await posted.json());
-        if (created.length === 1) return refused(502, "remote_auth");
+        if (created.length === 1) return refused(424, "remote_auth");
         read = {
           ...read,
           workspace: {

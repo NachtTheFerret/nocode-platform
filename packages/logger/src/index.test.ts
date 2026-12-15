@@ -57,6 +57,7 @@ describe("createLoggerOptions", () => {
     expect(at("GET", 409, new Error("The branch moved"))).toBe("warn");
     expect(at("PATCH", 409)).toBe("warn");
     expect(at("GET", 200, new Error("aborted"))).toBe("warn");
+    expect(at("GET", 424, new Error("The environment does not answer"))).toBe("error");
     expect(at("GET", 502, new Error("The environment does not answer"))).toBe("error");
     expect(at("POST", 500)).toBe("error");
   });
@@ -91,9 +92,9 @@ describe("createLoggerOptions", () => {
       err: { type: "ExecutorError", message: "No draft of README.md", problem: "not_found" },
       responseTime: 3,
     });
-    expect(customErrorObject({}, { statusCode: 502 }, fault, { err: fault })).toEqual({
-      err: fault,
-    });
+    for (const statusCode of [424, 502]) {
+      expect(customErrorObject({}, { statusCode }, fault, { err: fault })).toEqual({ err: fault });
+    }
   });
 
   it("redacts the token in the URL of a Discord error, and the client of a pg error", () => {

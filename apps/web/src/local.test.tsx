@@ -305,7 +305,7 @@ describe("Local, read by this browser", () => {
     createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
 
     const refused = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
-    expect(refused.status).toBe(502);
+    expect(refused.status).toBe(424);
     expect(await refused.json()).toMatchObject({ problem: "refused" });
 
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
@@ -321,7 +321,7 @@ describe("Local, read by this browser", () => {
     ))!;
     expect(await stopped.json()).toMatchObject({ problem: "unreachable" });
     const asleep = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
-    expect(asleep.status).toBe(502);
+    expect(asleep.status).toBe(424);
     expect(await asleep.json()).toMatchObject({ problem: "unreachable" });
     worker.resetHandlers();
 
@@ -630,7 +630,7 @@ describe("Local, read by this browser", () => {
     }))!;
     const page = (await localAnswer(`${rows}?filter=${encodeURIComponent(filter)}`, {}))!;
 
-    expect([added.status, page.status]).toEqual([502, 502]);
+    expect([added.status, page.status]).toEqual([424, 424]);
     expect(await added.json()).toMatchObject({ problem: "outdated" });
     expect(await page.json()).toMatchObject({ problem: "outdated" });
     expect(sent).toEqual([]);
@@ -827,7 +827,7 @@ describe("Local, read by this browser", () => {
     createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
     sent.length = 0;
     const outdated = (await localAnswer(`${base}/runs/${RUN}/cancel`, { method: "POST" }))!;
-    expect(outdated.status).toBe(502);
+    expect(outdated.status).toBe(424);
     expect((await outdated.json()).problem).toBe("outdated");
     expect(sent).toEqual([]);
     expect(toTool).toEqual([]);

@@ -93,7 +93,7 @@ export class MergeRequestsService {
   /**
    * Where the requests of a project are: those of the host the tool mirrors, asked with the token of
    * the remote, or undefined for those the tool keeps. The host is recognized first when it is not
-   * yet (502 when it cannot be asked).
+   * yet (424 when it cannot be asked).
    */
   private async mirror(projectId: string): Promise<HostRequests | undefined> {
     const host = await this.repositories.hostOf(projectId);

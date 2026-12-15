@@ -16,7 +16,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -246,7 +246,7 @@ const RelaysAnEnvironment = (schema: z.ZodType, id: string, ...more: string[]) =
       "environmentId",
       ...more,
     ),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description: "The environment does not answer, refuses the key, or answers otherwise",
       standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
     }),
@@ -270,7 +270,7 @@ const WritesAnEnvironment = (schema: z.ZodType, id: string, created = false) =>
       description:
         "The environment is protected, or its API does not write its data (ADMIN_DATA_WRITES)",
     }),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description: "The environment does not answer, refuses the key, or answers otherwise",
       standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
     }),
@@ -455,7 +455,7 @@ export class ProjectsController {
     return { workflows };
   }
 
-  /** How its engine is doing: from revision 1, a 502 `outdated` before. */
+  /** How its engine is doing: from revision 1, a 424 `outdated` before. */
   @Get(":projectId/environments/:environmentId/engine")
   @RelaysAnEnvironment(adminEngineSchema, "AdminEngine")
   async readEnvironmentEngine(
@@ -665,7 +665,7 @@ export class ProjectsController {
 
   /**
    * Revision 15: rows added to a table, all or none: the project's refusal says which row
-   * (« Row 3: … »). Refused as a row is, and by a project before revision 15 (502 `outdated`).
+   * (« Row 3: … »). Refused as a row is, and by a project before revision 15 (424 `outdated`).
    */
   @Post(":projectId/environments/:environmentId/tables/:table/rows/batch")
   @HttpCode(201)
@@ -699,7 +699,7 @@ export class ProjectsController {
 
   /**
    * How each application of the environment answers, and its runs split between them: read by
-   * one API, the next one when it fails. Never a 502: what failed is the state of each.
+   * one API, the next one when it fails. Never a 424: what failed is the state of each.
    */
   @Get(":projectId/environments/:environmentId/health")
   @OnAProject("No such environment in this project", "projectId", "environmentId")

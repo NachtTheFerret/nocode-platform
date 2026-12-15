@@ -1055,7 +1055,7 @@ describe("the projects of the platform and their environments", () => {
 
     const health = await api().get(`${base}/health`).expect(200);
     const read = await api().get(`${base}/meta`).expect(200);
-    const engineOf = await api().get(`${base}/engine`).expect(502);
+    const engineOf = await api().get(`${base}/engine`).expect(424);
 
     expect(health.body.environment).toMatchObject({
       state: "up",
@@ -1066,7 +1066,7 @@ describe("the projects of the platform and their environments", () => {
       revision: 0,
     });
     expect(read.body).toMatchObject({ revision: 0, features: [] });
-    expect(engineOf.body).toMatchObject({ statusCode: 502, problem: "outdated" });
+    expect(engineOf.body).toMatchObject({ statusCode: 424, problem: "outdated" });
     // What it said of its revision is kept: the meta is asked once.
     expect(received.filter((call) => call.path === "/admin/v1/meta")).toHaveLength(1);
     // Told from a closed API by an empty page of runs, not by counting every run twice.
@@ -1270,10 +1270,10 @@ describe("the projects of the platform and their environments", () => {
 
       const { body } = await api()
         .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
-        .expect(502);
+        .expect(424);
 
       expect(body).toEqual({
-        statusCode: 502,
+        statusCode: 424,
         problem: "failed",
         message: expect.stringMatching(/larger than 16 MB/),
       });
@@ -1292,10 +1292,10 @@ describe("the projects of the platform and their environments", () => {
 
       const { body } = await api()
         .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
-        .expect(502);
+        .expect(424);
 
       expect(body).toEqual({
-        statusCode: 502,
+        statusCode: 424,
         problem: "failed",
         message: expect.stringMatching(
           /^The answer of runs\/.+\/steps\/label cannot be read: (Z_DATA_ERROR|ERR__ERROR_FORMAT_PADDING_2)$/,
@@ -1316,10 +1316,10 @@ describe("the projects of the platform and their environments", () => {
 
       const { body } = await api()
         .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
-        .expect(502);
+        .expect(424);
 
       expect(body).toEqual({
-        statusCode: 502,
+        statusCode: 424,
         problem: "unreachable",
         message: `${adminUrl} cannot be reached: ${answers === "cut" ? "UND_ERR_SOCKET" : "ECONNRESET"}`,
       });
@@ -1368,7 +1368,7 @@ describe("the projects of the platform and their environments", () => {
     expect(workflowsOf.body).toEqual(activeWorkflows);
   });
 
-  it("answers 502 with the problem when the environment cannot be read", async () => {
+  it("answers 424 with the problem when the environment cannot be read", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId, {
       key: "another-key-of-the-admin-api-entirely",
@@ -1376,9 +1376,9 @@ describe("the projects of the platform and their environments", () => {
 
     const { body } = await api()
       .get(`/projects/${projectId}/environments/${environmentId}/runs`)
-      .expect(502);
+      .expect(424);
 
-    expect(body).toEqual({ statusCode: 502, problem: "refused", message: expect.any(String) });
+    expect(body).toEqual({ statusCode: 424, problem: "refused", message: expect.any(String) });
   });
 
   it("says a closed admin API when a run is asked of it, not a missing run", async () => {
@@ -1388,9 +1388,9 @@ describe("the projects of the platform and their environments", () => {
 
     const { body } = await api()
       .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}`)
-      .expect(502);
+      .expect(424);
 
-    expect(body).toEqual({ statusCode: 502, problem: "closed", message: expect.any(String) });
+    expect(body).toEqual({ statusCode: 424, problem: "closed", message: expect.any(String) });
   });
 
   it("answers 404 for a run the environment does not have, a project or an environment that does not exist", async () => {
@@ -1422,7 +1422,7 @@ describe("the projects of the platform and their environments", () => {
     const base = `/projects/${projectId}/environments/${environmentId}`;
 
     const health = await api().get(`${base}/health`).expect(200);
-    const listed = await api().get(`${base}/runs`).expect(502);
+    const listed = await api().get(`${base}/runs`).expect(424);
 
     expect(health.body.applications[0].state).not.toBe("up");
     expect(JSON.stringify(health.body)).not.toContain(KEY);
@@ -1520,9 +1520,9 @@ describe("the projects of the platform and their environments", () => {
       .get(
         `/projects/${projectId}/environments/${environmentId}/applications/${apis.get(projectId)}/routes`,
       )
-      .expect(502);
+      .expect(424);
 
-    expect(body).toMatchObject({ statusCode: 502, problem });
+    expect(body).toMatchObject({ statusCode: 424, problem });
   });
 
   it("answers 404 for an application that is not an API deployed in the environment", async () => {
@@ -2542,7 +2542,7 @@ describe("the projects of the platform and their environments", () => {
       const base = `/projects/${projectId}/environments/${environmentId}`;
 
       const health = await api().get(`${base}/health`).expect(200);
-      const listed = await api().get(`${base}/runs`).expect(502);
+      const listed = await api().get(`${base}/runs`).expect(424);
 
       expect(health.body.applications[0]).toMatchObject({ state: "mismatch", self: "shipping" });
       expect(health.body.environment).toMatchObject({ state: "unread" });
@@ -2631,9 +2631,9 @@ describe("the projects of the platform and their environments", () => {
       const base = `/projects/${projectId}/environments/${environmentId}`;
 
       await api().get(`${base}/runs?status=failed`).expect(200);
-      const several = await api().get(`${base}/runs?status=failed,completed`).expect(502);
-      const sorted = await api().get(`${base}/runs?sort=duration`).expect(502);
-      const facets = await api().get(`${base}/runs/facets`).expect(502);
+      const several = await api().get(`${base}/runs?status=failed,completed`).expect(424);
+      const sorted = await api().get(`${base}/runs?sort=duration`).expect(424);
+      const facets = await api().get(`${base}/runs/facets`).expect(424);
 
       expect(several.body).toMatchObject({ problem: "outdated" });
       expect(sorted.body).toMatchObject({ problem: "outdated" });
@@ -2725,7 +2725,7 @@ describe("the projects of the platform and their environments", () => {
 
       const answers = await Promise.all(
         ["runs", "durations", "steps", "errors"].map((name) =>
-          api().get(`${base}/${name}?${from}`).expect(502),
+          api().get(`${base}/${name}?${from}`).expect(424),
         ),
       );
 
@@ -2801,7 +2801,7 @@ describe("the projects of the platform and their environments", () => {
       const base = `/projects/${projectId}/environments/${environmentId}/applications/${idOf("api")}`;
 
       const answers = await Promise.all(
-        ["metrics", "logs"].map((name) => api().get(`${base}/${name}`).expect(502)),
+        ["metrics", "logs"].map((name) => api().get(`${base}/${name}`).expect(424)),
       );
 
       expect(answers.map((answer) => answer.body.problem)).toEqual(["outdated", "outdated"]);
@@ -2847,8 +2847,8 @@ describe("the projects of the platform and their environments", () => {
       const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
       const base = `/projects/${projectId}/environments/${environmentId}`;
 
-      const described = await api().get(`${base}/tables`).expect(502);
-      const page = await api().get(`${base}/tables/orders/rows`).expect(502);
+      const described = await api().get(`${base}/tables`).expect(424);
+      const page = await api().get(`${base}/tables/orders/rows`).expect(424);
 
       expect(described.body).toMatchObject({ problem: "outdated" });
       expect(page.body).toMatchObject({ problem: "outdated" });
@@ -3049,10 +3049,10 @@ describe("the projects of the platform and their environments", () => {
       const batch = await api()
         .post(`${orders}/batch`)
         .send({ rows: [{ status: "paid" }] })
-        .expect(502);
+        .expect(424);
       const page = await api()
         .get(`${orders}?filter=${encodeURIComponent(filter)}`)
-        .expect(502);
+        .expect(424);
       // Its other filters are still asked.
       await api()
         .get(`${orders}?filter=${encodeURIComponent('[{"column":"id","op":"notNull"}]')}`)
@@ -3072,7 +3072,7 @@ describe("the projects of the platform and their environments", () => {
       const { body } = await api()
         .post(`/projects/${projectId}/environments/${environmentId}/tables/orders/rows`)
         .send({ values: { status: "paid" } })
-        .expect(502);
+        .expect(424);
 
       expect(body).toMatchObject({ problem: "outdated" });
       expect(written).toEqual([]);
@@ -3310,8 +3310,8 @@ describe("the addresses of environments the platform connects to", () => {
       state: "blocked",
       message: `http://127.0.0.1:${port} leads to 127.0.0.1, an address the platform does not connect to: loopback (127.0.0.0/8), this server, refused as ENVIRONMENT_ADDRESSES is public`,
     });
-    expect(runs.status).toBe(502);
-    expect(runs.body).toEqual({ statusCode: 502, problem: "blocked", message: state.message });
+    expect(runs.status).toBe(424);
+    expect(runs.body).toEqual({ statusCode: 424, problem: "blocked", message: state.message });
     expect(connections).toBe(0);
   });
 
@@ -3357,7 +3357,7 @@ describe("the addresses of environments the platform connects to", () => {
         state: "blocked",
         message: `${kept.replace("PORT", port)} leads to ${address}, an address the platform does not connect to: ${form}link-local (169.254.0.0/16), where clouds serve the metadata of their servers`,
       });
-      expect(runs.body).toEqual({ statusCode: 502, problem: "blocked", message: state.message });
+      expect(runs.body).toEqual({ statusCode: 424, problem: "blocked", message: state.message });
       expect(JSON.stringify([state, runs.body])).not.toContain(KEY);
       expect(connections).toBe(0);
     },
@@ -3615,7 +3615,7 @@ describe("the repository of a project", () => {
     const refused = await api()
       .put(`/projects/${id}/repository`)
       .send({ start: "remote", remote: { url: REMOTE, token: "wrong" } })
-      .expect(502);
+      .expect(424);
     expect(refused.body.problem).toBe("remote_auth");
     expect(executor.workspaces.has(id)).toBe(false);
     const { body } = await api().get(`/projects/${id}/repository`).expect(200);
@@ -3761,7 +3761,7 @@ describe("the repository of a project", () => {
     const wrong = await api()
       .put(`/projects/${id}/repository/token`)
       .send({ token: "ghp_still-wrong-0000" })
-      .expect(502);
+      .expect(424);
     expect(wrong.body.problem).toBe("remote_auth");
     const kept = await api().get(`/projects/${id}/repository`).expect(200);
     expect(kept.body.remote.tokenHint).toBe("1234");
@@ -8529,10 +8529,10 @@ describe("the test mode of an environment, relayed by the platform", () => {
     expect(devReceived).toEqual([]);
   });
 
-  it("says a Dev that does not answer, as for its other routes: 502", async () => {
+  it("says a Dev that does not answer, as for its other routes: 424", async () => {
     await deployDev(`http://${nowhere}`);
 
-    const { body } = await api().get(testOf("dev", "events")).expect(502);
+    const { body } = await api().get(testOf("dev", "events")).expect(424);
 
     expect(body).toMatchObject({ problem: "unreachable" });
   });
@@ -8555,7 +8555,7 @@ describe("the test mode of an environment, relayed by the platform", () => {
       };
 
       await api().post(testOf("dev", "request")).send({ method: "GET", path: "/slow" }).expect(200);
-      const read = await api().get(testOf("dev", "events")).expect(502);
+      const read = await api().get(testOf("dev", "events")).expect(424);
       expect(read.body).toMatchObject({ problem: "unreachable" });
     } finally {
       vi.restoreAllMocks();
@@ -8763,12 +8763,12 @@ describe("the actions of the operator on the runs, relayed by the platform", () 
     expect(body.message).toBe(message);
   });
 
-  it("says to regenerate a project older than revision 10, without sending the action: 502", async () => {
+  it("says to regenerate a project older than revision 10, without sending the action: 424", async () => {
     revision = 9;
 
     const { body } = await api()
       .post(actionOf("production", `runs/${RUN_ID}/cancel`))
-      .expect(502);
+      .expect(424);
 
     expect(body).toMatchObject({ problem: "outdated" });
     expect(asked).toEqual([]);
@@ -8973,14 +8973,14 @@ describe("the host of the remote of a project (ADR 0029)", () => {
     const { id, host } = await linked("https://far.example.com/team/shop.git");
     expect(host).toBeNull();
 
-    const refused = await choose(id, "auto").expect(502);
+    const refused = await choose(id, "auto").expect(424);
     expect(refused.body.problem).toBe("remote_unreachable");
     expect(refused.body.message).toContain("https://far.example.com");
     expect(refused.body.message).toContain("ECONNREFUSED");
 
     // One route out of reach and the others 404: not taken for a git server either.
     hosts.set("https://far.example.com", { "/api/v4/version": unreachable() });
-    await choose(id, "auto").expect(502);
+    await choose(id, "auto").expect(424);
     const still = await api().get(`/projects/${id}/repository`).expect(200);
     expect(still.body.remote.host).toBeNull();
 
@@ -9018,7 +9018,7 @@ describe("the host of the remote of a project (ADR 0029)", () => {
 
     // A recognition that fails leaves the choice as it was.
     hosts.delete("https://code.example.com");
-    await choose(id, "auto").expect(502);
+    await choose(id, "auto").expect(424);
     const kept = await api().get(`/projects/${id}/repository`).expect(200);
     expect(kept.body.remote.host).toEqual({ kind: "forgejo", chosen: true });
 
@@ -9926,7 +9926,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     // Not recognized at the link, and out of reach still: not taken for a git server.
     reachable = false;
     const far = await project("https://far.example.com/equipe/boutique.git");
-    expect((await open(far, "dev", "main").expect(502)).body.problem).toBe("remote_unreachable");
+    expect((await open(far, "dev", "main").expect(424)).body.problem).toBe("remote_unreachable");
     reachable = true;
     await open(far, "dev", "main").expect(201);
     const repository = await api().get(`/projects/${far}/repository`).expect(200);
@@ -9957,7 +9957,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
 
     // A protected branch on the server: refused, said, and nothing moved.
     server.refuses = ["main"];
-    const refused = answered(await merge(id, 1), 502);
+    const refused = answered(await merge(id, 1), 424);
     expect(refused.problem).toBe("remote_refused");
     expect(refused.message).toContain("pre-receive hook declined");
     expect(head(id, "main")).toBe(main);
@@ -10549,13 +10549,13 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     expect(answered(await merge(41), 409).problem).toBe("merge_request_closed");
 
     forced = { status: 401, text: '{"message":"Bad credentials"}' };
-    const auth = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const auth = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(auth.body.problem).toBe("remote_auth");
     forced = {
       status: 403,
       text: '{"message":"Resource not accessible by personal access token"}',
     };
-    const forbidden = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const forbidden = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(forbidden.body).toMatchObject({
       problem: "host_forbidden",
       message: "GitHub refused the request: Resource not accessible by personal access token",
@@ -10563,14 +10563,14 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     });
     // A limit of calls reached, which GitHub says by a 403 or a 429.
     forced = { status: 429, text: '{"message":"You have exceeded a secondary rate limit"}' };
-    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(limit.body).toMatchObject({
       problem: "host_forbidden",
       said: "You have exceeded a secondary rate limit",
     });
     forced = undefined;
     reachable = false;
-    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(far.body.problem).toBe("remote_unreachable");
   });
 });
@@ -11052,12 +11052,12 @@ describe("the merge requests of GitLab, mirrored (ADR 0029)", () => {
     // A role that may not merge: its token serves the rest.
     method = "merge";
     mergeForced = { status: 401, text: '{"message":"401 Unauthorized"}' };
-    const role = answered(await merge(1), 502);
+    const role = answered(await merge(1), 424);
     expect(role).toMatchObject({ problem: "host_forbidden", said: "401 Unauthorized" });
     mergeForced = undefined;
 
     forced = { status: 401, text: '{"message":"401 Unauthorized"}' };
-    const auth = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const auth = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(auth.body.problem).toBe("remote_auth");
     forced = {
       status: 403,
@@ -11068,17 +11068,17 @@ describe("the merge requests of GitLab, mirrored (ADR 0029)", () => {
         scope: "api read_api",
       }),
     };
-    const scope = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const scope = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(scope.body).toMatchObject({
       problem: "host_forbidden",
       said: "The request requires higher privileges than provided by the access token.",
     });
     forced = { status: 429, text: '{"message":"Retry later"}' };
-    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(limit.body).toMatchObject({ problem: "host_forbidden", said: "Retry later" });
     forced = undefined;
     reachable = false;
-    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(far.body.problem).toBe("remote_unreachable");
   });
 });
@@ -11561,13 +11561,13 @@ describe.each([
     ];
     for (const [status, message, problem, said] of refusals) {
       forced = { status, text: JSON.stringify({ message }) };
-      const answer = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+      const answer = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
       expect(answer.body.problem).toBe(problem);
       expect(answer.body.said).toBe(said);
     }
     forced = undefined;
     reachable = false;
-    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    const far = await api().get(`/projects/${projectId}/merge-requests`).expect(424);
     expect(far.body.problem).toBe("remote_unreachable");
     expect(far.body.message).toContain(name);
   });

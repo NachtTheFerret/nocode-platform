@@ -603,8 +603,8 @@ export class ShipOrderWorkflow {
     worker.use(
       http.get(routesPath, () =>
         HttpResponse.json(
-          { statusCode: 502, problem: "outdated", message: "No routes" },
-          { status: 502 },
+          { statusCode: 424, problem: "outdated", message: "No routes" },
+          { status: 424 },
         ),
       ),
     );
@@ -623,8 +623,8 @@ export class ShipOrderWorkflow {
       http.get(routesPath, () =>
         failing
           ? HttpResponse.json(
-              { statusCode: 502, problem: "unreachable", message: "did not answer" },
-              { status: 502 },
+              { statusCode: 424, problem: "unreachable", message: "did not answer" },
+              { status: 424 },
             )
           : HttpResponse.json(apiRoutes),
       ),

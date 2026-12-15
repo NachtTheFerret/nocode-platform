@@ -10,7 +10,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -65,7 +65,7 @@ const RelaysAnAction = (...more: string[]) =>
       description:
         "Local, which the browser reads; or a run or a workflow the action does not apply to, with why",
     }),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description:
         "The environment does not answer, refuses the key, answers otherwise, or is older than revision 10 (outdated)",
       standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),

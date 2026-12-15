@@ -5,23 +5,24 @@ import {
   Inject,
   Injectable,
 } from "@nestjs/common";
-import type {
-  BranchComparison,
-  BranchDeletion,
-  ElementIndex,
-  Job,
-  MergeConflict,
-  MergeConflicts,
-  MigrationCheck,
-  MigrationHint,
-  RepositoryFile,
-  RepositoryProblem,
-  RepositorySearch,
-  RepositorySearchResult,
-  RepositoryFiles,
-  RepositoryTree,
-  VersionHistory,
-  VersionSource,
+import {
+  type BranchComparison,
+  type BranchDeletion,
+  type ElementIndex,
+  FAILED_DEPENDENCY,
+  type Job,
+  type MergeConflict,
+  type MergeConflicts,
+  type MigrationCheck,
+  type MigrationHint,
+  type RepositoryFile,
+  type RepositoryProblem,
+  type RepositorySearch,
+  type RepositorySearchResult,
+  type RepositoryFiles,
+  type RepositoryTree,
+  type VersionHistory,
+  type VersionSource,
 } from "@repo/schemas";
 
 import { type ApiEnv, ENV } from "#src/env";
@@ -100,7 +101,7 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
   }
   if (status === 502) {
     return [
-      502,
+      FAILED_DEPENDENCY,
       body.reason === "auth"
         ? "remote_auth"
         : body.reason === "unreachable"
@@ -110,7 +111,7 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
             : "remote_failed",
     ];
   }
-  if (status === 504) return [502, "remote_unreachable"];
+  if (status === 504) return [FAILED_DEPENDENCY, "remote_unreachable"];
   if (status === 400) return [400, "invalid"];
   if (status === 404) return [404, "not_found"];
   if (status === 413) return [413, "too_large"];

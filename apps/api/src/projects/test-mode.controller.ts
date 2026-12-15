@@ -12,7 +12,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -76,7 +76,7 @@ const RelaysTheTestMode = (...more: string[]) =>
       description:
         "Local, which the browser reads; a test mode that is not open there (Dev not deployed again since); or a run that is not stopped, or neither sleeps nor waits",
     }),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description: "The environment does not answer, refuses the key, or answers otherwise",
       standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
     }),

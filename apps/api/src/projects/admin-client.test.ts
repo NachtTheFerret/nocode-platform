@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { EnvironmentError, EnvironmentErrorFilter, httpErrorOf } from "#src/projects/admin-client";
 
-describe("the 502 the platform answers for an environment", () => {
+describe("the 424 the platform answers for an environment", () => {
   it("is logged with the problem of the environment, not an error pino-http makes up", () => {
     const error = new EnvironmentError(
       "unreachable",
@@ -19,13 +19,13 @@ describe("the 502 the platform answers for an environment", () => {
       switchToHttp: () => ({ getResponse: () => response }),
     } as never);
 
-    expect(response.status).toHaveBeenCalledWith(502);
+    expect(response.status).toHaveBeenCalledWith(424);
     expect(json).toHaveBeenCalledWith({
-      statusCode: 502,
+      statusCode: 424,
       problem: "unreachable",
       message: error.message,
     });
-    // pino-http logs `res.err` with a 5xx; without it, "failed with status code 502" and its stack.
+    // pino-http logs `res.err`, whatever the status: without it, nothing says what failed.
     expect(response.err).toBe(error);
   });
 });

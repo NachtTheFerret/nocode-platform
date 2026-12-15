@@ -12,7 +12,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -76,7 +76,7 @@ const OnTheRequests = (withNumber = false) =>
         "The request is closed or comes from a fork, or the host refuses what it is asked",
       standardSchema: error,
     }),
-    ApiBadGatewayResponse({
+    ApiFailedDependencyResponse({
       description: "The host of the remote refused the token or the call, or could not be asked",
       standardSchema: error,
     }),
@@ -118,7 +118,7 @@ export class MergeRequestsController {
       "A request already merges these two branches, or the host has no target or refuses it",
     standardSchema: error,
   })
-  @ApiBadGatewayResponse({
+  @ApiFailedDependencyResponse({
     description: "The host of the remote could not be asked what it is",
     standardSchema: error,
   })
@@ -221,7 +221,7 @@ export class MergeRequestsController {
       "The request is not open, a branch moved, a file is left in conflict (`paths`), nothing is in conflict, or the source is the branch of a protected environment",
     standardSchema: error,
   })
-  @ApiBadGatewayResponse({
+  @ApiFailedDependencyResponse({
     description: "The remote refused the push or the token, or could not be reached",
     standardSchema: error,
   })
@@ -244,7 +244,7 @@ export class MergeRequestsController {
       "The request is not open, a branch moved, the merge conflicts or brings nothing, or the host refuses it",
     standardSchema: error,
   })
-  @ApiBadGatewayResponse({
+  @ApiFailedDependencyResponse({
     description: "The remote refused the push or the token, or could not be reached",
     standardSchema: error,
   })

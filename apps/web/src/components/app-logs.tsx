@@ -10,6 +10,7 @@ import { measures, NotMeasured } from "#src/components/app-performance";
 import { StaleNotice } from "#src/components/load-state";
 import { PanelQuery } from "#src/components/panel";
 import { LiveToggle } from "#src/components/runs/live-toggle";
+import { Summary } from "#src/components/ui/disclosure";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
@@ -309,19 +310,21 @@ function Lines({
                     </td>
                     <td className={cn(CELL, "w-full min-w-64")}>
                       <details className="group">
-                        <summary className="cursor-pointer wrap-anywhere">
-                          {line.message ?? line.text}
-                          {request !== undefined && (
-                            <span className="ml-2 font-mono text-xs text-muted-foreground">
-                              {request}
-                            </span>
-                          )}
-                          {line.truncated && (
-                            <span className="ml-2 text-xs text-muted-foreground">
-                              {t("logs.truncated")}
-                            </span>
-                          )}
-                        </summary>
+                        <Summary className="rounded-sm">
+                          <span className="min-w-0 wrap-anywhere">
+                            {line.message ?? line.text}
+                            {request !== undefined && (
+                              <span className="ml-2 font-mono text-xs text-muted-foreground">
+                                {request}
+                              </span>
+                            )}
+                            {line.truncated && (
+                              <span className="ml-2 text-xs text-muted-foreground">
+                                {t("logs.truncated")}
+                              </span>
+                            )}
+                          </span>
+                        </Summary>
                         <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
                           {laidOut(line.text)}
                         </pre>

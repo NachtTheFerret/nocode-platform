@@ -33,6 +33,7 @@ import { LoadError } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-refusal";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { Summary } from "#src/components/ui/disclosure";
 import { Field, FieldLabel } from "#src/components/ui/field";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
@@ -293,10 +294,10 @@ function Compared({
       }}
     >
       {files.total > 0 && (
-        <details className="rounded-lg border px-3 py-2 text-sm">
-          <summary className="cursor-pointer font-medium">
+        <details className="group rounded-lg border px-3 py-2 text-sm">
+          <Summary className="rounded-sm font-medium pointer-coarse:min-h-11 pointer-coarse:items-center">
             {t("toolCode.files", { count: files.total })}
-          </summary>
+          </Summary>
           <ul className="mt-2 flex max-h-48 flex-col gap-1 overflow-auto">
             {files.items.map((file) => (
               <li key={file.path} className="flex justify-between gap-3">

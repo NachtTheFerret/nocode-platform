@@ -491,6 +491,100 @@
   }
 }
 
+/* What the browser draws inside a field, in the colours of the console: the cross that empties a
+   search, and the button that opens a calendar. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  width: 1rem;
+  height: 1rem;
+  margin-left: 0.25rem;
+  cursor: pointer;
+  background-color: var(--muted-foreground);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+input[type="search"]::-webkit-search-cancel-button:hover {
+  background-color: var(--foreground);
+}
+input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.7;
+}
+input::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* The list a choice opens, drawn as the menus are, where the browser lets a page draw it. It stays
+   the list of the system elsewhere, and on a touch screen, whose wheel is easier to use. */
+@media (pointer: fine) and (forced-colors: none) {
+  @supports (appearance: base-select) {
+    [data-slot="select"],
+    [data-slot="select"]::picker(select) {
+      appearance: base-select;
+    }
+    /* The value on the line of the other fields, and cut before the chevron: the browser draws it
+       in a box of its own, which takes no ellipsis. */
+    [data-slot="select"] {
+      align-items: center;
+      overflow: clip;
+      overflow-clip-margin: content-box;
+    }
+    /* As wide as its longest choice, as the browser makes its own: the width does not move with the
+       value. */
+    [data-slot="select"][data-choices] {
+      display: inline-grid;
+      grid-template-columns: 100%;
+      align-content: center;
+      gap: 0;
+    }
+    [data-slot="select"][data-choices]::after {
+      content: attr(data-choices) / "";
+      height: 0;
+      overflow: hidden;
+      white-space: pre;
+      visibility: hidden;
+    }
+    /* The chevron of ui/select.tsx says it already. */
+    [data-slot="select"]::picker-icon {
+      display: none;
+    }
+    [data-slot="select"]::picker(select) {
+      max-height: min(20rem, 60vh);
+      margin-block: 0.25rem;
+      padding: 0.25rem;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background-color: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.25);
+    }
+    [data-slot="select"] option {
+      min-height: 2rem;
+      padding: 0.25rem 0.5rem;
+      border-radius: var(--radius-md);
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      outline: none;
+    }
+    [data-slot="select"] option:not(:disabled):is(:hover, :focus-visible) {
+      background-color: var(--accent);
+      color: var(--accent-foreground);
+    }
+    [data-slot="select"] option:disabled {
+      opacity: 0.5;
+    }
+    [data-slot="select"] option:focus-visible {
+      box-shadow: inset 0 0 0 1px var(--ring);
+    }
+    [data-slot="select"] option::checkmark {
+      order: 1;
+      margin-left: auto;
+      color: var(--muted-foreground);
+    }
+  }
+}
+
 /* Forced colours (« Contraste élevé » of Windows) paint no box-shadow: the rings and inset rings
    that show the focus of a row, a step, a button, would show nothing. An outline, painted in the
    colour of the system, stands in for them, on the highlighted item of a menu or of the palette

@@ -2,7 +2,6 @@ import { Dialog } from "@base-ui/react/dialog";
 import { TOOL_SIDE } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -329,12 +328,6 @@ function Compared({
             locked={busy}
           />
         </>
-      )}
-      {code.lockfile && (
-        <p className="flex items-start gap-2 text-sm">
-          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
-          <span>{t("toolCode.lockfile")}</span>
-        </p>
       )}
       {!isSigned(savedAuthor) && <CommitAuthorFields author={author} onChange={setAuthor} />}
       {failure !== undefined && (

@@ -15,6 +15,12 @@ import { RepositoryService } from "#src/projects/repository.service";
  */
 const SCHEMA_FILES = /^packages\/(?:db\/src\/(?:schema\.ts$|tables\/)|workflow\/src\/tables\/)/;
 
+/**
+ * What pnpm resolves the packages of a project from, and what it resolved: a person who settles a
+ * conflict in the lockfile by hand may leave it behind its manifests too.
+ */
+const PACKAGE_FILES = /(?:^|\/)package\.json$|^pnpm-(?:workspace|lock)\.yaml$/;
+
 /** What every commit of the tool on a branch is held to, and what follows it. */
 @Injectable()
 export class BranchCommits {
@@ -49,11 +55,22 @@ export class BranchCommits {
     }
   }
 
-  /** A commit of the tool is on a branch: its migration, its checks, and Dev. */
+  /** A commit of the tool is on a branch: its lockfile, its migration, its checks, and Dev. */
   async follow(
     projectId: string,
     { branch, commit, paths }: { branch: string; commit: string; paths: string[] },
   ) {
+    if (paths.some((path) => PACKAGE_FILES.test(path))) {
+      // First: the install of each job after it, the migration's included, refuses a lockfile that
+      // lacks what a manifest asks (test of 2026-12-15, L13 and L14).
+      await bestEffort(this.logger, `Lockfile of ${projectId} on ${branch} not started`, () =>
+        this.repositories.startLockfile(
+          projectId,
+          branch,
+          `chore: versions des paquets (${commit.slice(0, 7)})`,
+        ),
+      );
+    }
     if (paths.some((path) => SCHEMA_FILES.test(path))) {
       // Its tables changed: their migration is written and committed by the tool, as the board
       // V3-nouvel-element said. Asked first, and awaited (the executor answers at once with the

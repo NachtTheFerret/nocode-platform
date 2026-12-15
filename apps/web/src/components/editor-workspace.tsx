@@ -23,7 +23,12 @@ import {
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
-import { ChecksStatus, DevStatus, MigrationsStatus } from "#src/components/checks-status";
+import {
+  ChecksStatus,
+  DevStatus,
+  LockfileStatus,
+  MigrationsStatus,
+} from "#src/components/checks-status";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
@@ -461,6 +466,7 @@ export function EditorWorkspace({
             className="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3"
           >
             <ChecksStatus projectId={project.id} branch={branch} />
+            <LockfileStatus projectId={project.id} branch={branch} />
             <MigrationsStatus projectId={project.id} branch={branch} onOpen={onOpen} />
             {devHere && <DevStatus project={project} environment={devHere} />}
           </div>,

@@ -8,6 +8,7 @@
     "migrate": "Database migrations",
     "start": "Starting the applications",
     "generate": "Migrations (drizzle-kit)",
+    "lock": "Versions of the packages (pnpm)",
     "commit": "Commit of the migrations"
   },
   "states": {
@@ -70,6 +71,18 @@
     "of": "Deployment of {{environment}}",
     "codeBefore": "{{environment}} runs the previous code.",
     "ofCode": "Deployment of <code>{{branch}}</code>"
+  },
+  "packages": {
+    "commit": "Commit of pnpm-lock.yaml",
+    "running": "Packages updating",
+    "runningAt": "Updating pnpm-lock.yaml: {{step}}",
+    "failed": "Packages failed",
+    "outdated": "Packages failed: pnpm-lock.yaml is not up to date",
+    "why": "pnpm could not find the version of every package the package.json files ask for: a name or a version that does not exist, or a registry that did not answer. Until then, the checks and Dev fail at the installation.",
+    "ofBranch": "Packages of the branch {{branch}}",
+    "details": "See the details of the packages",
+    "runAgain": "Update the packages again",
+    "ofCode": "Packages of <code>{{branch}}</code>"
   },
   "answers": {
     "missing": "Choose for each one: renamed or added.",

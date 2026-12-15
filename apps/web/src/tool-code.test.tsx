@@ -35,7 +35,6 @@ const outdated = (more: Partial<ToolCode> = {}): ToolCode => ({
     ],
   },
   conflicts: [],
-  lockfile: false,
   request: null,
   ...more,
 });
@@ -145,13 +144,10 @@ describe("the code of the tool in a project, brought up to date (K2)", () => {
     expect(asked).toEqual(["dev"]);
   });
 
-  it("waits for each conflict to be settled, and says a lockfile to make again", async () => {
-    const { sent } = serve(() =>
-      outdated({ conflicts: [conflict(ENGINE), conflict(ADMIN)], lockfile: true }),
-    );
+  it("waits for each conflict to be settled", async () => {
+    const { sent } = serve(() => outdated({ conflicts: [conflict(ENGINE), conflict(ADMIN)] }));
     const { dialog, save } = await openDialog();
     await expect.element(save).toBeDisabled();
-    await expect.element(dialog.getByText(/lancez « pnpm install » sur sa branche/)).toBeVisible();
     await expect
       .element(dialog.getByRole("region", { name: "La version de l'outil aujourd'hui" }))
       .toMatchTextContent(/tries = 3/);

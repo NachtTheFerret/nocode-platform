@@ -547,6 +547,22 @@ export class ExecutorClient {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });
   }
 
+  /**
+   * Writes `pnpm-lock.yaml` from the manifests of a branch, and commits it there, in the
+   * background: after a commit that changes one of them.
+   */
+  startLockfile(
+    projectId: string,
+    input: {
+      branch: string;
+      message: string;
+      author: { name: string; email: string };
+      token?: string | undefined;
+    },
+  ) {
+    return this.call<Job>("POST", projectId, "jobs", { body: { kind: "lockfile", ...input } });
+  }
+
   /** The jobs of a kind, the checks by default, of a branch if asked: the latest first. */
   jobs(projectId: string, branch: string | undefined, kind: Job["kind"] = "checks") {
     return this.call<{ jobs: Job[] }>("GET", projectId, "jobs", {

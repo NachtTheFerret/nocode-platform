@@ -179,7 +179,6 @@
     "version": "the tool's version",
     "ofProject": "{{branch}} (your version)",
     "ofTool": "The tool's version today",
-    "lockfile": "Some packages change version: once the request is open, run “pnpm install” on its branch and commit pnpm-lock.yaml. Without it, its checks fail.",
     "save": "Open the merge request",
     "saving": "Opening…",
     "moved": "{{branch}} changed in the meantime: the comparison was made again. Your choices hold for the files that stayed the same; check the others.",

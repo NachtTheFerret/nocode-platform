@@ -777,7 +777,8 @@ export type RepositorySearchResult = z.infer<typeof repositorySearchResultSchema
 /**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
  * checks. A deploy of Dev: the same folder and install, the build, its database and Valkey, its
- * migrations, then the start of its applications.
+ * migrations, then the start of its applications. The lockfile: the folder, the versions pnpm
+ * resolves, then their commit.
  */
 export const JOB_STEPS = [
   "checkout",
@@ -788,6 +789,7 @@ export const JOB_STEPS = [
   "migrate",
   "start",
   "generate",
+  "lock",
   "commit",
 ] as const;
 
@@ -881,12 +883,12 @@ export const migrationWarningSchema = z.object({
 });
 
 /**
- * A job of the executor on a branch: its checks (ADR 0019), a deploy of Dev (ADR 0020), or its
- * migrations written and committed.
+ * A job of the executor on a branch: its checks (ADR 0019), a deploy of Dev (ADR 0020), or what the
+ * tool writes and commits after a commit: its migrations, its lockfile.
  */
 export const jobSchema = z.object({
   id: z.uuid(),
-  kind: z.enum(["checks", "dev", "migrations"]),
+  kind: z.enum(["checks", "dev", "migrations", "lockfile"]),
   branch: z.string(),
   /** The commit it checks; null until it is read. */
   commit: z.string().nullable(),
@@ -954,6 +956,9 @@ export const startMigrationsSchema = z.object({
   branch: branchNameSchema,
   hints: z.array(migrationHintSchema).max(200).default([]),
 });
+
+/** The lockfile of a branch written again: the registry did not answer the first time. */
+export const startLockfileSchema = z.object({ branch: branchNameSchema });
 
 export const jobsQuerySchema = z.object({
   branch: branchNameSchema.optional(),
@@ -1171,8 +1176,6 @@ export const toolCodeSchema = z.object({
   merge: z.object({ base: z.string(), update: z.string() }).nullable(),
   files: branchComparisonSchema.shape.files,
   conflicts: mergeConflictsSchema.shape.files,
-  /** The versions of packages change, and the branch has a lockfile: `pnpm install` is to follow. */
-  lockfile: z.boolean(),
   /** An update of the branch that waits for its merge. */
   request: z.int().nullable(),
 });

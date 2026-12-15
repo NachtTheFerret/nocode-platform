@@ -6658,6 +6658,18 @@ describe("the protected branches of a project", () => {
     expect(drafts.drafts).toEqual([]);
   });
 
+  it("writes no lockfile on the branch of a protected environment (L13)", async () => {
+    // Production protects main from the start.
+    const { id } = await started();
+    const before = executor.calls.length;
+    const { body } = await api()
+      .post(`/projects/${id}/repository/lockfile`)
+      .send({ branch: "main" })
+      .expect(409);
+    expect(body).toMatchObject({ problem: "branch_protected" });
+    expect(executor.calls.slice(before).map((call) => call.action)).not.toContain("startLockfile");
+  });
+
   it("deletes no file on the branch of a protected environment", async () => {
     // Production protects main from the start.
     const { id } = await started();
@@ -6895,6 +6907,60 @@ describe("the checks of a project", () => {
       })
       .expect(201);
     await vi.waitFor(() => expect(executor.migrations.length).toBe(before + 1));
+  });
+
+  /** What the tool asked of the executor after a commit, from the `from`th call, in its order. */
+  const jobsAsked = (from: number) =>
+    executor.calls
+      .slice(from)
+      .map((call) => call.action)
+      .filter((action) => action.startsWith("start"));
+
+  it("writes the lockfile after a commit that changes a manifest, before all that installs (L13, L14)", async () => {
+    const { id, head } = await started();
+    const asked = vi.spyOn(executor, "startLockfile");
+    onTestFinished(() => asked.mockRestore());
+    const before = executor.calls.length;
+
+    const commit = await commitNew(id, head, "apps/livraison/package.json");
+
+    await vi.waitFor(() => expect(jobsAsked(before)).toEqual(["startLockfile", "startChecks"]));
+    expect(asked).toHaveBeenCalledExactlyOnceWith(id, {
+      branch: "main",
+      message: `chore: versions des paquets (${commit.slice(0, 7)})`,
+      author: { name: "Outil no-code", email: "nocode@localhost" },
+      token: undefined,
+    });
+    // Listed apart from the checks, as the migrations are.
+    const { body } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main", kind: "lockfile" })
+      .expect(200);
+    expect(body.jobs.map((job: { kind: string }) => job.kind)).toEqual(["lockfile"]);
+  });
+
+  it("writes none after a commit that changes no manifest, whatever its name looks like", async () => {
+    const { id, head } = await started();
+    const before = executor.calls.length;
+
+    await commitNew(id, head, "apps/api/src/package.json.ts");
+
+    await vi.waitFor(() => expect(jobsAsked(before)).toEqual(["startChecks"]));
+  });
+
+  it("writes the lockfile again when asked, then checks the branch", async () => {
+    const { id } = await started();
+    const before = executor.calls.length;
+
+    const { body } = await api()
+      .post(`/projects/${id}/repository/lockfile`)
+      .send({ branch: "main" })
+      .expect(202);
+
+    expect(body).toMatchObject({ kind: "lockfile", branch: "main", status: "queued" });
+    await vi.waitFor(() => expect(jobsAsked(before)).toEqual(["startLockfile", "startChecks"]));
+
+    await api().post(`/projects/${id}/repository/lockfile`).send({ branch: "absente" }).expect(404);
   });
 
   it("checks the commit even when its migration cannot start, and logs why", async () => {
@@ -9652,7 +9718,6 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
         merge: null,
         files: { total: 0, items: [] },
         conflicts: [],
-        lockfile: false,
         request: null,
       });
 
@@ -9695,7 +9760,6 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
           ],
         },
         conflicts: [],
-        lockfile: false,
         request: null,
       });
       executor.calls.length = 0;
@@ -9804,7 +9868,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
       expect(down.body.problem).toBe("executor_unavailable");
     });
 
-    it("says that the lockfile is to be made again when the packages change", async () => {
+    it("writes the lockfile of the update when it changes the packages (L13)", async () => {
       const id = await project();
       const manifest = await textOf(id, "main", "package.json");
       older(id, {
@@ -9813,12 +9877,15 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
           '"packageManager": "pnpm@1.0.0"',
         ),
       });
-      expect((await read(id)).lockfile).toBe(false);
-      await change(id, "main", { "pnpm-lock.yaml": "lock\n" }, "chore: lock");
-      expect(await read(id)).toMatchObject({
-        files: { items: [{ path: "package.json", status: "modified" }] },
-        lockfile: true,
-      });
+      const asked = vi.spyOn(executor, "startLockfile");
+      onTestFinished(() => asked.mockRestore());
+
+      const { body } = await update(id, await read(id)).expect(201);
+
+      expect(asked).toHaveBeenCalledExactlyOnceWith(
+        id,
+        expect.objectContaining({ branch: body.branch }),
+      );
     });
   });
 

@@ -143,6 +143,7 @@ describe("the document of the routes of the projects", () => {
       searchRepository: drafts("200"),
       commitDrafts: [...drafts("201", "409"), "502"].toSorted(),
       startMigrations: drafts("202", "409"),
+      startLockfile: drafts("202", "409"),
       startChecks: drafts("202"),
       listJobs: drafts("200"),
       readJob: drafts("200"),

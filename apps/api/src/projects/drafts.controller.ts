@@ -49,6 +49,7 @@ import {
   rebranchedDraftsSchema,
   saveDraftsSchema,
   savedDraftsSchema,
+  startLockfileSchema,
   startMigrationsSchema,
 } from "@repo/schemas";
 import { z } from "zod";
@@ -315,5 +316,22 @@ export class DraftsController {
     @Body({ schema: startMigrationsSchema }) body: z.output<typeof startMigrationsSchema>,
   ) {
     return this.drafts.migrate(projectId, body);
+  }
+
+  /**
+   * Writes `pnpm-lock.yaml` of a branch again, which the tool does after a commit that changes a
+   * manifest, when that failed: 202, and the job to follow. The checks and Dev follow it.
+   */
+  @Post("lockfile")
+  @HttpCode(202)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: jobSchema })
+  @ApiAcceptedResponse({ standardSchema: jobSchema })
+  @ApiConflictResponse({ description: "The branch is protected", standardSchema: error })
+  startLockfile(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: startLockfileSchema }) body: z.output<typeof startLockfileSchema>,
+  ) {
+    return this.drafts.lock(projectId, body);
   }
 }

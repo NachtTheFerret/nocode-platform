@@ -8,6 +8,7 @@
     "migrate": "Migrations de la base",
     "start": "Démarrage des applications",
     "generate": "Migrations (drizzle-kit)",
+    "lock": "Versions des paquets (pnpm)",
     "commit": "Commit des migrations"
   },
   "states": {
@@ -71,6 +72,18 @@
     "of": "Déploiement de {{environment}}",
     "codeBefore": "{{environment}} fait tourner le code d'avant.",
     "ofCode": "Déploiement de <code>{{branch}}</code>"
+  },
+  "packages": {
+    "commit": "Commit de pnpm-lock.yaml",
+    "running": "Paquets en cours",
+    "runningAt": "Mise à jour de pnpm-lock.yaml en cours : {{step}}",
+    "failed": "Paquets en échec",
+    "outdated": "Paquets en échec : pnpm-lock.yaml n'est pas à jour",
+    "why": "pnpm n'a pas pu trouver la version de tous les paquets demandés par les fichiers package.json : un nom ou une version qui n'existe pas, ou le registre qui n'a pas répondu. D'ici là, les vérifications et Dev échouent à l'installation.",
+    "ofBranch": "Paquets de la branche {{branch}}",
+    "details": "Voir le détail des paquets",
+    "runAgain": "Relancer la mise à jour des paquets",
+    "ofCode": "Paquets de <code>{{branch}}</code>"
   },
   "answers": {
     "missing": "Choisissez pour chacun : renommage ou ajout.",

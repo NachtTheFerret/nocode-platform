@@ -74,7 +74,6 @@ export class ToolCodeService {
         merge: null,
         files: { total: 0, items: [] },
         conflicts: [],
-        lockfile: false,
         request: null,
       };
     }
@@ -111,11 +110,6 @@ export class ToolCodeService {
       merge: outdated ? { base, update } : null,
       files,
       conflicts,
-      lockfile:
-        paths.some((path) => /(^|\/)package\.json$|^pnpm-workspace\.yaml$/.test(path)) &&
-        (await this.entriesOf(projectId, branch, "")).some(
-          (entry) => entry.path === "pnpm-lock.yaml",
-        ),
       request: await this.openRequest(projectId, branch),
     };
   }

@@ -10,7 +10,7 @@ import {
   repositoriesTable,
 } from "@repo/db";
 import type { DevState } from "@repo/schemas";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, TransactionRollbackError } from "drizzle-orm";
 
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
@@ -22,6 +22,7 @@ import {
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 import { KeyVault } from "#src/projects/key-vault";
+import { OneAtATime } from "#src/projects/one-at-a-time";
 import { RepositoryService } from "#src/projects/repository.service";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -31,6 +32,14 @@ export const DEV_BRANCH = "dev";
 
 /** An environment that Dev may be: its id, its project, its branch. */
 type DevEnvironment = { id: string; projectId: string; branch: string | null };
+
+/** What a deploy of Dev asks of the executor: each API, and the key they share. */
+interface DevPlan {
+  environment: DevEnvironment;
+  apis: { id: string; slug: string }[];
+  key: string;
+  keySetAt: Date;
+}
 
 /**
  * Dev (ADR 0020, 0021): the environment the executor deploys at each commit on its branch. The
@@ -42,6 +51,8 @@ export class DevService {
   private readonly logger = new Logger(DevService.name);
   /** Where the applications of Dev listen: on the machine of the executor. */
   private readonly host: string;
+  /** One deploy at a time per project: the key the executor has is the one written last. */
+  private readonly deploys = new OneAtATime();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -53,15 +64,19 @@ export class DevService {
     this.host = new URL(env.EXECUTOR_URL).hostname;
   }
 
-  /**
-   * Deploys Dev, in the transaction that writes its environment: a refusal (no repository, no
-   * bases for Dev, the executor down) leaves nothing written. A branch the repository lacks is
-   * made by the executor from its default branch, as `dev` in a new project: in the deploy job,
-   * after the jobs before it, the first migration of the starter monorepo included.
-   */
-  async deploy(tx: Tx, environment: DevEnvironment) {
+  /** The row of the project, locked until the end of `tx`: whether it is there still. */
+  private async lockProject(tx: Tx, projectId: string) {
+    const locked = await tx
+      .select({ id: projectsTable.id })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, projectId))
+      .for("update");
+    return locked.length > 0;
+  }
+
+  /** What the deploy of an environment asks: refused when the project has no repository. */
+  private async plan(tx: Tx, environment: DevEnvironment): Promise<DevPlan> {
     const { projectId } = environment;
-    const branch = environment.branch ?? DEV_BRANCH;
     const [repository] = await tx
       .select({ projectId: repositoriesTable.projectId })
       .from(repositoriesTable)
@@ -82,14 +97,6 @@ export class DevService {
         ),
       )
       .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id));
-    const existing = new Map(
-      (
-        await tx
-          .select()
-          .from(deploymentsTable)
-          .where(eq(deploymentsTable.environmentId, environment.id))
-      ).map((row) => [row.applicationId, row]),
-    );
     // The key its APIs share (ADR 0022): the one kept, or a new one. A key that no longer opens
     // (another ENVIRONMENT_KEYS_SECRET) is replaced: Dev takes the new one at this deploy.
     let kept: EnvironmentKey | null;
@@ -98,13 +105,68 @@ export class DevService {
     } catch {
       kept = null;
     }
-    const key = kept?.key ?? randomBytes(32).toString("hex");
+    return {
+      environment,
+      apis,
+      key: kept?.key ?? randomBytes(32).toString("hex"),
+      keySetAt: kept?.setAt ?? new Date(),
+    };
+  }
+
+  /**
+   * Deploys Dev, then writes where its APIs answer, with what `change` writes of its environment:
+   * a refusal (no bases for Dev, the executor down) leaves nothing written. No transaction is open
+   * while the executor answers, which may take minutes: it would hold a connection to the
+   * database, of which there are ten, and the row of the project. A branch the repository lacks is
+   * made by the executor from its default branch, as `dev` in a new project: in the deploy job,
+   * after the jobs before it, the first migration of the starter monorepo included.
+   */
+  private async deploy(plan: DevPlan, change?: (tx: Tx) => Promise<unknown>) {
+    const { projectId } = plan.environment;
     const { apps, job } = await this.executor.deployDev(projectId, {
-      branch,
-      apps: apis.map((app) => ({ id: app.slug, adminKey: key })),
+      branch: plan.environment.branch ?? DEV_BRANCH,
+      apps: plan.apis.map((app) => ({ id: app.slug, adminKey: plan.key })),
       token: await this.repositories.remoteToken(projectId),
     });
-    const ports = new Map(apps.map((app) => [app.id, app.port]));
+    try {
+      await this.db.transaction(async (tx) => {
+        if (!(await this.lockProject(tx, projectId))) {
+          throw new NotFoundException("No such project");
+        }
+        await change?.(tx);
+        await this.write(tx, plan, new Map(apps.map((app) => [app.id, app.port])));
+      });
+    } catch (error) {
+      // The executor runs what is not written: it is asked again for what is.
+      this.inBackground(projectId, () => this.redeploy(projectId));
+      throw error;
+    }
+    return job;
+  }
+
+  /** Writes the address of each API of Dev, and the key they share, sealed for them. */
+  private async write(tx: Tx, plan: DevPlan, ports: Map<string, number>) {
+    const { environment, key, keySetAt } = plan;
+    const { projectId } = environment;
+    // One whose folder left meanwhile, then deleted, has no address: the deploy that its leaving
+    // asks for comes next.
+    const there = new Set(
+      (
+        await tx
+          .select({ id: applicationsTable.id })
+          .from(applicationsTable)
+          .where(eq(applicationsTable.projectId, projectId))
+      ).map((row) => row.id),
+    );
+    const apis = plan.apis.filter((app) => there.has(app.id));
+    const existing = new Map(
+      (
+        await tx
+          .select()
+          .from(deploymentsTable)
+          .where(eq(deploymentsTable.environmentId, environment.id))
+      ).map((row) => [row.applicationId, row]),
+    );
     const urls: string[] = [];
     for (const app of apis) {
       const row = existing.get(app.id);
@@ -133,38 +195,58 @@ export class DevService {
     }
     await tx
       .update(environmentsTable)
-      .set(sealedKey(this.vault, environment.id, key, urls, kept?.setAt ?? new Date()))
+      .set(sealedKey(this.vault, environment.id, key, urls, keySetAt))
       .where(eq(environmentsTable.id, environment.id));
-    return job;
+  }
+
+  /**
+   * Deploys the Dev of a project with what `change` writes of its environment, which it gives:
+   * a new branch. Written once the executor took it, and never when it did not.
+   */
+  async deployChanged(projectId: string, change: (tx: Tx) => Promise<DevEnvironment>) {
+    return this.deploys.run(projectId, async () => {
+      // Tried, then taken back: what the database refuses (a name taken) deploys nothing.
+      const tried: { plan?: DevPlan } = {};
+      try {
+        await this.db.transaction(async (tx) => {
+          await this.lockProject(tx, projectId);
+          tried.plan = await this.plan(tx, await change(tx));
+          tx.rollback();
+        });
+      } catch (error) {
+        if (!(error instanceof TransactionRollbackError)) throw error;
+      }
+      return this.deploy(tried.plan!, change);
+    });
   }
 
   /**
    * Deploys the Dev of a project again, when it has one: after a commit on its branch (when
-   * `branch` is given), or after its applications changed. Its environment is locked meanwhile.
+   * `branch` is given), or after its applications changed.
    */
   async redeploy(projectId: string, { branch }: { branch?: string } = {}) {
-    return this.db.transaction(async (tx) => {
-      await tx
-        .select({ id: projectsTable.id })
-        .from(projectsTable)
-        .where(eq(projectsTable.id, projectId))
-        .for("update");
-      const [environment] = await tx
-        .select({
-          id: environmentsTable.id,
-          projectId: environmentsTable.projectId,
-          branch: environmentsTable.branch,
-        })
-        .from(environmentsTable)
-        .where(
-          and(
-            eq(environmentsTable.projectId, projectId),
-            eq(environmentsTable.deployedByTool, true),
-          ),
-        );
-      if (!environment) return undefined;
-      if (branch !== undefined && (environment.branch ?? DEV_BRANCH) !== branch) return undefined;
-      return this.deploy(tx, environment);
+    return this.deploys.run(projectId, async () => {
+      const plan = await this.db.transaction(async (tx) => {
+        // Locked: an environment being saved gives the branch it is saved with.
+        await this.lockProject(tx, projectId);
+        const [environment] = await tx
+          .select({
+            id: environmentsTable.id,
+            projectId: environmentsTable.projectId,
+            branch: environmentsTable.branch,
+          })
+          .from(environmentsTable)
+          .where(
+            and(
+              eq(environmentsTable.projectId, projectId),
+              eq(environmentsTable.deployedByTool, true),
+            ),
+          );
+        if (!environment) return undefined;
+        if (branch !== undefined && (environment.branch ?? DEV_BRANCH) !== branch) return undefined;
+        return this.plan(tx, environment);
+      });
+      return plan && this.deploy(plan);
     });
   }
 

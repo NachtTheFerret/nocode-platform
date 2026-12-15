@@ -77,6 +77,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
   >();
   /** The executor has no Postgres or Valkey for Dev. */
   devUnavailable = false;
+  /** What its answer to a deploy of Dev waits for: an executor that takes its time. */
+  devAnswers: Promise<unknown> = Promise.resolve();
 
   reset() {
     this.workspaces.clear();
@@ -89,6 +91,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.checks.length = 0;
     this.down = false;
     this.devUnavailable = false;
+    this.devAnswers = Promise.resolve();
     this.history.clear();
     this.merges.length = 0;
   }
@@ -686,6 +689,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
     });
     this.devs.set(projectId, { branch: input.branch, commit: head ?? null, apps });
     const job = this.queue(projectId, "dev", input.branch);
+    // Taken already, as the real one does: only its answer is late.
+    await this.devAnswers;
     return { apps: apps.map(({ id, port }) => ({ id, port })), job };
   }
 

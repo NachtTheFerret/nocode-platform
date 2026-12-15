@@ -7178,6 +7178,14 @@ describe("the Dev of a project", () => {
   const deploys = (id: string) =>
     executor.calls.filter((call) => call.action === "deployDev" && call.projectId === id).length;
 
+  /** An executor that answers no deploy until told to, or until the test ends. */
+  function slowExecutor() {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    executor.devAnswers = promise;
+    onTestFinished(() => resolve());
+    return { answer: resolve };
+  }
+
   /** A commit on `branch` through drafts, as the editor makes it. */
   async function commit(id: string, branch: string) {
     const head = executor.workspaces.get(id)!.branches.get(branch)!;
@@ -7269,6 +7277,137 @@ describe("the Dev of a project", () => {
     await api().put(path).send({ name: "Dev", branch: "main", deployments: [] }).expect(200);
     expect(deploys(id)).toBe(2);
   });
+
+  it("answers everything else while the executor takes its time over a deploy", async () => {
+    const { id } = await project();
+    const environment = await devOf(id);
+    const path = `/projects/${id}/environments/${environment.id}`;
+    const { answer } = slowExecutor();
+    // As many as the connections to the database: none waits with one in hand.
+    const asked = Promise.all(
+      Array.from({ length: 10 }, async () => (await api().post(`${path}/dev/deploy`)).status),
+    );
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+
+    expect((await read(id)).id).toBe(id);
+    const { body: renamed } = await api()
+      .put(path)
+      .send({ name: "Dev renommé", deployments: [] })
+      .expect(200);
+    expect(renamed.name).toBe("Dev renommé");
+    // One deploy at a time all the same.
+    expect(deploys(id)).toBe(2);
+    answer();
+    expect(await asked).toEqual(Array(10).fill(202));
+    expect(deploys(id)).toBe(11);
+    expect((await devIn(id)).deployments).toEqual(environment.deployments);
+  }, 15_000);
+
+  it("gives Dev one key when its first deploys come together", async () => {
+    const { id } = await project({ repository: false });
+    const waiting = await devIn(id);
+    const { answer } = slowExecutor();
+    const made = api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty" })
+      .then(({ status }) => status);
+    await vi.waitFor(() => expect(deploys(id)).toBe(1), { timeout: 5000 });
+    // The next one would be answered at once, and written before the first.
+    executor.devAnswers = Promise.resolve();
+    const again = api()
+      .post(`/projects/${id}/environments/${waiting.id}/dev/deploy`)
+      .then(({ status }) => status);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    answer();
+    expect(await made).toBe(201);
+    expect(await again).toBe(202);
+
+    const [row] = await db
+      .select()
+      .from(environmentsTable)
+      .where(eq(environmentsTable.id, waiting.id));
+    const kept = app
+      .get(KeyVault)
+      .open(row!.adminKey!, environmentBinding(waiting.id, row!.keyUrls));
+    expect(executor.devs.get(id)!.apps.map((item) => item.adminKey)).toEqual([kept]);
+  }, 15_000);
+
+  it("stays as it was when its new branch is refused, by the executor or by the project", async () => {
+    const { id } = await project();
+    const environment = await devOf(id);
+    const path = `/projects/${id}/environments/${environment.id}`;
+    // A name another environment has: refused before anything is deployed.
+    await api().put(path).send({ name: "Staging", branch: "main", deployments: [] }).expect(409);
+    expect(deploys(id)).toBe(1);
+    executor.devUnavailable = true;
+    await api().put(path).send({ name: "Autre", branch: "main", deployments: [] }).expect(503);
+    expect(deploys(id)).toBe(2);
+    expect(await devIn(id)).toEqual(environment);
+    expect(executor.devs.get(id)!.branch).toBe("dev");
+  });
+
+  it("runs its former branch again when its new one cannot be written in the end", async () => {
+    const { id, applications } = await project();
+    const environment = await devOf(id);
+    const staging = (await read(id)).environments.find(
+      (item: { slug: string }) => item.slug === "staging",
+    );
+    const { answer } = slowExecutor();
+    const moved = api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send({ name: "Recette", branch: "main", deployments: [] })
+      .then(({ status }) => status);
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    // Another environment takes the name while the executor deploys.
+    await api()
+      .put(`/projects/${id}/environments/${staging.id}`)
+      .send({
+        name: "Recette",
+        deployments: applications.map((item) => ({ application: item.id, deployed: false })),
+      })
+      .expect(200);
+    answer();
+    expect(await moved).toBe(409);
+    await vi.waitFor(() => expect(deploys(id)).toBe(3));
+    await vi.waitFor(() => expect(executor.devs.get(id)!.branch).toBe("dev"));
+    expect(await devIn(id)).toEqual(environment);
+  }, 15_000);
+
+  it("deploys what is left when an API, or its project, goes while the executor answers", async () => {
+    const { id } = await project();
+    const environment = await devOf(id);
+    const deploy = `/projects/${id}/environments/${environment.id}/dev/deploy`;
+    await push(executor, id, { "apps/shipping/package.json": AN_API });
+    await api().get(`/projects/${id}/applications`).expect(200);
+    await vi.waitFor(async () => expect((await devIn(id)).deployments).toHaveLength(2));
+
+    const { answer } = slowExecutor();
+    const asked = api()
+      .post(deploy)
+      .then(({ status }) => status);
+    await vi.waitFor(() => expect(deploys(id)).toBe(3));
+    await push(executor, id, { "apps/shipping/package.json": null });
+    const { body } = await api().get(`/projects/${id}/applications`).expect(200);
+    const shipping = body.applications.find((item: { slug: string }) => item.slug === "shipping");
+    await api().delete(`/projects/${id}/applications/${shipping.id}`).expect(204);
+    answer();
+    expect(await asked).toBe(202);
+    // The one that its folder leaving asked for.
+    await vi.waitFor(() => expect(deploys(id)).toBe(4));
+    await vi.waitFor(() =>
+      expect(executor.devs.get(id)!.apps.map((item) => item.id)).toEqual(["api"]),
+    );
+    expect((await devIn(id)).deployments).toEqual(environment.deployments);
+
+    const later = slowExecutor();
+    const last = api()
+      .post(deploy)
+      .then(({ status }) => status);
+    await vi.waitFor(() => expect(deploys(id)).toBe(5));
+    await db.delete(projectsTable).where(eq(projectsTable.id, id));
+    later.answer();
+    expect(await last).toBe(404);
+  }, 15_000);
 
   it("waits for the code of the project to deploy, on the branch saved meanwhile", async () => {
     const { id } = await project({ repository: false });

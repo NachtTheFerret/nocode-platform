@@ -349,7 +349,7 @@ export class ProjectsService {
   }
 
   /**
-   * Its name, its look, its branch, and what it deploys of each application, in one transaction.
+   * Its name, its look, its branch, and what it deploys of each application, all or none.
    * A key left out stays, at the same address only; an application no longer deployed is
    * forgotten, with its key. What it is (Local, Dev) stays as the project was made.
    */
@@ -358,13 +358,30 @@ export class ProjectsService {
     environmentId: string,
     body: z.output<typeof saveEnvironmentSchema>,
   ): Promise<Environment> {
+    const where = and(
+      eq(environmentsTable.id, environmentId),
+      eq(environmentsTable.projectId, projectId),
+    );
+    const save = async (tx: Tx) => {
+      const [environment] = await tx
+        .update(environmentsTable)
+        .set({
+          name: body.name,
+          ...(body.icon === undefined ? {} : { icon: body.icon }),
+          ...(body.color === undefined ? {} : { color: body.color }),
+          ...(body.branch === undefined ? {} : { branch: body.branch }),
+          ...(body.protected === undefined ? {} : { protected: body.protected }),
+        })
+        .where(where)
+        .returning();
+      if (!environment) {
+        throw new NotFoundException("No such environment in this project");
+      }
+      return environment;
+    };
     try {
-      await this.db.transaction(async (tx) => {
+      const deploysDev = await this.db.transaction(async (tx) => {
         await this.lockProject(tx, projectId);
-        const where = and(
-          eq(environmentsTable.id, environmentId),
-          eq(environmentsTable.projectId, projectId),
-        );
         const [before] = await tx
           .select({
             deployedByTool: environmentsTable.deployedByTool,
@@ -377,36 +394,26 @@ export class ProjectsService {
           throw new NotFoundException("No such environment in this project");
         }
         noManualDeployment(before, body.deployments, body.key);
-        const [environment] = await tx
-          .update(environmentsTable)
-          .set({
-            name: body.name,
-            ...(body.icon === undefined ? {} : { icon: body.icon }),
-            ...(body.color === undefined ? {} : { color: body.color }),
-            ...(body.branch === undefined ? {} : { branch: body.branch }),
-            ...(body.protected === undefined ? {} : { protected: body.protected }),
-          })
-          .where(where)
-          .returning();
-        if (environment!.deployedByTool) {
-          // Dev deploys again when it runs another branch now: a new name, icon or protection
-          // changes nothing of what it runs. Before the project has its code, it waits for it:
-          // the repository, once made, deploys it on the branch saved here.
-          if (
-            (before.branch ?? DEV_BRANCH) !== (environment!.branch ?? DEV_BRANCH) &&
-            (await this.hasRepository(tx, projectId))
-          ) {
-            await this.dev.deploy(tx, environment!);
-          }
-          return;
+        // Dev deploys again when it runs another branch now: a new name, icon or protection
+        // changes nothing of what it runs. Before the project has its code, it waits for it:
+        // the repository, once made, deploys it on the branch saved here.
+        if (
+          before.deployedByTool &&
+          body.branch !== undefined &&
+          (before.branch ?? DEV_BRANCH) !== (body.branch ?? DEV_BRANCH) &&
+          (await this.hasRepository(tx, projectId))
+        ) {
+          return true;
         }
+        const environment = await save(tx);
+        if (environment.deployedByTool) return false;
         const applications = await this.applicationsOf(tx, projectId);
         const inputs = covering(applications, body.deployments);
         // Read before the addresses change: a key from before the single key vouches only for
         // the address it was sealed for.
-        const kept = environment!.readByBrowser
+        const kept = environment.readByBrowser
           ? null
-          : await environmentKey(tx, this.vault, environment!.id);
+          : await environmentKey(tx, this.vault, environment.id);
         const existing = new Map(
           (
             await tx
@@ -418,14 +425,16 @@ export class ProjectsService {
         for (const application of applications) {
           await this.deploy(
             tx,
-            environment!,
+            environment,
             application,
             inputs.get(application.id)!,
             existing.get(application.id),
           );
         }
-        await this.saveKey(tx, environment!, applications, inputs, body.key, kept);
+        await this.saveKey(tx, environment, applications, inputs, body.key, kept);
+        return false;
       });
+      if (deploysDev) await this.dev.deployChanged(projectId, save);
     } catch (error) {
       throw conflictOf(error, body.name) ?? error;
     }

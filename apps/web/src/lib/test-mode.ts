@@ -178,6 +178,10 @@ export function testFailure(
   if (status === 404 && said.startsWith("No test mode")) {
     return `${name} n'ouvre pas son mode test : ${said}`;
   }
+  const cut = status === 409 ? /^The workflow (.+) is disabled$/.exec(said)?.[1] : undefined;
+  if (cut !== undefined) {
+    return `${cut} est coupé dans ${environment.name} : réactivez-le pour qu'il prenne de nouveaux runs.`;
+  }
   if (status === 404 || status === 409) {
     return said === "" ? `${name} a répondu ${status}.` : `${name} a répondu ${status} : ${said}`;
   }

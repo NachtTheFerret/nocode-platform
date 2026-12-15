@@ -953,6 +953,59 @@ describe("the test mode of the editor", () => {
       .toEqual({ workflow: "ship-order", input: sleeping.input });
   });
 
+  it("says a workflow is cut where it is launched, why no run comes, and lets it go on (L11)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    let enabled = false;
+    const switched: unknown[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 10,
+          features: [...localMeta.features, "actions"],
+        }),
+      ),
+      http.get(`${ADMIN}/workflows`, () =>
+        HttpResponse.json({
+          workflows: workflows.workflows.map((workflow) =>
+            workflow.slug === "ship-order" ? { ...workflow, enabled } : workflow,
+          ),
+        }),
+      ),
+      http.post(`${ADMIN}/test/runs`, () =>
+        HttpResponse.json(
+          { statusCode: 409, message: "The workflow ship-order is disabled" },
+          { status: 409 },
+        ),
+      ),
+      http.put(`${ADMIN}/workflows/ship-order/enabled`, async ({ request }) => {
+        switched.push(await request.json());
+        enabled = true;
+        return HttpResponse.json({ slug: "ship-order", enabled });
+      }),
+    );
+    const screen = await renderApp(page);
+    const launch = screen.getByRole("complementary", { name: "Lancer et inspecter" });
+    const notice = launch.getByText(/^ship-order est coupé dans Local : aucun run ne partira/);
+    await expect.element(notice).toBeVisible();
+
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await expect
+      .element(
+        screen.getByText(
+          "ship-order est coupé dans Local : réactivez-le pour qu'il prenne de nouveaux runs.",
+        ),
+      )
+      .toBeVisible();
+
+    await launch.getByRole("button", { name: "Réactiver" }).click();
+    await expect.element(notice).not.toBeInTheDocument();
+    expect(switched).toEqual([{ enabled: true }]);
+    await expect
+      .element(launch.getByRole("button", { name: "Émettre order.created" }))
+      .toBeEnabled();
+  });
+
   // It started a run like another: « Déclenché par : un appel » (test of 2026-12-15, K25).
   it("relaunches a run that ended as a relaunch of it, so that each names the other (K25)", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);

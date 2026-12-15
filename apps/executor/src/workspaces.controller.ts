@@ -317,6 +317,13 @@ const jobSchema = z.discriminatedUnion("kind", [
     hints: z.array(hintSchema).max(200).optional(),
     // Puts migrations in conflict in a row first, in a commit of its own with this message.
     repair: z.object({ message: z.string().trim().min(1).max(10_000) }).optional(),
+    // Removes the migrations that block Dev first, all of them, in a commit of its own.
+    remove: z
+      .object({
+        message: z.string().trim().min(1).max(10_000),
+        migrations: z.array(z.string().min(1).max(255)).min(1).max(1000),
+      })
+      .optional(),
   }),
   // pnpm-lock.yaml written again from the manifests of the branch, committed by the author given.
   z.object({
@@ -527,6 +534,15 @@ export class WorkspacesController {
     @Query({ schema: comparisonSchema }) query: z.output<typeof comparisonSchema>,
   ) {
     return this.workspaces.compare(projectId, query);
+  }
+
+  /** The migration that does not apply in Dev, and those to remove for the next ones to go. */
+  @Get("migrations/blocking")
+  blockingMigrations(
+    @Param("projectId") projectId: string,
+    @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
+  ) {
+    return this.workspaces.blockingMigrations(projectId, query.branch);
   }
 
   /** Whether the migrations apply once merged: replayed on an empty database. */

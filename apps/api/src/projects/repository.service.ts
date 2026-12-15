@@ -559,7 +559,15 @@ export class RepositoryService {
     projectId: string,
     branch: string,
     message: string,
-    { hints = [], repair }: { hints?: MigrationHint[]; repair?: { message: string } } = {},
+    {
+      hints = [],
+      repair,
+      remove,
+    }: {
+      hints?: MigrationHint[];
+      repair?: { message: string };
+      remove?: { message: string; migrations: string[] };
+    } = {},
   ) {
     const row = await this.existing(projectId);
     return this.executor.startMigrations(projectId, {
@@ -569,6 +577,7 @@ export class RepositoryService {
       token: this.token(row),
       ...(hints.length > 0 ? { hints } : {}),
       ...(repair ? { repair } : {}),
+      ...(remove ? { remove } : {}),
     });
   }
 

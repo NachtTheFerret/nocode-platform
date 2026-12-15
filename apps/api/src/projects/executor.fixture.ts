@@ -1101,7 +1101,19 @@ export class FakeExecutor implements Public<ExecutorClient> {
     token?: string;
     hints?: MigrationHint[];
     repair?: { message: string };
+    remove?: { message: string; migrations: string[] };
   }[] = [];
+
+  /** What blocks the Dev of each project, as the real one reads it: nothing by default. */
+  readonly blocking = new Map<string, { failed: string | null; migrations: string[] }>();
+
+  async blockingMigrations(projectId: string, branch: string) {
+    this.record("blockingMigrations", projectId);
+    if (this.workspace(projectId).branches.get(branch) === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    }
+    return this.blocking.get(projectId) ?? { failed: null, migrations: [] };
+  }
 
   async startMigrations(
     projectId: string,
@@ -1113,6 +1125,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       token?: string | undefined;
       hints?: MigrationHint[];
       repair?: { message: string };
+      remove?: { message: string; migrations: string[] };
     },
   ) {
     this.record("startMigrations", projectId, input.token);
@@ -1126,6 +1139,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       ...(input.token ? { token: input.token } : {}),
       ...(input.hints ? { hints: input.hints } : {}),
       ...(input.repair ? { repair: input.repair } : {}),
+      ...(input.remove ? { remove: input.remove } : {}),
     });
     const job = this.queue(projectId, "migrations", input.branch);
     // As the real one: the answers it runs drizzle-kit with, on the job.

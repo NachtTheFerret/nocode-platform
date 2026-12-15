@@ -76,6 +76,27 @@
     "codeBefore": "{{environment}} fait tourner le code d'avant.",
     "ofCode": "Déploiement de <code>{{branch}}</code>"
   },
+  "blocking": {
+    "why": "La migration <code>{{name}}</code> ne s'applique pas à la base de {{environment}}. Elle passe avant les suivantes : tant qu'elle est dans la branche, aucun commit ne se déploie. Corrigez les données puis redéployez, ou retirez-la.",
+    "open": "Retirer cette migration…",
+    "title": "Retirer ce qui bloque {{environment}} ?",
+    "loading": "Lecture des migrations…",
+    "readFailed": "Les migrations n'ont pas pu être lues : {{why}}",
+    "migrations": "Migrations à retirer",
+    "list_one": "Cette migration est supprimée de la branche, dans un commit :",
+    "list_many": "Ces migrations sont supprimées de la branche, dans un commit : celle qui échoue et celles d'après.",
+    "list_other": "Ces migrations sont supprimées de la branche, dans un commit : celle qui échoue et celles d'après.",
+    "untouched": "{{environment}} n'en a rien appliqué : ses données ne bougent pas. Ce que vous avez écrit à la main dans ces fichiers est perdu.",
+    "after": "L'outil écrit ensuite la migration qui manque, d'après les tables de la branche. Si le changement qui échoue y est encore, elle échouera aussi : remettez d'abord la table comme avant, et commitez.",
+    "local": "Si la base de votre poste les a déjà appliquées, recréez-la : elle les garderait.",
+    "heldBy": "<b>{{environment}}</b> a peut-être déjà appliqué une de ces migrations, que sa branche a aussi : l'outil ne les retire pas. Corrigez les données de {{dev}}, ou le SQL de la migration.",
+    "none": "Plus rien à retirer : {{environment}} a appliqué cette migration depuis, ou la branche ne l'a plus. Redéployez {{environment}}.",
+    "remove_one": "Retirer la migration",
+    "remove_many": "Retirer {{count, number}} migrations",
+    "remove_other": "Retirer {{count, number}} migrations",
+    "removing": "Retrait…",
+    "failed": "Rien n'est retiré : {{why}}"
+  },
   "packages": {
     "commit": "Commit de pnpm-lock.yaml",
     "running": "Paquets en cours",

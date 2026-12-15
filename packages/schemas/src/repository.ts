@@ -349,6 +349,10 @@ export const REPOSITORY_PROBLEMS = [
   "branch_not_merged",
   /** The history of the migrations is not as the tool knows it: it repairs none of it. */
   "migrations_unreadable",
+  /** The migrations that block Dev are not those asked to go, or a deploy may be applying them. */
+  "migrations_changed",
+  /** An environment the tool does not deploy may have applied a migration asked to go. */
+  "migrations_elsewhere",
   /** The title of a commit does not follow the convention of the project. */
   "commit_convention",
   /** A file a draft would create is on the branch already, or has a draft. */
@@ -1027,6 +1031,28 @@ export const startMigrationsSchema = z.object({
    * finds in conflict, and writes no other after. Their SQL does not change.
    */
   repair: z.boolean().default(false),
+  /**
+   * Removes these migrations first, by their folders, in a commit of its own: all those that block
+   * Dev (`blockingMigrationsSchema`), as the person saw them.
+   */
+  remove: z.array(z.string().min(1).max(255)).min(1).max(1000).optional(),
+});
+
+/**
+ * The migration of a branch that does not apply in its Dev, and the ones to remove for the next to
+ * go: itself, and those after it that Dev has not applied either. While it is there, no commit
+ * reaches Dev: it goes before the next ones (test of 2026-12-15, L6).
+ */
+export const blockingMigrationsSchema = z.object({
+  /** Its folder; null when none blocks Dev. */
+  failed: z.string().nullable(),
+  /** By their folders, the oldest first. */
+  migrations: z.array(z.string()),
+  /**
+   * The environment that may have applied one of them, by its name: it runs a branch that has it,
+   * and the tool does not deploy it. They are not removed then.
+   */
+  heldBy: z.string().nullable(),
 });
 
 /** The lockfile of a branch written again: the registry did not answer the first time. */
@@ -1040,6 +1066,7 @@ export const jobsQuerySchema = z.object({
 
 export type Job = z.infer<typeof jobSchema>;
 export type MigrationHint = z.infer<typeof migrationHintSchema>;
+export type BlockingMigrations = z.infer<typeof blockingMigrationsSchema>;
 export type DevState = z.infer<typeof devStateSchema>;
 
 /** A commit as the executor names it. */

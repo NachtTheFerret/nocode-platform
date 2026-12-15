@@ -430,7 +430,7 @@ describe("the bases of Dev", () => {
 
 describe("the Dev of a project", { timeout: 60_000 }, () => {
   let app: INestApplication;
-  const call = (method: "get" | "put" | "delete", path: string) =>
+  const call = (method: "get" | "post" | "put" | "delete", path: string) =>
     request(app.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
   const adminKey = "k".repeat(64);
 
@@ -719,6 +719,159 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     } finally {
       await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
+  });
+
+  describe("with a migration that does not apply (test of 2026-12-15, L6)", () => {
+    const ORIGIN = "00000000-0000-0000-0000-000000000000";
+    const folder = (name: string) => `packages/db/migrations/${name}`;
+    /** A migration as drizzle-kit leaves it, which follows these. */
+    const migration = (name: string, prevIds: string[]) => ({
+      [`${folder(name)}/migration.sql`]: `-- ${name}\n`,
+      [`${folder(name)}/snapshot.json`]: JSON.stringify(
+        {
+          type: prevIds[0] === ORIGIN ? "base" : "diff",
+          version: "9",
+          dialect: "postgres",
+          id: name,
+          prevIds,
+          footprints: [],
+          ...(prevIds[0] === ORIGIN ? { ddl: [] } : { deltas: [] }),
+        },
+        null,
+        2,
+      ),
+    });
+    /** A project whose @repo/db has nothing more to write. */
+    const withDb = (version: string, migrate: string) => ({
+      ...files(version, "ok", migrate),
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+      "packages/db/package.json": JSON.stringify({
+        name: "@repo/db",
+        private: true,
+        scripts: { "db:generate": "node --version" },
+      }),
+    });
+    const fails = (name: string) =>
+      `console.error('Migration ${name} failed: invalid input value for enum "boisson"');\n` +
+      "process.exitCode = 1;\n";
+
+    /** What drizzle keeps in the database of a Dev, written as its role. */
+    async function applied(id: string, names: string[]) {
+      const url = new URL(DATABASE_URL ?? "");
+      url.pathname = `/${projectUser(id)}`;
+      const client = new pg.Client({ connectionString: url.toString() });
+      await client.connect();
+      try {
+        await client.query(`SET ROLE ${client.escapeIdentifier(projectUser(id))}`);
+        await client.query("CREATE SCHEMA IF NOT EXISTS drizzle");
+        await client.query(
+          "CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id serial, name text)",
+        );
+        for (const name of names) {
+          await client.query("INSERT INTO drizzle.__drizzle_migrations (name) VALUES ($1)", [name]);
+        }
+      } finally {
+        await client.end();
+      }
+    }
+    const deployed = async (id: string) => {
+      const { body } = await deploy(id);
+      return ended(id, body.job.id);
+    };
+    const blocking = async (id: string, branch = "dev") =>
+      (await call("get", `/v1/projects/${id}/migrations/blocking`).query({ branch }).expect(200))
+        .body as { failed: string | null; migrations: string[] };
+    const remove = (id: string, migrations: string[], status: number) =>
+      call("post", `/v1/projects/${id}/jobs`)
+        .send({
+          kind: "migrations",
+          branch: "dev",
+          message: "chore: database migration",
+          author,
+          remove: { message: "chore: remove the migrations that block Dev", migrations },
+        })
+        .expect(status);
+
+    /**
+     * Dev applied the first and one merged since, of a later date; the second fails, and a third
+     * came after it, which follows both.
+     */
+    async function blocked() {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      const first = await commit(id, "dev", null, {
+        ...withDb("v1", "console.log('No migration to apply');\n"),
+        ...migration("0001_init", [ORIGIN]),
+        ...migration("0003_merged", ["0001_init"]),
+      });
+      expect((await deployed(id)).status).toBe("passed");
+      await applied(id, ["0001_init", "0003_merged"]);
+      expect(await blocking(id)).toEqual({ failed: null, migrations: [] });
+      const head = await commit(id, "dev", first, {
+        ...withDb("v2", fails("0002_rayon")),
+        ...migration("0002_rayon", ["0001_init"]),
+        ...migration("0004_rayon_back", ["0003_merged", "0002_rayon"]),
+      });
+      expect((await deployed(id)).steps[4]).toMatchObject({ name: "migrate", status: "failed" });
+      return { id, head };
+    }
+
+    it("names it with those after it that Dev has not applied, and removes them for the next to go", async () => {
+      const { id, head } = await blocked();
+      try {
+        const names = ["0002_rayon", "0004_rayon_back"];
+        expect(await blocking(id)).toEqual({ failed: "0002_rayon", migrations: names });
+        // Another branch has nothing to do with Dev.
+        expect((await blocking(id, "main")).migrations).toEqual([]);
+
+        // What the person saw is what goes: not one of them, nor one Dev applied.
+        for (const other of [["0002_rayon"], [...names, "0003_merged"], ["../secret"]]) {
+          expect((await remove(id, other, 409)).body).toMatchObject({ code: "migrations_changed" });
+        }
+
+        const { body } = await remove(id, names.toReversed(), 202);
+        const job = await ended(id, body.id);
+        expect(job.status).toBe("passed");
+        expect(job.commit).not.toBe(head);
+        const { body: left } = await call("get", `/v1/projects/${id}/files`)
+          .query({ branch: "dev" })
+          .expect(200);
+        const paths = (left.paths as string[]).filter((path) => path.startsWith(folder("")));
+        expect(paths.toSorted()).toEqual([
+          `${folder("0001_init")}/migration.sql`,
+          `${folder("0001_init")}/snapshot.json`,
+          `${folder("0003_merged")}/migration.sql`,
+          `${folder("0003_merged")}/snapshot.json`,
+        ]);
+        // Removed: nothing blocks Dev, and nothing is removed twice.
+        expect(await blocking(id)).toEqual({ failed: null, migrations: [] });
+        await remove(id, names, 409);
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    it("leaves it once Dev has applied it, the data repaired since", async () => {
+      const { id, head } = await blocked();
+      try {
+        await applied(id, ["0002_rayon", "0004_rayon_back"]);
+        expect(await blocking(id)).toEqual({ failed: null, migrations: [] });
+        await remove(id, ["0002_rayon", "0004_rayon_back"], 409);
+        const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+        expect(workspace.branches).toEqual([expect.objectContaining({ name: "dev", head })]);
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    it("has nothing to say of a project with no Dev", async () => {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      const { body } = await call("get", `/v1/projects/${id}/migrations/blocking`)
+        .query({ branch: "dev" })
+        .expect(404);
+      expect(body).toMatchObject({ code: "no_dev" });
+    });
   });
 
   describe("after a commit whose migration could not be written (test of 2026-12-15, L2 and L4)", () => {

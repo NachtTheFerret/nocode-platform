@@ -75,6 +75,25 @@
     "codeBefore": "{{environment}} runs the previous code.",
     "ofCode": "Deployment of <code>{{branch}}</code>"
   },
+  "blocking": {
+    "why": "The migration <code>{{name}}</code> does not apply to the database of {{environment}}. It goes before the next ones: while the branch has it, no commit is deployed. Repair the data then deploy again, or remove it.",
+    "open": "Remove this migration…",
+    "title": "Remove what blocks {{environment}}?",
+    "loading": "Reading the migrations…",
+    "readFailed": "The migrations could not be read: {{why}}",
+    "migrations": "Migrations to remove",
+    "list_one": "This migration is deleted from the branch, in a commit:",
+    "list_other": "These migrations are deleted from the branch, in a commit: the one that fails and those after it.",
+    "untouched": "{{environment}} applied none of it: its data does not change. What you wrote by hand in these files is lost.",
+    "after": "The tool then writes the missing migration, from the tables of the branch. If the change that fails is still there, it will fail too: put the table back as it was first, and commit.",
+    "local": "If the database of your machine applied them already, make it again: it would keep them.",
+    "heldBy": "<b>{{environment}}</b> may have applied one of these migrations already, which its branch has too: the tool does not remove them. Repair the data of {{dev}}, or the SQL of the migration.",
+    "none": "Nothing left to remove: {{environment}} applied this migration since, or the branch no longer has it. Deploy {{environment}} again.",
+    "remove_one": "Remove the migration",
+    "remove_other": "Remove {{count, number}} migrations",
+    "removing": "Removing…",
+    "failed": "Nothing is removed: {{why}}"
+  },
   "packages": {
     "commit": "Commit of pnpm-lock.yaml",
     "running": "Packages updating",

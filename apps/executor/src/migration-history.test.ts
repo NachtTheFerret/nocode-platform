@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { chained, type SnapshotFile, UnknownHistory } from "#src/migration-history";
+import { chained, type SnapshotFile, UnknownHistory, without } from "#src/migration-history";
 
 const ORIGIN = "00000000-0000-0000-0000-000000000000";
 
@@ -161,6 +161,37 @@ describe("the migrations put one after the other (test of 2026-12-15, L1)", () =
   });
 });
 
+describe("the history without some migrations (test of 2026-12-15, L6)", () => {
+  it("leaves alone those before the ones that go, the last", () => {
+    const files = [first, file("02_a", ["init"], []), file("03_b", ["02_a"], [])];
+    expect(without(files, new Set(["03_b"]))).toEqual([]);
+    expect(without(files, new Set(["01_init", "02_a", "03_b"]))).toEqual([]);
+  });
+
+  it("makes one that stays follow what those that go followed, once", () => {
+    const files = [
+      first,
+      file("02_a", ["init"], []),
+      file("03_b", ["02_a"], []),
+      file("04_c", ["init"], []),
+      file("05_d", ["04_c", "03_b"], [column("a", "x")]),
+      file("06_e", ["05_d"], []),
+    ];
+    expect(read(without(files, new Set(["02_a", "03_b"])))).toEqual([
+      ["05_d", ["04_c", "init"], ["x"]],
+    ]);
+    expect(read(without(files, new Set(["02_a", "03_b", "04_c"])))).toEqual([
+      ["05_d", ["init"], ["x"]],
+    ]);
+  });
+
+  it("refuses to remove the first one alone", () => {
+    expect(() => without([first, file("02_a", ["init"], [])], new Set(["01_init"]))).toThrow(
+      UnknownHistory,
+    );
+  });
+});
+
 /** With the drizzle-kit the projects have: what it writes, and refuses, changes with it. */
 describe("drizzle-kit on a history put in a row", { timeout: 60_000 }, () => {
   let root: string;
@@ -173,6 +204,14 @@ describe("drizzle-kit on a history put in a row", { timeout: 60_000 }, () => {
   });
 
   const migrations = () => readdir(join(root, "migrations"));
+
+  const snapshots = async () =>
+    Promise.all(
+      (await migrations()).map(async (folder) => {
+        const path = join(root, "migrations", folder, "snapshot.json");
+        return { path: path.replaceAll("\\", "/"), text: await readFile(path, "utf8") };
+      }),
+    );
 
   /** Runs `drizzle-kit generate` on a table `a` of these columns: its code, and what it says. */
   async function generate(columns: string, name: string) {
@@ -218,13 +257,7 @@ describe("drizzle-kit on a history put in a row", { timeout: 60_000 }, () => {
     expect(refused).toMatchObject({ status: 1, made: false });
     expect(refused.output).toContain("Conflicting migrations detected");
 
-    const files = await Promise.all(
-      (await migrations()).map(async (folder) => {
-        const path = join(root, "migrations", folder, "snapshot.json");
-        return { path: path.replaceAll("\\", "/"), text: await readFile(path, "utf8") };
-      }),
-    );
-    const changes = chained(files);
+    const changes = chained(await snapshots());
     expect(changes.map(({ path }) => path.split("/").at(-2))).toEqual(["20260103000000_two"]);
     for (const { path, content } of changes) await writeFile(path, content);
 
@@ -239,5 +272,34 @@ describe("drizzle-kit on a history put in a row", { timeout: 60_000 }, () => {
     expect(sql).not.toContain("autre");
     // Nothing is left to write.
     expect(await generate(merged, "20260105000000_four")).toMatchObject({ status: 0, made: false });
+  });
+
+  it("writes what is missing once those that block Dev are gone, one merged since kept (L6)", async () => {
+    await generate("", "20260101000000_init");
+    await generate("remarque: text().notNull()", "20260102000000_blocks");
+    await rename(join(root, "migrations", "20260102000000_blocks"), join(root, "aside"));
+    await generate("autre: integer()", "20260103000000_merged");
+    await rename(join(root, "aside"), join(root, "migrations", "20260102000000_blocks"));
+    // The change undone: it follows the two.
+    expect(await generate("autre: integer()", "20260104000000_undone")).toMatchObject({
+      status: 0,
+      made: true,
+    });
+
+    const gone = new Set(["20260102000000_blocks", "20260104000000_undone"]);
+    expect(without(await snapshots(), gone)).toEqual([]);
+    for (const name of gone) {
+      await rm(join(root, "migrations", name), { recursive: true });
+    }
+
+    // Undone, nothing is missing; what the tables gain since comes alone.
+    const again = "20260105000000_again";
+    expect(await generate("autre: integer()", again)).toMatchObject({ status: 0, made: false });
+    expect(await generate("autre: integer(), encore: text()", again)).toMatchObject({
+      status: 0,
+      made: true,
+    });
+    const sql = join(root, "migrations", again, "migration.sql");
+    expect((await readFile(sql, "utf8")).trim()).toBe('ALTER TABLE "a" ADD COLUMN "encore" text;');
   });
 });

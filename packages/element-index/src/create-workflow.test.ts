@@ -7,7 +7,9 @@ import {
   checkNewWorkflow,
   controllerOf,
   createWorkflow,
+  decoratorPathOf,
   type NewWorkflow,
+  servesOperations,
   slugOf,
   type WrittenFile,
 } from "./create-workflow";
@@ -148,6 +150,49 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
 `,
         ),
     });
+  });
+
+  it("has its route read its name and documentation in its decorator, where the project serves operationOf", () => {
+    const [, , controller] = written(notify(POST), { path: ORDERS, text: ordersModule }, listed, {
+      documented: true,
+    });
+
+    expect(controller!.text).toBe(
+      ordersController
+        .replace(
+          'import { ApiTags } from "@nestjs/swagger";',
+          'import { ApiOperation, ApiTags } from "@nestjs/swagger";',
+        )
+        .replace(
+          'import { checkoutInput, CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";\n',
+          '$&import { notifyCarrierInput, NotifyCarrierWorkflow } from "#src/orders/workflows/notify-carrier.workflow";\nimport { operationOf } from "#src/workflows/workflow.decorator";\n',
+        )
+        .replace(
+          "    return this.workflows.run(CheckoutWorkflow, body);\n  }\n",
+          `$&
+  @ApiOperation(operationOf(NotifyCarrierWorkflow))
+  @Post("/notify-carrier")
+  async notifyCarrier(@Body({ schema: notifyCarrierInput }) body: z.output<typeof notifyCarrierInput>) {
+    return this.workflows.run(NotifyCarrierWorkflow, body);
+  }
+`,
+        ),
+    );
+  });
+
+  it("knows a project whose decorator serves operationOf, and where that decorator is", () => {
+    expect(servesOperations("export function operationOf(workflow: Type<WorkflowRun>) {")).toBe(
+      true,
+    );
+    // Made before it: its routes get no operation, rather than an import that does not exist.
+    expect(servesOperations("export function Workflow(options: WorkflowOptions) {")).toBe(false);
+    expect(servesOperations("// operationOf is not here")).toBe(false);
+    expect(decoratorPathOf("apps/api/src/orders/shipping")).toBe(
+      "apps/api/src/workflows/workflow.decorator.ts",
+    );
+    expect(decoratorPathOf("apps/backoffice/src")).toBe(
+      "apps/backoffice/src/workflows/workflow.decorator.ts",
+    );
   });
 
   it("reads again as the workflow asked for, with nothing wrong, and its module provides it", () => {
@@ -325,6 +370,46 @@ export class ShippingController {
 }
 `,
     });
+  });
+
+  it("makes a controller whose route reads its name and documentation in its decorator", () => {
+    const shipping = `import { Module } from "@nestjs/common";
+
+@Module({
+  providers: [],
+})
+export class ShippingModule {}
+`;
+    const path = "apps/api/src/orders/shipping/shipping.module.ts";
+    const place = controllerOf({ path, text: shipping });
+    if ("refused" in place) throw new Error(place.refused);
+    const [, , controller] = written(
+      { ...notify(POST), folder: "apps/api/src/orders/shipping" },
+      { path, text: shipping },
+      { ...place, text: undefined },
+      { documented: true },
+    );
+
+    expect(controller!.text).toBe(`import { Body, Controller, Inject, Post } from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { z } from "zod";
+
+import { notifyCarrierInput, NotifyCarrierWorkflow } from "#src/orders/shipping/notify-carrier.workflow";
+import { operationOf } from "#src/workflows/workflow.decorator";
+import { Workflows } from "#src/workflows/workflows.module";
+
+@ApiTags("orders/shipping")
+@Controller()
+export class ShippingController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @ApiOperation(operationOf(NotifyCarrierWorkflow))
+  @Post("/notify-carrier")
+  async notifyCarrier(@Body({ schema: notifyCarrierInput }) body: z.output<typeof notifyCarrierInput>) {
+    return this.workflows.run(NotifyCarrierWorkflow, body);
+  }
+}
+`);
   });
 
   it("goes in the root module of its application, whose providers also hold objects", () => {

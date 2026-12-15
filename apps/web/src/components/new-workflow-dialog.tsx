@@ -5,12 +5,14 @@ import {
   createWorkflow,
   defaultStatusOf,
   isSlug,
+  decoratorPathOf,
   NEW_ROUTE_METHODS,
   NEW_ROUTE_STATUSES,
   type NewRouteMethod,
   type NewRouteStatus,
   type NewWorkflow,
   pathParametersOf,
+  servesOperations,
   slugOf,
   workflowPathOf,
 } from "@repo/element-index";
@@ -22,6 +24,7 @@ import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
 import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import {
+  readShown,
   saveCreation,
   settledFile,
   sourceOf,
@@ -231,10 +234,19 @@ export function NewWorkflowDialog({
         return;
       }
       const controllerNow = controllerSettled ? controllerSettled.shown : null;
+      // Its route reads its name and documentation in its decorator where the project serves
+      // `operationOf`; one made before it, or a decorator that does not read, gets none.
+      const documented =
+        place !== undefined &&
+        (await readShown(projectId, branch, decoratorPathOf(workflow.folder)).then(
+          (shown) => shown !== null && servesOperations(shown.text),
+          () => false,
+        ));
       const created = createWorkflow(
         workflow,
         { path: modulePath, text: moduleNow.text },
         place && { ...place, text: controllerNow?.text },
+        { documented },
       );
       if ("refused" in created) {
         setFailure(created.refused);

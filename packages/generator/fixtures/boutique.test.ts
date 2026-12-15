@@ -10,10 +10,12 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import type { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { createOpenApiDocument } from "#src/app.setup";
 import { DB } from "#src/database";
 import { CreateOrderWorkflow } from "#src/orders/workflows/create-order.workflow";
 import { apiClient, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
+import { WorkflowMetadata } from "#src/workflows/workflow.decorator";
 import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
 // Copied into the project that `pnpm --filter @repo/generator check-project` generates from the
@@ -169,6 +171,16 @@ describe("the project generated from the definition", () => {
     received.filter((call) => call.url.includes(path) && (!method || call.method === method));
 
   describe("create-order, as orders.test.ts tests it written by hand", () => {
+    it("documents a route from the decorator of its workflow, as it says it when the app starts", () => {
+      const operation = createOpenApiDocument(app).paths["/orders"]?.post;
+      const options = Reflect.getMetadata(WorkflowMetadata.KEY, CreateOrderWorkflow) as {
+        name?: string;
+      };
+
+      expect(options.name).toBe("Créer une commande");
+      expect(operation?.summary).toBe(options.name);
+    });
+
     it("creates a pending order, then the workflow confirms it and takes the stock", async () => {
       const book = await createProduct(db, 5);
 

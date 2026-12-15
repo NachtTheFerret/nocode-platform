@@ -271,7 +271,12 @@ function unitOf(text: string) {
 }
 
 /** The text of a new controller that serves the route of `workflow`. */
-function controllerSource(place: ControllerPlace, modulePath: string, workflow: NewWorkflow) {
+function controllerSource(
+  place: ControllerPlace,
+  modulePath: string,
+  workflow: NewWorkflow,
+  documented: boolean,
+) {
   const tag = /^apps\/[^/]+\/src\/(.+)\/[^/]+$/.exec(modulePath)?.[1];
   const writer = new Writer(
     place.path,
@@ -284,11 +289,17 @@ function controllerSource(place: ControllerPlace, modulePath: string, workflow: 
       "",
     ].join("\n"),
   );
-  routeIn(writer, place, workflow);
+  routeIn(writer, place, workflow, documented);
   const text = applyChanges(writer.text, writer.changes);
+  const swagger = [
+    ...(tag === undefined ? [] : ["ApiTags"]),
+    ...(documented ? ["ApiOperation"] : []),
+  ];
   const imports = [
     `import { ${[...new Set(["Controller", "Inject", ...nestNames(workflow)])].toSorted().join(", ")} } from ${quoted(NEST)};`,
-    ...(tag === undefined ? [] : ['import { ApiTags } from "@nestjs/swagger";']),
+    ...(swagger.length === 0
+      ? []
+      : [`import { ${swagger.toSorted().join(", ")} } from "@nestjs/swagger";`]),
     'import { z } from "zod";',
     "",
     // The project's in the order of their modules.
@@ -298,12 +309,24 @@ function controllerSource(place: ControllerPlace, modulePath: string, workflow: 
         `${namesOf(workflow.slug).input}, ${namesOf(workflow.slug).className}`,
       ],
       [WORKFLOWS, "Workflows"],
+      ...(documented ? [[DECORATOR, "operationOf"]] : []),
     ]
       .toSorted(([a], [b]) => a!.localeCompare(b!))
       .map(([from, names]) => `import { ${names} } from ${quoted(from!)};`),
   ];
   return `${imports.join("\n")}\n\n${text}`;
 }
+
+/** The path of the decorator of the workflows of an API, beside the folder of its app. */
+export const decoratorPathOf = (folder: string) =>
+  `${/^apps\/[^/]+\/src/.exec(folder)?.[0] ?? "apps/api/src"}/workflows/workflow.decorator.ts`;
+
+/**
+ * Whether the decorator of the workflows of a project serves `operationOf`, which a route reads
+ * its name and its documentation from: a project generated before it does not.
+ */
+export const servesOperations = (decoratorText: string) =>
+  /export\s+(?:function|const)\s+operationOf\b/.test(decoratorText);
 
 /** The decorators of `@nestjs/common` a route of `workflow` needs. */
 function nestNames(workflow: NewWorkflow) {
@@ -328,7 +351,12 @@ function httpCodeOf(trigger: NewTrigger) {
  * its constructor, one made when it has none: whether it was made. Its imports are not written:
  * the caller writes them.
  */
-function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow): boolean {
+function routeIn(
+  writer: Writer,
+  place: ControllerPlace,
+  workflow: NewWorkflow,
+  documented: boolean,
+): boolean {
   if (workflow.trigger.type !== "http") return false;
   const { method, path } = workflow.trigger;
   const { className, input, method: handler } = namesOf(workflow.slug);
@@ -375,6 +403,9 @@ function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow):
   const parameters = pathParametersOf(path);
   const code = httpCodeOf(workflow.trigger);
   const decorators = [
+    // Its name and its documentation, read in the decorator of the workflow when the app starts:
+    // what the editor writes there reaches the OpenAPI of the route.
+    ...(documented ? [`@ApiOperation(operationOf(${className}))`] : []),
     `@${method[0]}${method.slice(1).toLowerCase()}(${quoted(path)})`,
     ...(code === undefined ? [] : [`@HttpCode(${code})`]),
   ];
@@ -415,11 +446,15 @@ function routeIn(writer: Writer, place: ControllerPlace, workflow: NewWorkflow):
  * Writes a new workflow: its file, its class in the providers of `module`, and, for an HTTP
  * trigger, its route in `controller` (as {@link controllerOf} chose it, with its text, none when
  * the file does not exist). The files are not formatted: the API formats what it saves.
+ * `documented`: the project's `workflow.decorator.ts` serves `operationOf` (see
+ * {@link servesOperations}), and the route reads its name and documentation there; a project made
+ * before it gets none, as before, rather than an import that does not exist.
  */
 export function createWorkflow(
   workflow: NewWorkflow,
   module: { path: string; text: string },
   controller?: ControllerPlace & { text: string | undefined },
+  { documented = false }: { documented?: boolean } = {},
 ): Creation {
   const refusal = checkNewWorkflow(workflow);
   if (refusal) return { refused: refusal };
@@ -463,18 +498,20 @@ export function createWorkflow(
         );
         files.push({
           path: controller.path,
-          text: controllerSource(controller, module.path, workflow),
+          text: controllerSource(controller, module.path, workflow, documented),
           added: true,
         });
       } else {
         const at = controller.path;
         let [text, constructed] = edited(at, controller.text, (writer) =>
-          routeIn(writer, controller, workflow),
+          routeIn(writer, controller, workflow, documented),
         );
         const needs: [string[], string][] = [
           [[...nestNames(workflow), ...(constructed ? ["Inject"] : [])], NEST],
           [[className, input], own],
           [constructed ? ["Workflows"] : [], WORKFLOWS],
+          [documented ? ["ApiOperation"] : [], "@nestjs/swagger"],
+          [documented ? ["operationOf"] : [], DECORATOR],
         ];
         for (const [names, from] of needs) {
           [text] = edited(at, text, (writer) => syncImports(writer, [], names, from));

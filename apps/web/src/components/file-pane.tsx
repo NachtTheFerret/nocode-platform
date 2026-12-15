@@ -12,8 +12,9 @@ import {
   tableOf,
   tableReferenceOf,
   toolNames,
+  turnProblems,
 } from "@repo/element-index";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
   CircleX,
@@ -51,11 +52,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { useTranslation } from "react-i18next";
 
 import {
   discardDraft,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
+  getReadRepositoryTreeQueryOptions,
   mergeDraft,
   saveDraft,
   useReadDraft,
@@ -89,6 +92,7 @@ import {
   useExpressionDocument,
   valueStart,
 } from "#src/components/organigram/expression-completion";
+import { TURNS_FILE } from "#src/components/organigram/one-at-a-time";
 import { Organigram } from "#src/components/organigram/organigram";
 import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
 import type { KnownTable, ValuesContext } from "#src/components/organigram/part-values";
@@ -264,6 +268,7 @@ export function FilePane({
   /** How many errors TypeScript finds in the file, each time it says them again (J35). */
   onErrors?: ((path: string, errors: number) => void) | undefined;
 }) {
+  const { t } = useTranslation("workflows");
   const queryClient = useQueryClient();
   const titleId = useId();
   const draftKey = useMemo(
@@ -398,12 +403,21 @@ export function FilePane({
       workflow?.kind === "workflow" && index.data !== undefined ? declarationGaps(workflow) : [],
     [workflow, index.data],
   );
+  // Whether two requests at once would both pass, or its runs go one by one by what is no field:
+  // the tables and the events as the branch has them.
+  const turns = useMemo(
+    () =>
+      workflow?.kind === "workflow" && index.data !== undefined && !KEPT_VERSION.test(path)
+        ? turnProblems(workflow, index.data.elements)
+        : [],
+    [workflow, index.data, path],
+  );
   const ofProject =
     index.drafts?.drafts.length === 0
       ? (index.data?.problems ?? []).filter(
           (problem) =>
             problem.path === path &&
-            !/^(?:un)?declared-/.test(problem.code) &&
+            !/^(?:(?:un)?declared-|read-then-write$|one-at-a-time-)/.test(problem.code) &&
             !elementFile?.problems.some((own) => own.message === problem.message),
         )
       : [];
@@ -430,10 +444,28 @@ export function FilePane({
   const [tab, setTab] = useState<WorkflowTab>(
     () => (entry === undefined ? undefined : tabsLeft.get(entry)) ?? "steps",
   );
+  const showTab = (next: WorkflowTab) => {
+    setTab(next);
+    if (entry !== undefined) tabsLeft.set(entry, next);
+  };
   // A file read without its workflow (all of it taken out, say) shows its code: the workflow
   // written again opens on its steps, not on a tab left before.
   if (elementFile && !workflow && tab !== "steps") setTab("steps");
   const stepsHidden = workflow !== undefined && tab !== "steps";
+  // The engine of a project made before it could have runs go one at a time (ADR 0031) would not
+  // compile with the setting: its settings say so, and what brings it.
+  const engineFolder = folderOf(TURNS_FILE);
+  const engine = useQuery(
+    getReadRepositoryTreeQueryOptions(
+      project.id,
+      { branch, path: engineFolder },
+      { query: { enabled: workflow !== undefined && tab === "settings", staleTime: 30_000 } },
+    ),
+  );
+  const engineFiles = engine.data?.entries.filter((file) => file.path.startsWith(engineFolder));
+  const engineKnowsTurns = engineFiles?.length
+    ? engineFiles.some((file) => file.path === TURNS_FILE)
+    : undefined;
   const outline = useMemo(
     () =>
       elementFile && workflow ? { text: elementFile.text, nodes: workflow.outline } : undefined,
@@ -1837,6 +1869,18 @@ export function FilePane({
           </div>
         </Notice>
       ))}
+      {turns.map((problem) => (
+        <Notice key={problem.message}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{problem.message}</span>
+            {tab !== "settings" && (
+              <Button variant="outline" size="xs" onClick={() => showTab("settings")}>
+                {t("oneAtATime.open")}
+              </Button>
+            )}
+          </div>
+        </Notice>
+      ))}
       {ofProject.map((problem) => (
         <Notice key={problem.message}>{problem.message}</Notice>
       ))}
@@ -1865,12 +1909,9 @@ export function FilePane({
       <Tabs.Root
         ref={panels}
         value={workflow ? tab : "steps"}
-        onValueChange={(next: WorkflowTab) => {
-          // The drawer of a step stays open behind the other tabs: a field left for one writes
-          // what is typed in it, and says there why it could not be, back on the steps.
-          setTab(next);
-          if (entry !== undefined) tabsLeft.set(entry, next);
-        }}
+        // The drawer of a step stays open behind the other tabs: a field left for one writes
+        // what is typed in it, and says there why it could not be, back on the steps.
+        onValueChange={showTab}
         className="flex min-h-0 flex-1 flex-col"
       >
         {workflow && (
@@ -1900,6 +1941,7 @@ export function FilePane({
                 workflow={workflow}
                 started={started}
                 events={events}
+                engineKnowsTurns={engineKnowsTurns}
                 locked={locked}
                 onEdit={onWorkflowEdit}
                 onConstrain={onConstrain}

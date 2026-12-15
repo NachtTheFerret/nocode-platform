@@ -164,6 +164,30 @@ describe("diagnosis", () => {
     });
   });
 
+  it("says whose turn a run of a workflow that runs one at a time waits for (K19)", () => {
+    const behind = {
+      id: "01a271a3-0000-7000-8000-000000000001",
+      status: "sleeping" as const,
+      createdAt: before(60_000),
+    };
+    const says = (turn: typeof run.turn) =>
+      diagnosis({ ...run, status: "pending", wakeAt: null, steps: [], turn }, now);
+
+    expect(says({ value: '"van"', behind })).toEqual({
+      tone: "neutral",
+      text: 'Attend son tour derrière le run 01a271a3…0001, pas encore fini (en sommeil) : les runs de même valeur ("van") vont un par un.',
+    });
+    // Nobody but a person moves the run ahead.
+    expect(says({ value: "12", behind: { ...behind, status: "paused" } })?.tone).toBe("warning");
+    // A workflow HTTP has no run; a long value is known by its hash.
+    expect(says({ value: `sha256:${"a".repeat(64)}`, behind: null })?.text).toBe(
+      "Attend son tour derrière une demande en cours : les runs de même valeur vont un par un.",
+    );
+    expect(says({ value: "", behind })?.text).toBe(
+      "Attend son tour : les runs de ce workflow vont un par un, et le run 01a271a3…0001, pas encore fini (en sommeil), passe avant lui.",
+    );
+  });
+
   it("names the worker of a lease without its claim, and until when it holds the run", () => {
     const running = {
       ...run,

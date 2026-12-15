@@ -69,5 +69,16 @@
     "table": "Changement de table",
     "discord": "Message Discord",
     "other": "Autre déclencheur"
+  },
+  "oneAtATime": {
+    "title": "Runs en même temps",
+    "label": "Un seul à la fois",
+    "together": "Non, ils vont ensemble",
+    "whole": "Oui, pour tout le workflow",
+    "byField": "Oui, par {{field}}",
+    "hint": "Par un champ, les runs qui y ont la même valeur passent l'un après l'autre, les autres vont ensemble. À choisir quand le workflow lit une table, décide, puis y écrit : sinon, deux demandes en même temps passent toutes les deux.",
+    "engineTooOld": "Le moteur de ce projet ne connaît pas encore ce réglage : mettez à jour le code de l'outil, dans les réglages du projet.",
+    "inCode": "Modifiez-le dans la vue Code.",
+    "open": "Ouvrir ses réglages"
   }
 }

@@ -623,7 +623,8 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                   count: data.errors.length,
                 })}
               </p>
-              <div className="overflow-x-auto">
+              {/* Holds the header only a screen reader gets: placed on the page, it widened it. */}
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b">
                     <tr>

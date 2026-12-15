@@ -454,6 +454,15 @@ export class WorkspacesController {
     return this.workspaces.compare(projectId, query);
   }
 
+  /** Whether the migrations apply once merged: replayed on an empty database. */
+  @Get("migration-check")
+  checkMigrations(
+    @Param("projectId") projectId: string,
+    @Query({ schema: mergedBranchesSchema }) query: z.output<typeof mergedBranchesSchema>,
+  ) {
+    return this.workspaces.checkMigrations(projectId, query);
+  }
+
   /** Merges a branch into another: a fast-forward, or a merge commit; then the target is pushed. */
   @Post("branch-merges")
   @HttpCode(201)

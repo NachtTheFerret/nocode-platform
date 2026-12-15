@@ -26,7 +26,8 @@ import { Input } from "#src/components/ui/input";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import { Switch } from "#src/components/ui/switch";
-import { KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
+import { i18n } from "#src/i18n/i18n";
+import { KEYMAP_GROUPS } from "#src/lib/keymap";
 import {
   applyPreferences,
   DEFAULT_PREFERENCES,
@@ -839,10 +840,14 @@ describe("the shell", () => {
     await expect.element(sheet).toBeVisible();
     // Every shortcut of the keymap, in its group, in its order.
     for (const group of KEYMAP_GROUPS) {
-      const title = sheet.getByRole("heading", { name: group.title }).element();
+      const title = sheet
+        .getByRole("heading", { name: i18n.t(`shell:shortcuts.groups.${group.name}`) })
+        .element();
       const section = title.closest("section") ?? title.parentElement!;
       const said = [...section.querySelectorAll("dd")].map((item) => item.textContent?.trim());
-      expect(said, group.title).toEqual(group.keys.map((key) => KEYMAP[key].label));
+      expect(said, group.name).toEqual(
+        group.keys.map((key) => i18n.t(`shell:shortcuts.names.${key}`)),
+      );
     }
   });
 

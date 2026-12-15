@@ -1,0 +1,72 @@
+{
+  "summary": {
+    "noApi": "No API deployed",
+    "quiet": "Nothing running, nothing failed"
+  },
+  "overall": {
+    "notChecked": "Not checked",
+    "checkingNow": "Checking…",
+    "checking": "Checking",
+    "noAnswer": "No application is responding",
+    "up": "Responding",
+    "some": "{{up}} of {{total}} responding",
+    "noApi": "No API",
+    "withFailures_one": "{{state}}, {{count, number}} failure in {{hours}} h",
+    "withFailures_other": "{{state}}, {{count, number}} failures in {{hours}} h"
+  },
+  "problemShort": {
+    "unreachable": "Unreachable",
+    "refused": "Key refused",
+    "closed": "Admin closed",
+    "incompatible": "Unreadable response",
+    "failed": "API failing",
+    "outdated": "Old version",
+    "blocked": "Address blocked",
+    "mismatch": "Other application"
+  },
+  "switch": {
+    "label": "Environment {{name}}: switch environment",
+    "current": "Current environment"
+  },
+  "health": {
+    "unverified": "The tool could not check this environment",
+    "stale": "The state of the environment could not be refreshed: the page shows it as it was.",
+    "up": "Reachable"
+  },
+  "uncounted": {
+    "notNow": "Its runs cannot be read right now.",
+    "notInDatabase": "Its runs are not counted here: it declares workflows that the environment database does not know.",
+    "outdated": "Its runs are not counted separately: it does not describe its workflows. Regenerate the project for revision 2 of the admin API.",
+    "unread": "Its runs are not counted separately: its description cannot be read right now."
+  },
+  "counts": {
+    "blocked_one": "{{count, number}} blocked",
+    "blocked_other": "{{count, number}} blocked",
+    "failed_one": "{{count, number}} failed",
+    "failed_other": "{{count, number}} failed",
+    "failedIn_one": "{{count, number}} failed in {{hours}} h",
+    "failedIn_other": "{{count, number}} failed in {{hours}} h",
+    "running_one": "{{count, number}} running",
+    "running_other": "{{count, number}} running",
+    "waiting_one": "{{count, number}} waiting for an event",
+    "waiting_other": "{{count, number}} waiting for an event",
+    "sleeping_one": "{{count, number}} sleeping",
+    "sleeping_other": "{{count, number}} sleeping",
+    "paused_one": "{{count, number}} paused",
+    "paused_other": "{{count, number}} paused",
+    "pending_one": "{{count, number}} queued",
+    "pending_other": "{{count, number}} queued"
+  },
+  "failuresAfterCount_one": "failure in {{hours}} h",
+  "failuresAfterCount_other": "failures in {{hours}} h",
+  "problem": {
+    "unreachable": "Unreachable: no response",
+    "refused": "Key refused: check the ADMIN_API_KEY key",
+    "closed": "Admin API closed: no ADMIN_API_KEY key in its .env",
+    "incompatible": "Unreadable response: the project follows another version of the admin API",
+    "failed": "The project API failed",
+    "outdated": "Old version of the admin API: regenerate the project",
+    "blocked": "Address blocked: the tool does not connect to this address",
+    "mismatch": "Another application responds at this address"
+  }
+}

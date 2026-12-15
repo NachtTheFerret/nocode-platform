@@ -3,6 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import {
   useGetRepository,
@@ -47,38 +48,13 @@ interface Group {
 }
 
 /** What can be done from anywhere: the look of the console. */
-const ACTIONS: Item[] = [
-  {
-    value: "theme-dark",
-    label: "Thème sombre",
-    hint: "Action",
-    run: () => setPreferences({ theme: "dark" }),
-  },
-  {
-    value: "theme-light",
-    label: "Thème clair",
-    hint: "Action",
-    run: () => setPreferences({ theme: "light" }),
-  },
-  {
-    value: "theme-system",
-    label: "Thème du système",
-    hint: "Action",
-    run: () => setPreferences({ theme: "system" }),
-  },
-  {
-    value: "density-compact",
-    label: "Densité compacte",
-    hint: "Action",
-    run: () => setPreferences({ density: "compact" }),
-  },
-  {
-    value: "density-comfort",
-    label: "Densité confortable",
-    hint: "Action",
-    run: () => setPreferences({ density: "comfort" }),
-  },
-];
+const ACTIONS = [
+  { value: "theme-dark", run: () => setPreferences({ theme: "dark" }) },
+  { value: "theme-light", run: () => setPreferences({ theme: "light" }) },
+  { value: "theme-system", run: () => setPreferences({ theme: "system" }) },
+  { value: "density-compact", run: () => setPreferences({ density: "compact" }) },
+  { value: "density-comfort", run: () => setPreferences({ density: "comfort" }) },
+] as const;
 
 type Element = ElementIndex["elements"][number];
 
@@ -99,6 +75,7 @@ const FILES_SHOWN = 50;
  * and none until the palette opens.
  */
 function useProjectElements(open: boolean, project: { id: string; slug: string } | undefined) {
+  const { t } = useTranslation("shell");
   const navigate = useNavigate();
   const asked = (useSearch({ strict: false }) as { branch?: string }).branch;
   const projects = useListProjects();
@@ -148,7 +125,7 @@ function useProjectElements(open: boolean, project: { id: string; slug: string }
       .map((path) => ({
         value: `file:${path}`,
         label: path,
-        hint: "Fichier",
+        hint: t("palette.hints.file"),
         run: () => navigate(projectEditorLink(project.slug, { branch, path })),
       }));
   };
@@ -170,6 +147,7 @@ export function CommandPalette({
   /** Where the focus goes when it closes. */
   finalFocus?: () => HTMLElement | boolean;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const navigate = useNavigate();
   const projects = useListProjects();
   const here = useEnvironmentSlugs();
@@ -179,7 +157,7 @@ export function CommandPalette({
   );
   const { elements, filesFor } = useProjectElements(open, current);
   // Short enough for a phone of 320 px: the label of the field says it whole, elements included.
-  const placeholder = here ? "Projet, action, id de run…" : "Projet, action…";
+  const placeholder = here ? t("palette.placeholderWithRun") : t("palette.placeholder");
   const [query, setQuery] = useState("");
   // Closed in any way, it opens empty again: Ctrl K closes it from outside, where the dialog
   // says nothing of it. Emptied as it opens, not as it closes: its list stays still while it
@@ -196,11 +174,16 @@ export function CommandPalette({
   const places = useMemo<Item[]>(() => {
     const list = projects.data?.projects ?? [];
     const places: Item[] = [
-      { value: "home", label: "Projets", hint: "Page", run: () => navigate(homeLink()) },
+      {
+        value: "home",
+        label: t("common:nav.projects"),
+        hint: t("palette.hints.page"),
+        run: () => navigate(homeLink()),
+      },
       {
         value: "settings",
-        label: "Réglages",
-        hint: "Page",
+        label: t("common:nav.settings"),
+        hint: t("palette.hints.page"),
         run: () => navigate(settingsLink()),
       },
     ];
@@ -208,7 +191,7 @@ export function CommandPalette({
       places.push({
         value: `project:${project.id}`,
         label: project.name,
-        hint: "Projet",
+        hint: t("palette.hints.project"),
         run: () => navigate(projectLink(project.slug)),
       });
       for (const environment of project.environments) {
@@ -217,20 +200,20 @@ export function CommandPalette({
           {
             value: `overview:${environment.id}`,
             label: `${project.name} / ${environment.name}`,
-            hint: "Vue d'ensemble",
+            hint: t("palette.hints.overview"),
             run: () => navigate(overviewLink(ids)),
           },
           {
             value: `runs:${environment.id}`,
-            label: `${project.name} / ${environment.name} › Runs`,
-            hint: "Runs",
+            label: t("palette.runsOf", { project: project.name, environment: environment.name }),
+            hint: t("common:nav.runs"),
             run: () => navigate(runsLink(ids)),
           },
         );
       }
     }
     return places;
-  }, [projects.data, navigate]);
+  }, [projects.data, navigate, t]);
 
   // A run id typed, or pasted: its label is what was typed, so that the filter keeps it.
   const typed = query.trim();
@@ -244,29 +227,35 @@ export function CommandPalette({
           ? {
               value: `run:${runId}`,
               label: runId,
-              hint: "Ouvrir ce run ici",
+              hint: t("palette.hints.openRun"),
               run: () => navigate(runLink({ ...here, runId: runId.toLowerCase() })),
             }
           : {
               value: `run-elsewhere:${runId}`,
               label: runId,
-              hint: "Ouvrez d'abord un environnement",
+              hint: t("palette.hints.noEnvironment"),
               run: () => undefined,
             };
+    const actions = ACTIONS.map(({ value, run }) => ({
+      value,
+      label: t(`palette.actions.${value}`),
+      hint: t("palette.hints.action"),
+      run,
+    }));
     return [
-      ...(found ? [{ value: "Run", items: [found] }] : []),
-      ...(elements.length > 0 ? [{ value: "Éléments", items: elements }] : []),
-      ...(files.length > 0 ? [{ value: "Fichiers", items: files }] : []),
-      { value: "Aller à", items: places },
-      { value: "Actions", items: ACTIONS },
+      ...(found ? [{ value: t("palette.groups.run"), items: [found] }] : []),
+      ...(elements.length > 0 ? [{ value: t("palette.groups.elements"), items: elements }] : []),
+      ...(files.length > 0 ? [{ value: t("palette.groups.files"), items: files }] : []),
+      { value: t("palette.groups.places"), items: places },
+      { value: t("palette.groups.actions"), items: actions },
     ];
-  }, [places, elements, files, runId, here, navigate]);
+  }, [places, elements, files, runId, here, navigate, t]);
 
   return (
     <DialogShell
       open={open}
       onOpenChange={onOpenChange}
-      label="Palette de commandes"
+      label={t("palette.label")}
       placement="top"
       finalFocus={finalFocus}
       viewportClassName="px-4 max-md:items-stretch max-md:p-0"
@@ -292,10 +281,10 @@ export function CommandPalette({
             <Autocomplete.Input
               aria-label={
                 here
-                  ? "Chercher un projet, un environnement, un élément, un fichier, une action, ou coller l'id d'un run"
+                  ? t("palette.searchWithRun")
                   : current
-                    ? "Chercher un projet, un environnement, un élément, un fichier ou une action"
-                    : "Chercher un projet, un environnement ou une action"
+                    ? t("palette.searchInProject")
+                    : t("palette.search")
               }
               placeholder={placeholder}
               className="peer h-11 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-transparent forced-colors:placeholder:text-[GrayText]"
@@ -309,7 +298,7 @@ export function CommandPalette({
           </span>
           {/* A touch screen has no Escape. */}
           <Dialog.Close render={<Button variant="ghost" size="sm" className="-mr-1 md:hidden" />}>
-            Fermer
+            {t("common:actions.close")}
           </Dialog.Close>
         </div>
         {/* Its height holds while the projects load and while few things match: the box does not
@@ -319,17 +308,15 @@ export function CommandPalette({
           {!projects.data && (
             <div className="px-3 py-2 text-sm">
               {projects.isPending ? (
-                <Loading>Chargement des projets…</Loading>
+                <Loading>{t("common:loading.projects")}</Loading>
               ) : (
-                <LoadError onRetry={projects.refetch}>
-                  Les projets n'ont pas pu se charger.
-                </LoadError>
+                <LoadError onRetry={projects.refetch}>{t("common:failed.projects")}</LoadError>
               )}
             </div>
           )}
           <Autocomplete.Empty>
             {projects.data && (
-              <p className="px-4 py-6 text-sm text-muted-foreground">Rien ne correspond.</p>
+              <p className="px-4 py-6 text-sm text-muted-foreground">{t("palette.empty")}</p>
             )}
           </Autocomplete.Empty>
           <Autocomplete.List>
@@ -370,13 +357,17 @@ export function CommandPalette({
         {/* Keys a touch screen has not. */}
         <div className="flex shrink-0 items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground pointer-coarse:hidden">
           <span>
-            <Kbd>↑</Kbd> <Kbd>↓</Kbd> choisir
+            <Trans
+              t={t}
+              i18nKey="palette.keys.choose"
+              components={{ kbd: <Kbd />, kbd2: <Kbd /> }}
+            />
           </span>
           <span>
-            <Kbd>Entrée</Kbd> ouvrir
+            <Trans t={t} i18nKey="palette.keys.open" components={{ kbd: <Kbd /> }} />
           </span>
           <span>
-            <Kbd>Échap</Kbd> fermer
+            <Trans t={t} i18nKey="palette.keys.close" components={{ kbd: <Kbd /> }} />
           </span>
         </div>
       </Autocomplete.Root>

@@ -12,6 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Download, GitBranch, RefreshCw, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import {
   createRepository,
@@ -40,6 +41,8 @@ import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { fieldErrors } from "#src/lib/field-errors";
 import { environmentSettingsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -53,59 +56,60 @@ export function repositoryRefusal(error: unknown) {
   const said = failed.info?.said;
   switch (failed.info?.problem) {
     case "executor_unavailable":
-      return "Le serveur d'exécution ne répond pas : réessayez dans un instant.";
+      return i18n.t("repository:refusal.executorUnavailable");
     case "remote_auth":
-      return "Le dépôt distant refuse le jeton : il doit pouvoir lire et pousser sur ce dépôt.";
+      return i18n.t("repository:refusal.remoteAuth");
     case "remote_unreachable":
-      return "Le dépôt distant ne répond pas : vérifiez son adresse.";
+      return i18n.t("repository:refusal.remoteUnavailable");
     case "remote_failed":
-      return "Le dépôt distant a refusé l'opération.";
+      return i18n.t("repository:refusal.remoteRejected");
     case "remote_moved":
-      return "Le dépôt distant a changé : récupérez-le, puis recommencez.";
+      return i18n.t("repository:refusal.remoteMoved");
     case "remote_not_empty":
-      return "Ce dépôt n'est pas vide : donnez un dépôt vide, ou partez d'un dépôt existant.";
+      return i18n.t("repository:refusal.notEmpty");
     case "has_remote":
-      return "Ce projet a déjà un dépôt distant.";
+      return i18n.t("repository:refusal.remoteLinked");
     case "no_remote":
-      return "Ce projet n'a pas de dépôt distant.";
+      return i18n.t("repository:refusal.noRemote");
     case "workspace_exists":
-      return "Ce projet a déjà un dépôt.";
+      return i18n.t("repository:refusal.repositoryExists");
     case "branch_exists":
-      return "Cette branche existe déjà.";
+      return i18n.t("repository:refusal.branchExists");
     case "branch_moved":
-      return "La branche a changé entre-temps : rechargez la page.";
+      return i18n.t("repository:refusal.branchMoved");
     case "not_found":
-      return "Introuvable : la branche n'existe pas, ou plus.";
+      return i18n.t("repository:refusal.notFound");
     case "branch_protected":
-      return "Lecture seule : branche protégée.";
+      return i18n.t("repository:refusal.protected");
     case "file_exists":
-      return "Ce fichier existe déjà sur la branche, ou en brouillon.";
+      return i18n.t("repository:refusal.fileExists");
     case "draft_changed":
-      return "Le brouillon a été enregistré ailleurs entre-temps (un autre onglet, ou une autre personne) : recommencez.";
+      return i18n.t("repository:refusal.draftMoved");
     case "dev_unavailable":
-      return "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.";
+      return i18n.t("repository:refusal.devUnavailable");
     case "host_forbidden":
       // A token without the right, or the limit of calls reached: the host's words tell which.
-      return `L'hébergeur refuse${said ? ` : « ${said} »` : ""}. Le jeton doit pouvoir lire, ouvrir et fusionner ses demandes de fusion : remplacez-le s'il ne le peut pas.`;
+      return said
+        ? i18n.t("repository:refusal.forbiddenSaying", { said })
+        : i18n.t("repository:refusal.forbidden");
     case "host_refused":
-      return `L'hébergeur a refusé${said ? ` : « ${said} »` : ", sans dire pourquoi"}. Rien n'a changé.`;
+      return said
+        ? i18n.t("repository:refusal.refusedSaying", { said })
+        : i18n.t("repository:refusal.refused");
     case "target_absent":
-      return "La cible n'existe pas chez l'hébergeur : une demande a besoin d'une branche cible. Créez-la d'abord.";
+      return i18n.t("repository:refusal.targetAbsent");
     case "fork_request":
-      return "Cette demande vient d'un fork, la branche d'un autre dépôt : elle se relit et se fusionne chez l'hébergeur.";
+      return i18n.t("repository:refusal.forkRequest");
     default:
       return errorMessage(failed);
   }
 }
 
 /** The name of each host, as the page says it. */
-export const HOST_NAMES: Record<RepositoryHost, string> = {
-  github: "GitHub",
-  gitlab: "GitLab",
-  gitea: "Gitea",
-  forgejo: "Forgejo",
-  git: "Serveur git sans interface",
-};
+export const HOST_NAMES: Record<RepositoryHost, string> = wordsOf(
+  ["github", "gitlab", "gitea", "forgejo", "git"],
+  (host) => i18n.t(`repository:hosts.${host}`),
+);
 
 /**
  * Who holds the merge requests of a repository (ADR 0029): the tool, with no remote or a git
@@ -188,6 +192,7 @@ export function RepositoryStartFields({
   errors: StartErrors;
   onChange: (value: RepositoryStart) => void;
 }) {
+  const { t } = useTranslation(["repository", "projects"]);
   const id = useId();
   const empty = value.start === "empty";
   const set = (change: Partial<RepositoryStart>) => onChange({ ...value, ...change });
@@ -195,27 +200,25 @@ export function RepositoryStartFields({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <span id={`${id}-start`} className="text-sm font-medium">
-          Point de départ
+          {t("start.title")}
         </span>
         <Segmented
-          label="Point de départ"
+          label={t("start.title")}
           value={value.start}
           options={[
-            { value: "empty", label: "Partir de zéro" },
-            { value: "remote", label: "Relier un dépôt existant" },
+            { value: "empty", label: t("projects:new.scratch") },
+            { value: "remote", label: t("projects:new.link") },
           ]}
           onChange={(start) => set({ start })}
           aria-describedby={`${id}-start-hint`}
         />
         <p id={`${id}-start-hint`} className="text-sm text-muted-foreground">
-          {empty
-            ? "L'outil écrit un monorepo de départ, avec la première API du projet, et le commite."
-            : "Un monorepo créé par l'outil, ou écrit à la main avec ses conventions : l'outil en reprend toutes les branches."}
+          {empty ? t("start.scratchHint") : t("start.linkHint")}
         </p>
       </div>
       {empty && (
         <Field data-invalid={errors.defaultBranch !== undefined}>
-          <FieldLabel htmlFor={`${id}-branch`}>Branche principale</FieldLabel>
+          <FieldLabel htmlFor={`${id}-branch`}>{t("projects:new.mainBranch")}</FieldLabel>
           <Input
             id={`${id}-branch`}
             value={value.defaultBranch}
@@ -240,8 +243,7 @@ export function RepositoryStartFields({
       {empty && value.url.trim() === "" && (
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
-          Sans dépôt distant, le code ne vit que dans le serveur d'exécution : l'outil vous le
-          rappellera tant qu'il n'est pas relié.
+          {t("start.noRemoteHint")}
         </p>
       )}
     </div>
@@ -263,13 +265,21 @@ function RemoteFields({
   optional: boolean;
   onChange: (value: { url: string; token: string }) => void;
 }) {
+  const { t } = useTranslation(["repository", "projects"]);
   const id = useId();
   return (
     <div className="grid gap-4 @lg/page:grid-cols-2">
       <Field data-invalid={errors.url !== undefined}>
         <FieldLabel htmlFor={`${id}-url`}>
-          Adresse du dépôt
-          {optional && <span className="font-normal text-muted-foreground"> (facultatif)</span>}
+          {optional ? (
+            <Trans
+              t={t}
+              i18nKey="remote.urlOptional"
+              components={{ optional: <span className="font-normal text-muted-foreground" /> }}
+            />
+          ) : (
+            t("projects:new.url")
+          )}
         </FieldLabel>
         <Input
           id={`${id}-url`}
@@ -283,9 +293,7 @@ function RemoteFields({
           onChange={(event) => onChange({ url: event.target.value, token })}
         />
         <FieldDescription id={`${id}-url-hint`}>
-          {optional
-            ? "Un dépôt vide, chez n'importe quel hébergeur ; vide : le projet démarre sans dépôt distant."
-            : "En https, chez n'importe quel hébergeur."}
+          {optional ? t("remote.urlOptionalHint") : t("remote.urlHint")}
         </FieldDescription>
         {errors.url !== undefined && <FieldError errors={[{ message: errors.url }]} />}
       </Field>
@@ -303,24 +311,24 @@ function RemoteFields({
 function tokenRights(host: RepositoryHost | null) {
   switch (host) {
     case "github":
-      return "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre.";
+      return i18n.t("repository:token.rights.github");
     case "gitlab":
       // Its merge requests need the scope `api`, which reaches every project of its account: a
       // project's token keeps it to this one.
-      return "Droits nécessaires : lire et pousser sur ce dépôt, et ses merge requests. Sur GitLab, un jeton avec la portée « api » ; un jeton de projet la limite à ce dépôt, avec un rôle qui peut fusionner dans ses branches protégées.";
+      return i18n.t("repository:token.rights.gitlab");
     case "gitea":
     case "forgejo":
       // Their pull requests are under the scope of repositories, with the files.
-      return `Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur ${HOST_NAMES[host]}, un jeton avec la portée « repository » en lecture et écriture, rien d'autre.`;
+      return i18n.t("repository:token.rights.gitea", { host: HOST_NAMES[host] });
     default:
-      return "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre.";
+      return i18n.t("repository:token.rights.other");
   }
 }
 
 export function TokenField({
   value,
   error,
-  label = "Jeton d'accès",
+  label,
   host,
   onChange,
 }: {
@@ -331,10 +339,11 @@ export function TokenField({
   host: RepositoryHost | null;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation("repository");
   const id = useId();
   return (
     <Field data-invalid={error !== undefined}>
-      <FieldLabel htmlFor={`${id}-token`}>{label}</FieldLabel>
+      <FieldLabel htmlFor={`${id}-token`}>{label ?? t("token.label")}</FieldLabel>
       <Input
         id={`${id}-token`}
         type="password"
@@ -346,7 +355,7 @@ export function TokenField({
         onChange={(event) => onChange(event.target.value)}
       />
       <FieldDescription id={`${id}-token-hint`}>
-        {tokenRights(host)} Il est chiffré, et ne revient jamais à la page.
+        {tokenRights(host)} {t("token.hidden")}
       </FieldDescription>
       {error !== undefined && <FieldError errors={[{ message: error }]} />}
     </Field>
@@ -365,6 +374,7 @@ function useKeepRepository(projectId: string) {
  * branches once it has one.
  */
 export function RepositorySection({ project }: { project: Project }) {
+  const { t } = useTranslation(["repository", "projects"]);
   const id = useId();
   const query = useGetRepository(project.id);
   return (
@@ -374,13 +384,9 @@ export function RepositorySection({ project }: { project: Project }) {
       className="flex scroll-mt-[calc(var(--header-h)+1rem)] flex-col gap-4 rounded-xl border bg-card p-4"
     >
       <h2 id={`${id}-title`} className="text-base font-semibold">
-        Dépôt
+        {t("projects:settings.tabs.repository")}
       </h2>
-      <QueryState
-        query={query}
-        loading="Chargement du dépôt…"
-        error="Le dépôt n'a pas pu se lire : le serveur de l'outil n'a pas répondu."
-      >
+      <QueryState query={query} loading={t("loading")} error={t("failed")}>
         {(repository) =>
           repository.createdAt === null ? (
             <StartRepository project={project} />
@@ -413,6 +419,7 @@ function EnvironmentBranches({
   project: Project;
   repository: Repository | undefined;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   const id = useId();
   if (project.environments.length === 0) return null;
   const branches = repository?.workspace?.branches;
@@ -421,17 +428,17 @@ function EnvironmentBranches({
   return (
     <div className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-sm font-semibold">
-        Branches des environnements
+        {t("branches.ofEnvironments")}
       </h3>
       {/* At 320 px, its four columns hold beside each other with these gaps. */}
       <table aria-labelledby={`${id}-title`} className="w-full text-sm">
         <thead className="text-left text-xs text-muted-foreground">
           <tr>
-            <th className="py-1 pr-2 font-medium">Environnement</th>
-            <th className="py-1 pr-2 font-medium">Branche</th>
-            <th className="py-1 pr-2 font-medium">Protégé</th>
+            <th className="py-1 pr-2 font-medium">{t("common:words.environment")}</th>
+            <th className="py-1 pr-2 font-medium">{t("common:fields.branch")}</th>
+            <th className="py-1 pr-2 font-medium">{t("branches.protected")}</th>
             <th className="py-1 font-medium">
-              <span className="sr-only">Réglage</span>
+              <span className="sr-only">{t("branches.setting")}</span>
             </th>
           </tr>
         </thead>
@@ -452,13 +459,15 @@ function EnvironmentBranches({
                       {" "}
                       <span className="font-sans text-xs text-muted-foreground">
                         {held !== null && PROMOTED.has(environment.slug)
-                          ? "absente : créée à la première promotion"
-                          : "absente du dépôt"}
+                          ? t("branches.absentUntilPromotion")
+                          : t("branches.absent")}
                       </span>
                     </>
                   )}
               </td>
-              <td className="py-1.5 pr-2">{environment.protected ? "oui" : "non"}</td>
+              <td className="py-1.5 pr-2">
+                {environment.protected ? t("common:yes") : t("common:no")}
+              </td>
               <td className="py-1.5 text-right">
                 <Link
                   {...environmentSettingsLink({
@@ -467,22 +476,25 @@ function EnvironmentBranches({
                   })}
                   className={cn("hit-area", textLink)}
                 >
-                  Modifier<span className="sr-only"> {environment.name}</span>
+                  <Trans
+                    t={t}
+                    i18nKey="branches.edit"
+                    values={{ name: environment.name }}
+                    components={{ hidden: <span className="sr-only" /> }}
+                  />
                 </Link>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="text-xs text-muted-foreground">
-        La branche et la protection se règlent dans le formulaire de chaque environnement. Une
-        branche protégée s'ouvre en lecture seule dans l'éditeur.
-      </p>
+      <p className="text-xs text-muted-foreground">{t("branches.hint")}</p>
     </div>
   );
 }
 
 function StartRepository({ project }: { project: Project }) {
+  const { t } = useTranslation(["repository", "projects"]);
   const keep = useKeepRepository(project.id);
   const queryClient = useQueryClient();
   const [value, setValue] = useState(NEW_START);
@@ -511,12 +523,12 @@ function StartRepository({ project }: { project: Project }) {
         }
       }}
     >
-      <p className="text-sm">Ce projet n'a pas encore de dépôt.</p>
+      <p className="text-sm">{t("none")}</p>
       <RepositoryStartFields value={value} errors={errors} onChange={setValue} />
       <FormError message={failure} />
       <div className="flex justify-end">
         <Button type="submit" disabled={sending}>
-          {sending ? "Création du dépôt…" : "Créer le dépôt"}
+          {sending ? t("creating") : t("projects:new.createRepository")}
         </Button>
       </div>
     </form>
@@ -532,6 +544,7 @@ function RepositoryDetails({
   repository: Repository;
   onRetry: () => void;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   return (
     <div className="flex flex-col gap-5">
       {repository.remote === null ? (
@@ -541,11 +554,9 @@ function RepositoryDetails({
       )}
       {repository.workspace === null ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-          <p className="text-sm">
-            Le serveur d'exécution ne répond pas : les branches ne se lisent pas pour l'instant.
-          </p>
+          <p className="text-sm">{t("branches.unreadable")}</p>
           <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            <RefreshCw aria-hidden /> Réessayer
+            <RefreshCw aria-hidden /> {t("common:actions.retry")}
           </Button>
         </div>
       ) : (
@@ -563,11 +574,11 @@ function RepositoryDetails({
   );
 }
 
-const CONVENTION_KINDS: { value: CommitConvention["kind"]; label: string }[] = [
-  { value: "none", label: "Aucune" },
-  { value: "conventional", label: "Conventional Commits" },
-  { value: "pattern", label: "Expression régulière" },
-];
+const CONVENTION_KINDS = [
+  "none",
+  "conventional",
+  "pattern",
+] as const satisfies CommitConvention["kind"][];
 
 /**
  * The convention the titles of the commits of the project follow (ADR 0020): checked in the
@@ -580,6 +591,7 @@ function CommitConventionSetting({
   project: Project;
   convention: CommitConvention;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   const id = useId();
   const keep = useKeepRepository(project.id);
   const [kind, setKind] = useState(convention.kind);
@@ -620,12 +632,15 @@ function CommitConventionSetting({
       }}
     >
       <h3 id={`${id}-title`} className="text-sm font-semibold">
-        Convention des commits
+        {t("convention.title")}
       </h3>
       <Segmented
-        label="Convention des titres de commit"
+        label={t("convention.label")}
         value={kind}
-        options={CONVENTION_KINDS}
+        options={CONVENTION_KINDS.map((each) => ({
+          value: each,
+          label: t(`convention.kinds.${each}`),
+        }))}
         onChange={(next) => {
           setKind(next);
           setSaved(false);
@@ -634,7 +649,7 @@ function CommitConventionSetting({
       />
       {kind === "pattern" && (
         <Field data-invalid={error !== undefined}>
-          <FieldLabel htmlFor={`${id}-pattern`}>Expression régulière</FieldLabel>
+          <FieldLabel htmlFor={`${id}-pattern`}>{t("convention.kinds.pattern")}</FieldLabel>
           <Input
             id={`${id}-pattern`}
             value={pattern}
@@ -646,29 +661,22 @@ function CommitConventionSetting({
               setSaved(false);
             }}
           />
-          <FieldDescription>
-            Une expression de JavaScript, que le titre du commit doit vérifier.
-          </FieldDescription>
+          <FieldDescription>{t("convention.patternHint")}</FieldDescription>
           {error !== undefined && <FieldError errors={[{ message: error }]} />}
         </Field>
       )}
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {kind === "conventional"
-          ? "Le titre de chaque commit s'écrit type(portée): description, comme « feat(commandes): prévenir le client »."
-          : kind === "pattern"
-            ? "Le titre de chaque commit, sa première ligne, doit vérifier cette expression."
-            : "Les titres des commits s'écrivent librement."}{" "}
-        Les commits que l'outil écrit lui-même (ses migrations) n'y sont pas tenus.
+        {t(`convention.hints.${kind}`)} {t("convention.toolExempt")}
       </p>
       <FormError message={failure} />
       <div className="flex items-center justify-end gap-3">
         {saved && (
           <p role="status" className="text-sm text-muted-foreground">
-            Enregistré.
+            {t("common:saved")}
           </p>
         )}
         <Button type="submit" size="sm" disabled={sending || unchanged}>
-          {sending ? "Enregistrement…" : "Enregistrer"}
+          {sending ? t("common:saving") : t("common:actions.save")}
         </Button>
       </div>
     </form>
@@ -676,6 +684,7 @@ function CommitConventionSetting({
 }
 
 function LinkRemote({ project }: { project: Project }) {
+  const { t } = useTranslation("repository");
   const keep = useKeepRepository(project.id);
   const [remote, setRemote] = useState({ url: "", token: "" });
   const [errors, setErrors] = useState<StartErrors>({});
@@ -711,9 +720,7 @@ function LinkRemote({ project }: { project: Project }) {
       }}
     >
       {/* That the code has no remote, the state of the project says it in the header. */}
-      <p className="text-sm text-muted-foreground">
-        Reliez un dépôt vide : l'outil y pousse toutes les branches.
-      </p>
+      <p className="text-sm text-muted-foreground">{t("remote.linkHint")}</p>
       <RemoteFields
         url={remote.url}
         token={remote.token}
@@ -724,7 +731,7 @@ function LinkRemote({ project }: { project: Project }) {
       <FormError message={failure} />
       <div className="flex justify-end">
         <Button type="submit" disabled={sending}>
-          {sending ? "Envoi des branches…" : "Relier le dépôt"}
+          {sending ? t("remote.pushing") : t("remote.link")}
         </Button>
       </div>
     </form>
@@ -732,6 +739,7 @@ function LinkRemote({ project }: { project: Project }) {
 }
 
 function RemoteDetails({ project, repository }: { project: Project; repository: Repository }) {
+  const { t } = useTranslation("repository");
   const keep = useKeepRepository(project.id);
   const remote = repository.remote!;
   const [fetching, setFetching] = useState(false);
@@ -741,35 +749,42 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid gap-x-4 gap-y-2 text-sm @lg/page:grid-cols-[auto_1fr]">
-        <dt className="text-muted-foreground">Adresse</dt>
+        <dt className="text-muted-foreground">{t("remote.address")}</dt>
         <dd className="min-w-0 font-mono break-all">{remote.url}</dd>
-        <dt className="text-muted-foreground">Hébergeur</dt>
+        <dt className="text-muted-foreground">{t("remote.host")}</dt>
         <dd>
           {remote.host === null ? (
-            "Pas encore reconnu : il le sera à sa première demande de fusion."
+            t("remote.hostUnknown")
           ) : (
             <>
-              {HOST_NAMES[remote.host.kind]} · {remote.host.chosen ? "choisi" : "reconnu"}{" "}
+              {remote.host.chosen
+                ? t("remote.hostChosen", { host: HOST_NAMES[remote.host.kind] })
+                : t("remote.hostRecognised", { host: HOST_NAMES[remote.host.kind] })}{" "}
               <span className="mt-0.5 block text-xs text-muted-foreground">
                 {remote.host.kind === "git"
-                  ? "L'outil tient ses demandes de fusion, puis pousse la branche fusionnée."
-                  : `Ses demandes de fusion sont celles de ${HOST_NAMES[remote.host.kind]} : l'outil les lit, les ouvre et les fusionne là-bas.`}
+                  ? t("remote.heldByTool")
+                  : t("remote.heldByHost", { host: HOST_NAMES[remote.host.kind] })}
               </span>
             </>
           )}
         </dd>
-        <dt className="text-muted-foreground">Jeton</dt>
+        <dt className="text-muted-foreground">{t("token.short")}</dt>
         <dd>
           {remote.tokenHint === null ? (
-            "Aucun : le dépôt se lit sans jeton, et l'outil ne peut pas y pousser."
+            t("token.none")
           ) : (
-            <>
-              Masqué, se terminant par <code className="font-mono">{remote.tokenHint}</code> ·
-              ajouté <Time value={remote.tokenSetAt} />
-            </>
+            <Trans
+              t={t}
+              i18nKey="token.masked"
+              values={{ end: remote.tokenHint }}
+              components={{
+                code: <code className="font-mono" />,
+                date: <Time value={remote.tokenSetAt} />,
+              }}
+            />
           )}
         </dd>
-        <dt className="text-muted-foreground">Dernière récupération</dt>
+        <dt className="text-muted-foreground">{t("remote.lastFetch")}</dt>
         <dd>
           <Time value={repository.fetchedAt} />
         </dd>
@@ -792,16 +807,16 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
             }
           }}
         >
-          <RefreshCw aria-hidden /> {fetching ? "Récupération…" : "Récupérer maintenant"}
+          <RefreshCw aria-hidden /> {fetching ? t("remote.fetching") : t("remote.fetch")}
         </Button>
         {!replacing && (
           <Button type="button" variant="outline" size="sm" onClick={() => setReplacing(true)}>
-            {remote.tokenHint === null ? "Donner un jeton" : "Remplacer le jeton"}
+            {remote.tokenHint === null ? t("token.give") : t("token.replace")}
           </Button>
         )}
         {!choosing && (
           <Button type="button" variant="outline" size="sm" onClick={() => setChoosing(true)}>
-            Corriger l'hébergeur
+            {t("remote.correctHost")}
           </Button>
         )}
       </div>
@@ -843,6 +858,7 @@ function ChooseHost({
   current: RepositoryHost | null;
   onDone: (repository?: Repository) => void;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   const id = useId();
   const [choice, setChoice] = useState<SetRepositoryHostBodyHost>(current ?? "auto");
   const [failure, setFailure] = useState<string>();
@@ -865,7 +881,7 @@ function ChooseHost({
       }}
     >
       <Field>
-        <FieldLabel htmlFor={`${id}-host`}>Hébergeur</FieldLabel>
+        <FieldLabel htmlFor={`${id}-host`}>{t("remote.host")}</FieldLabel>
         <Select
           id={`${id}-host`}
           value={choice}
@@ -877,21 +893,25 @@ function ChooseHost({
               {HOST_NAMES[kind]}
             </option>
           ))}
-          <option value="auto">Le reconnaître depuis l'adresse</option>
+          <option value="auto">{t("remote.recogniseHost")}</option>
         </Select>
-        <FieldDescription id={`${id}-host-hint`}>
-          Le reconnaître interroge l'adresse du dépôt, avec son jeton. Un hébergeur inconnu se
-          choisit comme un serveur git sans interface.
-        </FieldDescription>
+        <FieldDescription id={`${id}-host-hint`}>{t("remote.recogniseHint")}</FieldDescription>
       </Field>
       <FormError message={failure} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={() => onDone()}>
-          Annuler
+          {t("common:actions.cancel")}
         </Button>
         <Button type="submit" disabled={sending}>
-          {sending ? "Enregistrement…" : "Enregistrer"}
-          <span className="sr-only"> l'hébergeur</span>
+          {sending ? (
+            t("common:saving")
+          ) : (
+            <Trans
+              t={t}
+              i18nKey="remote.saveHost"
+              components={{ hidden: <span className="sr-only" /> }}
+            />
+          )}
         </Button>
       </div>
     </form>
@@ -907,6 +927,7 @@ function ReplaceToken({
   host: RepositoryHost | null;
   onDone: (repository?: Repository) => void;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   const [token, setToken] = useState("");
   const [error, setError] = useState<string>();
   const [failure, setFailure] = useState<string>();
@@ -935,23 +956,20 @@ function ReplaceToken({
       }}
     >
       <TokenField
-        label="Nouveau jeton"
+        label={t("token.new")}
         value={token}
         error={error}
         host={host}
         onChange={setToken}
       />
-      <p className="text-sm text-muted-foreground">
-        L'outil récupère le dépôt avec ce jeton avant de le garder : un jeton refusé n'est jamais
-        enregistré.
-      </p>
+      <p className="text-sm text-muted-foreground">{t("token.checkHint")}</p>
       <FormError message={failure} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={() => onDone()}>
-          Annuler
+          {t("common:actions.cancel")}
         </Button>
         <Button type="submit" disabled={sending}>
-          {sending ? "Vérification…" : "Remplacer"}
+          {sending ? t("common:checking") : t("common:actions.replace")}
         </Button>
       </div>
     </form>
@@ -968,6 +986,7 @@ function Branches({
   /** No remote: no clone gets the code of a branch, which is downloaded here instead. */
   downloadable: boolean;
 }) {
+  const { t } = useTranslation(["repository", "common"]);
   const id = useId();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
@@ -981,10 +1000,10 @@ function Branches({
   return (
     <div className="flex flex-col gap-3">
       <h3 id={`${id}-branches`} className="text-sm font-semibold">
-        Branches
+        {t("branches.title")}
       </h3>
       {workspace.branches.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucune branche : le dépôt est vide.</p>
+        <p className="text-sm text-muted-foreground">{t("branches.empty")}</p>
       ) : (
         <ul aria-labelledby={`${id}-branches`} className="flex flex-col divide-y rounded-lg border">
           {workspace.branches.map((branch) => (
@@ -993,7 +1012,9 @@ function Branches({
                 <GitBranch aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 <span className="truncate font-mono text-sm">{branch.name}</span>
                 {branch.name === workspace.defaultBranch && (
-                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs">par défaut</span>
+                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs">
+                    {t("common:defaultBranch")}
+                  </span>
                 )}
               </span>
               <span className="flex shrink-0 items-center gap-2">
@@ -1004,8 +1025,8 @@ function Branches({
                   <a
                     href={getReadRepositoryArchiveUrl(project.id, { branch: branch.name })}
                     download
-                    aria-label={`Télécharger le code de ${branch.name} (.zip)`}
-                    title={`Télécharger le code de ${branch.name} (.zip), sans les changements pas encore commités`}
+                    aria-label={t("branches.download", { name: branch.name })}
+                    title={t("branches.downloadHint", { name: branch.name })}
                     className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
                   >
                     <Download aria-hidden />
@@ -1045,7 +1066,7 @@ function Branches({
         >
           <div className="grid items-start gap-3 @lg/page:grid-cols-[1fr_auto_auto]">
             <Field data-invalid={error !== undefined}>
-              <FieldLabel htmlFor={`${id}-name`}>Nouvelle branche</FieldLabel>
+              <FieldLabel htmlFor={`${id}-name`}>{t("branches.new")}</FieldLabel>
               <Input
                 id={`${id}-name`}
                 value={name}
@@ -1059,7 +1080,7 @@ function Branches({
               {error !== undefined && <FieldError errors={[{ message: error }]} />}
             </Field>
             <Field>
-              <FieldLabel htmlFor={`${id}-from`}>Partir de</FieldLabel>
+              <FieldLabel htmlFor={`${id}-from`}>{t("branches.from")}</FieldLabel>
               <Select
                 id={`${id}-from`}
                 value={source}
@@ -1081,7 +1102,7 @@ function Branches({
               disabled={sending}
               className="@lg/page:mt-[calc(var(--text-sm)*var(--leading-snug)+--spacing(2))]"
             >
-              {sending ? "Création…" : "Créer la branche"}
+              {sending ? t("common:creating") : t("branches.create")}
             </Button>
           </div>
           <FormError message={failure} />

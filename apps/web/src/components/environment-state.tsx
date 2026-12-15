@@ -4,21 +4,21 @@ import { useEffect } from "react";
 
 import { useListProjects } from "#src/api/generated/api";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 import { type Health, healthOf } from "#src/lib/environment";
-import { formatCount, plural } from "#src/lib/format";
 import { placeOf } from "#src/lib/links";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { rememberPlace } from "#src/lib/test-mode";
 
 /** The runs that need someone to look at them, first. */
-const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
-  { status: "blocked", label: (n) => `${formatCount(n)} ${plural(n, "bloqué")}` },
-  { status: "running", label: (n) => `${formatCount(n)} en cours` },
-  { status: "waiting", label: (n) => `${formatCount(n)} en attente d'un événement` },
-  { status: "sleeping", label: (n) => `${formatCount(n)} en sommeil` },
-  { status: "paused", label: (n) => `${formatCount(n)} en pause` },
-  { status: "pending", label: (n) => `${formatCount(n)} en file` },
-];
+const COUNTED = [
+  "blocked",
+  "running",
+  "waiting",
+  "sleeping",
+  "paused",
+  "pending",
+] as const satisfies RunStatus[];
 
 /**
  * The health of an environment as the home page says it: its runs when its reader read them, else
@@ -71,7 +71,7 @@ export function summaryOf(
     return {
       kind: "none",
       problem: undefined,
-      text: "Aucune API déployée",
+      text: i18n.t("environments:summary.noApi"),
       failed: 0,
       hours: undefined,
     };
@@ -93,18 +93,18 @@ export function summaryOf(
     ...(failed > 0
       ? [
           hours === undefined
-            ? `${formatCount(failed)} ${plural(failed, "échoué")}`
-            : `${formatCount(failed)} ${plural(failed, "échoué")} en ${hours} h`,
+            ? i18n.t("environments:counts.failed", { count: failed })
+            : i18n.t("environments:counts.failedIn", { count: failed, hours }),
         ]
       : []),
-    ...COUNTED.filter(({ status }) => (state.runs[status] ?? 0) > 0).map(({ status, label }) =>
-      label(state.runs[status] ?? 0),
+    ...COUNTED.filter((status) => (state.runs[status] ?? 0) > 0).map((status) =>
+      i18n.t(`environments:counts.${status}`, { count: state.runs[status] ?? 0 }),
     ),
   ];
   return {
     kind: "up",
     problem: undefined,
-    text: parts.length > 0 ? parts.join(", ") : "Rien en cours, rien en échec",
+    text: parts.length > 0 ? parts.join(", ") : i18n.t("environments:summary.quiet"),
     failed,
     hours,
   };

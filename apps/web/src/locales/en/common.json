@@ -1,5 +1,118 @@
 {
   "nav": {
-    "settings": "Settings"
-  }
+    "settings": "Settings",
+    "project": "Project overview",
+    "mergeRequests": "Merge requests",
+    "editor": "Editor",
+    "projectSettings": "Project settings",
+    "dashboard": "Dashboard",
+    "monitoring": "Monitoring",
+    "flow": "Flow",
+    "workflows": "Workflows",
+    "runs": "Runs",
+    "events": "Events",
+    "database": "Database",
+    "applications": "Applications",
+    "projects": "Projects"
+  },
+  "appName": "No-code tool",
+  "upcoming": "Coming soon",
+  "actions": {
+    "close": "Close",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "retrying": "Retrying…",
+    "retry": "Try again",
+    "backToProjects": "Back to projects",
+    "backHome": "Back to the home page",
+    "cancel": "Cancel",
+    "newProject": "New project",
+    "save": "Save",
+    "openEditor": "Open the editor",
+    "replace": "Replace"
+  },
+  "loading": {
+    "projects": "Loading projects…",
+    "default": "Loading…",
+    "project": "Loading project…"
+  },
+  "failed": {
+    "projects": "Projects could not be loaded.",
+    "project": "The project could not be loaded.",
+    "environment": "The environment could not be loaded.",
+    "server": "The tool's server returned an error or did not respond.",
+    "page": "This page could not be loaded.",
+    "unreachable": "The server is not responding: try again.",
+    "status": "The server responded with status {{status}}."
+  },
+  "missing": {
+    "project": "Project not found",
+    "environment": "Environment not found",
+    "projectHint": "This project does not exist, or no longer does.",
+    "environmentHint": "This environment does not exist, or no longer does.",
+    "page": "Page not found",
+    "pageHint": "There is no page here: the link may be old, or the address mistyped."
+  },
+  "words": {
+    "project": "Project",
+    "environment": "Environment",
+    "error": "Error",
+    "warning": "Warning"
+  },
+  "technicalDetail": "Technical details: <code>{{detail}}</code>",
+  "copy": {
+    "failed": "Copy failed",
+    "id": "Copy ID",
+    "done": "Copied"
+  },
+  "drawer": {
+    "resize": "Drag to resize, double-click to restore the original width"
+  },
+  "sortBy": "Sort by {{label}}",
+  "stale": {
+    "projects": "The projects could not be refreshed: they are shown as they were.",
+    "project": "The project could not be refreshed: it is shown as it was."
+  },
+  "fields": {
+    "group": "Group",
+    "name": "Name",
+    "folder": "Folder",
+    "type": "Type",
+    "description": "Description",
+    "actions": "Actions",
+    "branch": "Branch"
+  },
+  "groupNamed": "Group {{name}}",
+  "noGroup": "No group",
+  "application": {
+    "upcoming": "Coming soon: no folder in the repository yet",
+    "noFolder": "No folder in the repository",
+    "noRepository": "This project has no repository yet: its applications will come from its apps/* folders.",
+    "notDeployed": "Not deployed"
+  },
+  "saved": "Saved.",
+  "saving": "Saving…",
+  "defaultBranch": "default",
+  "branchProtected": "{{branch}} (protected)",
+  "creating": "Creating…",
+  "labelled": "{{label}}: {{text}}",
+  "afterLabel": ": {{text}}",
+  "counts": {
+    "application_one": "{{count, number}} application",
+    "application_other": "{{count, number}} applications",
+    "workflow_one": "{{count, number}} workflow",
+    "workflow_other": "{{count, number}} workflows",
+    "event_one": "{{count, number}} event",
+    "event_other": "{{count, number}} events",
+    "table_one": "{{count, number}} table",
+    "table_other": "{{count, number}} tables",
+    "function_one": "{{count, number}} function",
+    "function_other": "{{count, number}} functions",
+    "environment_one": "{{count, number}} environment",
+    "environment_other": "{{count, number}} environments"
+  },
+  "yes": "yes",
+  "no": "no",
+  "checking": "Checking…"
 }

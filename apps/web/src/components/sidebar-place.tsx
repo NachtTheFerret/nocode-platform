@@ -21,17 +21,18 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { useListProjects, useReadEnvironmentHealth } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { ProjectMark } from "#src/components/place-mark";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
+import { i18n } from "#src/i18n/i18n";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
 import { useApplicationsRead } from "#src/lib/applications-read";
 import { defaultEnvironmentOf } from "#src/lib/environment";
-import { countOf } from "#src/lib/format";
 import {
   applicationLink,
   databaseLink,
@@ -104,6 +105,7 @@ export function useSidebarPlace() {
  * environment, its monitoring among them; its applications, each in the state it is in there.
  */
 export function SidebarPlace({ rail }: { rail: boolean }) {
+  const { t } = useTranslation(["shell", "common"]);
   const { list, project, environment } = useSidebarPlace();
   // Its applications are its folders apps/*: read again as its pages open.
   useApplicationsRead(project?.id);
@@ -117,26 +119,26 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
         link={projectLink(project.slug)}
         exact
         icon={<FolderOpen aria-hidden />}
-        label="Vue du projet"
+        label={t("common:nav.project")}
         rail={rail}
       />
       <PlaceLink
         link={mergeRequestsLink(project.slug)}
         icon={<GitPullRequest aria-hidden />}
-        label="Demandes de fusion"
+        label={t("common:nav.mergeRequests")}
         rail={rail}
       />
       <PlaceLink
         link={projectEditorLink(project.slug)}
         icon={<CodeXml aria-hidden />}
-        label="Éditeur"
+        label={t("common:nav.editor")}
         rail={rail}
       />
       <PlaceLink
         link={projectSettingsLink(project.slug)}
         exact
         icon={<Settings2 aria-hidden />}
-        label="Réglages du projet"
+        label={t("common:nav.projectSettings")}
         rail={rail}
       />
       {environment && <EnvironmentGroup project={project} environment={environment} rail={rail} />}
@@ -189,10 +191,11 @@ function ProjectPicker({
   projects: Project[];
   rail: boolean;
 }) {
+  const { t } = useTranslation("shell");
   return (
     <MenuRoot>
       <Menu.Trigger
-        title="Changer de projet"
+        title={t("place.switchProject")}
         className={cn(
           "flex items-center gap-2 rounded-md font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
           rail ? RAIL_ITEM : "w-full px-2 py-1.5 text-left",
@@ -216,17 +219,19 @@ function ProjectPicker({
             <span title={item.name} className="min-w-0 flex-1 truncate">
               {item.name}
             </span>
-            {item.id === project.id && <Check aria-label="Projet courant" className="size-4" />}
+            {item.id === project.id && (
+              <Check aria-label={t("place.currentProject")} className="size-4" />
+            )}
           </Menu.Item>
         ))}
         <Menu.Separator className="my-1 h-px bg-border" />
         <Menu.Item className={menuItem} render={<Link {...homeLink()} />}>
           <List aria-hidden className="size-4" />
-          Tous les projets
+          {t("place.allProjects")}
         </Menu.Item>
         <Menu.Item className={menuItem} render={<Link {...newProjectLink()} />}>
           <Plus aria-hidden className="size-4" />
-          Nouveau projet
+          {t("place.newProject")}
         </Menu.Item>
       </MenuPopup>
     </MenuRoot>
@@ -247,6 +252,7 @@ function EnvironmentPicker({
   environment: Environment;
   rail: boolean;
 }) {
+  const { t } = useTranslation("shell");
   const params = useParams({ strict: false }) as { environment?: string; runId?: string };
   const editor = useMatch({ from: "/projects/$project/editor/", shouldThrow: false });
   const accent = accentOf(environment);
@@ -277,8 +283,8 @@ function EnvironmentPicker({
     <MenuRoot>
       <Menu.Trigger
         // Its name starts with what it shows (WCAG 2.5.3).
-        aria-label={`${environment.name}, environnement de la console`}
-        title="Changer d'environnement"
+        aria-label={t("place.consoleEnvironment", { name: environment.name })}
+        title={t("place.switchEnvironment")}
         className={cn(
           "flex items-center gap-2 rounded-md font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
           rail ? RAIL_ITEM : "w-full px-2 py-1.5 text-left",
@@ -312,7 +318,7 @@ function EnvironmentPicker({
               {item.name}
             </span>
             {item.id === environment.id && (
-              <Check aria-label="Environnement courant" className="size-4" />
+              <Check aria-label={t("place.currentEnvironment")} className="size-4" />
             )}
           </Menu.Item>
         ))}
@@ -334,6 +340,7 @@ function EnvironmentGroup({
   environment: Environment;
   rail: boolean;
 }) {
+  const { t } = useTranslation(["shell", "common", "projects"]);
   const place = placeOf(project, environment);
   const health = useEnvironmentHealth(place);
   return (
@@ -342,7 +349,7 @@ function EnvironmentGroup({
         <Separator className="my-1" />
       ) : (
         <p className="mt-3 px-2 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
-          Console
+          {t("place.console")}
         </p>
       )}
       <EnvironmentPicker project={project} environment={environment} rail={rail} />
@@ -350,47 +357,57 @@ function EnvironmentGroup({
         link={overviewLink(place)}
         exact
         icon={<LayoutDashboard aria-hidden />}
-        label="Tableau de bord"
+        label={t("common:nav.dashboard")}
         rail={rail}
       />
       <PlaceLink
         link={monitoringLink(place)}
         icon={<Activity aria-hidden />}
-        label="Monitoring"
+        label={t("common:nav.monitoring")}
         rail={rail}
       />
-      <PlaceLink link={fluxLink(place)} icon={<Waypoints aria-hidden />} label="Flux" rail={rail} />
+      <PlaceLink
+        link={fluxLink(place)}
+        icon={<Waypoints aria-hidden />}
+        label={t("common:nav.flow")}
+        rail={rail}
+      />
       <PlaceLink
         link={workflowsLink(place)}
         icon={<Workflow aria-hidden />}
-        label="Workflows"
+        label={t("common:nav.workflows")}
         rail={rail}
       />
-      <PlaceLink link={runsLink(place)} icon={<List aria-hidden />} label="Runs" rail={rail} />
+      <PlaceLink
+        link={runsLink(place)}
+        icon={<List aria-hidden />}
+        label={t("common:nav.runs")}
+        rail={rail}
+      />
       <PlaceLink
         link={eventsLink(place)}
         icon={<Zap aria-hidden />}
-        label="Événements"
+        label={t("common:nav.events")}
         rail={rail}
       />
       <PlaceLink
         link={databaseLink(place)}
         icon={<Database aria-hidden />}
-        label="Base de données"
+        label={t("common:nav.database")}
         rail={rail}
       />
       <PlaceLink
         link={environmentSettingsLink(place)}
         icon={<SlidersHorizontal aria-hidden />}
-        label="Réglages"
-        name={`Réglages de ${environment.name}`}
+        label={t("common:nav.settings")}
+        name={t("projects:matrix.settingsOf", { name: environment.name })}
         rail={rail}
       />
       {project.applications.length > 0 && (
         <>
           {!rail && (
             <p className="mt-3 px-2 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
-              Applications
+              {t("common:nav.applications")}
             </p>
           )}
           {/* Those on their own, then each group under its name. */}
@@ -407,8 +424,8 @@ function EnvironmentGroup({
               <ul
                 aria-label={
                   group === null
-                    ? `Applications dans ${environment.name}`
-                    : `${group} dans ${environment.name}`
+                    ? t("place.applicationsIn", { environment: environment.name })
+                    : t("place.groupIn", { group, environment: environment.name })
                 }
                 className="flex flex-col gap-0.5"
               >
@@ -450,8 +467,8 @@ export function lookOf(
     return {
       tone: "text-muted-foreground",
       disc: null,
-      words: "Non déployée",
-      short: "Non déployée",
+      words: i18n.t("shell:application.notDeployed"),
+      short: i18n.t("shell:application.notDeployed"),
     };
   }
   // A check that failed keeps the data of the one before, which is no longer known to hold.
@@ -459,20 +476,25 @@ export function lookOf(
     return {
       tone: "text-status-waiting",
       disc: "question",
-      words: "Non vérifiée",
-      short: "Non vérifiée",
+      words: i18n.t("shell:application.notChecked"),
+      short: i18n.t("shell:application.notChecked"),
     };
   }
   if (!health) {
     return {
       tone: "text-muted-foreground",
       disc: "dots",
-      words: "Vérification…",
-      short: "Vérification",
+      words: i18n.t("shell:application.checkingNow"),
+      short: i18n.t("shell:application.checking"),
     };
   }
   if (health.state === "up") {
-    return { tone: "text-status-completed", disc: null, words: "Répond", short: "Répond" };
+    return {
+      tone: "text-status-completed",
+      disc: null,
+      words: i18n.t("shell:application.up"),
+      short: i18n.t("shell:application.up"),
+    };
   }
   const words = PROBLEM[health.state];
   const short = PROBLEM_SHORT[health.state];
@@ -554,6 +576,7 @@ function ApplicationRow({
   failed: boolean;
   rail: boolean;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const deployed = environment.deployments.some(
     (deployment) => deployment.applicationId === application.id,
   );
@@ -567,10 +590,14 @@ function ApplicationRow({
   const Icon = application.type === "web" ? AppWindow : Server;
   // Made in the settings, its folder not yet on the default branch.
   const said = application.upcoming
-    ? "À venir : pas encore de dossier dans le dépôt"
-    : `${look.short} dans ${environment.name}${
-        failures > 0 ? `, ${countOf(failures, "échec")} en 24 h` : ""
-      }`;
+    ? t("application.upcomingHint")
+    : failures > 0
+      ? t("application.failures", {
+          state: look.short,
+          environment: environment.name,
+          count: failures,
+        })
+      : t("application.stateIn", { state: look.short, environment: environment.name });
   return (
     <li>
       <Link
@@ -612,7 +639,7 @@ function ApplicationRow({
         <span className="sr-only">{said}</span>
         {!rail && application.upcoming && (
           <span aria-hidden className="shrink-0 text-xs text-muted-foreground">
-            À venir
+            {t("common:upcoming")}
           </span>
         )}
         {!rail && failures > 0 && (
@@ -634,6 +661,6 @@ function ApplicationRow({
 
 /** The icon an environment chose. */
 function EnvironmentIcon({ environment }: { environment: Environment }) {
-  const Icon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
+  const Icon = environment.icon ? PLACE_ICON[environment.icon] : Layers;
   return <Icon aria-hidden />;
 }

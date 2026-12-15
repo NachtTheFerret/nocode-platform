@@ -14,7 +14,7 @@ import { PageBody, PageTitle } from "#src/components/page-frame";
 import { type Crumb, environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
-import { UNVERIFIED, upOf } from "#src/lib/environment";
+import { unverified, upOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -147,12 +147,12 @@ function FluxBody({
             {countOf(graph.events.length, "événement")}
           </p>
         </div>
-        <StaleNotice query={health} why={UNVERIFIED}>
+        <StaleNotice query={health} why={unverified()}>
           L'état de l'environnement n'a pas pu être relu : le flux est montré tel qu'il était.
         </StaleNotice>
         {health.data === undefined ? (
           health.isError ? (
-            <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+            <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
           ) : (
             <Loading>Lecture des descriptions…</Loading>
           )

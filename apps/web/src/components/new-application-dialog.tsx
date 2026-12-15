@@ -6,6 +6,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AppWindow, Check, FolderPlus, Server, Undo2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import {
   createApplication,
@@ -24,6 +25,8 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
+import { listOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
 
 // « Nouvelle application » (mockup F-application-nouvelle, lot 3 of the big test): the folder
@@ -39,10 +42,6 @@ const portOf = (text: string) => {
   return found ? Number(found[1]) : undefined;
 };
 
-/** « 3000 », « 3000 et 3001 », « 3000, 3001 et 3002 ». */
-const listOf = (items: string[]) =>
-  items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} et ${items.at(-1)}`;
-
 const notFound = (error: unknown) => (error as { status?: number } | null)?.status === 404;
 
 type FieldName = "name" | "slug" | "port";
@@ -53,24 +52,24 @@ function refusalOf(error: unknown, folder: string, branch: string) {
   const message = errorMessage(failed);
   if (failed.status === 409 && failed.info?.problem === undefined) {
     if (/application named/.test(message)) {
-      return { field: "name" as const, text: "Ce projet a déjà une application de ce nom." };
+      return { field: "name" as const, text: i18n.t("projects:newApplication.nameTaken") };
     }
     if (/identifier is/.test(message)) {
-      return { field: "slug" as const, text: "Une application du projet a déjà ce dossier." };
+      return { field: "slug" as const, text: i18n.t("projects:newApplication.folderOwned") };
     }
     if (/applications already/.test(message)) {
       return {
-        text: `Le projet a déjà ${MAX_APPLICATIONS} applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.`,
+        text: i18n.t("projects:newApplication.full", { max: MAX_APPLICATIONS }),
       };
     }
   }
   if (failed.info?.problem === "file_exists") {
     return {
       field: "slug" as const,
-      text: `apps/${folder} est déjà sur la branche ${branch}, ou y a des brouillons.`,
+      text: i18n.t("projects:newApplication.folderDrafts", { folder, branch }),
     };
   }
-  return { text: `Rien n'est créé : ${repositoryRefusal(error)}` };
+  return { text: i18n.t("projects:newApplication.refused", { reason: repositoryRefusal(error) }) };
 }
 
 export function NewApplicationDialog({
@@ -84,6 +83,7 @@ export function NewApplicationDialog({
   onOpenChange: (open: boolean) => void;
   write: WriteProject;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -165,9 +165,9 @@ export function NewApplicationDialog({
   const ownedBy = project.applications.find((application) => application.slug === folder);
   const onBranch = folders?.some((entry) => entry.name === folder) ?? false;
   const folderTaken = ownedBy
-    ? `Déjà le dossier de l'application ${ownedBy.name}.`
+    ? t("newApplication.folderOf", { name: ownedBy.name })
     : onBranch
-      ? `apps/${folder} est déjà sur la branche ${branch}.`
+      ? t("newApplication.folderOnBranch", { folder, branch })
       : undefined;
   const errorOf = (field: FieldName) =>
     (refused?.field === field ? refused.text : undefined) ??
@@ -231,9 +231,13 @@ export function NewApplicationDialog({
       <div className="flex items-start gap-3">
         <FolderPlus aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <Dialog.Title className="text-base font-semibold">Nouvelle application</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{t("applications.new")}</Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Un dossier de plus dans <code className="font-mono">apps/</code>, en brouillon.
+            <Trans
+              t={t}
+              i18nKey="newApplication.hint"
+              components={{ code: <code className="font-mono" /> }}
+            />
           </Dialog.Description>
         </div>
       </div>
@@ -243,12 +247,12 @@ export function NewApplicationDialog({
         className="flex flex-col gap-4"
       >
         <Field data-invalid={nameError !== undefined || undefined}>
-          <FieldLabel htmlFor={`${id}-name`}>Nom</FieldLabel>
+          <FieldLabel htmlFor={`${id}-name`}>{t("common:fields.name")}</FieldLabel>
           <Input
             id={`${id}-name`}
             value={name}
             autoComplete="off"
-            placeholder="Facturation"
+            placeholder={t("newApplication.namePlaceholder")}
             aria-invalid={nameError !== undefined}
             aria-describedby={nameError === undefined ? undefined : `${id}-name-error`}
             onChange={(changed) => {
@@ -260,7 +264,11 @@ export function NewApplicationDialog({
         </Field>
         <Field data-invalid={folderState !== undefined || undefined}>
           <FieldLabel htmlFor={`${id}-folder`}>
-            Dossier <span className="font-normal text-muted-foreground">dans apps/</span>
+            <Trans
+              t={t}
+              i18nKey="newApplication.folder"
+              components={{ span: <span className="font-normal text-muted-foreground" /> }}
+            />
           </FieldLabel>
           <div className="flex items-center gap-2">
             <div className="flex min-w-0 flex-1 items-center rounded-lg border border-input focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 has-aria-invalid:border-destructive">
@@ -283,7 +291,7 @@ export function NewApplicationDialog({
             </div>
             {typedFolder !== undefined && typedFolder !== derived && derived !== "" && (
               <IconButton
-                label={`Revenir au dossier tiré du nom : apps/${derived}`}
+                label={t("newApplication.folderBack", { folder: derived })}
                 variant="ghost"
                 onClick={() => setTypedFolder(undefined)}
               >
@@ -297,14 +305,14 @@ export function NewApplicationDialog({
             ) : (
               free && (
                 <span className="text-status-success flex items-center gap-1">
-                  <Check aria-hidden className="size-3.5" /> Libre dans le dépôt
+                  <Check aria-hidden className="size-3.5" /> {t("newApplication.free")}
                 </span>
               )
             )}
           </p>
         </Field>
         <Field>
-          <FieldLabel htmlFor={`${id}-branch`}>Branche</FieldLabel>
+          <FieldLabel htmlFor={`${id}-branch`}>{t("common:fields.branch")}</FieldLabel>
           <Select
             id={`${id}-branch`}
             value={branch ?? ""}
@@ -315,19 +323,19 @@ export function NewApplicationDialog({
           >
             {branches.map((candidate) => (
               <option key={candidate} value={candidate} disabled={locked.has(candidate)}>
-                {locked.has(candidate) ? `${candidate} (protégée)` : candidate}
+                {locked.has(candidate)
+                  ? t("common:branchProtected", { branch: candidate })
+                  : candidate}
               </option>
             ))}
           </Select>
           <FieldDescription id={`${id}-branch-hint`}>
-            {noBranch
-              ? "Toutes les branches sont protégées : créez-en une depuis l'éditeur."
-              : "Ses fichiers vont dans les changements de cette branche."}
+            {noBranch ? t("newApplication.allProtected") : t("newApplication.branchHint")}
           </FieldDescription>
         </Field>
         <RadioGroup aria-labelledby={`${id}-type`} value="api" className="flex flex-col gap-2">
           <span id={`${id}-type`} className="text-sm font-medium">
-            Type
+            {t("common:fields.type")}
           </span>
           <Radio.Root
             value="api"
@@ -338,13 +346,13 @@ export function NewApplicationDialog({
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-sm font-medium">API (NestJS)</span>
               <span id={`${id}-type-api`} className="text-sm text-muted-foreground">
-                Workflows, événements et tables, sur NestJS.
+                {t("newApplication.apiHint")}
               </span>
             </span>
           </Radio.Root>
         </RadioGroup>
         <Field data-invalid={portError !== undefined || undefined}>
-          <FieldLabel htmlFor={`${id}-port`}>Port en local</FieldLabel>
+          <FieldLabel htmlFor={`${id}-port`}>{t("newApplication.port")}</FieldLabel>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Input
               id={`${id}-port`}
@@ -359,15 +367,20 @@ export function NewApplicationDialog({
             <span
               id={`${id}-port-hint`}
               className="text-sm text-muted-foreground"
-              title={takenPorts.map((each) => `${each} : ${taken.get(each)}`).join(" · ")}
+              title={takenPorts
+                .map((each) =>
+                  t("common:labelled", { label: String(each), text: taken.get(each) ?? "" }),
+                )
+                .join(" · ")}
             >
               {!portsRead
-                ? "Lecture des ports pris…"
+                ? t("newApplication.readingPorts")
                 : takenPorts.length === 0
-                  ? "Aucun n'est pris dans apps/."
-                  : takenPorts.length === 1
-                    ? `${takenPorts[0]} est pris`
-                    : `${listOf(takenPorts.map(String))} sont pris`}
+                  ? t("newApplication.noPortTaken")
+                  : t("newApplication.portsTaken", {
+                      count: takenPorts.length,
+                      ports: listOf(takenPorts.map(String)),
+                    })}
             </span>
           </div>
           {portError !== undefined && <FieldError>{portError}</FieldError>}
@@ -375,24 +388,21 @@ export function NewApplicationDialog({
         <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
           <AppWindow aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <p className="min-w-0">
-            Crée <code className="font-mono">apps/{folder === "" ? "…" : folder}</code> à partir du
-            modèle d'API du projet. Les fichiers partent dans vos changements ; rien n'est commité
-            tout seul.
+            <Trans
+              t={t}
+              i18nKey="newApplication.creates"
+              values={{ folder: folder === "" ? "…" : folder }}
+              components={{ code: <code className="font-mono" /> }}
+            />
           </p>
         </div>
-        <FormError
-          message={
-            full
-              ? `Le projet a déjà ${MAX_APPLICATIONS} applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.`
-              : general
-          }
-        />
+        <FormError message={full ? t("newApplication.full", { max: MAX_APPLICATIONS }) : general} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || full || noBranch}>
-            {sending ? "Création…" : "Créer l'application"}
+            {sending ? t("common:creating") : t("newApplication.create")}
           </Button>
         </div>
       </form>

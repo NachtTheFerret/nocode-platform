@@ -1,6 +1,7 @@
 import { MAX_PROJECT_TAGS, PROJECT_DESCRIPTION_MAX, renameProjectSchema } from "@repo/schemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { deleteProject, renameProject, useListProjects } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
@@ -42,6 +43,7 @@ export function ProjectSettings({
   tab: ProjectSettingsTab;
   onTab: (tab: ProjectSettingsTab) => void;
 }) {
+  const { t } = useTranslation("projects");
   const id = useId();
   const write = useWriteProject();
   const navigate = useNavigate();
@@ -65,46 +67,36 @@ export function ProjectSettings({
         className="flex flex-col gap-3 rounded-xl border border-destructive/40 p-4"
       >
         <h2 id={`${id}-danger`} className="text-base font-semibold">
-          Zone de danger
+          {t("settings.danger")}
         </h2>
-        <p className="text-sm">
-          Supprimer le projet {project.name} : l'outil oublie ses environnements, leurs adresses et
-          leurs clés, et ses applications. Rien n'est supprimé dans les applications qui tournent.
-        </p>
+        <p className="text-sm">{t("settings.deleteHint", { name: project.name })}</p>
         <div>
           <ConfirmDeletion
-            what="le projet"
-            noun="Nom du projet"
+            kind="project"
             name={project.name}
-            label="Supprimer le projet…"
+            label={t("settings.delete")}
             forgets={[
               ...(project.environments.length > 0
                 ? [
-                    project.environments.length === 1
-                      ? `son environnement (${project.environments[0]!.name})`
-                      : `ses ${project.environments.length} environnements (${project.environments.map((environment) => environment.name).join(", ")})`,
+                    t("settings.forgets.environments", {
+                      count: project.environments.length,
+                      names: project.environments.map((environment) => environment.name).join(", "),
+                    }),
                   ]
                 : []),
-              ...(keys.length > 0
-                ? [
-                    keys.length === 1
-                      ? "la clé d'administration enregistrée"
-                      : `les ${keys.length} clés d'administration enregistrées`,
-                  ]
-                : []),
+              ...(keys.length > 0 ? [t("settings.forgets.keys", { count: keys.length })] : []),
               ...(project.applications.length > 0
                 ? [
-                    project.applications.length === 1
-                      ? `son application déclarée (${project.applications[0]!.name})`
-                      : `ses ${project.applications.length} applications déclarées (${project.applications.map((application) => application.name).join(", ")})`,
+                    t("settings.forgets.applications", {
+                      count: project.applications.length,
+                      names: project.applications.map((application) => application.name).join(", "),
+                    }),
                   ]
                 : []),
-              "ce que l'outil a lu de chaque application (workflows, événements)",
+              t("settings.forgets.read"),
             ]}
-            keeps="Rien n'est supprimé dans les applications qui tournent : leur code, leurs bases et leurs runs restent où ils sont."
-            again={
-              keys.length > 0 ? "Pour le recréer, il faudra saisir les clés à nouveau." : undefined
-            }
+            keeps={t("settings.keeps")}
+            again={keys.length > 0 ? t("settings.again") : undefined}
             onDelete={async () => {
               // Already gone (another tab): deleted all the same.
               await deleteProject(project.id).catch((error: unknown) => {
@@ -121,13 +113,15 @@ export function ProjectSettings({
     </>
   );
   const tabs: PageTab<ProjectSettingsTab>[] = [
-    { value: "general", label: "Général", content: general },
-    { value: "editor", label: "Éditeur", content: <EditorDefaults /> },
-    { value: "repository", label: "Dépôt", content: <RepositorySection project={project} /> },
+    { value: "general", label: t("settings.tabs.general"), content: general },
+    { value: "editor", label: t("settings.tabs.editor"), content: <EditorDefaults /> },
+    {
+      value: "repository",
+      label: t("settings.tabs.repository"),
+      content: <RepositorySection project={project} />,
+    },
   ];
-  return (
-    <PageTabs label="Parties des réglages du projet" value={tab} onChange={onTab} tabs={tabs} />
-  );
+  return <PageTabs label={t("settings.tabs.label")} value={tab} onChange={onTab} tabs={tabs} />;
 }
 
 /** The tags as their field holds them, separated by commas: each trimmed, none empty. */
@@ -149,6 +143,7 @@ function projectGroupsOf(projects: Project[]) {
  * page says of it, a description, tags, and the group it is filed in.
  */
 function NameSection({ project, write }: { project: Project; write: Write }) {
+  const { t } = useTranslation(["projects", "common"]);
   const id = useId();
   const projects = useListProjects();
   const [name, setName] = useState(project.name);
@@ -222,11 +217,11 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
       }}
     >
       <h2 id={`${id}-title`} className="text-base font-semibold">
-        Projet
+        {t("common:words.project")}
       </h2>
       <div className="grid gap-4 @lg/page:grid-cols-2">
         <Field data-invalid={errors.name !== undefined}>
-          <FieldLabel htmlFor={`${id}-name`}>Nom</FieldLabel>
+          <FieldLabel htmlFor={`${id}-name`}>{t("common:fields.name")}</FieldLabel>
           <Input
             ref={field}
             id={`${id}-name`}
@@ -238,15 +233,13 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
           {errors.name !== undefined && <FieldError errors={[{ message: errors.name }]} />}
         </Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">Identifiant</span>
+          <span className="text-sm font-medium">{t("settings.slug")}</span>
           <code className="py-1 font-mono text-sm">{project.slug}</code>
-          <p className="text-sm text-muted-foreground">
-            L'identifiant ne change plus : il est dans les adresses.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("settings.slugHint")}</p>
         </div>
       </div>
       <AppearanceFields
-        what="du projet"
+        of="project"
         icon={look.icon}
         color={look.color}
         onChange={(value) => {
@@ -255,19 +248,19 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
         }}
       />
       <Field data-invalid={errors.description !== undefined}>
-        <FieldLabel htmlFor={`${id}-description`}>Description</FieldLabel>
+        <FieldLabel htmlFor={`${id}-description`}>{t("common:fields.description")}</FieldLabel>
         <Textarea
           id={`${id}-description`}
           value={description}
           rows={2}
           maxLength={PROJECT_DESCRIPTION_MAX}
-          placeholder="À quoi sert ce projet, en une phrase."
+          placeholder={t("settings.descriptionPlaceholder")}
           aria-invalid={errors.description !== undefined}
           aria-describedby={`${id}-description-help`}
           onChange={(event) => typed(setDescription)(event.target.value)}
         />
         <FieldDescription id={`${id}-description-help`}>
-          Sur la carte du projet, à l'accueil : deux lignes s'en lisent.
+          {t("settings.descriptionHint")}
         </FieldDescription>
         {errors.description !== undefined && (
           <FieldError errors={[{ message: errors.description }]} />
@@ -275,7 +268,7 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
       </Field>
       <div className="grid gap-4 @lg/page:grid-cols-2">
         <Field data-invalid={errors.tags !== undefined}>
-          <FieldLabel htmlFor={`${id}-tags`}>Tags</FieldLabel>
+          <FieldLabel htmlFor={`${id}-tags`}>{t("settings.tags")}</FieldLabel>
           <Input
             id={`${id}-tags`}
             value={tags}
@@ -286,19 +279,18 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
             onChange={(event) => typed(setTags)(event.target.value)}
           />
           <FieldDescription id={`${id}-tags-help`}>
-            Séparés par des virgules, {MAX_PROJECT_TAGS} au plus : l'accueil filtre les projets par
-            tag.
+            {t("settings.tagsHint", { max: MAX_PROJECT_TAGS })}
           </FieldDescription>
           {errors.tags !== undefined && <FieldError errors={[{ message: errors.tags }]} />}
         </Field>
         <Field data-invalid={errors.group !== undefined}>
-          <FieldLabel htmlFor={`${id}-group`}>Groupe</FieldLabel>
+          <FieldLabel htmlFor={`${id}-group`}>{t("common:fields.group")}</FieldLabel>
           <Input
             id={`${id}-group`}
             value={group}
             list={`${id}-groups`}
             autoComplete="off"
-            placeholder="Aucun"
+            placeholder={t("settings.noGroup")}
             aria-invalid={errors.group !== undefined}
             aria-describedby={`${id}-group-help`}
             onChange={(event) => typed(setGroup)(event.target.value)}
@@ -308,19 +300,17 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
               <option key={name} value={name} />
             ))}
           </datalist>
-          <FieldDescription id={`${id}-group-help`}>
-            L'accueil range les projets par groupe : un groupe existant, ou un nouveau.
-          </FieldDescription>
+          <FieldDescription id={`${id}-group-help`}>{t("settings.groupHint")}</FieldDescription>
           {errors.group !== undefined && <FieldError errors={[{ message: errors.group }]} />}
         </Field>
       </div>
       <FormError message={failure} />
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p role="status" className="text-sm text-muted-foreground">
-          {saved ? "Enregistré." : ""}
+          {saved ? t("common:saved") : ""}
         </p>
         <Button type="submit" variant="outline" disabled={sending || !changed}>
-          Enregistrer
+          {t("common:actions.save")}
         </Button>
       </div>
     </form>

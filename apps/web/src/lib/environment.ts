@@ -1,6 +1,7 @@
 import type { EnvironmentState } from "@repo/schemas";
 
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 import { PROBLEM, PROBLEM_SHORT, type Tone } from "#src/lib/runs";
 
 // How an environment is doing, derived once from its last check: the sidebar, the home page, the
@@ -12,11 +13,10 @@ interface Check {
   isError: boolean;
 }
 
-export const UNVERIFIED = "L'outil n'a pas pu vérifier cet environnement";
+export const unverified = () => i18n.t("environments:health.unverified");
 
 /** Over the data of a page whose check of its environment could not be read again. */
-export const STALE_HEALTH =
-  "L'état de l'environnement n'a pas pu être relu : la page le montre tel qu'il était.";
+export const staleHealth = () => i18n.t("environments:health.stale");
 
 /**
  * The environment as the last check that answered found it, when up: what a page draws. A check
@@ -46,16 +46,31 @@ export interface Health {
 export function healthOf(check: Check): Health {
   // A failed check says so, whatever the previous one said.
   if (check.isError) {
-    return { kind: "unverified", text: UNVERIFIED, short: "Non vérifié", tone: "danger" };
+    return {
+      kind: "unverified",
+      text: unverified(),
+      short: i18n.t("environments:overall.notChecked"),
+      tone: "danger",
+    };
   }
   if (!check.data) {
-    return { kind: "checking", text: "Vérification…", short: "Vérification…", tone: "neutral" };
+    return {
+      kind: "checking",
+      text: i18n.t("environments:overall.checkingNow"),
+      short: i18n.t("environments:overall.checkingNow"),
+      tone: "neutral",
+    };
   }
   if (check.data.state !== "up") {
     const state = check.data.state;
     return { kind: "problem", text: PROBLEM[state], short: PROBLEM_SHORT[state], tone: "danger" };
   }
-  return { kind: "up", text: "Joignable", short: "Joignable", tone: "success" };
+  return {
+    kind: "up",
+    text: i18n.t("environments:health.up"),
+    short: i18n.t("environments:health.up"),
+    tone: "success",
+  };
 }
 
 /**
@@ -93,17 +108,17 @@ export function uncountedOf(
   health: EnvironmentHealth,
 ) {
   if (health.environment.state !== "up") {
-    return "Ses runs ne se lisent pas en ce moment.";
+    return i18n.t("environments:uncounted.notNow");
   }
   if (
     health.notices.some(
       (notice) => notice.kind === "notInDatabase" && notice.applicationId === state.applicationId,
     )
   ) {
-    return "Ses runs ne se comptent pas ici : elle déclare des workflows que la base de l'environnement ne connaît pas.";
+    return i18n.t("environments:uncounted.notInDatabase");
   }
   if ((state.revision ?? 0) < 2) {
-    return "Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet pour la révision 2 de l'API d'administration.";
+    return i18n.t("environments:uncounted.outdated");
   }
-  return "Ses runs ne se comptent pas à part : sa description ne se lit pas en ce moment.";
+  return i18n.t("environments:uncounted.unread");
 }

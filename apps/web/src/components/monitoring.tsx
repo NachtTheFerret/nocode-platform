@@ -26,7 +26,7 @@ import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { ACTIVE, activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
-import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
+import { staleHealth, unverified, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { hiddenAmong, NONE_HIDDEN, statsWithout, useHiddenStats } from "#src/lib/hidden-stats";
 import {
@@ -101,8 +101,8 @@ function Applications({
         <p className="p-4 text-sm text-muted-foreground">Le projet n'a aucune application.</p>
       ) : health.data ? (
         <>
-          <StaleNotice query={health} why={UNVERIFIED} className="px-4 pt-3">
-            {STALE_HEALTH}
+          <StaleNotice query={health} why={unverified()} className="px-4 pt-3">
+            {staleHealth()}
           </StaleNotice>
           <p className="px-4 pt-3 text-xs text-muted-foreground">
             Vérifiées <Time value={health.data.checkedAt} />.
@@ -215,7 +215,7 @@ function Applications({
         </>
       ) : health.isError ? (
         <div className="p-4">
-          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+          <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
         </div>
       ) : (
         <div className="p-4">
@@ -326,7 +326,7 @@ function RunsOfTheDay({
     </p>
   ) : !up && health.isError ? (
     // Not checked now: the panel of the applications offers to check again.
-    <p className="p-4 text-sm text-muted-foreground">{UNVERIFIED}.</p>
+    <p className="p-4 text-sm text-muted-foreground">{unverified()}.</p>
   ) : !up && health.data === undefined ? (
     <div className="p-4">
       <Loading>Vérification de l'environnement…</Loading>
@@ -499,7 +499,7 @@ function OfAnApi({
       </p>
     ) : !state ? (
       health.isError ? (
-        <p className="text-sm text-muted-foreground">{UNVERIFIED}.</p>
+        <p className="text-sm text-muted-foreground">{unverified()}.</p>
       ) : (
         <Loading>Vérification de l'API…</Loading>
       )

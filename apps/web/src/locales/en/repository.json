@@ -1,0 +1,115 @@
+{
+  "hosts": {
+    "github": "GitHub",
+    "gitlab": "GitLab",
+    "gitea": "Gitea",
+    "forgejo": "Forgejo",
+    "git": "Git server without an interface"
+  },
+  "refusal": {
+    "forbidden": "The host refuses. The token must be able to read, open and merge its merge requests: replace it if it cannot.",
+    "forbiddenSaying": "The host refuses: “{{said}}”. The token must be able to read, open and merge its merge requests: replace it if it cannot.",
+    "refused": "The host refused, without saying why. Nothing changed.",
+    "refusedSaying": "The host refused: “{{said}}”. Nothing changed.",
+    "executorUnavailable": "The execution server is not responding: try again in a moment.",
+    "remoteAuth": "The remote repository refuses the token: it must be able to read and push on this repository.",
+    "remoteUnavailable": "The remote repository is not responding: check its address.",
+    "remoteRejected": "The remote repository refused the operation.",
+    "remoteMoved": "The remote repository has changed: fetch it, then start again.",
+    "notEmpty": "This repository is not empty: give an empty one, or start from an existing repository.",
+    "remoteLinked": "This project already has a remote repository.",
+    "noRemote": "This project has no remote repository.",
+    "repositoryExists": "This project already has a repository.",
+    "branchExists": "This branch already exists.",
+    "branchMoved": "The branch changed in the meantime: reload the page.",
+    "notFound": "Not found: the branch does not exist, or no longer does.",
+    "protected": "Read-only: protected branch.",
+    "fileExists": "This file already exists on the branch, or as a draft.",
+    "draftMoved": "The draft was saved elsewhere in the meantime (another tab, or another person): start again.",
+    "devUnavailable": "The execution server has no database for Dev: set DEV_DATABASE_URL and DEV_VALKEY_URL.",
+    "targetAbsent": "The target does not exist at the host: a request needs a target branch. Create it first.",
+    "forkRequest": "This request comes from a fork, the branch of another repository: it is reviewed and merged at the host."
+  },
+  "remote": {
+    "urlOptional": "Repository address<optional> (optional)</optional>",
+    "hostChosen": "{{host}} · chosen",
+    "hostRecognised": "{{host}} · recognised",
+    "saveHost": "Save<hidden> the host</hidden>",
+    "urlOptionalHint": "An empty repository, with any host; left empty, the project starts without a remote repository.",
+    "urlHint": "Over https, with any host.",
+    "linkHint": "Link an empty repository: the tool pushes all the branches to it.",
+    "pushing": "Pushing the branches…",
+    "link": "Link the repository",
+    "address": "Address",
+    "host": "Host",
+    "hostUnknown": "Not recognised yet: it will be at its first merge request.",
+    "heldByTool": "The tool holds its merge requests, then pushes the merged branch.",
+    "heldByHost": "Its merge requests are those of {{host}}: the tool reads, opens and merges them there.",
+    "lastFetch": "Last fetch",
+    "fetching": "Fetching…",
+    "fetch": "Fetch now",
+    "correctHost": "Correct the host",
+    "recogniseHost": "Recognise it from the address",
+    "recogniseHint": "To recognise it, the tool calls the repository address with its token. For an unknown host, choose a git server without an interface."
+  },
+  "token": {
+    "label": "Access token",
+    "hidden": "It is encrypted, and never comes back to the page.",
+    "masked": "Hidden, ending with <code>{{end}}</code> · added <date/>",
+    "rights": {
+      "github": "Rights needed: read and push on this repository, and its pull requests. On GitHub, a fine-grained token with “Contents” and “Pull requests” in read and write, nothing else.",
+      "gitlab": "Rights needed: read and push on this repository, and its merge requests. On GitLab, a token with the “api” scope; a project token limits it to this repository, with a role that can merge into its protected branches.",
+      "gitea": "Rights needed: read and push on this repository, and its pull requests. On {{host}}, a token with the “repository” scope in read and write, nothing else.",
+      "other": "Rights needed: read and push on this repository, nothing else."
+    },
+    "short": "Token",
+    "none": "None: the repository can be read without a token, and the tool cannot push to it.",
+    "give": "Give a token",
+    "replace": "Replace the token",
+    "new": "New token",
+    "checkHint": "The tool fetches the repository with this token before keeping it: a refused token is never saved."
+  },
+  "branches": {
+    "edit": "Edit<hidden> {{name}}</hidden>",
+    "ofEnvironments": "Environment branches",
+    "protected": "Protected",
+    "setting": "Setting",
+    "absentUntilPromotion": "missing: created at the first promotion",
+    "absent": "missing from the repository",
+    "hint": "The branch and its protection are set in the form of each environment. A protected branch opens read-only in the editor.",
+    "unreadable": "The execution server is not responding: the branches cannot be read for now.",
+    "title": "Branches",
+    "empty": "No branches: the repository is empty.",
+    "download": "Download the code of {{name}} (.zip)",
+    "downloadHint": "Download the code of {{name}} (.zip), without the changes not committed yet",
+    "new": "New branch",
+    "from": "Start from",
+    "create": "Create the branch"
+  },
+  "convention": {
+    "kinds": {
+      "none": "None",
+      "conventional": "Conventional Commits",
+      "pattern": "Regular expression"
+    },
+    "hints": {
+      "conventional": "The title of each commit is written type(scope): description, such as “feat(orders): notify the customer”.",
+      "pattern": "The title of each commit, its first line, must match this expression.",
+      "none": "Commit titles are written freely."
+    },
+    "toolExempt": "Commits written by the tool itself (its migrations) are exempt.",
+    "title": "Commit convention",
+    "label": "Convention for commit titles",
+    "patternHint": "A JavaScript expression that the commit title must match."
+  },
+  "start": {
+    "title": "Starting point",
+    "scratchHint": "The tool writes a starter monorepo, with the first API of the project, and commits it.",
+    "linkHint": "A monorepo created by the tool, or written by hand with its conventions: the tool takes all its branches.",
+    "noRemoteHint": "Without a remote repository, the code lives only on the execution server: the tool will remind you until it is linked."
+  },
+  "loading": "Loading the repository…",
+  "failed": "The repository could not be read: the tool's server did not respond.",
+  "none": "This project has no repository yet.",
+  "creating": "Creating the repository…"
+}

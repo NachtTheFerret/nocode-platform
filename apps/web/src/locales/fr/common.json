@@ -1,5 +1,124 @@
 {
   "nav": {
-    "settings": "Réglages"
-  }
+    "settings": "Réglages",
+    "project": "Vue du projet",
+    "mergeRequests": "Demandes de fusion",
+    "editor": "Éditeur",
+    "projectSettings": "Réglages du projet",
+    "dashboard": "Tableau de bord",
+    "monitoring": "Monitoring",
+    "flow": "Flux",
+    "workflows": "Workflows",
+    "runs": "Runs",
+    "events": "Événements",
+    "database": "Base de données",
+    "applications": "Applications",
+    "projects": "Projets"
+  },
+  "appName": "Outil no-code",
+  "upcoming": "À venir",
+  "actions": {
+    "close": "Fermer",
+    "cut": "Couper",
+    "copy": "Copier",
+    "paste": "Coller",
+    "retrying": "Nouvel essai…",
+    "retry": "Réessayer",
+    "backToProjects": "Revenir aux projets",
+    "backHome": "Revenir à l'accueil",
+    "cancel": "Annuler",
+    "newProject": "Nouveau projet",
+    "save": "Enregistrer",
+    "openEditor": "Ouvrir l'éditeur",
+    "replace": "Remplacer"
+  },
+  "loading": {
+    "projects": "Chargement des projets…",
+    "default": "Chargement…",
+    "project": "Chargement du projet…"
+  },
+  "failed": {
+    "projects": "Les projets n'ont pas pu se charger.",
+    "project": "Le projet n'a pas pu se charger.",
+    "environment": "L'environnement n'a pas pu se charger.",
+    "server": "Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.",
+    "page": "Cette page n'a pas pu se charger.",
+    "unreachable": "Le serveur ne répond pas : réessayez.",
+    "status": "Le serveur a répondu {{status}}."
+  },
+  "missing": {
+    "project": "Projet introuvable",
+    "environment": "Environnement introuvable",
+    "projectHint": "Ce projet n'existe pas, ou plus.",
+    "environmentHint": "Cet environnement n'existe pas, ou plus.",
+    "page": "Page introuvable",
+    "pageHint": "Il n'y a pas de page ici : le lien est peut-être ancien, ou l'adresse mal recopiée."
+  },
+  "words": {
+    "project": "Projet",
+    "environment": "Environnement",
+    "error": "Erreur",
+    "warning": "Avertissement"
+  },
+  "technicalDetail": "Détail technique : <code>{{detail}}</code>",
+  "copy": {
+    "failed": "La copie a échoué",
+    "id": "Copier l'identifiant",
+    "done": "Copié"
+  },
+  "drawer": {
+    "resize": "Glisser pour changer la largeur, double-clic pour la largeur d'origine"
+  },
+  "sortBy": "Trier par {{label}}",
+  "stale": {
+    "projects": "Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "project": "Le projet n'a pas pu être relu : il est montré tel qu'il était."
+  },
+  "fields": {
+    "group": "Groupe",
+    "name": "Nom",
+    "folder": "Dossier",
+    "type": "Type",
+    "description": "Description",
+    "actions": "Actions",
+    "branch": "Branche"
+  },
+  "groupNamed": "Groupe {{name}}",
+  "noGroup": "Sans groupe",
+  "application": {
+    "upcoming": "À venir : pas encore de dossier dans le dépôt",
+    "noFolder": "Pas de dossier dans le dépôt",
+    "noRepository": "Ce projet n'a pas encore de dépôt : ses applications viendront de ses dossiers apps/*.",
+    "notDeployed": "Non déployée"
+  },
+  "saved": "Enregistré.",
+  "saving": "Enregistrement…",
+  "defaultBranch": "par défaut",
+  "branchProtected": "{{branch}} (protégée)",
+  "creating": "Création…",
+  "labelled": "{{label}} : {{text}}",
+  "afterLabel": " : {{text}}",
+  "counts": {
+    "application_one": "{{count, number}} application",
+    "application_many": "{{count, number}} applications",
+    "application_other": "{{count, number}} applications",
+    "workflow_one": "{{count, number}} workflow",
+    "workflow_many": "{{count, number}} workflows",
+    "workflow_other": "{{count, number}} workflows",
+    "event_one": "{{count, number}} événement",
+    "event_many": "{{count, number}} événements",
+    "event_other": "{{count, number}} événements",
+    "table_one": "{{count, number}} table",
+    "table_many": "{{count, number}} tables",
+    "table_other": "{{count, number}} tables",
+    "function_one": "{{count, number}} fonction",
+    "function_many": "{{count, number}} fonctions",
+    "function_other": "{{count, number}} fonctions",
+    "environment_one": "{{count, number}} environnement",
+    "environment_many": "{{count, number}} environnements",
+    "environment_other": "{{count, number}} environnements"
+  },
+  "yes": "oui",
+  "no": "non",
+  "checking": "Vérification…"
 }

@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { Fragment, useRef } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { DialogShell } from "#src/components/ui/dialog";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -15,6 +16,7 @@ import { usePreference } from "#src/lib/preferences";
  * A letter pressed alone is written as it is typed, « j »; with Ctrl, as on the key, « Ctrl K ».
  */
 function Keys({ keys }: { keys: string }) {
+  const { t } = useTranslation("shell");
   const chords = keys.split(" ");
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
@@ -22,7 +24,9 @@ function Keys({ keys }: { keys: string }) {
         const label = keyLabel(chord);
         return (
           <Fragment key={index}>
-            {index > 0 && <span className="text-xs text-muted-foreground">puis</span>}
+            {index > 0 && (
+              <span className="text-xs text-muted-foreground">{t("shortcuts.then")}</span>
+            )}
             <Kbd>{/^[A-Z]$/.test(label) ? label.toLowerCase() : label}</Kbd>
           </Fragment>
         );
@@ -42,6 +46,7 @@ export function ShortcutsDialog({
   /** Where the focus goes when it closes. */
   finalFocus?: () => HTMLElement | boolean;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const shortcuts = usePreference((preferences) => preferences.shortcuts);
   // A sheet to read: it opens with the focus on its title, which a screen reader reads, and no
   // ring on its close button until Tab brings the focus there.
@@ -59,25 +64,29 @@ export function ShortcutsDialog({
     >
       <div className="flex items-center justify-between gap-3">
         <Dialog.Title ref={title} tabIndex={-1} className="text-base font-semibold outline-none">
-          Raccourcis clavier
+          {t("shortcuts.title")}
         </Dialog.Title>
-        <Dialog.Close render={<IconButton size="icon-sm" label="Fermer" />}>
+        <Dialog.Close render={<IconButton size="icon-sm" label={t("common:actions.close")} />}>
           <X aria-hidden />
         </Dialog.Close>
       </div>
       {!shortcuts && (
         <p className="mt-2 text-sm text-status-waiting">
-          Les raccourcis à une touche sont désactivés dans les{" "}
-          <Link to="/settings" className={sentenceLink} onClick={() => onOpenChange(false)}>
-            réglages
-          </Link>
-          .
+          <Trans
+            t={t}
+            i18nKey="shortcuts.off"
+            components={{
+              link: (
+                <Link to="/settings" className={sentenceLink} onClick={() => onOpenChange(false)} />
+              ),
+            }}
+          />
         </p>
       )}
       {KEYMAP_GROUPS.map((group) => (
-        <section key={group.title} className="mt-4">
+        <section key={group.name} className="mt-4">
           <h2 className="mb-1.5 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            {group.title}
+            {t(`shortcuts.groups.${group.name}`)}
           </h2>
           {/* One width for the keys of every group: the descriptions start at one place. */}
           <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-sm">
@@ -86,7 +95,7 @@ export function ShortcutsDialog({
                 <dt>
                   <Keys keys={KEYMAP[name].keys} />
                 </dt>
-                <dd className="text-muted-foreground">{KEYMAP[name].label}</dd>
+                <dd className="text-muted-foreground">{t(`shortcuts.names.${name}`)}</dd>
               </div>
             ))}
           </dl>

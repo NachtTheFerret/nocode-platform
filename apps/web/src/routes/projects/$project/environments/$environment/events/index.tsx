@@ -11,7 +11,7 @@ import {
   Loading,
   MissingEnvironment,
   StaleNotice,
-  TOOL_FAILED,
+  toolFailed,
 } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { type Crumb, environmentCrumbs, PageHeader } from "#src/components/page-header";
@@ -108,7 +108,7 @@ function EventsBody({
             <p className="text-sm text-muted-foreground">{countOf(events.length, "événement")}</p>
           )}
         </div>
-        <StaleNotice query={plan} why={TOOL_FAILED}>
+        <StaleNotice query={plan} why={toolFailed()}>
           Les descriptions n'ont pas pu être relues : les événements sont montrés tels qu'ils
           étaient.
         </StaleNotice>

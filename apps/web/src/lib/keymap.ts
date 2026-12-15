@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { i18n } from "#src/i18n/i18n";
 import { getPreferences } from "#src/lib/preferences";
 
 // One keymap for the whole app, written once: the shortcuts sheet lists it, and every page binds
@@ -9,51 +10,48 @@ import { getPreferences } from "#src/lib/preferences";
 export interface Shortcut {
   /** `mod+k`, `?`, `j`, `g r`: a sequence is two keys within a second. */
   keys: string;
-  label: string;
 }
 
+/** What each does is said in shell.json, `shortcuts.names`, by the same name. */
 export const KEYMAP = {
-  palette: {
-    keys: "mod+k",
-    label: "Ouvrir la palette : aller à un projet, un environnement, un run",
-  },
-  shortcuts: { keys: "?", label: "Afficher les raccourcis" },
-  sidebar: {
-    keys: "mod+b",
-    label: "Replier ou déplier la barre latérale ; sur un écran étroit, ouvrir la navigation",
-  },
-  home: { keys: "g h", label: "Aller à l'accueil" },
-  overview: { keys: "g o", label: "Aller au tableau de bord de l'environnement" },
-  flux: { keys: "g f", label: "Aller au flux de l'environnement" },
-  workflows: { keys: "g w", label: "Aller aux workflows de l'environnement" },
-  runs: { keys: "g r", label: "Aller aux runs de l'environnement" },
-  settings: { keys: "g s", label: "Aller aux réglages" },
-  next: { keys: "j", label: "Run suivant de la liste" },
-  previous: { keys: "k", label: "Run précédent de la liste" },
-  open: { keys: "enter", label: "Ouvrir le run choisi en pleine page" },
-  close: { keys: "escape", label: "Fermer le panneau du run" },
-  copy: { keys: "c", label: "Copier l'identifiant du run choisi" },
-  newer: { keys: "[", label: "Page de runs plus récents" },
-  older: { keys: "]", label: "Page de runs plus anciens" },
-  refresh: { keys: "r", label: "Relire maintenant" },
+  palette: { keys: "mod+k" },
+  shortcuts: { keys: "?" },
+  sidebar: { keys: "mod+b" },
+  home: { keys: "g h" },
+  overview: { keys: "g o" },
+  flux: { keys: "g f" },
+  workflows: { keys: "g w" },
+  runs: { keys: "g r" },
+  settings: { keys: "g s" },
+  next: { keys: "j" },
+  previous: { keys: "k" },
+  open: { keys: "enter" },
+  close: { keys: "escape" },
+  copy: { keys: "c" },
+  newer: { keys: "[" },
+  older: { keys: "]" },
+  refresh: { keys: "r" },
   // The editor's: CodeMirror binds those of the code (F-raccourcis), the pane Ctrl S.
-  save: { keys: "mod+s", label: "Enregistrer le brouillon tout de suite" },
-  find: { keys: "mod+f", label: "Chercher dans le fichier" },
-  searchFiles: { keys: "mod+shift+f", label: "Chercher dans les fichiers de la branche" },
-  explorer: { keys: "mod+shift+e", label: "Revenir à l'explorateur des fichiers" },
-  format: { keys: "shift+alt+f", label: "Formater le fichier" },
-  comment: { keys: "mod+/", label: "Commenter ou décommenter les lignes" },
-  definition: { keys: "f12", label: "Aller à la définition (ou Ctrl et un clic sur le nom)" },
-  references: { keys: "shift+f12", label: "Trouver les références" },
-  rename: { keys: "f2", label: "Renommer le symbole" },
-  cut: { keys: "mod+x", label: "Couper" },
-  copyCode: { keys: "mod+c", label: "Copier" },
-  paste: { keys: "mod+v", label: "Coller" },
+  save: { keys: "mod+s" },
+  find: { keys: "mod+f" },
+  searchFiles: { keys: "mod+shift+f" },
+  explorer: { keys: "mod+shift+e" },
+  format: { keys: "shift+alt+f" },
+  comment: { keys: "mod+/" },
+  definition: { keys: "f12" },
+  references: { keys: "shift+f12" },
+  rename: { keys: "f2" },
+  cut: { keys: "mod+x" },
+  copyCode: { keys: "mod+c" },
+  paste: { keys: "mod+v" },
 } satisfies Record<string, Shortcut>;
 
-export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] = [
+export const KEYMAP_GROUPS: {
+  name: "everywhere" | "runs" | "editor";
+  keys: (keyof typeof KEYMAP)[];
+}[] = [
   {
-    title: "Partout",
+    name: "everywhere",
     keys: [
       "palette",
       "shortcuts",
@@ -67,11 +65,11 @@ export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] =
     ],
   },
   {
-    title: "Liste des runs",
+    name: "runs",
     keys: ["next", "previous", "open", "close", "copy", "newer", "older", "refresh"],
   },
   {
-    title: "Éditeur",
+    name: "editor",
     keys: [
       "save",
       "find",
@@ -91,10 +89,34 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 /** The keys of the keymap that have a name: how it reads (`label`), and `aria-keyshortcuts`. */
 const KEY_NAMES = new Map<string, { label: string; aria: string }>([
   ["mod", isMac ? { label: "⌘", aria: "Meta" } : { label: "Ctrl", aria: "Control" }],
-  ["shift", { label: "Maj", aria: "Shift" }],
+  [
+    "shift",
+    {
+      get label() {
+        return i18n.t("shell:keys.shift");
+      },
+      aria: "Shift",
+    },
+  ],
   ["alt", isMac ? { label: "⌥", aria: "Alt" } : { label: "Alt", aria: "Alt" }],
-  ["enter", { label: "Entrée", aria: "Enter" }],
-  ["escape", { label: "Échap", aria: "Escape" }],
+  [
+    "enter",
+    {
+      get label() {
+        return i18n.t("shell:keys.enter");
+      },
+      aria: "Enter",
+    },
+  ],
+  [
+    "escape",
+    {
+      get label() {
+        return i18n.t("shell:keys.escape");
+      },
+      aria: "Escape",
+    },
+  ],
 ]);
 
 /** How a key reads on this machine: « Ctrl K » or « ⌘ K ». */
@@ -111,7 +133,7 @@ export function keyLabel(keys: string) {
         )
         .join(" "),
     )
-    .join(" puis ");
+    .join(` ${i18n.t("shell:shortcuts.then")} `);
 }
 
 /**

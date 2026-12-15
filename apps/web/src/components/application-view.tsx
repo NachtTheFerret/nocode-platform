@@ -21,7 +21,7 @@ import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
-import { STALE_HEALTH, UNVERIFIED, uncountedOf, upOf } from "#src/lib/environment";
+import { staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -200,7 +200,7 @@ export function ApplicationView({
       <>
         {head}
         {health.isError ? (
-          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+          <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
         ) : (
           <Loading>Vérification de l'application…</Loading>
         )}
@@ -209,8 +209,8 @@ export function ApplicationView({
   }
   // The data first: a check that fails after it keeps what it found, said stale.
   const stale = (
-    <StaleNotice query={health} why={UNVERIFIED}>
-      {STALE_HEALTH}
+    <StaleNotice query={health} why={unverified()}>
+      {staleHealth()}
     </StaleNotice>
   );
   if (mine && mine.state !== "up") {
@@ -345,7 +345,7 @@ export function ApplicationView({
         </LoadError>
       ) : !workflows.data && health.isError ? (
         // Not read while the check fails: the check is what to try again.
-        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : !workflows.data || !plan.data ? (
         <Loading>Chargement des workflows…</Loading>
       ) : (

@@ -9,11 +9,13 @@ import {
   Unplug,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { useGetRepository, useListProjects } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { useLocalKey } from "#src/components/local-link";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
+import { i18n } from "#src/i18n/i18n";
 import { overviewLink, placeOf, projectSettingsLink } from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
 import { ago, useNow } from "#src/lib/time";
@@ -68,8 +70,8 @@ export function repositoryBadges(
         key: "repository",
         tone: "warning",
         icon: <FolderGit2 aria-hidden />,
-        word: "Pas de dépôt",
-        message: "Ce projet n'a pas encore de dépôt : créez-le pour écrire son code.",
+        word: i18n.t("projects:status.noRepository"),
+        message: i18n.t("projects:status.noRepositoryHint"),
         link: settings,
       },
     ];
@@ -81,16 +83,15 @@ export function repositoryBadges(
           key: "server",
           tone: "danger",
           icon: <CircleX aria-hidden />,
-          word: "Serveur injoignable",
-          message:
-            "Le serveur d'exécution ne répond pas : les fichiers, Dev et les vérifications attendent qu'il revienne.",
+          word: i18n.t("projects:status.serverDown"),
+          message: i18n.t("projects:status.serverDownHint"),
           link: settings,
         }
       : {
           key: "server",
           tone: "ok",
           icon: <Server aria-hidden />,
-          message: "Serveur d'exécution : prêt",
+          message: i18n.t("projects:status.serverUp"),
           link: settings,
         };
   const remote = repository.remote;
@@ -100,9 +101,8 @@ export function repositoryBadges(
           key: "repository",
           tone: "warning",
           icon: <TriangleAlert aria-hidden />,
-          word: "Sans dépôt distant",
-          message:
-            "Le code n'existe que sur le serveur d'exécution : reliez un dépôt distant pour le garder ailleurs.",
+          word: i18n.t("projects:status.noRemote"),
+          message: i18n.t("projects:status.noRemoteHint"),
           link: settings,
         }
       : {
@@ -111,8 +111,11 @@ export function repositoryBadges(
           icon: <CloudCheck aria-hidden />,
           message:
             repository.fetchedAt === null
-              ? `Dépôt distant : ${remote.url}`
-              : `Dépôt distant : ${remote.url}, relu ${ago(repository.fetchedAt, now)}`,
+              ? i18n.t("projects:status.remote", { url: remote.url })
+              : i18n.t("projects:status.remoteRead", {
+                  url: remote.url,
+                  ago: ago(repository.fetchedAt, now),
+                }),
           link: settings,
         };
   return [server, depot];
@@ -163,8 +166,8 @@ function localBadges(state: LocalState): Badge[] {
           key: "local",
           tone: "neutral",
           icon: <Unplug aria-hidden />,
-          word: "Local non relié",
-          message: "Ce navigateur n'a pas la clé de Local : reliez-le depuis son tableau de bord.",
+          word: i18n.t("projects:status.localUnlinked"),
+          message: i18n.t("projects:status.localUnlinkedHint"),
           link: state.link,
         },
       ];
@@ -174,8 +177,8 @@ function localBadges(state: LocalState): Badge[] {
           key: "local",
           tone: "warning",
           icon: <Laptop aria-hidden />,
-          word: "Local non vérifié",
-          message: "Local n'a pas pu être vérifié : ce navigateur ne l'a pas lu.",
+          word: i18n.t("projects:status.localUnchecked"),
+          message: i18n.t("projects:status.localUncheckedHint"),
           link: state.link,
         },
       ];
@@ -185,7 +188,7 @@ function localBadges(state: LocalState): Badge[] {
           key: "local",
           tone: "ok",
           icon: <Laptop aria-hidden />,
-          message: "Local : connecté",
+          message: i18n.t("projects:status.localUp"),
           link: state.link,
         },
       ];
@@ -195,8 +198,10 @@ function localBadges(state: LocalState): Badge[] {
           key: "local",
           tone: "neutral",
           icon: <Unplug aria-hidden />,
-          word: "Local éteint",
-          message: `Local ne répond pas${state.url ? ` sur ${state.url}` : ""} : lancez pnpm dev.`,
+          word: i18n.t("projects:status.localOff"),
+          message: state.url
+            ? i18n.t("projects:status.localOffAt", { url: state.url })
+            : i18n.t("projects:status.localOffHint"),
           link: state.link,
         },
       ];
@@ -210,6 +215,7 @@ function localBadges(state: LocalState): Badge[] {
  * set. A phone shows only what is not well, an icon each.
  */
 export function ProjectStatus({ project, local }: { project: Project; local: boolean }) {
+  const { t } = useTranslation(["projects", "common"]);
   const repository = useGetRepository(project.id);
   const localState = useLocalState(project, local);
   const now = useNow();
@@ -226,7 +232,7 @@ export function ProjectStatus({ project, local }: { project: Project; local: boo
     // On a touch screen, the targets of 44 px of two badges of 32 px do not overlap.
     <div
       role="group"
-      aria-label="État du projet"
+      aria-label={t("status.label")}
       className="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3"
     >
       {shown.map((badge) => {
@@ -237,7 +243,11 @@ export function ProjectStatus({ project, local }: { project: Project; local: boo
             {...badge.link}
             title={badge.message}
             // Its name starts with the word it shows (WCAG 2.5.3), then says the whole message.
-            aria-label={badge.word ? `${badge.word} : ${badge.message}` : badge.message}
+            aria-label={
+              badge.word
+                ? t("common:labelled", { label: badge.word, text: badge.message })
+                : badge.message
+            }
             className={badgeClassName(badge.tone, worded)}
           >
             {badge.icon}

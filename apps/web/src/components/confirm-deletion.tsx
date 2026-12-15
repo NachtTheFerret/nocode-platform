@@ -1,18 +1,20 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { errorMessage } from "#src/components/form";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { i18n } from "#src/i18n/i18n";
 
 /** How to type a name exactly: with its capitals, said, since the test is case-sensitive. */
 function typeHint(name: string) {
   const capitals = name.match(/\p{Lu}/gu)?.length ?? 0;
   return capitals === 0
-    ? `Tapez ${name}.`
-    : `Tapez ${name}, avec ${capitals > 1 ? "ses majuscules" : "sa majuscule"}.`;
+    ? i18n.t("shell:confirmDeletion.hint", { name })
+    : i18n.t("shell:confirmDeletion.hintCapitals", { name, count: capitals });
 }
 
 /**
@@ -27,8 +29,7 @@ const onDialog = "dark:bg-destructive/15 dark:hover:bg-destructive/25";
  * page that follows gives it to its heading. A 404 is the caller's: it counts as deleted.
  */
 export function ConfirmDeletion({
-  what,
-  noun,
+  kind,
   name,
   forgets,
   keeps,
@@ -39,10 +40,8 @@ export function ConfirmDeletion({
   focusAfter,
   onDelete,
 }: {
-  /** « l'environnement », « le projet », « l'application ». */
-  what: string;
-  /** The label of the field of the name: « Nom de l'environnement ». */
-  noun: string;
+  /** What is deleted: each kind has its sentences, « Supprimer le projet X ? ». */
+  kind: "project" | "application";
   name: string;
   /** What the tool forgets, one item each. */
   forgets: ReactNode[];
@@ -62,6 +61,7 @@ export function ConfirmDeletion({
   focusAfter?: RefObject<HTMLElement | null>;
   onDelete: () => Promise<void>;
 }) {
+  const { t } = useTranslation(["shell", "common"]);
   const id = useId();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
@@ -99,13 +99,13 @@ export function ConfirmDeletion({
         requestAnimationFrame(() => focusAfter.current?.focus());
       }
     } catch (error) {
-      setFailure(`La suppression a échoué : ${errorMessage(error as Error)}`);
+      setFailure(t("confirmDeletion.failed", { reason: errorMessage(error as Error) }));
     } finally {
       setBusy(false);
     }
   };
 
-  const title = `Supprimer ${what} ${name} ?`;
+  const title = t(`confirmDeletion.${kind}.title`, { name });
   return (
     <>
       <Button variant={triggerVariant} aria-label={triggerLabel} onClick={() => close(true)}>
@@ -127,7 +127,7 @@ export function ConfirmDeletion({
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Étape {step}
+              {t("confirmDeletion.step", { step })}
             </p>
             <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
           </div>
@@ -135,7 +135,7 @@ export function ConfirmDeletion({
             <>
               <Dialog.Description render={<div />} className="flex flex-col gap-3 text-sm">
                 <div>
-                  <p>L'outil oubliera :</p>
+                  <p>{t("confirmDeletion.forgets")}</p>
                   <ul className="mt-1 list-disc pl-5">
                     {forgets.map((item, index) => (
                       <li key={index}>{item}</li>
@@ -146,9 +146,11 @@ export function ConfirmDeletion({
                 {again !== undefined && <p className="text-muted-foreground">{again}</p>}
               </Dialog.Description>
               <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-                <Dialog.Close render={<Button variant="ghost" />}>Annuler</Dialog.Close>
+                <Dialog.Close render={<Button variant="ghost" />}>
+                  {t("common:actions.cancel")}
+                </Dialog.Close>
                 <Button variant="destructive" className={onDialog} onClick={() => setStep(2)}>
-                  Je veux supprimer {name}
+                  {t("confirmDeletion.want", { name })}
                 </Button>
               </div>
             </>
@@ -167,11 +169,15 @@ export function ConfirmDeletion({
               }}
             >
               <Dialog.Description className="text-sm">
-                Pour confirmer, tapez le {noun.charAt(0).toLowerCase() + noun.slice(1)} :{" "}
-                <strong className="font-semibold">{name}</strong>
+                <Trans
+                  t={t}
+                  i18nKey={`confirmDeletion.${kind}.type`}
+                  values={{ name }}
+                  components={{ b: <strong className="font-semibold" /> }}
+                />
               </Dialog.Description>
               <Field>
-                <FieldLabel htmlFor={`${id}-name`}>{noun}</FieldLabel>
+                <FieldLabel htmlFor={`${id}-name`}>{t(`confirmDeletion.${kind}.field`)}</FieldLabel>
                 <Input
                   ref={field}
                   id={`${id}-name`}
@@ -190,7 +196,7 @@ export function ConfirmDeletion({
               )}
               <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
                 <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
-                  Annuler
+                  {t("common:actions.cancel")}
                 </Dialog.Close>
                 <Button
                   type="submit"
@@ -198,13 +204,11 @@ export function ConfirmDeletion({
                   className={onDialog}
                   disabled={!exact || busy}
                 >
-                  Supprimer {name}
+                  {t("confirmDeletion.delete", { name })}
                 </Button>
               </div>
               {!exact && (
-                <p className="text-xs text-muted-foreground">
-                  Le bouton s'active quand le nom est tapé en entier.
-                </p>
+                <p className="text-xs text-muted-foreground">{t("confirmDeletion.typeAll")}</p>
               )}
             </form>
           )}

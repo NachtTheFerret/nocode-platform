@@ -2,7 +2,9 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Code, List, Workflow } from "lucide-react";
 import { type ReactNode, useId } from "react";
+import { useTranslation } from "react-i18next";
 
+import { i18n } from "#src/i18n/i18n";
 import { type Preferences, setPreferences, usePreference } from "#src/lib/preferences";
 
 type View = Preferences["editorView"];
@@ -11,7 +13,9 @@ type View = Preferences["editorView"];
 const VIEWS: { value: View; label: string; icon: ReactNode; drawing: ReactNode }[] = [
   {
     value: "organigram",
-    label: "Organigramme",
+    get label() {
+      return i18n.t("projects:editorViews.organigram");
+    },
     icon: <Workflow aria-hidden />,
     // A step, two branches, the step where they meet.
     drawing: (
@@ -26,7 +30,9 @@ const VIEWS: { value: View; label: string; icon: ReactNode; drawing: ReactNode }
   },
   {
     value: "pile",
-    label: "Pile",
+    get label() {
+      return i18n.t("projects:editorViews.pile");
+    },
     icon: <List aria-hidden />,
     // The steps one under the other, one inside the step before it.
     drawing: (
@@ -40,7 +46,9 @@ const VIEWS: { value: View; label: string; icon: ReactNode; drawing: ReactNode }
   },
   {
     value: "code",
-    label: "Code",
+    get label() {
+      return i18n.t("projects:editorViews.code");
+    },
     icon: <Code aria-hidden />,
     // Lines of code, indented.
     drawing: (
@@ -60,6 +68,7 @@ const VIEWS: { value: View; label: string; icon: ReactNode; drawing: ReactNode }
  * changes it too, and it holds for every project.
  */
 export function EditorDefaults() {
+  const { t } = useTranslation("projects");
   const id = useId();
   const view = usePreference((preferences) => preferences.editorView);
   return (
@@ -68,7 +77,7 @@ export function EditorDefaults() {
       className="flex flex-col gap-3 rounded-xl border bg-card p-4"
     >
       <h2 id={`${id}-view`} className="text-base font-semibold">
-        Vue par défaut d'un workflow
+        {t("editorViews.title")}
       </h2>
       <RadioGroup
         value={view}
@@ -98,8 +107,7 @@ export function EditorDefaults() {
         ))}
       </RadioGroup>
       <p id={`${id}-where`} className="text-sm text-muted-foreground">
-        Gardée dans ce navigateur, pour tous les projets : la vue choisie dans l'éditeur la
-        remplace.
+        {t("editorViews.hint")}
       </p>
     </section>
   );

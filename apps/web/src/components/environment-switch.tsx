@@ -1,13 +1,14 @@
 import { Menu } from "@base-ui/react/menu";
 import { Link, useParams } from "@tanstack/react-router";
 import { Check, ChevronsUpDown, Layers } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { useListProjects, useReadEnvironmentHealth } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { type ApplicationLook, StateDisc } from "#src/components/sidebar-place";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
+import { i18n } from "#src/i18n/i18n";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
-import { countOf, plural } from "#src/lib/format";
 import { type EnvironmentSlugs, overviewLink, placeOf, runsLink } from "#src/lib/links";
 import { ROOMY, useMediaQuery } from "#src/lib/media";
 import { POLL_MS } from "#src/lib/polling";
@@ -24,35 +25,48 @@ export function overallOf(health: EnvironmentHealth | undefined, failed: boolean
     return {
       tone: "text-status-waiting",
       disc: "question",
-      words: "Non vérifié",
-      short: "Non vérifié",
+      words: i18n.t("environments:overall.notChecked"),
+      short: i18n.t("environments:overall.notChecked"),
     };
   }
   if (!health) {
     return {
       tone: "text-muted-foreground",
       disc: "dots",
-      words: "Vérification…",
-      short: "Vérification",
+      words: i18n.t("environments:overall.checkingNow"),
+      short: i18n.t("environments:overall.checking"),
     };
   }
   if (health.environment.state === "none") {
-    return { tone: "text-muted-foreground", disc: null, words: "Aucune API", short: "Aucune API" };
+    return {
+      tone: "text-muted-foreground",
+      disc: null,
+      words: i18n.t("environments:overall.noApi"),
+      short: i18n.t("environments:overall.noApi"),
+    };
   }
   const down = health.applications.filter((application) => application.state !== "up");
   if (health.environment.state === "unread" && down.length === health.applications.length) {
     return {
       tone: "text-status-failed",
       disc: "cross",
-      words: "Aucune application ne répond",
-      short: "Injoignable",
+      words: i18n.t("environments:overall.noAnswer"),
+      short: i18n.t("environments:problemShort.unreachable"),
     };
   }
   if (down.length === 0) {
-    return { tone: "text-status-completed", disc: null, words: "Répond", short: "Répond" };
+    return {
+      tone: "text-status-completed",
+      disc: null,
+      words: i18n.t("environments:overall.up"),
+      short: i18n.t("environments:overall.up"),
+    };
   }
   const first = down[0]!;
-  const words = `${health.applications.length - down.length} sur ${health.applications.length} répondent`;
+  const words = i18n.t("environments:overall.some", {
+    up: health.applications.length - down.length,
+    total: health.applications.length,
+  });
   if (first.state === "refused") {
     return { tone: "text-status-waiting", disc: "key", words, short: PROBLEM_SHORT.refused };
   }
@@ -70,6 +84,7 @@ export function overallOf(health: EnvironmentHealth | undefined, failed: boolean
  * goes to another page.
  */
 export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
+  const { t } = useTranslation(["environments", "common"]);
   const projects = useListProjects();
   const roomy = useMediaQuery(ROOMY);
   const project = projects.data?.projects.find((candidate) => candidate.slug === place.project);
@@ -83,7 +98,7 @@ export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
   if (roomy && project.environments.length <= 4) {
     return (
       <ul
-        aria-label="Environnement"
+        aria-label={t("common:words.environment")}
         className="flex min-w-0 items-center gap-0.5 rounded-md border p-0.5"
       >
         {project.environments.map((environment) => (
@@ -104,7 +119,7 @@ export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
   return (
     <MenuRoot>
       <Menu.Trigger
-        aria-label={`Environnement ${current.name} : changer d'environnement`}
+        aria-label={t("switch.label", { name: current.name })}
         // Its height from its line, never fixed: a box of a fixed height in the sticky header makes
         // Chromium scroll the page as it takes the focus.
         className="hit-area flex items-center gap-1 rounded-md border px-2 py-0.5 text-sm leading-6 font-medium [&_svg]:size-3.5"
@@ -125,7 +140,7 @@ export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
               {environment.name}
             </span>
             {environment === current && (
-              <Check aria-label="Environnement courant" className="size-4" />
+              <Check aria-label={t("switch.current")} className="size-4" />
             )}
           </Menu.Item>
         ))}
@@ -139,14 +154,11 @@ export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
  * counts for a screen reader, apart from the name: « Production 2 échecs en 24 h ».
  */
 export function FailureCount({ failed, hours }: { failed: number; hours: number }) {
+  const { t } = useTranslation("environments");
   return (
     <span className="font-mono text-xs text-status-failed">
       {" "}
-      {failed}
-      <span className="sr-only">
-        {" "}
-        {plural(failed, "échec")} en {hours} h
-      </span>
+      {failed} <span className="sr-only">{t("failuresAfterCount", { count: failed, hours })}</span>
     </span>
   );
 }
@@ -160,6 +172,7 @@ function Segment({
   environment: Environment;
   current: boolean;
 }) {
+  const { t } = useTranslation(["environments", "common"]);
   const other = placeOf(project, environment);
   const health = useReadEnvironmentHealth(other.projectId, other.environmentId, {
     // Read again at its pace: a failed read is said at once, not tried three times first.
@@ -173,10 +186,17 @@ function Segment({
   const failing = recent && recent.failed > 0 ? recent : null;
   const params = useParams({ strict: false }) as { runId?: string };
   const accent = accentOf(environment);
-  const Icon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
-  const said = `${environment.name} : ${look.words}${
-    failing ? `, ${countOf(failing.failed, "échec")} en ${failing.hours} h` : ""
-  }`;
+  const Icon = environment.icon ? PLACE_ICON[environment.icon] : Layers;
+  const said = t("common:labelled", {
+    label: environment.name,
+    text: failing
+      ? t("overall.withFailures", {
+          state: look.words,
+          count: failing.failed,
+          hours: failing.hours,
+        })
+      : look.words,
+  });
   const className = cn(
     "hit-area flex min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-3.5",
     current && "bg-sidebar-accent font-medium text-foreground",

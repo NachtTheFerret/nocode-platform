@@ -23,7 +23,7 @@ export function ProjectMark({
   className?: string;
 }) {
   const color = project.color ? PLACE_COLOR[project.color] : undefined;
-  const Icon = project.icon ? PLACE_ICON[project.icon].icon : undefined;
+  const Icon = project.icon ? PLACE_ICON[project.icon] : undefined;
   return (
     <span
       aria-hidden

@@ -1,4 +1,5 @@
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useProjectOf } from "#src/components/environment-state";
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/projects/$project/settings/")({
  * deletion; the default view of the editor; its repository.
  */
 function ProjectSettingsPage() {
+  const { t } = useTranslation(["projects", "common"]);
   const params = Route.useParams();
   const { tab } = Route.useSearch();
   // The repository was the section #depot of a page without tabs: a link kept from then opens it.
@@ -29,13 +31,16 @@ function ProjectSettingsPage() {
   const { projects, project, missing } = useProjectOf(params.project);
   return (
     <>
-      <PageTitle parts={["Réglages", project?.name]} />
+      <PageTitle parts={[t("common:nav.settings"), project?.name]} />
       <PageHeader
-        crumbs={[projectCrumb(params.project, { project, missing }), { label: "Réglages" }]}
+        crumbs={[
+          projectCrumb(params.project, { project, missing }),
+          { label: t("common:nav.settings") },
+        ]}
       />
       {project ? (
         <PageBody width="form" className="gap-4">
-          <PageHeading>Réglages du projet</PageHeading>
+          <PageHeading>{t("common:nav.projectSettings")}</PageHeading>
           {/* Another project, another form: what is typed belongs to the one it was typed for. */}
           <ProjectSettings
             key={project.id}
@@ -53,7 +58,7 @@ function ProjectSettingsPage() {
           />
         </PageBody>
       ) : (
-        <MissingProject query={projects} heading="Réglages du projet" width="form" />
+        <MissingProject query={projects} heading={t("common:nav.projectSettings")} width="form" />
       )}
     </>
   );

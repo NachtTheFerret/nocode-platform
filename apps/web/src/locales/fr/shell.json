@@ -1,0 +1,150 @@
+{
+  "nav": {
+    "label": "Navigation",
+    "close": "Fermer la navigation",
+    "expand": "Déplier la barre latérale",
+    "collapse": "Replier la barre latérale",
+    "goToWithKey": "Aller à… ({{key}})",
+    "goToHint": "Aller à un projet, un environnement ou un run",
+    "goTo": "Aller à…",
+    "shortcutsWithKey": "Raccourcis ({{key}})",
+    "shortcuts": "Raccourcis",
+    "open": "Ouvrir la navigation",
+    "skip": "Aller au contenu"
+  },
+  "place": {
+    "switchProject": "Changer de projet",
+    "currentProject": "Projet courant",
+    "allProjects": "Tous les projets",
+    "newProject": "Nouveau projet",
+    "consoleEnvironment": "{{name}}, environnement de la console",
+    "switchEnvironment": "Changer d'environnement",
+    "currentEnvironment": "Environnement courant",
+    "console": "Console",
+    "applicationsIn": "Applications dans {{environment}}",
+    "groupIn": "{{group}} dans {{environment}}"
+  },
+  "application": {
+    "notDeployed": "Non déployée",
+    "notChecked": "Non vérifiée",
+    "checkingNow": "Vérification…",
+    "checking": "Vérification",
+    "up": "Répond",
+    "upcomingHint": "À venir : pas encore de dossier dans le dépôt",
+    "failures_one": "{{state}} dans {{environment}}, {{count, number}} échec en 24 h",
+    "failures_many": "{{state}} dans {{environment}}, {{count, number}} échecs en 24 h",
+    "failures_other": "{{state}} dans {{environment}}, {{count, number}} échecs en 24 h",
+    "stateIn": "{{state}} dans {{environment}}"
+  },
+  "palette": {
+    "actions": {
+      "theme-dark": "Thème sombre",
+      "theme-light": "Thème clair",
+      "theme-system": "Thème du système",
+      "density-compact": "Densité compacte",
+      "density-comfort": "Densité confortable"
+    },
+    "hints": {
+      "action": "Action",
+      "file": "Fichier",
+      "page": "Page",
+      "project": "Projet",
+      "overview": "Vue d'ensemble",
+      "openRun": "Ouvrir ce run ici",
+      "noEnvironment": "Ouvrez d'abord un environnement"
+    },
+    "placeholderWithRun": "Projet, action, id de run…",
+    "runsOf": "{{project}} / {{environment}} › Runs",
+    "groups": {
+      "run": "Run",
+      "elements": "Éléments",
+      "files": "Fichiers",
+      "places": "Aller à",
+      "actions": "Actions"
+    },
+    "label": "Palette de commandes",
+    "searchWithRun": "Chercher un projet, un environnement, un élément, un fichier, une action, ou coller l'id d'un run",
+    "searchInProject": "Chercher un projet, un environnement, un élément, un fichier ou une action",
+    "search": "Chercher un projet, un environnement ou une action",
+    "empty": "Rien ne correspond.",
+    "keys": {
+      "choose": "<kbd>↑</kbd> <kbd2>↓</kbd2> choisir",
+      "open": "<kbd>Entrée</kbd> ouvrir",
+      "close": "<kbd>Échap</kbd> fermer"
+    },
+    "failed": "La palette n'a pas pu se charger.",
+    "placeholder": "Projet, action…"
+  },
+  "shortcuts": {
+    "then": "puis",
+    "title": "Raccourcis clavier",
+    "off": "Les raccourcis à une touche sont désactivés dans les <link>réglages</link>.",
+    "failed": "Les raccourcis n'ont pas pu se charger.",
+    "groups": {
+      "everywhere": "Partout",
+      "runs": "Liste des runs",
+      "editor": "Éditeur"
+    },
+    "names": {
+      "palette": "Ouvrir la palette : aller à un projet, un environnement, un run",
+      "shortcuts": "Afficher les raccourcis",
+      "sidebar": "Replier ou déplier la barre latérale ; sur un écran étroit, ouvrir la navigation",
+      "home": "Aller à l'accueil",
+      "overview": "Aller au tableau de bord de l'environnement",
+      "flux": "Aller au flux de l'environnement",
+      "workflows": "Aller aux workflows de l'environnement",
+      "runs": "Aller aux runs de l'environnement",
+      "settings": "Aller aux réglages",
+      "next": "Run suivant de la liste",
+      "previous": "Run précédent de la liste",
+      "open": "Ouvrir le run choisi en pleine page",
+      "close": "Fermer le panneau du run",
+      "copy": "Copier l'identifiant du run choisi",
+      "newer": "Page de runs plus récents",
+      "older": "Page de runs plus anciens",
+      "refresh": "Relire maintenant",
+      "save": "Enregistrer le brouillon tout de suite",
+      "find": "Chercher dans le fichier",
+      "searchFiles": "Chercher dans les fichiers de la branche",
+      "explorer": "Revenir à l'explorateur des fichiers",
+      "format": "Formater le fichier",
+      "comment": "Commenter ou décommenter les lignes",
+      "definition": "Aller à la définition (ou Ctrl et un clic sur le nom)",
+      "references": "Trouver les références",
+      "rename": "Renommer le symbole",
+      "cut": "Couper",
+      "copyCode": "Copier",
+      "paste": "Coller"
+    }
+  },
+  "keys": {
+    "shift": "Maj",
+    "enter": "Entrée",
+    "escape": "Échap"
+  },
+  "production": "prod",
+  "environmentNamed": "Environnement {{name}}",
+  "productionMark": "PROD",
+  "confirmDeletion": {
+    "hintCapitals_one": "Tapez {{name}}, avec sa majuscule.",
+    "hintCapitals_many": "Tapez {{name}}, avec ses majuscules.",
+    "hintCapitals_other": "Tapez {{name}}, avec ses majuscules.",
+    "failed": "La suppression a échoué : {{reason}}",
+    "step": "Étape {{step}}",
+    "forgets": "L'outil oubliera :",
+    "want": "Je veux supprimer {{name}}",
+    "delete": "Supprimer {{name}}",
+    "typeAll": "Le bouton s'active quand le nom est tapé en entier.",
+    "hint": "Tapez {{name}}.",
+    "project": {
+      "title": "Supprimer le projet {{name}} ?",
+      "type": "Pour confirmer, tapez le nom du projet : <b>{{name}}</b>",
+      "field": "Nom du projet"
+    },
+    "application": {
+      "title": "Supprimer l'application {{name}} ?",
+      "type": "Pour confirmer, tapez le nom de l'application : <b>{{name}}</b>",
+      "field": "Nom de l'application"
+    }
+  }
+}

@@ -1,339 +1,327 @@
 # @repo/generator
 
-Transforme une définition no-code (`packages/definition`) en un monorepo TypeScript complet,
-rangé comme un projet écrit à la main, et qui ne dépend pas de la plateforme.
+Turns a no-code definition (`packages/definition`) into a whole TypeScript monorepo, laid out like a
+project written by hand, which does not depend on the platform.
 
 ```bash
-pnpm --filter @repo/generator generate <dossier de la définition> <dossier du projet>
+pnpm --filter @repo/generator generate <folder of the definition> <folder of the project>
 ```
 
-Pnpm lance les commandes dans `packages/generator` : donnez des chemins absolus.
+pnpm runs the commands in `packages/generator`: give absolute paths.
 
-La commande valide la définition, génère le monorepo, formaté, et le fusionne dans le dossier du
-projet (créé s'il n'existe pas) avec ce que l'utilisateur y a modifié. Elle ne touche ni à la base,
-ni à git. Dans le dossier du projet, la première fois : `pnpm install` puis `pnpm bootstrap`, qui
-crée la première migration ; après une régénération : `pnpm install`, puis
-`pnpm --filter @repo/db db:generate` si une table a changé. Ce qu'elle doit savoir de la génération
-précédente (les versions des workflows, le contenu de chaque fichier généré) reste à côté de la
-définition, dans `generation.json` : jamais dans le projet.
+The command validates the definition, generates the monorepo, formatted, and merges it into the folder
+of the project (created if it does not exist) with what the user changed there. It touches neither the
+database nor git. In the folder of the project, the first time: `pnpm install` then `pnpm bootstrap`,
+which creates the first migration; after a regeneration: `pnpm install`, then
+`pnpm --filter @repo/db db:generate` if a table changed. What it must know of the previous generation
+(the versions of the workflows, the content of each generated file) stays next to the definition, in
+`generation.json`: never in the project.
 
-## La base des monorepos
+## The base of the monorepos
 
-`base/` contient tout ce qu'un monorepo généré a sans dépendre de la définition : la
-configuration de pnpm, Turborepo, TypeScript, oxlint et oxfmt, le Docker de développement, la CI
-GitHub, `pnpm bootstrap`, le modèle d'une API Nest et ses tests, et les packages `db`, `env`,
-`logger`, `queue` et `workflow`. Elle appartient à la plateforme : rien n'y vient du template des
-applications du propriétaire, et on la modifie directement ici.
+`base/` contains all that a generated monorepo has without depending on the definition: the
+configuration of pnpm, Turborepo, TypeScript, oxlint and oxfmt, the Docker for development, the GitHub
+CI, `pnpm bootstrap`, the model of a Nest API and its tests, and the packages `db`, `env`, `logger`,
+`queue` and `workflow`. It belongs to the platform: nothing in it comes from another template, and it
+is changed directly here.
 
-- **`base/apps/api` est le modèle des applications de type `api`** : il est copié dans
-  `apps/<id>` pour chaque application de ce type, avec `{{APP_NAME}}` (son `id`, aussi le nom de
-  son package) et `{{APP_PORT}}` (son `port`, 3000 par défaut). Son `package.json` reçoit les
-  packages des modules partagés qu'elle importe.
-- **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`,
-  avec ses tests de robustesse. Le générateur retire des projets des utilisateurs ces tests et ce
-  qu'eux seuls lisent (leur configuration, `.env.example`) : `pnpm bootstrap` n'y écrit donc pas de
-  `packages/workflow/.env`. `check-project` les garde et les fait tourner. Ce moteur évolue
-  indépendamment de celui de la plateforme. Il porte aussi ce que le code généré utilise :
-  `defineBlock`, `httpRequest`, `shownUrl` et `toResponse` (`@repo/workflow/runtime`).
-- **Deux fichiers changent de nom en sortant :** `gitignore` et `oxlint-config.ts`, qui
-  s'appliqueraient sinon à la plateforme.
-- **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom du projet (`name` de
+- **`base/apps/api` is the model of the applications of type `api`**: it is copied to `apps/<id>` for
+  each application of that type, with `{{APP_NAME}}` (its `id`, also the name of its package) and
+  `{{APP_PORT}}` (its `port`, 3000 by default). Its `package.json` receives the packages of the shared
+  modules it imports.
+- **The engine of the generated applications is a copy of their own,** in `base/packages/workflow`,
+  with its robustness tests. The generator removes these tests from users' projects, with what only they
+  read (their configuration, `.env.example`): so `pnpm bootstrap` writes no `packages/workflow/.env`
+  there. `check-project` keeps them and runs them. This engine evolves apart from that of the platform.
+  It also holds what the generated code uses: `defineBlock`, `httpRequest`, `shownUrl` and `toResponse`
+  (`@repo/workflow/runtime`).
+- **Two files change their name on the way out:** `gitignore` and `oxlint-config.ts`, which would
+  otherwise apply to the platform.
+- **`{{PROJECT_NAME}}` and `{{PROJECT_TITLE}}`** receive the name of the project (`name` in
   `project.json`).
-- **Le formatage se fait en mémoire,** avec le `.oxfmtrc.json` de la base : le projet n'a besoin de
-  rien d'installé pour être généré.
+- **Formatting happens in memory,** with the `.oxfmtrc.json` of the base: nothing needs to be installed
+  in the project to generate it.
 
-## Ce qui est écrit
+## What is written
 
-Chaque application a son dossier dans `apps/`. Une application sert les modules que liste son
-document (`apps/<id>.json`), avec leurs sous-modules ; l'application qui n'en liste aucun sert la
-racine et le reste. Dans une application, le code est rangé par module : un module est un dossier,
-et un sous-module un dossier dans un dossier.
+Each application has its folder in `apps/`. An application serves the modules its document lists
+(`apps/<id>.json`), with their submodules; the application that lists none serves the root and the rest.
+In an application, the code is laid out by module: a module is a folder, and a submodule a folder in a
+folder.
 
 ```
-apps/api/src/                    l'application principale
-├─ app.module.ts                 importe les modules de l'application, avec ce qu'a la racine
-├─ app.controller.ts             les routes de la racine
-├─ events/<event>.event.ts       les événements de la racine
+apps/api/src/                    the main application
+├─ app.module.ts                 imports the modules of the application, with what the root has
+├─ app.controller.ts             the routes of the root
+├─ events/<event>.event.ts       the events of the root
 ├─ workflows/
-│  ├─ <id>.workflow.ts           les workflows de la racine
-│  ├─ workflows.module.ts        le moteur, qui découvre les workflows des modules (base)
-│  └─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
-├─ identity.ts                   quelle application c'est : son id, son port, ce qu'elle sert
-├─ orders/                       le module orders
-│  ├─ orders.module.ts           ses workflows en providers, ses événements par forFeature
-│  ├─ orders.controller.ts       une route par workflow HTTP du module
+│  ├─ <id>.workflow.ts           the workflows of the root
+│  ├─ workflows.module.ts        the engine, which discovers the workflows of the modules (base)
+│  └─ workflow.decorator.ts      @Workflow and WorkflowRun (base)
+├─ identity.ts                   which application it is: its id, its port, what it serves
+├─ orders/                       the module orders
+│  ├─ orders.module.ts           its workflows as providers, its events by forFeature
+│  ├─ orders.controller.ts       one route per HTTP workflow of the module
 │  ├─ events/
-│  │  └─ order-created.event.ts  un événement par fichier
+│  │  └─ order-created.event.ts  one event per file
 │  ├─ workflows/
-│  │  └─ create-order.workflow.ts une classe @Workflow par fichier, et ses anciennes versions
+│  │  └─ create-order.workflow.ts one @Workflow class per file, and its older versions
 │  │                             (create-order.v1.workflow.ts)
-│  └─ blocks/                    ses blocs custom, écrits à la main
+│  └─ blocks/                    its custom blocks, written by hand
 └─ …
-apps/shipping/src/               une autre application, qui sert orders/shipping
-└─ orders/shipping/…             rangé de la même façon, dans son parent
-packages/orders/src/             ce que plusieurs applications utilisent du module orders
+apps/shipping/src/               another application, which serves orders/shipping
+└─ orders/shipping/…             laid out the same way, in its parent
+packages/orders/src/             what several applications use from the module orders
 ├─ events/order-created.event.ts
-└─ blocks/                       ses blocs, écrits à la main
+└─ blocks/                       its blocks, written by hand
 packages/db/src/
-├─ schema.ts                     les tables, et celles du moteur
-└─ tables/<table>.table.ts       une table Drizzle par document, à plat : la base est commune
+├─ schema.ts                     the tables, and those of the engine
+└─ tables/<table>.table.ts       one Drizzle table per document, flat: the database is shared
 ```
 
-Le suffixe du fichier dit ce qu'il contient (ADR 0020) : `.workflow.ts`, `.event.ts`, `.table.ts`.
-C'est ce que l'index des éléments lit. Chaque module range ses workflows dans `workflows/` et ses
-événements dans `events/` (ADR 0020, révision du 22 novembre 2026).
+The suffix of a file says what it contains (ADR 0020): `.workflow.ts`, `.event.ts`, `.table.ts`. The
+index of elements reads it. Each module keeps its workflows in `workflows/` and its events in `events/`
+(ADR 0020, revised on 22 November 2026).
 
-**Ce qu'une seule application utilise reste dans cette application ; ce que plusieurs utilisent va
-dans le package de son module** (`@repo/orders`, `@repo/orders-shipping` pour un sous-module,
-`@repo/shared` pour la racine). Un événement est utilisé par l'application de son module, et par
-celles dont un workflow le déclenche, l'émet ou l'attend ; un bloc, par l'application de son module
-et par celles qui l'appellent. Les tables restent toutes dans `packages/db`. Chaque module déclare
-au moteur de son application ses propres événements, et ceux des modules d'autres applications que
-ses workflows émettent, attendent ou qui les démarrent : `createEngine` refuse un workflow dont
-l'application ne déclare pas l'événement qui le démarre.
+**What only one application uses stays in that application; what several use goes in the package of its
+module** (`@repo/orders`, `@repo/orders-shipping` for a submodule, `@repo/shared` for the root). An event
+is used by the application of its module, and by those with a workflow that it starts, that emits it or
+waits for it; a block, by the application of its module and by those that call it. The tables all stay in
+`packages/db`. Each module declares to the engine of its application its own events, and those of the
+modules of other applications that its workflows emit, wait for or are started by: `createEngine` refuses
+a workflow whose application does not declare the event that starts it.
 
-**Chaque application a son moteur, qui ne prend que les runs de ses workflows**, réveillés par sa
-propre file (`wf-wake-<id>`). Le slug d'un workflow est unique dans le projet : le moteur reconnaît
-les runs de son application à leur slug et à leur version. Un événement passe d'une application à
-l'autre par la base : le dispatcher qui le traite crée les runs de toutes les applications,
-réveille ceux de la sienne, et le rattrapage des autres réveille les leurs (en une seconde). Les
-migrations s'appliquent au démarrage d'une seule application à la fois, sous un verrou Postgres.
-Les tests des applications passent l'un après l'autre : ils partagent la base de test.
+**Each application has its engine, which only takes the runs of its workflows**, woken through its own
+queue (`wf-wake-<id>`). The slug of a workflow is unique in the project: the engine knows the runs of its
+application by their slug and their version. An event goes from one application to another through the
+database: the dispatcher that handles it creates the runs of all the applications, wakes its own, and the
+catch-up of the others wakes theirs (within a second). The migrations are applied as one application at a
+time starts, under a Postgres lock. The tests of the applications run one after the other: they share the
+test database.
 
-**Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
-et implémente `run(input)`, son code, dont les étapes sont des méthodes `@Step` ; son module la déclare
-dans ses `providers`, et elle peut recevoir
-des services par injection (`@Inject`). Au démarrage, le moteur découvre les classes `@Workflow` des
-modules que l'application importe, et les événements qu'ils déclarent avec
-`WorkflowsModule.forFeature({ events })` : il n'y a pas de liste à tenir. Un contrôleur lance un
-workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements restent des constantes
-(`defineEvent`), un fichier chacun.
+**Workflows are Nest classes.** Each one is decorated with `@Workflow({ slug, trigger, input })` and
+implements `run(input)`, its code, whose steps are `@Step` methods; its module declares it in its
+`providers`, and it can receive services by injection (`@Inject`). As it starts, the engine discovers the
+`@Workflow` classes of the modules the application imports, and the events they declare with
+`WorkflowsModule.forFeature({ events })`: there is no list to keep. A controller runs a workflow with
+`this.workflows.run(CreateOrderWorkflow, body)`. The events stay constants (`defineEvent`), one file each.
 
-Le décorateur dit aussi ce que le workflow fait vu du dehors, pour l'API d'administration
-(`GET /admin/v1/app`) : sa documentation (`description`, le Markdown de la définition), le module
-où elle le range (`module`, rien à la racine), la route de son déclencheur HTTP (`route`), les
-événements que ses étapes émettent (`emits`) et ceux qu'elles attendent (`waits`), à toute
-profondeur, chacun une fois. Le moteur ne les reçoit pas : son déclencheur et son code restent ce
-qu'ils sont. `identity.ts`, écrit pour chaque application, dit son `id`, le port de son document
-et les modules qu'elle sert (`root` pour l'application principale).
+The decorator also says what the workflow does seen from outside, for the admin API
+(`GET /admin/v1/app`): its documentation (`description`, the Markdown of the definition), the module that
+holds it (`module`, nothing at the root), the route of its HTTP trigger (`route`), the events its steps
+emit (`emits`) and those they wait for (`waits`), at any depth, each once. The engine does not receive
+them: its trigger and its code stay what they are. `identity.ts`, written for each application, says its
+`id`, the port of its document and the modules it serves (`root` for the main application).
 
-Quelques noms sont pris : un module ne s'appelle pas `admin`, `app`, `database`, `env`, `health`,
-`logger` ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou
-`blocks` à aucun niveau. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`)
-sont refusés, comme un module partagé dont le package aurait le nom d'un package du projet (`db`,
-`queue`, `workflow`…) et une application qui aurait le nom du projet. Un workflow ne répond pas à
-une route de la base : `GET /health`, `/docs`, `/docs-json` ou `/docs-yaml`, quelles que soient la
-casse et une barre finale (une autre méthode sur ces chemins est acceptée), ni à aucune route sous
-`/admin`, quelle que soit sa méthode : c'est l'API d'administration de chaque API, décrite dans le
-README de son modèle. Un workflow HTTP ne porte pas non plus le nom d'une méthode de la base
-(`check-health` donnerait `checkHealth`, déjà l'opération de `/health` ; `admin-list-runs` ou
-`admin-test-start-run` donneraient celles de l'API d'administration et de son mode test). Ces
-refus arrivent ensemble, chacun avec son document ; ceux des packages partagés viennent une fois
-les autres levés.
+Some names are taken. A module is not called `admin`, `app`, `database`, `env`, `health`, `logger` or
+`valkey` at the root (`app.module.ts` already imports these modules), nor `workflows`, `events` or
+`blocks` at any level. Two modules that would give the same class (`shop-items` and `shop/items`) are
+refused, as are a shared module whose package would have the name of a package of the project (`db`,
+`queue`, `workflow`…) and an application with the name of the project. A workflow does not answer a route
+of the base: `GET /health`, `/docs`, `/docs-json` or `/docs-yaml`, whatever the case and a trailing slash
+(another method on these paths is accepted), nor any route under `/admin`, whatever its method: it is the
+admin API of each API, described in the README of its model. An HTTP workflow does not have the name of a
+method of the base either (`check-health` would give `checkHealth`, already the operation of `/health`;
+`admin-list-runs` or `admin-test-start-run` would give those of the admin API and its test mode). These
+refusals come together, each with its document; those of the shared packages come once the others are gone.
 
-## Régénérer : la fusion à trois
+## Regenerate: the three-way merge
 
-L'utilisateur peut modifier le code généré : la génération suivante garde ses modifications. Pour
-chaque fichier, elle compare trois versions : la base (ce que la génération précédente avait écrit,
-gardé par la plateforme dans `generation.json`), le fichier tel que le projet l'a laissé, et la
-nouvelle génération. C'est la fusion de `pnpm features update` du template, par `git merge-file`.
+Users may change the generated code: the next generation keeps their changes. For each file, it compares
+three versions: the base (what the previous generation wrote, kept by the platform in `generation.json`),
+the file as the project left it, and the new generation. It is the merge of `pnpm features update`, by
+`git merge-file`.
 
-| Le projet…                                                  | La génération…          | Résultat                                     |
-| ----------------------------------------------------------- | ----------------------- | -------------------------------------------- |
-| n'a pas touché au fichier                                   | le change               | Nouvelle version                             |
-| l'a modifié                                                 | ne le change pas        | Rien ne bouge                                |
-| l'a modifié                                                 | le change ailleurs      | Les deux modifications                       |
-| l'a modifié                                                 | change les mêmes lignes | Marqueurs de conflit, fichier signalé        |
-| l'a supprimé                                                | ne le change pas        | Il reste supprimé                            |
-| l'a supprimé                                                | le change               | Il reste supprimé, et c'est signalé          |
-| n'a pas touché au fichier                                   | ne l'écrit plus         | Supprimé : un workflow retiré ne laisse rien |
-| l'a modifié                                                 | ne l'écrit plus         | Gardé, et signalé                            |
-| a un fichier écrit à la main au même chemin                 | en écrit un nouveau     | Fusionné comme deux ajouts : conflit signalé |
-| a un dossier là où la génération a un fichier, ou l'inverse | y écrit                 | Rien n'est écrasé, c'est signalé             |
+| The project…                                                 | The generation…        | Result                                       |
+| ------------------------------------------------------------ | ---------------------- | -------------------------------------------- |
+| did not touch the file                                       | changes it             | New version                                  |
+| changed it                                                   | does not change it     | Nothing moves                                |
+| changed it                                                   | changes it elsewhere   | Both changes                                 |
+| changed it                                                   | changes the same lines | Conflict markers, file reported              |
+| deleted it                                                   | does not change it     | It stays deleted                             |
+| deleted it                                                   | changes it             | It stays deleted, and this is reported       |
+| did not touch the file                                       | no longer writes it    | Deleted: a removed workflow leaves nothing   |
+| changed it                                                   | no longer writes it    | Kept, and reported                           |
+| has a file written by hand at the same path                  | writes a new one       | Merged as two additions: conflict reported   |
+| has a folder where the generation has a file, or the reverse | writes there           | Nothing is overwritten, and this is reported |
 
-Ce que la génération n'a jamais écrit (les blocs, les tests écrits à la main) n'est pas touché. La
-commande donne la liste de ce qui est à regarder et sort en erreur ; `generation.json` avance
-quand même : le projet a le résultat, marqueurs compris, et la génération suivante part de
-celle-ci. Il est écrit d'un coup (un `.next` renommé) : une génération interrompue laisse le
-précédent, entier. Un fichier que la génération n'a pas pu écrire, parce que le projet a un
-dossier à sa place ou un fichier à la place de son dossier, garde sa base précédente, ou aucune :
-un nouveau fichier est écrit par la génération suivante une fois la place libre, et un fichier
-que le projet a remplacé reste retiré (signalé si la génération le change). Un dossier de projet
-absent ou vide reçoit tout, comme à la première génération ; les versions des workflows restent,
-pour les runs en cours. Les correctifs de la base, comme une évolution du moteur, arrivent par la
-même voie.
+What the generation never wrote (the blocks, the tests written by hand) is not touched. The command lists
+what needs a look and exits with an error; `generation.json` moves forward all the same: the project has
+the result, markers included, and the next generation starts from this one. It is written at once (a
+renamed `.next`): an interrupted generation leaves the previous one whole. A file the generation could not
+write, because the project has a folder in its place or a file in the place of its folder, keeps its
+previous base, or none: a new file is written by the next generation once the place is free, and a file the
+project replaced stays removed (reported if the generation changes it). A project folder that is missing or
+empty receives everything, as at the first generation; the versions of the workflows stay, for the runs in
+progress. The fixes of the base, such as a change of the engine, arrive the same way.
 
-## Mettre à jour le code de l'outil dans un projet
+## Update the tool's code in a project
 
-Un projet fait dans l'outil n'a pas de définition en JSON : son dépôt est la référence (ADR 0019).
-`toolFiles(titre, applications, options)` donne tous les fichiers que l'outil écrit aujourd'hui pour
-lui, son monorepo de départ et chacune de ses applications avec son port. L'API les compare au
-dernier commit de l'outil dans le dépôt, et ouvre une demande de fusion (ADR 0030). Ce qui change
-dans `base/` arrive donc aux projets existants : un fichier déplacé ou renommé ici est un fichier
-supprimé et un autre ajouté là-bas, où ce que le développeur y avait changé devient un conflit.
+A project made in the tool has no JSON definition: its repository is the reference (ADR 0019).
+`toolFiles(title, applications, options)` gives all the files the tool writes for it today, its starter
+monorepo and each of its applications with its port. The API compares them with the last commit of the tool
+in the repository, and opens a merge request (ADR 0030). What changes in `base/` therefore reaches existing
+projects: a file moved or renamed here is a file deleted and another added there, where what the developer
+had changed in it becomes a conflict.
 
-## Comment une définition devient du code
+## How a definition becomes code
 
-Le code est ordinaire (ADR 0023) : chaque étape qui a un effet est une méthode `@Step` de la classe, que
-`run(input)` appelle ; le reste du moteur est importé de `@repo/workflow`.
+The code is ordinary (ADR 0023): each step that has an effect is a `@Step` method of the class, which
+`run(input)` calls; the rest of the engine is imported from `@repo/workflow`.
 
 ```mermaid
 flowchart LR
-  D["Une étape du JSON"] --> Q{"Où ?"}
-  Q -->|"dans une transaction"| T["Une instruction de la méthode de la transaction"]
-  Q -->|"ailleurs"| S["Une méthode @Step, nommée par son id"]
+  D["A step of the JSON"] --> Q{"Where?"}
+  Q -->|"in a transaction"| T["A statement of the transaction's method"]
+  Q -->|"elsewhere"| S["A @Step method, named by its id"]
   S --> O["attempts, backoff, onFailure, undo, transactional"]
 ```
 
-- **Une méthode prend ce qu'elle utilise du code de `run`** : l'entrée, la valeur des étapes d'avant,
-  l'élément d'une boucle. Ses arguments sont typés : `Input`, `StepOutput<CheckoutWorkflow, "reserve">`
-  pour ce qu'une étape a rendu.
-- **Une `transaction` est une méthode `@Step({ transactional: true })`.** Ce qu'elle écrit est rendu
-  pour les étapes suivantes. **Une écriture seule** (`db.insert`, `db.update`) l'est aussi : elle part
-  avec l'enregistrement de son étape, une seule fois.
-- **La base des étapes est `WORKFLOW_DB`**, injectée : dans une étape transactionnelle, c'est la
-  transaction de l'étape.
-- **Un `undo` est une méthode `<id>Undo`**, que `@Step({ undo })` nomme : elle reçoit ce que l'étape a
-  rendu, puis ce qu'elle a pris, et ses étapes sont des méthodes, sous `undo:<clé de l'étape>`.
-- **Une boucle prend ses éléments d'une méthode `<id>Items`**, qui type son élément ; chaque tour a son
-  `group`, nommé `<id>[<index>]`, quand ses étapes enregistrent quelque chose. Une boucle dont les étapes
-  ne lisent pas l'élément le nomme `_<as>`.
-- **Un `try` est un `try` ordinaire, dans un `group` à son id** : un `rollback` dans son `catch` défait
-  les étapes qu'il a tentées.
-- **Dans un workflow durable, une expression qui décide d'un `if` ou d'une boucle est journalisée** : une
-  petite étape `step(id, …)` pour un `if`, la méthode `<id>Items` pour une boucle. Au rejeu, elle garde
-  sa valeur.
-- **Ce qui peut être `null` est lu avec `?.`** : un `db.get` sans `or_fail`, un `wait_for` expiré, une
-  étape ignorée avec `null`, et ce qu'une transaction ignorée aurait écrit, qui vaut `null`.
-- **Une référence devient un accès :** sous le premier segment, un index (`0`, `12`) lit un élément
-  de tableau, et toute autre clé, même commençant par un chiffre (`3ds`, `01`), une propriété :
-  `label.body.3ds.0` donne `label.body["3ds"][0]`.
-- **Une condition sur `null` devient `isNull` ou `isNotNull`** : `{ "col": null }` et
-  `{ "col": { "ne": null } }`, car `= NULL` et `<> NULL` ne sont jamais vrais en SQL.
-- **Les noms que le générateur choisit ont une majuscule** (`productsTable`, `Input`, `labelUndo`,
-  `roundsItems`) : les `id` des étapes et les variables de boucle, en snake_case, ne peuvent pas les
-  masquer. Les noms sans majuscule qu'il importe, reçoit ou donne à la classe (`input`, `z`, `eq`,
-  `sql`, `step`, `sleep`, `emit`, `group`, `rollback`, `run`, `db`…) sont refusés par la validation
-  comme nom d'étape ou de variable de boucle.
+- **A method takes what it uses from the code of `run`**: the input, the value of earlier steps, the item
+  of a loop. Its arguments are typed: `Input`, `StepOutput<CheckoutWorkflow, "reserve">` for what a step
+  returned.
+- **A `transaction` is a `@Step({ transactional: true })` method.** What it writes is returned for the
+  next steps. **A write on its own** (`db.insert`, `db.update`) is one too: it goes with the record of its
+  step, only once.
+- **The database of the steps is `WORKFLOW_DB`**, injected: in a transactional step, it is the transaction
+  of the step.
+- **An `undo` is a method `<id>Undo`**, named by `@Step({ undo })`: it receives what the step returned,
+  then what it took, and its steps are methods, under `undo:<key of the step>`.
+- **A loop takes its items from a method `<id>Items`**, which types its item; each turn has its `group`,
+  named `<id>[<index>]`, when its steps record something. A loop whose steps do not read the item names it
+  `_<as>`.
+- **A `try` is an ordinary `try`, in a `group` with its id**: a `rollback` in its `catch` undoes the steps
+  it attempted.
+- **In a durable workflow, an expression that decides an `if` or a loop is recorded**: a small step
+  `step(id, …)` for an `if`, the method `<id>Items` for a loop. On replay, it keeps its value.
+- **What may be `null` is read with `?.`**: a `db.get` without `or_fail`, an expired `wait_for`, a step
+  skipped with `null`, and what a skipped transaction would have written, which is `null`.
+- **A reference becomes an access:** under the first segment, an index (`0`, `12`) reads an item of an
+  array, and any other key, even one that starts with a digit (`3ds`, `01`), a property:
+  `label.body.3ds.0` gives `label.body["3ds"][0]`.
+- **A condition on `null` becomes `isNull` or `isNotNull`**: `{ "col": null }` and
+  `{ "col": { "ne": null } }`, because `= NULL` and `<> NULL` are never true in SQL.
+- **The names the generator chooses have a capital letter** (`productsTable`, `Input`, `labelUndo`,
+  `roundsItems`): the `id`s of the steps and the loop variables, in snake_case, cannot hide them. The names
+  without a capital that it imports, receives or gives to the class (`input`, `z`, `eq`, `sql`, `step`,
+  `sleep`, `emit`, `group`, `rollback`, `run`, `db`…) are refused by the validation as the name of a step or
+  of a loop variable.
 
-**Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : ce que sa méthode prend,
-les clés qui nomment un secret masquées (`token`, `password`, `secret`, `apiKey`, `authorization`,
-`cookie`), une adresse sans sa query, son fragment ni ses identifiants. Les `headers` d'un appel sont
-écrits dans sa méthode : le journal ne les montre pas.
+**The journal shows what each step works on** (`steps.input`): what its method takes, with the keys that
+name a secret hidden (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`), and an address
+without its query, its fragment or its credentials. The `headers` of a call are written in its method: the
+journal does not show them.
 
-Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps (`POST`, `PUT`,
-`PATCH`) ou de la query (`GET`, `DELETE`), où les nombres et les booléens sont convertis. Dans une
-réponse, un champ facultatif (une colonne ou une entrée facultative, un champ qui vaut `null` par
-défaut, une sortie qu'une étape `code` peut omettre) peut être `null` ou absent : une requête qui
-omet une entrée facultative que la réponse renvoie reçoit une réponse valide, pas une 500.
+An input comes from the path if its name is in it (`/orders/:id`), otherwise from the body (`POST`, `PUT`,
+`PATCH`) or the query (`GET`, `DELETE`), where numbers and booleans are converted. In a response, an optional
+field (an optional column or input, a field that is `null` by default, an output that a `code` step may
+leave out) may be `null` or absent: a request that leaves out an optional input that the response returns
+gets a valid response, not a 500.
 
-Une route sans paramètre répond avant une route à paramètre qui pourrait la prendre
-(`/orders/latest` avant `/orders/:id`, `/health` avant `/:slug`), quel que soit l'ordre des
-workflows et des modules : chaque application est créée avec
-`routeResolutionStrategy: "specificity"` (`APP_OPTIONS`, dans `app.setup.ts` de la base).
+A route without a parameter answers before a route with one that could take it (`/orders/latest` before
+`/orders/:id`, `/health` before `/:slug`), whatever the order of the workflows and the modules: each
+application is created with `routeResolutionStrategy: "specificity"` (`APP_OPTIONS`, in `app.setup.ts` of
+the base).
 
-## Les versions
+## The versions
 
-À chaque génération, chaque workflow est comparé à celui de la génération précédente.
+At each generation, each workflow is compared with that of the previous one.
 
-| Changement                                                                                        | Résultat                                                                |
-| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Ajouter une étape à la fin, modifier une durée, des valeurs, `retry`…                             | Même version : un run en cours peut continuer                           |
-| Retirer, déplacer, remplacer une étape ; changer son `op`, sa `table`, son `block` ou son `event` | Nouvelle version, l'ancienne reste dans le code                         |
-| Ajouter une étape dans un bloc                                                                    | Nouvelle version : au rejeu, elle passerait avant les suivantes         |
-| Changer la condition d'un `if` ou les éléments d'une boucle, sauf d'une expression à une autre    | Nouvelle version : au rejeu, le run prendrait une autre branche         |
-| Retirer un workflow, puis le recréer avec le même `id`                                            | Nouvelle version, après la dernière : la base a les runs des anciennes  |
-| Lire après une transaction une valeur qu'elle ne rendait pas                                      | Nouvelle version : ses runs en cours ne l'ont pas gardée                |
-| Changer le déclencheur d'un workflow durable, même vers HTTP                                      | Nouvelle version : ses runs en cours gardent l'ancienne                 |
-| Workflow HTTP à la génération précédente, même devenu durable                                     | Jamais de version : aucun run ne dure                                   |
-| Événement : autre chose qu'ajouter un champ optionnel, même retiré puis remis                     | Refusé                                                                  |
-| Retirer un événement, un bloc ou une table qu'une ancienne version utilise                        | Refusé, sur le document retiré : l'ancienne version ne compilerait plus |
+| Change                                                                                        | Result                                                                     |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Add a step at the end, change a duration, values, `retry`…                                    | Same version: a run in progress can go on                                  |
+| Remove, move or replace a step; change its `op`, `table`, `block` or `event`                  | New version, the old one stays in the code                                 |
+| Add a step inside a block                                                                     | New version: on replay, it would go before the next ones                   |
+| Change the condition of an `if` or the items of a loop, except from one expression to another | New version: on replay, the run would take another branch                  |
+| Remove a workflow, then create it again with the same `id`                                    | New version, after the last one: the database has the runs of the old ones |
+| Read after a transaction a value it did not return                                            | New version: its runs in progress did not keep it                          |
+| Change the trigger of a durable workflow, even to HTTP                                        | New version: its runs in progress keep the old one                         |
+| A workflow that was HTTP at the previous generation, even if now durable                      | Never a version: no run lasts                                              |
+| Event: anything other than adding an optional field, even removed then put back               | Refused                                                                    |
+| Remove an event, a block or a table that an old version uses                                  | Refused, on the removed document: the old version would no longer compile  |
 
-Un événement retiré de la définition reste pour toujours dans `generation.json`, sous sa dernière
-forme : ses émissions peuvent encore attendre dans la base du projet déployé. Remis avec le même
-`id`, même plusieurs générations après, il ne revient que sous une forme que ces émissions savent
-lire (la même, ou avec des champs optionnels en plus) ; toute autre forme est refusée.
+An event removed from the definition stays in `generation.json` forever, in its last shape: what was
+emitted may still wait in the database of the deployed project. Put back with the same `id`, even several
+generations later, it only returns in a shape that can read what was emitted (the same, or with more
+optional fields); any other shape is refused.
 
-L'ancienne version reste dans le même module, comme une classe à part : `FulfillOrderWorkflowV1`,
-dans `fulfill-order.v1.ts`. Un workflow dont l'`id` finit comme elle (`fulfill-order-v1`) garde sa
-propre classe, `FulfillOrderV1Workflow`.
+The old version stays in the same module, as a class apart: `FulfillOrderWorkflowV1`, in
+`fulfill-order.v1.ts`. A workflow whose `id` ends like it (`fulfill-order-v1`) keeps its own class,
+`FulfillOrderV1Workflow`.
 
-## Vérifier le code généré
+## Check the generated code
 
 ```bash
 pnpm --filter @repo/generator check-project [--keep]
 ```
 
-Génère le monorepo entier de la boutique et des définitions de `fixtures/operations` (un document
-par élément) dans `../nocode-check-project`, avec une deuxième API (`fixtures/shipping.json`) qui
-sert `orders/shipping`, puis le lance comme son utilisateur : `pnpm install`, `pnpm bootstrap`, et
-le check complet avec les tests du moteur, `fixtures/boutique.test.ts` et
-`fixtures/shipping.test.ts`. Il génère trois fois, comme un utilisateur qui régénère : d'abord avec
-l'ancienne version de `job-versioned` (`fixtures/job-versioned.before.json`) ; puis, après des
-modifications à la main, avec la version qui casse, et la fusion doit les garder sans conflit ;
-enfin de la même définition, qui ne doit rien changer. Il ajoute ensuite ce que l'utilisateur écrit
-à la main : le bloc `fixtures/send-invoice.ts` dans `packages/billing`, que `blocks` doit trouver
-avec son module et décrire comme la définition, et les tests.
+Generates the whole monorepo of the boutique and the definitions of `fixtures/operations` (one document per
+element) in `../nocode-check-project`, with a second API (`fixtures/shipping.json`) that serves
+`orders/shipping`, then starts it as its user would: `pnpm install`, `pnpm bootstrap`, and the full check
+with the tests of the engine, `fixtures/boutique.test.ts` and `fixtures/shipping.test.ts`. It generates
+three times, as a user who regenerates: first with the old version of `job-versioned`
+(`fixtures/job-versioned.before.json`); then, after changes by hand, with the version that breaks, and the
+merge must keep them without a conflict; last from the same definition, which must change nothing. It then
+adds what users write by hand: the block `fixtures/send-invoice.ts` in `packages/billing`, which `blocks`
+must find with its module and describe as the definition does, and the tests.
 
-Le projet a ses propres conteneurs, sur les ports 55432 et 56379 : l'infrastructure de la
-plateforme continue de tourner. Comptez quelques minutes ; à lancer avant de fusionner un
-changement du générateur. Le dossier est supprimé à la fin, sauf avec `--keep` ou en cas d'échec ;
-la commande suivante, lancée du même checkout, le supprime de toute façon.
+The project has its own containers, on ports 55432 and 56379: the infrastructure of the platform keeps
+running. It takes a few minutes; run it before merging a change of the generator. The folder is deleted at
+the end, except with `--keep` or after a failure; the next command started from the same checkout deletes it
+anyway.
 
-Une seule vérification tourne à la fois sur la machine, quel que soit le checkout : un verrou dans
-le dossier temporaire (`nocode-check-project-boutique.lock`), repris si son processus est mort.
-Elle refuse, sans rien toucher, si Docker ne répond pas ou si les conteneurs du projet Docker
-`boutique` appartiennent à un autre checkout : la lancer là-bas, ou
-`docker compose -p boutique down -v`.
+Only one check runs at a time on the machine, whatever the checkout: a lock in the temporary folder
+(`nocode-check-project-boutique.lock`), taken over if its process is dead. It refuses, without touching
+anything, if Docker does not respond or if the containers of the Docker project `boutique` belong to another
+checkout: run it there, or `docker compose -p boutique down -v`.
 
-## Blocs custom
+## Custom blocks
 
 ```bash
-pnpm --filter @repo/generator blocks <dossier du projet> <dossier de la définition>
+pnpm --filter @repo/generator blocks <folder of the project> <folder of the definition>
 ```
 
-Importe chaque fichier `.ts` des dossiers `blocks/` des applications et des packages des modules
-partagés, sauf leurs tests (`*.test.ts`), et écrit `blocks/<id>.json`, avec le module de son
-dossier (ou de son package) : l'éditeur construit son formulaire sans exécuter le code du projet.
-L'entrée y est décrite comme une étape la donne : un champ qui a une valeur par défaut n'est pas
-requis. Une date est décrite comme une chaîne `date-time` ; ce que JSON Schema ne sait pas dire
-(un `bigint`) comme une valeur quelconque. Un même `id` dans deux dossiers est refusé avant tout
-import : la commande nomme les dossiers et sort en erreur sans rien écrire. La version d'un
-document monte quand le nom, l'entrée ou la sortie du bloc change. Le projet doit être installé
-(`pnpm install`) : un bloc importe `zod` et `@repo/workflow/runtime` du projet.
+Imports each `.ts` file of the `blocks/` folders of the applications and of the packages of shared modules,
+except their tests (`*.test.ts`), and writes `blocks/<id>.json`, with the module of its folder (or of its
+package): the editor builds its form without running the code of the project. The input is described as a step
+gives it: a field with a default value is not required. A date is described as a `date-time` string; what JSON
+Schema cannot say (a `bigint`), as any value. The same `id` in two folders is refused before any import: the
+command names the folders and exits with an error without writing anything. The version of a document goes up
+when the name, the input or the output of the block changes. The project must be installed (`pnpm install`): a
+block imports `zod` and `@repo/workflow/runtime` from the project.
 
-## Limites
+## Limits
 
-- Une ancienne version reste dans le code pour toujours : la retirer quand plus aucun run ne
-  l'utilise (`draining`, `retired`) demande de lire la base du projet déployé.
-- Retirer une colonne qu'une ancienne version écrit ou filtre, ou changer les entrées d'un bloc
-  qu'elle appelle, n'est pas refusé : l'erreur n'apparaît qu'au `typecheck` du projet. Seuls un
-  événement, un bloc ou une table retirés le sont.
-- Les événements automatiques des tables (`orders.created`…) ne sont pas générés.
-- Une expression qui n'est pas du TypeScript arrête la génération, au formatage, avec le fichier
-  généré où elle est ; une erreur de type apparaît au `typecheck` du projet, dans le code généré.
-- Un bloc écrit à la main ne change pas de place tout seul : quand une deuxième application
-  l'appelle, il faut le déplacer dans le package de son module.
-- La base de test d'un développeur garde les runs qu'une application crée pour une autre : ils
-  s'exécutent aux tests suivants de celle-ci.
+- An old version stays in the code forever: removing it once no run uses it any more (`draining`, `retired`)
+  requires reading the database of the deployed project.
+- Removing a column that an old version writes or filters on, or changing the inputs of a block it calls, is
+  not refused: the error only appears at the `typecheck` of the project. Only removing an event, a block or a
+  table is.
+- The automatic events of the tables (`orders.created`…) are not generated.
+- An expression that is not TypeScript stops the generation, at formatting, with the generated file it is in;
+  a type error appears at the `typecheck` of the project, in the generated code.
+- A block written by hand does not move by itself: when a second application calls it, move it to the package
+  of its module.
+- The test database of a developer keeps the runs that one application creates for another: they run during the
+  next tests of the latter.
 
-## Les fichiers
+## The files
 
-| Fichier dans `src/` | Rôle                                                                  |
-| ------------------- | --------------------------------------------------------------------- |
-| `generate.ts`       | L'ensemble : valide, compare, liste les fichiers                      |
-| `layout.ts`         | Où va chaque chose, et les noms déjà pris                             |
-| `monorepo.ts`       | La base, et le modèle copié pour chaque app                           |
-| `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…                            |
-| `workflow.ts`       | La classe `@Workflow` d'un workflow, ou d'une ancienne version gardée |
-| `controller.ts`     | Le contrôleur d'un module, et le fichier d'un événement               |
-| `fields.ts`         | Les tables Drizzle et les schémas Zod                                 |
-| `source.ts`         | Les valeurs de la définition écrites en code, et les imports          |
-| `names.ts`          | Les noms des variables, des classes et des fichiers                   |
-| `compare.ts`        | Ce qui casse les runs en cours                                        |
-| `read.ts`           | La lecture des documents                                              |
-| `project.ts`        | La fusion à trois dans un projet, et le formatage                     |
-| `blocks.ts`         | Les blocs custom : leurs dossiers, leurs fichiers, leur document      |
-| `check-project.ts`  | La vérification dans un vrai projet                                   |
-| `cli.ts`            | Les commandes                                                         |
-| `loader.ts`         | Les imports sans extension, pour les commandes                        |
+| File in `src/`     | Role                                                           |
+| ------------------ | -------------------------------------------------------------- |
+| `generate.ts`      | The whole: validates, compares, lists the files                |
+| `layout.ts`        | Where each thing goes, and the names already taken             |
+| `monorepo.ts`      | The base, and the model copied for each app                    |
+| `assembly.ts`      | The modules, `app.module.ts`, `schema.ts`…                     |
+| `workflow.ts`      | The `@Workflow` class of a workflow, or of an old version kept |
+| `controller.ts`    | The controller of a module, and the file of an event           |
+| `fields.ts`        | The Drizzle tables and the Zod schemas                         |
+| `source.ts`        | The values of the definition written as code, and the imports  |
+| `names.ts`         | The names of variables, classes and files                      |
+| `compare.ts`       | What breaks the runs in progress                               |
+| `read.ts`          | The reading of the documents                                   |
+| `project.ts`       | The three-way merge into a project, and the formatting         |
+| `blocks.ts`        | The custom blocks: their folders, their files, their document  |
+| `check-project.ts` | The check in a real project                                    |
+| `cli.ts`           | The commands                                                   |
+| `loader.ts`        | The imports without an extension, for the commands             |

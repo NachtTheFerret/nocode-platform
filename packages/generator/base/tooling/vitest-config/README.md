@@ -1,7 +1,7 @@
 # @repo/vitest-config
 
-`defineNodeConfig(dir)` : config Vitest des packages et apps testés contre de vrais services. Elle
-expose aux tests les fichiers `.env` du dossier et l'environnement du processus, chaque
-`DATABASE_URL*` pointé sur la base des tests (`app` → `app_test`) : les tests n'écrivent jamais
-dans les données de dev. `testDatabaseUrl` (`@repo/vitest-config/database`) fait ce changement,
-pour `db:migrate:test` aussi. Les décorateurs Nest fonctionnent sans plugin.
+`defineNodeConfig(dir)`: the Vitest config of the packages and apps tested against real services. It
+gives the tests the `.env` files of the folder and the environment of the process, with each
+`DATABASE_URL*` pointed at the test database (`app` → `app_test`): tests never write to the dev data.
+`testDatabaseUrl` (`@repo/vitest-config/database`) makes that change, for `db:migrate:test` too. Nest
+decorators work without a plugin.

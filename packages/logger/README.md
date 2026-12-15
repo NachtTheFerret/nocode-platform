@@ -1,7 +1,7 @@
 # @repo/logger
 
-Configuration Pino partagée : `createLoggerOptions(level)` (en-têtes sensibles masqués) et le
-bloc `loggerEnv()` (`LOG_LEVEL`). Utilisée par nestjs-pino dans les apps Nest.
+Shared Pino configuration: `createLoggerOptions(level)` (sensitive headers hidden) and the
+`loggerEnv()` block (`LOG_LEVEL`). nestjs-pino uses it in the Nest apps.
 
-Une requête figure dans les logs par son seul chemin, sans sa query ni son fragment, où peut se
-trouver un e-mail ou un jeton : `/orders?email=…` devient `/orders`.
+A request appears in the logs by its path alone, without its query or its fragment, where an email
+address or a token may be: `/orders?email=…` becomes `/orders`.

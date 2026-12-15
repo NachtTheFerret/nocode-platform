@@ -1484,9 +1484,9 @@ describe("generateMonorepo", () => {
     const readme = contentOf(generateMonorepo(boutique()).files, "README.md");
 
     expect(readme).toContain(
-      "Poussé sur GitHub, le dépôt fait la même chose à chaque push (`.github/workflows/ci.yml`).",
+      "Once on GitHub, the repository does the same at each push (`.github/workflows/ci.yml`).",
     );
-    expect(readme).not.toContain("La CI de GitHub fait la même chose");
+    expect(readme).not.toContain("GitHub CI does the same");
   });
 
   // The editor writes the binding of a read step before the step that uses it: committed in
@@ -1537,8 +1537,8 @@ describe("generateMonorepo", () => {
     const readme = contentOf(generateMonorepo(withShipping()).files, "README.md");
     const row = readme.split("\n").find((line) => line.startsWith("| `packages/<module>`"));
 
-    expect(row).toContain("événements (`src/events`)");
-    expect(row).toContain("blocs écrits à la main (`src/blocks`)");
+    expect(row).toContain("events (`src/events`)");
+    expect(row).toContain("blocks written by hand (`src/blocks`)");
   });
 
   it("refuses a project whose name gives no name for its folders", () => {
@@ -1582,7 +1582,7 @@ describe("generateMonorepo", () => {
     expect(readme).toContain("pnpm turbo run openapi --filter=shipping");
     expect(readme.match(/^.*\/admin\/v1.*$/gm)).toHaveLength(1);
     // The conventions before ADR 0020 and 0023 are gone: no blocks, no folder per kind of element.
-    expect(readme).not.toMatch(/blocks\/|blocs|workflows\/|events\//);
+    expect(readme).not.toMatch(/blocks\/|blocks|workflows\/|events\//);
     expect(readme.split("\n").length).toBeLessThanOrEqual(25);
   });
 

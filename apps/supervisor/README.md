@@ -1,35 +1,34 @@
 # @repo/supervisor
 
-Le processus de l'image de l'outil (ADR 0021), sous `tini`. Node le lance tel quel
-(`node src/main.ts`) : il n'a aucune dépendance.
+The process of the image of the tool (ADR 0021), under `tini`. Node runs it as is
+(`node src/main.ts`): it has no dependency.
 
-## Ce qu'il fait
+## What it does
 
-1. **Le volume** : les dossiers de `/data`, chacun à son propriétaire (`postgres`, `valkey`,
-   `caddy`), et `/data/secrets.json`, lisible par root seul, fait au premier démarrage.
-2. **Postgres** : `initdb` la première fois, ses règles d'accès (le superutilisateur par son
-   utilisateur système seul, les autres rôles avec un mot de passe, sur `127.0.0.1`), puis le rôle
-   `app_rw` et la base `nocode`, faits ou remis à jour à chaque démarrage.
-3. **Valkey** : sa configuration et ses utilisateurs (pas d'utilisateur par défaut ; celui de
-   l'API, `nocode`, par l'empreinte de son mot de passe), puis il attend qu'il écoute.
-4. **L'exécuteur, l'API et Caddy**, chacun avec le seul environnement qu'il lui faut : Caddy et
-   l'exécuteur ne voient aucun mot de passe de la base.
+1. **The volume**: the folders of `/data`, each with its owner (`postgres`, `valkey`, `caddy`), and
+   `/data/secrets.json`, which only root can read, made at the first start.
+2. **Postgres**: `initdb` the first time, its access rules (the superuser by its system user only,
+   the other roles with a password, on `127.0.0.1`), then the role `app_rw` and the database
+   `nocode`, made or updated at each start.
+3. **Valkey**: its configuration and its users (no default user; the one of the API, `nocode`, by the
+   hash of its password), then it waits for Valkey to listen.
+4. **The executor, the API and Caddy**, each with only the environment it needs: Caddy and the
+   executor see no password of the tool's database.
 
-Un service qui s'arrête repart après 1 s, puis une attente qui double à chaque arrêt de suite,
-jusqu'à 30 s ; une minute de marche la remet à 1 s. À l'arrêt du conteneur, il arrête Caddy, l'API
-et l'exécuteur, puis Valkey et Postgres, chacun en 8 s au plus.
+A service that stops starts again after 1 s, then after a wait that doubles at each stop in a row, up
+to 30 s; one minute of running puts it back to 1 s. When the container stops, it stops Caddy, the API
+and the executor, then Valkey and Postgres, each in 8 s at most.
 
-## Les secrets
+## The secrets
 
-`/data/secrets.json` garde les mots de passe de l'API et de l'exécuteur dans Postgres et Valkey,
-que chaque démarrage remet, et les deux secrets de l'API (`ENVIRONMENT_KEYS_SECRET`,
-`EXECUTOR_SECRET`). Le rôle de l'exécuteur, `nocode_executor`, ne fait que créer les rôles et les
-bases de Dev, et n'atteint que la base `postgres` ; son utilisateur Valkey, `executor`, ne fait
-que gérer les utilisateurs et vider les clés d'un projet supprimé. Un
-secret qui manque (un fichier d'une version plus ancienne) est fait ; une valeur abîmée arrête le
-démarrage, car en refaire une perdrait toutes les clés scellées.
+`/data/secrets.json` keeps the passwords of the API and the executor for Postgres and Valkey, which
+each start sets again, and the two secrets of the API (`ENVIRONMENT_KEYS_SECRET`, `EXECUTOR_SECRET`).
+The role of the executor, `nocode_executor`, only creates the roles and the databases of Dev, and
+reaches only the `postgres` database; its Valkey user, `executor`, only manages the users and clears
+the keys of a deleted project. A missing secret (a file from an older version) is made; a damaged
+value stops the start, because making a new one would lose every sealed key.
 
-## Développement
+## Development
 
-`pnpm --filter @repo/supervisor test` : les secrets, les configurations, la relance et l'arrêt de
-vrais processus Node. Le reste se vérifie dans l'image (`docs/user/installation.md`).
+`pnpm --filter @repo/supervisor test`: the secrets, the configurations, and the restart and stop of
+real Node processes. The rest is checked in the image (`docs/user/installation.md`).

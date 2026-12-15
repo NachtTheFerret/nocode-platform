@@ -1,18 +1,18 @@
 # @repo/queue
 
-Files BullMQ sur Valkey. Le moteur de workflows y réveille ses runs, une file par application
-(`wf-wake-<id>`) ; les runs eux-mêmes sont dans Postgres.
+BullMQ queues on Valkey. The workflow engine wakes its runs through them, with one queue per
+application (`wf-wake-<id>`); the runs themselves are in Postgres.
 
-- `createConnection(url, logger)` : connexion ioredis adaptée à BullMQ, qui dit au `logger`
-  quand Valkey tombe et quand il revient (une ligne chaque fois, pas une par reconnexion).
-  `pingConnection` et `closeConnection` n'attendent pas quand Valkey ne répond pas.
-- `defineJob(nom, schéma)` : une sorte de job, dans une file à son nom, sans `:` (un worker prend
-  tous les jobs de sa file). `createQueue(connexion)` donne cette file et son `add`, qui garde
-  dans Valkey les données telles que le schéma les rend, en JSON : sans les clés inconnues, avec
-  des valeurs par défaut fixées pour toutes les tentatives. Le worker les relit : le schéma doit
-  rendre tel quel ce qu'il a rendu (un `z.date()`, ou une transformation qui change encore la
-  valeur, est refusé dès `add` ; `z.coerce.date()` et `.trim()` passent). `add` échoue tout de suite si Valkey ne répond pas. `createWorker` les
-  valide de nouveau à la réception, et fait échouer aussitôt, sans autre tentative, un job qu'il
-  ne peut pas lire. Cinq tentatives ; un job fini est oublié, un job échoué reste une semaine.
-  Une file ou un worker relaie les erreurs de sa connexion : lui poser un écouteur `error`.
-- Une app bundlée qui utilise ce package déclare aussi `bullmq` et `ioredis`.
+- `createConnection(url, logger)`: an ioredis connection suited to BullMQ, which tells the `logger`
+  when Valkey goes down and when it comes back (one line each time, not one per reconnection).
+  `pingConnection` and `closeConnection` do not wait when Valkey does not respond.
+- `defineJob(name, schema)`: a kind of job, in a queue of the same name, without `:` (a worker takes
+  every job of its queue). `createQueue(connection)` gives that queue and its `add`, which keeps the
+  data in Valkey as the schema returns it, in JSON: without the unknown keys, and with default values
+  fixed for all the attempts. The worker reads it again: the schema must return what it returned
+  before, unchanged (a `z.date()`, or a transformation that changes the value again, is refused by
+  `add`; `z.coerce.date()` and `.trim()` pass). `add` fails at once if Valkey does not respond.
+  `createWorker` validates the data again on receipt, and fails a job it cannot read at once, with no
+  other attempt. Five attempts; a finished job is forgotten, a failed one stays for a week.
+  A queue or a worker relays the errors of its connection: give it an `error` listener.
+- A bundled app that uses this package also declares `bullmq` and `ioredis`.

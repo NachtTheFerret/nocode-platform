@@ -1,5 +1,5 @@
 # @repo/tsconfig
 
-Presets TypeScript : `base` (options communes, `rootDir` via `${configDir}`), `library`
-(packages, ES2025 sans DOM), `nest` (décorateurs, types `node`). Chaque package précise son environnement d'exécution : `types: ["node"]`, ou la
-lib `dom` s'il tourne aussi dans le navigateur.
+TypeScript presets: `base` (common options, `rootDir` through `${configDir}`), `library` (packages,
+ES2025 without the DOM), `nest` (decorators, `node` types). Each package says where it runs:
+`types: ["node"]`, or the lib `dom` if it also runs in the browser.

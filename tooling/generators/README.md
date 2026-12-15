@@ -1,16 +1,14 @@
 # @repo/generators
 
-Générateurs `turbo gen`, définis dans `turbo/generators/config.ts` avec des modèles
-Handlebars :
+`turbo gen` generators, defined in `turbo/generators/config.ts` with Handlebars templates:
 
-- `package` : package Just-in-Time dans `packages/`, pour Node ou universel.
-- `nest-app` : app NestJS dans `apps/` (Rspack, Vitest, env, Pino, `/health`, Dockerfile).
-- `vite-app` : SPA React dans `apps/` (TanStack Router et Query, Tailwind, Browser Mode,
-  Caddy).
+- `package`: a Just-in-Time package in `packages/`, for Node or universal.
+- `nest-app`: a NestJS app in `apps/` (Rspack, Vitest, env, Pino, `/health`, Dockerfile).
+- `vite-app`: a React SPA in `apps/` (TanStack Router and Query, Tailwind, Browser Mode, Caddy).
 
-Exemple : `pnpm turbo gen nest-app`, ou sans questions :
-`pnpm turbo gen nest-app --args mon-service 3002`, puis `pnpm install` et `pnpm bootstrap`
-(qui écrit le `.env` d'une app qui en a un).
+For example `pnpm turbo gen nest-app`, or without questions:
+`pnpm turbo gen nest-app --args my-service 3002`, then `pnpm install` and `pnpm bootstrap` (which
+writes the `.env` of an app that has one).
 
-La config ne doit importer aucune dépendance ESM (limite de `turbo gen`) : seulement des types.
-Les modèles sont exclus d'oxfmt, qui les prendrait pour du HTML Handlebars.
+The config must import no ESM dependency (a limit of `turbo gen`): only types. The templates are
+excluded from oxfmt, which would take them for Handlebars HTML.

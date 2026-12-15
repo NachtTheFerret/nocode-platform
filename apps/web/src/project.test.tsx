@@ -140,6 +140,48 @@ describe("the view of a project", () => {
       .toHaveAttribute("href", "/projects/boutique/environments/production/settings#site");
   });
 
+  // The tool gives the addresses of Dev: there is none to add (test of 2026-12-16, N3).
+  it("says why an application has no address in Dev, and offers to add none (N3)", async () => {
+    const [local, production] = boutique.environments;
+    const [api, site] = boutique.applications;
+    const projects = (missingSince: string | null) => ({
+      projects: [
+        {
+          ...boutique,
+          applications: [{ ...api!, missingSince }, site!],
+          environments: [
+            { ...local!, name: "Dev", slug: "dev", deployedByTool: true, deployments: [] },
+            production!,
+          ],
+        },
+      ],
+    });
+    worker.use(getListProjectsMockHandler(projects(null)));
+    const screen = await renderApp(page);
+
+    await expect
+      .element(
+        cellOf(screen, 1, 0).getByText("L'outil lui donnera son adresse au prochain déploiement."),
+      )
+      .toBeVisible();
+    await expect
+      .element(cellOf(screen, 2, 0).getByText("L'outil ne déploie pas encore les sites."))
+      .toBeVisible();
+    expect(cellOf(screen, 1, 0).getByRole("link").elements()).toEqual([]);
+
+    worker.use(getListProjectsMockHandler(projects("2026-12-16T10:00:00.000Z")));
+    for (const path of ["/projects/boutique/environments/dev/apps/api", "/projects/boutique"]) {
+      const waiting = await renderApp(path);
+      await expect
+        .element(
+          waiting
+            .getByRole("main")
+            .getByText("Elle y tournera dès que son code sera sur la branche de Dev."),
+        )
+        .toBeVisible();
+    }
+  });
+
   it("heads each environment with how it does, its failures, its dashboard and its settings", async () => {
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
@@ -219,6 +261,7 @@ describe("the view of a project", () => {
       getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
       getReadApplicationsMockHandler({
         branch: "main",
+        devBranch: null,
         problem: null,
         changed: false,
         applications,
@@ -252,6 +295,7 @@ describe("the view of a project", () => {
       getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
       getReadApplicationsMockHandler({
         branch: "main",
+        devBranch: null,
         problem: null,
         changed: false,
         applications,
@@ -265,7 +309,7 @@ describe("the view of a project", () => {
       .filter({ hasText: "apps/billing" });
 
     await expect
-      .element(row.getByText("À venir : pas encore de dossier dans le dépôt"))
+      .element(row.getByText("À venir : son code attend un commit ou une fusion"))
       .toBeVisible();
     // Not a folder gone: one still to come.
     expect(row.getByText("Pas de dossier dans le dépôt").elements()).toEqual([]);
@@ -276,7 +320,7 @@ describe("the view of a project", () => {
       .getByRole("link", { name: /^Facturation/ });
     await expect
       .element(link)
-      .toHaveAttribute("title", "Facturation · À venir : pas encore de dossier dans le dépôt");
+      .toHaveAttribute("title", "Facturation · À venir : son code attend un commit ou une fusion");
     await expect.element(link.getByText("À venir", { exact: true })).toBeVisible();
   });
 

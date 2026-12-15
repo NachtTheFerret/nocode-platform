@@ -362,8 +362,8 @@ export const createProjectSchema = newProjectSchema.extend({
 });
 
 /**
- * An application of a project: a folder `apps/<slug>` of the default branch of its repository,
- * with its name in the console and its group, which the code does not say.
+ * An application of a project: a folder `apps/<slug>` of its repository, on the default branch or
+ * on the one Dev runs, with its name in the console and its group, which the code does not say.
  */
 export const applicationSchema = z.object({
   id: z.uuid(),
@@ -374,12 +374,12 @@ export const applicationSchema = z.object({
   /** The group it is filed in, in its project; none: on its own. */
   group: z.string().nullable(),
   /**
-   * Since when the default branch has no folder for it that reads as an application, as the
-   * platform last read it; null while it has one, or before its repository is read.
+   * Since when neither branch has a folder for it that reads as an application, as the platform
+   * last read them; null while one has it, or before its repository is read.
    */
   missingSince: z.iso.datetime({ offset: true }).nullable(),
   /**
-   * Made in the console, its folder never yet read on the default branch (« À venir »): its
+   * Made in the console, its folder never yet read on these branches (« À venir »): its
    * `missingSince` is when it was made.
    */
   upcoming: z.boolean(),
@@ -436,12 +436,14 @@ export const unrecognisedFolderSchema = z.object({
 export const APPLICATIONS_READ_PROBLEMS = ["no_repository", "executor_unavailable"] as const;
 
 /**
- * The applications of a project, as the folders `apps/*` of its default branch have them, read
- * again: the rows follow them, a new folder taking a row, a folder gone leaving its own.
+ * The applications of a project, as the folders `apps/*` of its default branch and of Dev's have
+ * them, read again: the rows follow them, a new folder taking a row, a folder gone leaving its own.
  */
 export const applicationsReadSchema = z.object({
   /** The branch read: the default branch of the repository; null when none was read. */
   branch: z.string().nullable(),
+  /** The branch Dev runs, read too: an application made there runs before it is merged. */
+  devBranch: z.string().nullable(),
   problem: z.enum(APPLICATIONS_READ_PROBLEMS).nullable(),
   /** This read changed the applications: the project read before is out of date. */
   changed: z.boolean(),

@@ -64,6 +64,7 @@ import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
 import { wordsOf } from "#src/i18n/words";
+import { readApplicationsAgain } from "#src/lib/applications-read";
 import { diffLines } from "#src/lib/diff";
 import { fieldErrors } from "#src/lib/field-errors";
 import { sizeOf } from "#src/lib/format";
@@ -1742,6 +1743,7 @@ function MergeButton({
               void queryClient.invalidateQueries({
                 queryKey: getGetRepositoryQueryKey(project.id),
               });
+              void readApplicationsAgain(queryClient, project.id);
               setOpen(false);
             } catch (error) {
               setFailure(mergeRefusal(error));

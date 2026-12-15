@@ -96,10 +96,15 @@
   "groupNamed": "Group {{name}}",
   "noGroup": "No group",
   "application": {
-    "upcoming": "Coming soon: no folder in the repository yet",
+    "upcoming": "Coming soon: its code is waiting for a commit or a merge",
     "noFolder": "No folder in the repository",
     "noRepository": "This project has no repository yet: its applications will come from its apps/* folders.",
-    "notDeployed": "Not deployed"
+    "notDeployed": "Not deployed",
+    "byTool": {
+      "web": "The tool does not deploy sites yet.",
+      "next": "The tool will give it its address at the next deployment.",
+      "waiting": "It will run there as soon as its code is on the branch of {{environment}}."
+    }
   },
   "saved": "Saved.",
   "saving": "Saving…",

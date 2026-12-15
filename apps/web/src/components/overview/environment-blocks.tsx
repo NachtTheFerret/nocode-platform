@@ -18,6 +18,7 @@ import { Time } from "#src/components/time";
 import { Summary } from "#src/components/ui/disclosure";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
+import { awaitsTheTool } from "#src/lib/applications-read";
 import { isOutboxLate } from "#src/lib/engine";
 import { problemSaid, uncountedOf } from "#src/lib/environment";
 import { formatCount, listOf } from "#src/lib/format";
@@ -365,6 +366,7 @@ export function ApplicationCards({
           );
           const state = health.applications.find((item) => item.applicationId === application.id);
           const look = lookOf(deployment !== undefined, state, false);
+          const awaited = awaitsTheTool(environment, application);
           const Icon = application.type === "web" ? AppWindow : Server;
           return (
             <li
@@ -395,13 +397,17 @@ export function ApplicationCards({
                   <p className="text-sm text-muted-foreground">
                     {t("cards.notDeployedIn", { environment: environmentName })}
                   </p>
-                  <Link
-                    {...environmentSettingsLink(ids)}
-                    hash={application.slug}
-                    className={cn("hit-area self-start text-sm", sentenceLink)}
-                  >
-                    {t("cards.addAddress")}
-                  </Link>
+                  {awaited === undefined ? (
+                    <Link
+                      {...environmentSettingsLink(ids)}
+                      hash={application.slug}
+                      className={cn("hit-area self-start text-sm", sentenceLink)}
+                    >
+                      {t("cards.addAddress")}
+                    </Link>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{awaited}</p>
+                  )}
                 </>
               ) : (
                 <>

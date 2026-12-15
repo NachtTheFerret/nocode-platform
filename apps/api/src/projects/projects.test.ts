@@ -599,9 +599,13 @@ const A_SITE = JSON.stringify({ devDependencies: { vite: "^8.0.0" } });
  * A commit on the default branch of a project, as a developer pushes it: files written, or
  * deleted (null).
  */
-async function push(executor: FakeExecutor, id: string, files: Record<string, string | null>) {
+async function push(
+  executor: FakeExecutor,
+  id: string,
+  files: Record<string, string | null>,
+  branch = executor.workspaces.get(id)!.defaultBranch,
+) {
   const workspace = executor.workspaces.get(id)!;
-  const branch = workspace.defaultBranch;
   await executor.commit(id, {
     branch,
     parent: workspace.branches.get(branch) ?? null,
@@ -4405,6 +4409,7 @@ export const parcelsTable = snakeCase.table("parcels", {
     const read = async (id: string) =>
       (await api().get(`/projects/${id}/applications`).expect(200)).body as {
         branch: string | null;
+        devBranch: string | null;
         problem: string | null;
         changed: boolean;
         applications: {
@@ -4494,6 +4499,9 @@ export const parcelsTable = snakeCase.table("parcels", {
       );
 
       await push(executor, id, { "apps/shop/package.json": null });
+      // Dev runs it still, from its own branch.
+      expect(await read(id)).toMatchObject({ changed: false, devBranch: "dev" });
+      await push(executor, id, { "apps/shop/package.json": null }, "dev");
       const gone = await read(id);
       await push(executor, id, { "apps/shop/package.json": A_SITE });
       const back = await read(id);
@@ -4516,15 +4524,75 @@ export const parcelsTable = snakeCase.table("parcels", {
 
       const kept = await api().delete(`/projects/${id}/applications/${shop!.id}`).expect(409);
       await push(executor, id, { "apps/shop/package.json": "{" });
+      await api().delete(`/projects/${id}/applications/${shop!.id}`).expect(409);
+      await push(executor, id, { "apps/shop/package.json": "{" }, "dev");
       // Its folder no longer reads as an application: the deletion reads it again first.
       await api().delete(`/projects/${id}/applications/${shop!.id}`).expect(204);
       const after = await read(id);
 
       expect(kept.body.message).toBe(
-        "The default branch has its folder apps/shop: delete the folder first",
+        "The repository has its folder apps/shop: delete the folder first",
       );
       expect(after.applications).toEqual([]);
       expect(after.unrecognised).toEqual([{ folder: "shop", reason: "not_json" }]);
+    });
+
+    // It waited for a merge into the branch of Production (test of 2026-12-16, N3).
+    it("takes an application as soon as the branch of Dev has it, and runs it there (N3)", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      expect(await read(id)).toMatchObject({ branch: "main", devBranch: "dev" });
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ name: "Livraisons", slug: "deliveries", type: "api", port: 3001, branch: "dev" })
+        .expect(201);
+      expect(body.application.upcoming).toBe(true);
+      // On a branch neither Dev nor the repository starts from, it still waits.
+      await executor.createBranch(id, { name: "feature", from: "dev" });
+      await push(executor, id, { "apps/deliveries/package.json": AN_API }, "feature");
+      expect((await read(id)).changed).toBe(false);
+
+      await push(executor, id, { "apps/deliveries/package.json": AN_API }, "dev");
+      const there = await read(id);
+
+      expect(there.changed).toBe(true);
+      expect(there.applications.map(({ slug }) => slug)).toEqual(["shop", "deliveries"]);
+      expect(there.applications[1]).toMatchObject({ upcoming: false, missingSince: null });
+      await vi.waitFor(() => {
+        expect(executor.devs.get(id)?.apps.map((app) => app.id)).toEqual(["shop", "deliveries"]);
+      });
+      // Merged, it is the same one.
+      await push(executor, id, { "apps/deliveries/package.json": AN_API });
+      expect(await read(id)).toEqual({ ...there, changed: false });
+    });
+
+    it("says what a folder is as the branch of Dev has it, or the one that reads it", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await push(executor, id, {
+        "apps/panel/package.json": AN_API,
+        "apps/broken/package.json": "{",
+        "apps/tools/package.json": AN_API,
+      });
+      await push(
+        executor,
+        id,
+        {
+          "apps/panel/package.json": A_SITE,
+          "apps/broken/package.json": "{",
+          "apps/tools/package.json": "{",
+        },
+        "dev",
+      );
+
+      const { applications, unrecognised } = await read(id);
+
+      expect(applications.map(({ slug, type }) => [slug, type])).toEqual(
+        expect.arrayContaining([
+          ["shop", "api"],
+          ["panel", "web"],
+          ["tools", "api"],
+        ]),
+      );
+      expect(unrecognised).toEqual([{ folder: "broken", reason: "not_json" }]);
     });
 
     it("keeps the applications as last read without a repository, or with no executor answering", async () => {

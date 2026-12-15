@@ -481,7 +481,7 @@ function ApplicationRow({
   const Icon = application.type === "web" ? AppWindow : Server;
   // Its folder gone, or no longer an application: why, as the last read says it.
   const missing = application.missingSince !== null;
-  // Made here, its folder not yet on the default branch: « À venir », its name its own already.
+  // Made here, its folder not yet on a branch read: « À venir », its name its own already.
   const upcoming = application.upcoming;
   const reason = read?.unrecognised.find((folder) => folder.folder === application.slug)?.reason;
   const environments = deployedIn(project, application.id);
@@ -524,9 +524,10 @@ function ApplicationRow({
               <FolderX aria-hidden className="mt-px size-3.5 shrink-0" />
               <span>
                 {reason === undefined
-                  ? t("applications.folderGone", {
+                  ? t(read?.devBranch ? "applications.folderGoneBoth" : "applications.folderGone", {
                       folder: application.slug,
                       branch: read?.branch ?? t("common:defaultBranch"),
+                      dev: read?.devBranch,
                     })
                   : t("applications.unrecognised", { reason: t(`applications.reason.${reason}`) })}
               </span>
@@ -766,8 +767,8 @@ function MoveHandle({
 }
 
 /**
- * Where the applications come from: the folders apps/* of the default branch, or why they were not
- * read again.
+ * Where the applications come from: the folders apps/* of the default branch and of Dev's, or why
+ * they were not read again.
  */
 function ApplicationsSource({
   read,
@@ -782,7 +783,12 @@ function ApplicationsSource({
   const { t } = useTranslation(["projects", "common"]);
   return (
     <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-      <p>{t("applications.readFrom", { branch: read?.branch ?? t("common:defaultBranch") })}</p>
+      <p>
+        {t(read?.devBranch ? "applications.readFromBoth" : "applications.readFrom", {
+          branch: read?.branch ?? t("common:defaultBranch"),
+          dev: read?.devBranch,
+        })}
+      </p>
       {read?.problem === null && count === 0 && read.unrecognised.length === 0 && (
         <p>{t("applications.noFolders")}</p>
       )}

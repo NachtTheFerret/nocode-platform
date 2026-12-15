@@ -2279,6 +2279,38 @@ describe("the drafts of the editor", () => {
     await expect.poll(editorText).toContain('"name": "boutique"');
   });
 
+  // It waited for the next read, half a minute later at best, and Dev with it (test of
+  // 2026-12-16, N3).
+  it("reads the applications again at once after a commit that brings one (N3)", async () => {
+    resetDrafts();
+    serverDrafts.set("apps/livraisons/package.json", { content: "{}\n" });
+    let reads = 0;
+    worker.use(
+      http.get("*/projects/:projectId/applications", () => {
+        reads += 1;
+        return HttpResponse.json({
+          branch: "main",
+          devBranch: null,
+          problem: null,
+          changed: false,
+          applications: project.applications,
+          unrecognised: [],
+        });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await dialog.getByRole("textbox", { name: "Message du commit" }).fill("feat: livraisons");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    expect(reads).toBe(1);
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.poll(() => reads).toBe(2);
+  });
+
   it("commits the drafts checked, with a message and the author, and keeps the author", async () => {
     resetDrafts();
     serverDrafts.set("package.json", { content: '{\n  "name": "commité"\n}\n' });

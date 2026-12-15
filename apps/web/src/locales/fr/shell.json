@@ -31,7 +31,7 @@
     "checkingNow": "Vérification…",
     "checking": "Vérification",
     "up": "Répond",
-    "upcomingHint": "À venir : pas encore de dossier dans le dépôt",
+    "upcomingHint": "À venir : son code attend un commit ou une fusion",
     "failures_one": "{{state}} dans {{environment}}, {{count, number}} échec en 24 h",
     "failures_many": "{{state}} dans {{environment}}, {{count, number}} échecs en 24 h",
     "failures_other": "{{state}} dans {{environment}}, {{count, number}} échecs en 24 h",

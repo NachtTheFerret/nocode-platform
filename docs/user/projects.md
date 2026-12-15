@@ -8,8 +8,11 @@ Each folder of `apps/` is an application. An **API** runs NestJS and the workflo
 **website** is built with Vite. A project holds 12 at most.
 
 Add an API from the project page: it goes into your changes, as drafts, and exists once committed.
-The tool also finds the applications that you add to the repository yourself. When it does not
-recognise a folder, it says why in the project settings.
+Committed on the branch of Dev, it runs there at once, before any merge.
+
+The tool also finds the applications that you add to the repository yourself. It reads them on the
+default branch and on the branch of Dev. When it does not recognise a folder, it says why in the
+project settings.
 
 ## With or without a remote
 

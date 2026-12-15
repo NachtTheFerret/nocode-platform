@@ -619,6 +619,7 @@ describe("the settings of a project", () => {
     ];
     const read: ApplicationsRead = {
       branch: "main",
+      devBranch: null,
       problem: null,
       changed: false,
       applications,
@@ -671,6 +672,36 @@ describe("the settings of a project", () => {
       .toBeVisible();
   });
 
+  it("says both branches when that of Dev is read too (N3)", async () => {
+    const gone = { ...boutique.applications[1]!, missingSince: "2026-12-07T10:00:00.000Z" };
+    const applications = [boutique.applications[0]!, gone];
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: "dev",
+        problem: null,
+        changed: false,
+        applications,
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp(settings);
+
+    await expect
+      .element(
+        screen.getByText(/^Lues dans les dossiers apps\/\* des branches main et dev du dépôt\./),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        rowOf(screen, "site").getByText(
+          "Pas de dossier dans le dépôt : apps/site n'est plus sur main ni sur dev. Ses adresses restent jusqu'à ce que vous la supprimiez.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("reads the list of the projects again once a read of apps/* changed the applications", async () => {
     const shipping = {
       id: "0198f0b2-0000-7000-8000-0000000000c4",
@@ -688,6 +719,7 @@ describe("the settings of a project", () => {
         projects = [{ ...boutique, applications: [...boutique.applications, shipping] }];
         return {
           branch: "main",
+          devBranch: null,
           problem: null,
           changed: true,
           applications: projects[0]!.applications,
@@ -709,6 +741,7 @@ describe("the settings of a project", () => {
     worker.use(
       getReadApplicationsMockHandler({
         branch: null,
+        devBranch: null,
         problem: "executor_unavailable",
         changed: false,
         applications: boutique.applications,
@@ -934,6 +967,7 @@ describe("the settings of a project", () => {
         // A repository is there: the button is shown.
         getReadApplicationsMockHandler({
           branch: "main",
+          devBranch: null,
           problem: null,
           changed: false,
           applications: boutique.applications,
@@ -1151,7 +1185,7 @@ describe("the settings of a project", () => {
       await expect
         .element(
           row.getByText(
-            "Pas encore de dossier dans le dépôt : ses fichiers attendent dans les changements de leur branche.",
+            "Pas encore lue : ses fichiers attendent d'être commités, ou leur branche d'être fusionnée.",
           ),
         )
         .toBeVisible();

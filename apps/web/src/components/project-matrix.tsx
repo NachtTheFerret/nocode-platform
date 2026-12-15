@@ -22,7 +22,7 @@ import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
-import { useApplicationsRead } from "#src/lib/applications-read";
+import { awaitsTheTool, useApplicationsRead } from "#src/lib/applications-read";
 import { problemSaid } from "#src/lib/environment";
 import { listOf } from "#src/lib/format";
 import {
@@ -301,7 +301,10 @@ export function ProjectMatrix({ project }: { project: Project }) {
         <p className="text-sm text-muted-foreground">
           {read?.problem === "no_repository"
             ? t("common:application.noRepository")
-            : t("matrix.readFrom", { branch: read?.branch ?? t("common:defaultBranch") })}
+            : t(read?.devBranch ? "matrix.readFromBoth" : "matrix.readFrom", {
+                branch: read?.branch ?? t("common:defaultBranch"),
+                dev: read?.devBranch,
+              })}
         </p>
       </section>
     </div>
@@ -396,21 +399,26 @@ function Cell({
   const place = placeOf(project, environment);
   const deployment = deploymentOf(environment, application.id);
   if (!deployment) {
+    const awaited = awaitsTheTool(environment, application);
     return (
       <div className="flex flex-col gap-1 rounded-md border border-dashed p-2 text-xs text-muted-foreground">
         <span>{t("common:application.notDeployed")}</span>
-        <Link
-          {...environmentSettingsLink(place)}
-          hash={application.slug}
-          className={cn("hit-area self-start", sentenceLink)}
-          aria-label={t("matrix.addAddressOf", {
-            application: application.name,
-            environment: environment.name,
-          })}
-        >
-          {/* Its visible words first in its name, as a voice control reads it. */}
-          {t("matrix.addAddress")}
-        </Link>
+        {awaited === undefined ? (
+          <Link
+            {...environmentSettingsLink(place)}
+            hash={application.slug}
+            className={cn("hit-area self-start", sentenceLink)}
+            aria-label={t("matrix.addAddressOf", {
+              application: application.name,
+              environment: environment.name,
+            })}
+          >
+            {/* Its visible words first in its name, as a voice control reads it. */}
+            {t("matrix.addAddress")}
+          </Link>
+        ) : (
+          <span>{awaited}</span>
+        )}
       </div>
     );
   }

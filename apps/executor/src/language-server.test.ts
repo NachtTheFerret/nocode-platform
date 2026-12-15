@@ -411,6 +411,53 @@ describe("the language server of a branch", { timeout: 60_000 }, () => {
     await session.closed;
   });
 
+  it("finds a draft the editor opened, its file and its folder not in the branch yet (K16)", async () => {
+    const id = await installed();
+    await writeFile(
+      join(root, "workspaces", id, "work", "main", "package.json"),
+      JSON.stringify({ type: "module", imports: { "#src/*": "./src/*.ts" } }),
+    );
+    const session = connect(id);
+    await session.opened;
+    await session.call("initialize", {
+      processId: null,
+      rootUri: VIRTUAL_ROOT,
+      workspaceFolders: [{ uri: VIRTUAL_ROOT, name: "projet" }],
+      capabilities: { textDocument: { diagnostic: {} } },
+    });
+    session.notify("initialized", {});
+    const open = (path: string, text: string) =>
+      session.notify("textDocument/didOpen", {
+        textDocument: { uri: `${VIRTUAL_ROOT}${path}`, languageId: "typescript", version: 1, text },
+      });
+    const errorsOf = async (path: string) =>
+      JSON.stringify(
+        (
+          await session.call("textDocument/diagnostic", {
+            textDocument: { uri: `${VIRTUAL_ROOT}${path}` },
+          })
+        ).result,
+      );
+
+    open(
+      "src/pay.ts",
+      'import { paidEvent } from "#src/events/paid.event";\nexport const name: string = paidEvent.name;\n',
+    );
+    expect(await errorsOf("src/pay.ts")).toContain("Cannot find module '#src/events/paid.event'");
+
+    // The draft it imports, opened after it: nothing is asked of the file that is open already.
+    open("src/events/paid.event.ts", 'export const paidEvent = { name: "order.paid" };\n');
+    expect(await errorsOf("src/pay.ts")).not.toContain("Cannot find module");
+
+    // Discarded: the branch does not have it any more.
+    session.notify("textDocument/didClose", {
+      textDocument: { uri: `${VIRTUAL_ROOT}src/events/paid.event.ts` },
+    });
+    expect(await errorsOf("src/pay.ts")).toContain("Cannot find module '#src/events/paid.event'");
+    session.socket.close();
+    await session.closed;
+  });
+
   it("refuses a wrong secret, a branch not installed, a project that is not there, and more than three at once", async () => {
     const id = await installed();
     expect((await connect(id, { secret: "x".repeat(64) }).closed).code).toBe(CLOSE.unauthorized);

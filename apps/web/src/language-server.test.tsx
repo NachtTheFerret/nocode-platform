@@ -105,10 +105,14 @@ const server = lsp.addEventListener("connection", ({ client }) => {
         else ready();
         break;
       }
-      case "textDocument/didOpen":
-        text = (message.params as { textDocument: { text: string } }).textDocument.text;
+      case "textDocument/didOpen": {
+        const opened = (message.params as { textDocument: { uri: string; text: string } })
+          .textDocument;
+        if (asksMain(message)) text = opened.text;
         break;
+      }
       case "textDocument/didChange":
+        if (!asksMain(message)) break;
         text = (message.params as { contentChanges: { text: string }[] }).contentChanges.at(
           -1,
         )!.text;
@@ -117,8 +121,18 @@ const server = lsp.addEventListener("connection", ({ client }) => {
         answer({
           kind: "full",
           items: [
+            // As TypeScript 7 does of a file that is neither in the branch nor open.
+            ...(asksMain(message) && text.includes("paid.event") && !isOpen(PAID_EVENT)
+              ? [
+                  {
+                    range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } },
+                    severity: 1,
+                    message: "Cannot find module '#src/events/paid.event'.",
+                  },
+                ]
+              : []),
             // The error goes once the text no longer gives a text to `count`.
-            ...(text.includes('"trois"')
+            ...(asksMain(message) && text.includes('"trois"')
               ? [
                   {
                     range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
@@ -221,6 +235,23 @@ async function typeAtEnd(keys: string) {
   await userEvent.keyboard(`{Control>}{End}{/Control}${keys}`);
 }
 
+const PAID_EVENT = "apps/api/src/events/paid.event.ts";
+const PAID_EVENT_TEXT = 'export const paidEvent = defineEvent("order.paid", z.object({}));\n';
+
+/** Whether a message is about the file the tests type in. */
+const asksMain = (message: Message) =>
+  (message.params as { textDocument: { uri: string } }).textDocument.uri === `${ROOT}${PATH}`;
+
+/** Whether the server has a file open, from what it was told. */
+function isOpen(path: string) {
+  const last = received.findLast(
+    (message) =>
+      /^textDocument\/did(?:Open|Close)$/.test(message.method ?? "") &&
+      (message.params as { textDocument: { uri: string } }).textDocument.uri === `${ROOT}${path}`,
+  );
+  return last?.method === "textDocument/didOpen";
+}
+
 describe("the language server in the editor", () => {
   it("opens the file under the name of the editor, and marks the errors TypeScript finds", async () => {
     const screen = await renderApp(page);
@@ -236,6 +267,131 @@ describe("the language server in the editor", () => {
     await expect
       .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
       .toBe("count");
+  });
+
+  // An event created from its form, then the workflow it starts, both drafts: the import of the
+  // event was underlined in red, and the commit window counted errors the checks never found.
+  describe("with the drafts of the other files (K16)", () => {
+    const IMPORTING = 'import { paidEvent } from "#src/events/paid.event";\nvoid paidEvent;\n';
+    const OTHER = "apps/api/src/other.ts";
+    const draftOf = (path: string, kind: string) => ({
+      path,
+      kind,
+      encoding: "utf-8",
+      base: HEAD,
+      updatedAt: "2026-12-15T09:00:00.000Z",
+      savedBy: null,
+      stale: false,
+      conflicted: false,
+    });
+
+    /** main.ts, which imports an event: both are drafts, the event's read once released. */
+    function heldEvent() {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      onTestFinished(() => release());
+      const main = draftOf(PATH, "modified");
+      const event = draftOf(PAID_EVENT, "added");
+      worker.use(
+        http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+          const path = new URL(request.url).searchParams.get("path") ?? "";
+          const files = [PATH, OTHER].map((file) => ({
+            name: file.slice("apps/api/src/".length),
+            path: file,
+            type: "file",
+            size: 10,
+          }));
+          const folder = (name: string) => [
+            { name: name.split("/").at(-1), path: name, type: "folder", size: null },
+          ];
+          const entries: Record<string, unknown[]> = {
+            "": folder("apps"),
+            apps: folder("apps/api"),
+            "apps/api": folder("apps/api/src"),
+            "apps/api/src": files,
+          };
+          return HttpResponse.json({ branch: "main", path, entries: entries[path] ?? [] });
+        }),
+        http.get("*/projects/:projectId/repository/file", ({ request }) =>
+          HttpResponse.json({
+            branch: "main",
+            path: new URL(request.url).searchParams.get("path"),
+            sha: "a".repeat(40),
+            commit: HEAD,
+            size: 20,
+            encoding: "utf-8",
+            content: "export const other = 1;\n",
+          }),
+        ),
+        http.get("*/projects/:projectId/repository/drafts", () =>
+          HttpResponse.json({ branch: "main", head: HEAD, drafts: [main, event] }),
+        ),
+        http.get("*/projects/:projectId/repository/drafts/file", async ({ request }) => {
+          const path = new URL(request.url).searchParams.get("path");
+          if (path === PATH) {
+            return HttpResponse.json({
+              ...main,
+              branch: "main",
+              baseSha: "a".repeat(40),
+              content: IMPORTING,
+            });
+          }
+          if (path !== PAID_EVENT) {
+            return HttpResponse.json({ message: "No draft" }, { status: 404 });
+          }
+          await held;
+          return HttpResponse.json({
+            ...event,
+            branch: "main",
+            baseSha: null,
+            content: PAID_EVENT_TEXT,
+          });
+        }),
+      );
+      return release;
+    }
+
+    it("asks the errors again once the server knows the draft a file imports", async () => {
+      const release = heldEvent();
+      const screen = await renderApp(page);
+
+      // Not read yet: the server finds no such file.
+      await expect
+        .element(screen.getByRole("button", { name: /^1 erreur TypeScript/ }))
+        .toBeVisible();
+      release();
+
+      // Nothing typed.
+      await expect
+        .element(screen.getByRole("button", { name: /erreur TypeScript/ }))
+        .not.toBeInTheDocument();
+      expect(
+        received.filter((message) => message.method === "textDocument/didOpen").at(-1)?.params,
+      ).toEqual({
+        textDocument: {
+          uri: `${ROOT}${PAID_EVENT}`,
+          languageId: "typescript",
+          version: 1,
+          text: PAID_EVENT_TEXT,
+        },
+      });
+    });
+
+    it("counts again the errors of a file left since", async () => {
+      const release = heldEvent();
+      const screen = await renderApp(page);
+      const left = screen.getByRole("treeitem", { name: /^main\.ts.*1 erreur TypeScript/ });
+      await expect.element(left).toBeVisible();
+
+      await screen.getByRole("treeitem", { name: "other.ts" }).click();
+      await expect.poll(() => isOpen(OTHER)).toBe(true);
+      await expect.element(left).toBeVisible();
+      release();
+      await expect.element(left).not.toBeInTheDocument();
+      await expect.element(screen.getByRole("treeitem", { name: /^main\.ts/ })).toBeVisible();
+    });
   });
 
   // An error of TypeScript was only a red line, out of sight at line 87: the status bar said

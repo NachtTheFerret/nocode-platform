@@ -22,6 +22,7 @@ import {
 } from "#src/lib/completion-items";
 import { highlightLines, languageOfFence } from "#src/lib/highlight-code";
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
+import type { LanguageId, ShownFile } from "#src/lib/open-files";
 import { frenchMessage } from "#src/lib/typescript-messages";
 
 // The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
@@ -48,6 +49,19 @@ type DiagnosticReport = {
 
 const SEVERITIES = ["error", "error", "warning", "info", "hint"] as const;
 
+/** How many errors a file no editor shows has: none said when the server does not answer. */
+export async function errorsCounted(client: LanguageServerClient, path: string) {
+  try {
+    const report = await client.request<DiagnosticReport | null>("textDocument/diagnostic", {
+      textDocument: { uri: `${ROOT}${path}` },
+    });
+    return (report?.items ?? []).filter((item) => SEVERITIES[item.severity ?? 1] === "error")
+      .length;
+  } catch {
+    return undefined;
+  }
+}
+
 /** An error said in French, with what TypeScript said under it: what one searches for. */
 function frenchDom(french: string, original: string) {
   const box = document.createElement("div");
@@ -68,9 +82,10 @@ const TAG_CLASSES: Record<number, string> = { 1: "cm-unnecessary", 2: "cm-deprec
 
 /**
  * The file opened in the language server. Its errors, asked 400 ms after the editor was made, got
- * no answer while the server started (a `tsc --lsp` takes seconds): they are asked again then.
+ * no answer while the server started (a `tsc --lsp` takes seconds): they are asked again then. So
+ * are they when the server is told a draft of another file, which this one may import.
  */
-const fileOpened = StateEffect.define<null>();
+const errorsDue = StateEffect.define<null>();
 
 /**
  * The characters a completion is asked after as soon as they are typed, and said with: some of
@@ -205,15 +220,16 @@ function markdownOf(contents: Hover["contents"]): string {
 export function languageServer(
   client: LanguageServerClient,
   path: string,
-  languageId: "typescript" | "typescriptreact" | "javascript" | "javascriptreact",
+  languageId: LanguageId,
 ): Extension {
   const uri = `${ROOT}${path}`;
   const document = { textDocument: { uri } };
 
   const sync = ViewPlugin.fromClass(
     class {
-      private version = 1;
-      private opened = false;
+      /** The file, once it is open. */
+      private file: ShownFile | undefined;
+      private stopListening: (() => void) | undefined;
       /** Left by the editor (another file, another server): it opens nothing any more. */
       private destroyed = false;
       /** Typed since the text was last sent: it is sent again before the next question only. */
@@ -223,35 +239,30 @@ export function languageServer(
         void client.ready.then(
           () => {
             if (this.destroyed) return;
-            this.opened = true;
             this.dirty = false;
             // The text as it is now: what was typed while the server started is in it.
-            client.notify("textDocument/didOpen", {
-              textDocument: {
-                uri,
-                languageId,
-                version: this.version,
-                text: this.view.state.doc.toString(),
-              },
-            });
-            // A lint once it is opened, run at once rather than after the delay: CodeMirror forces
-            // only one that is due, and the first one may have run already.
-            this.view.dispatch({ effects: fileOpened.of(null) });
-            forceLinting(this.view);
+            this.file = client.files.show(uri, languageId, this.view.state.doc.toString());
+            this.stopListening = client.files.onDrafts(() => this.lint());
+            this.lint();
           },
           () => {},
         );
       }
 
+      /**
+       * Asks the errors at once rather than after the delay: CodeMirror forces only a lint that is
+       * due, and the first one may have run already.
+       */
+      private lint() {
+        this.view.dispatch({ effects: errorsDue.of(null) });
+        forceLinting(this.view);
+      }
+
       /** Sends the text if it changed since: before each question, so that it is about it. */
       flush() {
-        if (!this.opened || !this.dirty) return;
+        if (!this.file || !this.dirty) return;
         this.dirty = false;
-        this.version += 1;
-        client.notify("textDocument/didChange", {
-          textDocument: { uri, version: this.version },
-          contentChanges: [{ text: this.view.state.doc.toString() }],
-        });
+        this.file.change(this.view.state.doc.toString());
       }
 
       update(update: ViewUpdate) {
@@ -260,7 +271,8 @@ export function languageServer(
 
       destroy() {
         this.destroyed = true;
-        if (this.opened) client.notify("textDocument/didClose", document);
+        this.stopListening?.();
+        this.file?.hide();
       }
     },
   );
@@ -346,7 +358,7 @@ export function languageServer(
       delay: 400,
       needsRefresh: (update) =>
         update.transactions.some((transaction) =>
-          transaction.effects.some((effect) => effect.is(fileOpened)),
+          transaction.effects.some((effect) => effect.is(errorsDue)),
         ),
     }),
     hover,

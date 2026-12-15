@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { usePlace } from "#src/components/environment-state";
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 
 /** The workflows of an environment, grouped by the application whose description claims them. */
 function WorkflowsPage() {
+  const { t } = useTranslation(["workflows", "common"]);
   const params = Route.useParams();
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -36,27 +38,23 @@ function WorkflowsPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Workflows" },
+    { label: t("common:nav.workflows") },
   );
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Workflows";
+    const title = missing ? t("common:missing.environment") : t("common:nav.workflows");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <MissingEnvironment
-          query={projects}
-          heading={title}
-          error="Les workflows n'ont pas pu se charger."
-        />
+        <MissingEnvironment query={projects} heading={title} error={t("loadFailed")} />
       </>
     );
   }
 
   return (
     <>
-      <PageTitle parts={["Workflows", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.workflows"), environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
         <WorkflowsList

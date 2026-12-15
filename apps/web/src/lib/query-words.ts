@@ -1,3 +1,7 @@
+import { shownLanguage } from "#src/i18n/i18n";
+import { LANGUAGE_CODES, SOURCE_LANGUAGE } from "#src/i18n/languages";
+import { perLanguage } from "#src/lib/format";
+
 // The words of a query bar, whatever list it filters: `key:value`, `key:"two words"`, words, each
 // key and value compared without its accents. The runs (`run-query.ts`) and the workflows
 // (`workflow-query.ts`) each say their keys and values with these.
@@ -9,21 +13,48 @@ export const plain = (word: string) =>
     .replace(/\p{Diacritic}/gu, "")
     .toLowerCase();
 
+type SearchWords = typeof import("../locales/en/search.json");
+
+/** The words of every language: a bar reads them all, and writes those of the language shown. */
+const files = import.meta.glob<SearchWords>("../locales/*/search.json", {
+  eager: true,
+  import: "default",
+});
+const wordsIn = (language: string) => files[`../locales/${language}/search.json`];
+
+/** The words of a table as the bar writes them, in the language shown: `status: "statut"`. */
+export function barWords<Table extends keyof SearchWords>(table: Table): SearchWords[Table] {
+  return { ...wordsIn(SOURCE_LANGUAGE)![table], ...wordsIn(shownLanguage())?.[table] };
+}
+
 /**
- * What each word names, as the bar reads it: its own word, its name in the code, and the others it
- * also reads, each without its accents. A Map: `constructor` names nothing.
+ * What each word of a table names, as the bar reads it: its name in the code, its word in every
+ * language (the one shown last: it wins), and the others it also reads, each without its accents.
+ * A Map: `constructor` names nothing.
  */
-export function wordIndex<T extends string>(
-  words: Record<T, string>,
-  more: Partial<Record<T, string[]>> = {},
+export function wordIndex<Table extends keyof SearchWords>(
+  table: Table,
+  more: Partial<Record<keyof SearchWords[Table], string[]>> = {},
 ) {
-  const index = new Map<string, T>();
-  for (const [value, word] of Object.entries(words) as [T, string][]) {
-    for (const said of [word, value, ...(more[value] ?? [])]) {
-      index.set(plain(said), value);
+  type Value = keyof SearchWords[Table] & string;
+  return perLanguage((shown) => {
+    const index = new Map<string, Value>();
+    const read = (words: object | undefined) => {
+      for (const [value, word] of Object.entries(words ?? {}) as [Value, string][]) {
+        index.set(plain(word), value);
+      }
+    };
+    for (const value of Object.keys(wordsIn(SOURCE_LANGUAGE)![table]) as Value[]) {
+      for (const said of [value, ...(more[value] ?? [])]) {
+        index.set(plain(said), value);
+      }
     }
-  }
-  return index;
+    for (const language of LANGUAGE_CODES) {
+      read(wordsIn(language)?.[table]);
+    }
+    read(wordsIn(shown)?.[table]);
+    return index;
+  });
 }
 
 /** The pieces of a query: `key:value`, `key:"two words"`, words, `"words in quotes"`. */

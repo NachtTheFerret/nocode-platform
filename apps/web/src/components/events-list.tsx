@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import type { FluxEvent, FluxRow } from "#src/components/flux/graph";
 import { textLink } from "#src/components/ui/text-link";
@@ -6,11 +7,7 @@ import { type EnvironmentPlace, workflowLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 /** The three relations of an event to the workflows, in the order a chain reads them. */
-const RELATIONS = [
-  { key: "emitters", title: "Émis par", none: "Aucun workflow ne l'émet" },
-  { key: "listeners", title: "Lance", none: "Ne lance aucun workflow" },
-  { key: "waiters", title: "Attendu par", none: "Aucun workflow ne l'attend" },
-] as const;
+const RELATIONS = ["emitters", "listeners", "waiters"] as const;
 
 /**
  * The events of an environment: a table from 48rem of the page, a row per event; a card per event
@@ -26,18 +23,19 @@ export function EventsList({
   /** More than one API: each workflow says which one runs it. */
   apps: boolean;
 }) {
+  const { t } = useTranslation(["events", "common"]);
   return (
     <>
       <div className="hidden min-w-0 overflow-x-auto rounded-xl border @3xl/page:block">
-        <table aria-label="Événements" className="w-full text-sm">
+        <table aria-label={t("common:nav.events")} className="w-full text-sm">
           <thead className="text-left text-xs whitespace-nowrap text-muted-foreground">
             <tr className="border-b">
               <th scope="col" className="px-4 py-2 font-medium">
-                Événement
+                {t("event")}
               </th>
               {RELATIONS.map((relation) => (
-                <th key={relation.key} scope="col" className="px-3 py-2 font-medium">
-                  {relation.title}
+                <th key={relation} scope="col" className="px-3 py-2 font-medium">
+                  {t(`titles.${relation}`)}
                 </th>
               ))}
             </tr>
@@ -52,10 +50,10 @@ export function EventsList({
                   )}
                 </th>
                 {RELATIONS.map((relation) => (
-                  <td key={relation.key} className="px-3 py-2">
+                  <td key={relation} className="px-3 py-2">
                     <Workflows
-                      rows={event[relation.key]}
-                      none={relation.none}
+                      rows={event[relation]}
+                      none={t(`none.${relation}`)}
                       place={place}
                       apps={apps}
                     />
@@ -66,7 +64,7 @@ export function EventsList({
           </tbody>
         </table>
       </div>
-      <ul aria-label="Événements" className="flex flex-col gap-3 @3xl/page:hidden">
+      <ul aria-label={t("common:nav.events")} className="flex flex-col gap-3 @3xl/page:hidden">
         {events.map((event) => (
           <li
             key={event.name}
@@ -79,14 +77,14 @@ export function EventsList({
             </div>
             <dl className="flex flex-col gap-2">
               {RELATIONS.map((relation) => (
-                <div key={relation.key} className="flex flex-col gap-0.5">
+                <div key={relation} className="flex flex-col gap-0.5">
                   <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    {relation.title}
+                    {t(`titles.${relation}`)}
                   </dt>
                   <dd>
                     <Workflows
-                      rows={event[relation.key]}
-                      none={relation.none}
+                      rows={event[relation]}
+                      none={t(`none.${relation}`)}
                       place={place}
                       apps={apps}
                     />

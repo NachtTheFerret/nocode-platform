@@ -1,5 +1,6 @@
 import { type LucideIcon, Search, X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Matched } from "#src/components/ui/completion";
 import { plain } from "#src/lib/query-words";
@@ -129,6 +130,7 @@ export function QueryBar<Query extends { q?: string | undefined }>({
   onApply: (query: Query) => void;
   live?: boolean;
 }) {
+  const { t } = useTranslation("common");
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLDivElement>(null);
@@ -232,7 +234,10 @@ export function QueryBar<Query extends { q?: string | undefined }>({
           <Search className="size-4 text-muted-foreground" />
         </span>
         {conditions.length > 0 && (
-          <ul aria-label="Conditions" className="flex max-w-full min-w-0 flex-wrap gap-1">
+          <ul
+            aria-label={t("query.conditions")}
+            className="flex max-w-full min-w-0 flex-wrap gap-1"
+          >
             {conditions.map((part) => (
               <li
                 key={String(part.key)}
@@ -243,7 +248,7 @@ export function QueryBar<Query extends { q?: string | undefined }>({
                 </span>
                 <button
                   type="button"
-                  aria-label={`Retirer ${part.text}`}
+                  aria-label={t("query.remove", { condition: part.text })}
                   onClick={() => remove(part.key)}
                   className="hit-area grid size-5 shrink-0 place-items-center rounded text-muted-foreground outline-none hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -321,14 +326,13 @@ export function QueryBar<Query extends { q?: string | undefined }>({
         />
       </div>
       <span id={`${id}-hint`} className="sr-only">
-        Entrée applique la requête ; les flèches parcourent les propositions ; Retour arrière, le
-        champ vide, reprend la dernière condition.
+        {t("query.help")}
       </span>
       <ul
         ref={list}
         id={`${id}-list`}
         role="listbox"
-        aria-label="Propositions"
+        aria-label={t("query.suggestions")}
         style={{ left }}
         className={cn(
           "absolute top-9 z-30 max-w-full min-w-56 overflow-hidden rounded-lg border bg-popover p-1 text-sm shadow-lg pointer-coarse:top-12",

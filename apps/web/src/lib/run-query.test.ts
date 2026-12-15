@@ -1,7 +1,9 @@
 import type { savedViewQuerySchema } from "@repo/schemas";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import type { z } from "zod";
 
+import { showLanguage } from "#src/i18n/i18n";
+import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import {
   apiParams,
   durationBounds,
@@ -11,6 +13,7 @@ import {
   queryText,
   type RunQuery,
 } from "#src/lib/run-query";
+import { parseWorkflowQuery } from "#src/lib/workflow-query";
 
 // A view keeps the query of the page as it is: a condition the page reads that a view cannot keep
 // fails the type check.
@@ -121,5 +124,37 @@ describe("the query of the runs, in words", () => {
     // As the API is asked: the default order, and a span it cannot read, ask nothing.
     expect(needsRevision3({ sort: "recent" })).toBe(false);
     expect(needsRevision3({ since: "hier" })).toBe(false);
+  });
+});
+
+describe("the words of the bar in another language", () => {
+  const french = "statut:échoué,en-file depuis:7j tri:ancien";
+  const english = "status:failed,queued since:7d sort:oldest";
+
+  it("are read in every language, and written in the one shown", async () => {
+    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    for (const [language, written] of [
+      ["en", english],
+      ["fr", french],
+    ] as const) {
+      await showLanguage(language);
+      for (const typed of [french, english]) {
+        const { query, problems } = parseQuery(typed);
+        expect(problems).toEqual([]);
+        expect(query).toMatchObject({ status: "failed,pending", sort: "oldest" });
+        expect(queryText(query)).toBe(written);
+      }
+      for (const typed of ["état:en-retard", "state:late"]) {
+        expect(parseWorkflowQuery(typed)).toEqual({ query: { show: "late" }, problems: [] });
+      }
+    }
+  });
+
+  it("say what they could not read in the language shown", async () => {
+    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    await showLanguage("en");
+    expect(parseQuery("version:two").problems).toEqual([
+      "“two” is not a version: a number, 1 or more.",
+    ]);
   });
 });

@@ -3,10 +3,13 @@ import { RUN_ORDERS, RUN_STATUSES, type RunStatus, runStatusSchema } from "@repo
 import { z } from "zod";
 
 import type { ListEnvironmentRunsParams } from "#src/api/generated/api.schemas";
-import { plain, quoted, tokensOf, wordIndex } from "#src/lib/query-words";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
+import { barWords, plain, quoted, tokensOf, wordIndex } from "#src/lib/query-words";
 
 // The query of the list of runs (ADR 0018): what the address keeps, a parameter per condition, and
-// the words the query bar shows and reads, `statut:échoué workflow:ship-order depuis:24h dupont`.
+// the words the query bar shows and reads, `statut:échoué workflow:ship-order depuis:24h dupont`
+// (`status:failed workflow:ship-order since:24h dupont` in English).
 // The facets and the bar write the same query.
 
 /** How the runs are sorted: the most recent first (by default), the oldest, the longest, the shortest. */
@@ -44,12 +47,7 @@ export const runQuerySchema = z.object({
 export type RunQuery = z.infer<typeof runQuerySchema>;
 
 /** How the page is sorted, in a few words. */
-export const ORDER_SAID: Record<RunOrder, string> = {
-  recent: "du plus récent au plus ancien",
-  oldest: "du plus ancien au plus récent",
-  longest: "du plus long au plus court",
-  shortest: "du plus court au plus long",
-};
+export const ORDER_SAID = wordsOf(RUN_ORDERS, (order) => i18n.t(`runs:orderSaid.${order}`));
 
 /**
  * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
@@ -59,63 +57,32 @@ export const FILTERED_STATUSES = RUN_STATUSES.filter(
   (status) => status !== "paused" && status !== "blocked",
 );
 
-/** The statuses as the bar writes them, in French. */
-export const STATUS_WORDS: Record<RunStatus, string> = {
-  pending: "en-file",
-  running: "en-cours",
-  sleeping: "en-sommeil",
-  waiting: "en-attente",
-  paused: "en-pause",
-  blocked: "bloqué",
-  completed: "terminé",
-  failed: "échoué",
-  cancelled: "annulé",
-};
+/** The periods the facet offers, and the bar after `since:`. */
+export const periods = () =>
+  (["1h", "24h", "7j", "30j"] as const).map((value) => ({
+    value,
+    label: i18n.t(`runs:periods.${value}`),
+  }));
 
-/** The orders as the bar writes them, in French. */
-export const ORDER_WORDS: Record<RunOrder, string> = {
-  recent: "récent",
-  oldest: "ancien",
-  longest: "long",
-  shortest: "court",
-};
-
-/** The periods the facet offers, and the bar after `depuis:`. */
-export const PERIODS: readonly { value: string; label: string }[] = [
-  { value: "1h", label: "1 h" },
-  { value: "24h", label: "24 h" },
-  { value: "7j", label: "7 jours" },
-  { value: "30j", label: "30 jours" },
+/** The durations the facet offers, and the bar after `duration:`. */
+export const durations = () => [
+  { value: "<1s", label: i18n.t("runs:durations.under1s") },
+  { value: ">1s", label: i18n.t("runs:durations.over1s") },
+  { value: ">10s", label: i18n.t("runs:durations.over10s") },
+  { value: ">1m", label: i18n.t("runs:durations.over1min") },
 ];
 
-/** The durations the facet offers, and the bar after `durée:`. */
-export const DURATIONS: readonly { value: string; label: string }[] = [
-  { value: "<1s", label: "moins d'1 s" },
-  { value: ">1s", label: "plus d'1 s" },
-  { value: ">10s", label: "plus de 10 s" },
-  { value: ">1m", label: "plus d'1 min" },
-];
+/** A span as the facet keeps it, `7j`, whichever letter its days have: `7d` in English. */
+export const spanKept = (value: string) => value.replace(/^(\d+)d$/i, "$1j");
 
-/** The French key of each condition, as the bar writes it. */
-const KEY_WORDS: Record<Exclude<keyof RunQuery, "q">, string> = {
-  status: "statut",
-  workflow: "workflow",
-  version: "version",
-  since: "depuis",
-  before: "avant",
-  duration: "durée",
-  step: "étape",
-  error: "erreur",
-  sort: "tri",
-};
+/** A span as the bar writes it, its days by their letter in the language shown. */
+export const spanWord = (value: string) =>
+  value.replace(/^(\d+)[jd]$/i, (_, days: string) => `${days}${barWords("units").day}`);
 
-/** The words a key of the bar completes to: its French name. */
-export const BAR_KEYS = Object.values(KEY_WORDS);
-
-/** The keys of the bar: in French, by their names in the code, and a short name or two. */
-const KEYS = wordIndex(KEY_WORDS, { workflow: ["wf"], version: ["v"] });
-const STATUS_BY_WORD = wordIndex(STATUS_WORDS);
-const ORDER_BY_WORD = wordIndex(ORDER_WORDS);
+/** What the key typed filters on, whichever language it is in. */
+export const runKeyOf = wordIndex("runKeys", { workflow: ["wf"], version: ["v"] });
+const statusOf = wordIndex("runStatuses");
+const orderOf = wordIndex("runOrders");
 
 /** A span back from now: `30m`, `24h`, `7j` (or `7d`). */
 const SPAN = /^(\d{1,5})(m|h|j|d)$/i;
@@ -185,9 +152,14 @@ export function parseQuery(text: string): ParsedQuery {
   const problems: string[] = [];
   const words: string[] = [];
   for (const token of tokensOf(text)) {
-    const key = token.key === undefined ? undefined : KEYS.get(plain(token.key));
+    const key = token.key === undefined ? undefined : runKeyOf().get(plain(token.key));
     if (token.key !== undefined && key === undefined) {
-      problems.push(`« ${token.key} » n'est pas un filtre : ${BAR_KEYS.join(", ")}.`);
+      problems.push(
+        i18n.t("query.notAFilter", {
+          key: token.key,
+          keys: Object.values(barWords("runKeys")).join(", "),
+        }),
+      );
       continue;
     }
     if (key === undefined) {
@@ -196,17 +168,20 @@ export function parseQuery(text: string): ParsedQuery {
     }
     const value = token.value.trim();
     if (value === "") {
-      problems.push(`« ${token.key}: » attend une valeur.`);
+      problems.push(i18n.t("query.valueExpected", { key: token.key }));
       continue;
     }
     switch (key) {
       case "status": {
-        const statuses = value.split(",").map((part) => STATUS_BY_WORD.get(plain(part)));
+        const statuses = value.split(",").map((part) => statusOf().get(plain(part)));
         if (statuses.some((status) => status === undefined)) {
           problems.push(
-            `« ${value} » : des statuts parmi ${FILTERED_STATUSES.map(
-              (status) => STATUS_WORDS[status],
-            ).join(", ")}.`,
+            i18n.t("query.notAStatus", {
+              value,
+              statuses: FILTERED_STATUSES.map((status) => barWords("runStatuses")[status]).join(
+                ", ",
+              ),
+            }),
           );
         } else {
           query.status = [...new Set(statuses)].join(",");
@@ -224,29 +199,34 @@ export function parseQuery(text: string): ParsedQuery {
         if (Number.isInteger(version) && version >= 1) {
           query.version = version;
         } else {
-          problems.push(`« ${value} » n'est pas une version : un nombre, 1 ou plus.`);
+          problems.push(i18n.t("query.notAVersion", { value }));
         }
         break;
       }
       case "since":
       case "before":
         if (instantOf(value) === undefined) {
-          problems.push(`« ${value} » : une durée (30m, 24h, 7j) ou une date (2026-11-01).`);
+          problems.push(i18n.t("query.notATime", { value }));
         } else {
           query[key] = value;
         }
         break;
       case "duration":
         if (durationBounds(value) === undefined) {
-          problems.push(`« ${value} » : une durée comme >5s, <1m ou 2s..10s.`);
+          problems.push(i18n.t("query.notADuration", { value }));
         } else {
           query.duration = value;
         }
         break;
       case "sort": {
-        const order = ORDER_BY_WORD.get(plain(value));
+        const order = orderOf().get(plain(value));
         if (order === undefined) {
-          problems.push(`« ${value} » : un tri parmi ${Object.values(ORDER_WORDS).join(", ")}.`);
+          problems.push(
+            i18n.t("query.notAnOrder", {
+              value,
+              orders: Object.values(barWords("runOrders")).join(", "),
+            }),
+          );
         } else {
           query.sort = order === "recent" ? undefined : order;
         }
@@ -266,34 +246,35 @@ export function parseQuery(text: string): ParsedQuery {
 }
 
 /**
- * The words of the bar for a query, a condition each, by its French key; then the words of the
+ * The words of the bar for a query, a condition each, by its key in the language shown; then the words of the
  * input, under `q`.
  */
 export function queryParts(query: RunQuery) {
+  const keys = barWords("runKeys");
+  const statuses = barWords("runStatuses");
   const parts: { key: keyof RunQuery; text: string }[] = [];
   if (query.status) {
     const words = query.status
       .split(",")
       // Its own words alone: a view may keep one that is no status, `constructor` too.
-      .map((status) =>
-        Object.hasOwn(STATUS_WORDS, status) ? STATUS_WORDS[status as RunStatus] : status,
-      );
-    parts.push({ key: "status", text: `${KEY_WORDS.status}:${words.join(",")}` });
+      .map((status) => (Object.hasOwn(statuses, status) ? statuses[status as RunStatus] : status));
+    parts.push({ key: "status", text: `${keys.status}:${words.join(",")}` });
   }
   if (query.workflow) {
-    parts.push({ key: "workflow", text: `${KEY_WORDS.workflow}:${query.workflow}` });
+    parts.push({ key: "workflow", text: `${keys.workflow}:${query.workflow}` });
   }
   if (query.version !== undefined) {
-    parts.push({ key: "version", text: `${KEY_WORDS.version}:${query.version}` });
+    parts.push({ key: "version", text: `${keys.version}:${query.version}` });
   }
   for (const key of ["since", "before", "duration", "step", "error"] as const) {
     const value = query[key];
     if (value) {
-      parts.push({ key, text: `${KEY_WORDS[key]}:${quoted(value)}` });
+      const word = key === "since" || key === "before" ? spanWord(value) : value;
+      parts.push({ key, text: `${keys[key]}:${quoted(word)}` });
     }
   }
   if (query.sort && query.sort !== "recent") {
-    parts.push({ key: "sort", text: `${KEY_WORDS.sort}:${ORDER_WORDS[query.sort]}` });
+    parts.push({ key: "sort", text: `${keys.sort}:${barWords("runOrders")[query.sort]}` });
   }
   if (query.q) {
     parts.push({ key: "q", text: query.q });
@@ -301,7 +282,7 @@ export function queryParts(query: RunQuery) {
   return parts;
 }
 
-/** The words of the bar for a query: each condition by its French key, then the words of the input. */
+/** The words of the bar for a query: each condition by its key, then the words of the input. */
 export const queryText = (query: RunQuery) =>
   queryParts(query)
     .map((part) => part.text)

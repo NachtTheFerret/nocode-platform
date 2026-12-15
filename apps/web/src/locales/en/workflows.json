@@ -1,0 +1,69 @@
+{
+  "filters": {
+    "all": "All",
+    "failing": "With failures",
+    "late": "Late",
+    "disabled": "Disabled"
+  },
+  "outside": "Outside the declared applications",
+  "keyHints": {
+    "app": "Application that describes it",
+    "show": "What it did"
+  },
+  "noAnswer": "No API is responding in {{name}}: its workflows cannot be read.",
+  "undescribed": "The APIs of {{name}} do not describe their workflows: regenerate the project for revision {{needed}} of the admin API to see which application each one belongs to and what triggers it.",
+  "applicationUndescribed": "{{name}} (no workflow described)",
+  "applicationUnknown": "{{name}} (no application with this name)",
+  "shown_one": "{{count, number}} workflow shown",
+  "shown_other": "{{count, number}} workflows shown",
+  "none": "No workflows in {{name}}.",
+  "noneDeployedByTool": "No workflows in {{name}}. A workflow created in the editor arrives here once committed, at the next deployment.",
+  "activity": {
+    "runsOf_one": "{{count, number}} run of {{workflow}} in {{hours}} h",
+    "runsOf_other": "{{count, number}} runs of {{workflow}} in {{hours}} h",
+    "failuresOf_one": "{{count, number}} failure of {{workflow}} in {{hours}} h",
+    "failuresOf_other": "{{count, number}} failures of {{workflow}} in {{hours}} h",
+    "failures_one": "{{count, number}} failure",
+    "failures_other": "{{count, number}} failures",
+    "byHour": "Runs of {{workflow}} per hour over 24 h: {{completed}}, {{failed}}."
+  },
+  "otherVersions": "Other versions: {{versions}}",
+  "otherVersionsAside": "other versions: {{versions}}",
+  "search": "Search for a workflow",
+  "searchHint": "application:… state:late, or words of the name",
+  "unread": "The workflows could not be read.",
+  "loading": "Loading the workflows…",
+  "stale": "The workflows could not be refreshed: they are shown as they were.",
+  "descriptionsUnread": "The descriptions of the APIs could not be read: the workflows of the database are shown without their application, and their trigger without its detail.",
+  "allApplications": "All applications",
+  "which": "Which workflows",
+  "noMatch": "No workflow matches these filters.",
+  "hoursUnread": "The runs per hour could not be read: each workflow shows its counts without them.",
+  "inRequest": "in the request",
+  "latest": "latest",
+  "lastRun": "last run",
+  "openInEditorOf": "Open {{workflow}} in the editor",
+  "state": {
+    "disabled": "Disabled",
+    "late": "Late",
+    "dueBack": "should have resumed",
+    "active": "Active"
+  },
+  "columns": {
+    "trigger": "Trigger",
+    "version": "Version",
+    "activity": "Activity, 24 h",
+    "lastRun": "Last run"
+  },
+  "loadFailed": "The workflows could not be loaded.",
+  "triggers": {
+    "httpRoute": "HTTP call {{method}} {{path}}",
+    "http": "HTTP call",
+    "eventNamed": "Event {{event}}",
+    "event": "Event",
+    "cron": "Scheduled",
+    "table": "Table change",
+    "discord": "Discord message",
+    "other": "Other trigger"
+  }
+}

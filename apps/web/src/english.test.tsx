@@ -150,6 +150,7 @@ const DATA = [
   project.name,
   ...project.environments.map((environment) => environment.name),
   ...project.applications.map((application) => application.name),
+  ...workflows.workflows.map((workflow) => workflow.name),
 ];
 
 const FRENCH =
@@ -204,6 +205,11 @@ const PAGES: { path: string; heading: string; region?: string; given?: () => voi
     heading: "Monitoring",
     given: counting,
   },
+  ...(["workflows", "events"] as const).map((page) => ({
+    path: `/projects/${project.slug}/environments/${local.slug}/${page}`,
+    heading: { workflows: "Workflows", events: "Events" }[page],
+    given: counting,
+  })),
   // Its charts alone: the rest of the dashboard is not moved yet.
   {
     path: `/projects/${project.slug}/environments/${local.slug}`,

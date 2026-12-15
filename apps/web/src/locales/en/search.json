@@ -1,0 +1,42 @@
+{
+  "units": {
+    "day": "d"
+  },
+  "workflowKeys": {
+    "app": "application",
+    "show": "state"
+  },
+  "workflowStates": {
+    "failing": "failing",
+    "late": "late",
+    "disabled": "disabled"
+  },
+  "runKeys": {
+    "status": "status",
+    "workflow": "workflow",
+    "version": "version",
+    "since": "since",
+    "before": "before",
+    "duration": "duration",
+    "step": "step",
+    "error": "error",
+    "sort": "sort"
+  },
+  "runStatuses": {
+    "pending": "queued",
+    "running": "running",
+    "sleeping": "sleeping",
+    "waiting": "waiting",
+    "paused": "paused",
+    "blocked": "blocked",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled"
+  },
+  "runOrders": {
+    "recent": "recent",
+    "oldest": "oldest",
+    "longest": "longest",
+    "shortest": "shortest"
+  }
+}

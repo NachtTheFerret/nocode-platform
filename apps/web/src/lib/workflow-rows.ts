@@ -4,6 +4,7 @@ import type {
   EnvironmentHealth,
   EnvironmentPlan,
 } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 import { lastUpOf } from "#src/lib/environment";
 
 /** What starts a version of a workflow, as its description gives it. */
@@ -50,20 +51,22 @@ export function triggerText(trigger: Trigger | string | undefined) {
   switch (type) {
     case "http":
       return detail?.method && detail.path
-        ? `Appel HTTP ${detail.method} ${detail.path}`
-        : "Appel HTTP";
+        ? i18n.t("workflows:triggers.httpRoute", { method: detail.method, path: detail.path })
+        : i18n.t("workflows:triggers.http");
     case "event":
-      return detail?.event ? `Événement ${detail.event}` : "Événement";
+      return detail?.event
+        ? i18n.t("workflows:triggers.eventNamed", { event: detail.event })
+        : i18n.t("workflows:triggers.event");
     case "cron":
-      return "Planifié";
+      return i18n.t("workflows:triggers.cron");
     case "table":
-      return "Changement de table";
+      return i18n.t("workflows:triggers.table");
     case "discord":
-      return "Message Discord";
+      return i18n.t("workflows:triggers.discord");
     case undefined:
       return "—";
     default:
-      return "Autre déclencheur";
+      return i18n.t("workflows:triggers.other");
   }
 }
 

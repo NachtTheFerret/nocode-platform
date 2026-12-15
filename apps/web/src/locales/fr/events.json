@@ -1,0 +1,21 @@
+{
+  "titles": {
+    "emitters": "Émis par",
+    "listeners": "Lance",
+    "waiters": "Attendu par"
+  },
+  "none": {
+    "emitters": "Aucun workflow ne l'émet",
+    "listeners": "Ne lance aucun workflow",
+    "waiters": "Aucun workflow ne l'attend"
+  },
+  "unread_one": "La description de {{names}} n'a pas pu se lire : ses événements manquent.",
+  "unread_many": "Les descriptions de {{names}} n'ont pas pu se lire : leurs événements manquent.",
+  "unread_other": "Les descriptions de {{names}} n'ont pas pu se lire : leurs événements manquent.",
+  "empty": "Aucun événement : les workflows de {{name}} n'en émettent ni n'en attendent, et aucune API n'en déclare.",
+  "loadFailed": "Les événements n'ont pas pu se charger.",
+  "stale": "Les descriptions n'ont pas pu être relues : les événements sont montrés tels qu'ils étaient.",
+  "unreadAll": "Les descriptions des API n'ont pas pu se lire.",
+  "loading": "Lecture des descriptions…",
+  "event": "Événement"
+}

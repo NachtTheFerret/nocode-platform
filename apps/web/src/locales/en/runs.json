@@ -1,0 +1,46 @@
+{
+  "orderSaid": {
+    "recent": "from newest to oldest",
+    "oldest": "from oldest to newest",
+    "longest": "from longest to shortest",
+    "shortest": "from shortest to longest"
+  },
+  "periods": {
+    "1h": "1 h",
+    "24h": "24 h",
+    "7j": "7 days",
+    "30j": "30 days"
+  },
+  "durations": {
+    "under1s": "less than 1 s",
+    "over1s": "more than 1 s",
+    "over10s": "more than 10 s",
+    "over1min": "more than 1 min"
+  },
+  "keyHints": {
+    "status": "Status of the run",
+    "workflow": "Workflow started",
+    "version": "Version of the workflow",
+    "since": "Started since",
+    "before": "Started before",
+    "duration": "Duration of the run",
+    "step": "Step of the run",
+    "error": "Text of the error",
+    "sort": "Order of the list"
+  },
+  "toolbar": {
+    "onPage_one": "{{count, number}} run on this page",
+    "onPage_other": "{{count, number}} runs on this page",
+    "outdated": "This project serves revision {{revision}} of the admin API: it filters only by one workflow and one status. Regenerate it for the other conditions.",
+    "query": "Query of the runs",
+    "queryHint": "status:failed workflow:… since:24h, or words of the input",
+    "clear": "Clear all"
+  },
+  "facets": {
+    "status": "Status",
+    "period": "Period",
+    "duration": "Duration",
+    "version": "Version",
+    "sort": "Sort"
+  }
+}

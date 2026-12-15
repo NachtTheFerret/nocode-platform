@@ -1,7 +1,8 @@
-import { plain, quoted, tokensOf, wordIndex } from "#src/lib/query-words";
+import { i18n } from "#src/i18n/i18n";
+import { barWords, plain, quoted, tokensOf, wordIndex } from "#src/lib/query-words";
 
 // The query of the Workflows page: what the address keeps, and the words its bar shows and reads,
-// `application:api état:en-retard commande`. The bar, the menu of the applications and the
+// `application:api état:en-retard commande` (`application:api state:late order`). The bar, the menu of the applications and the
 // filters by state write the same query.
 
 /** What the address of the page says: which workflows, of which application, with which words. */
@@ -13,24 +14,9 @@ export interface WorkflowsSearch {
 
 export type WorkflowState = NonNullable<WorkflowsSearch["show"]>;
 
-/** The French key of each condition, as the bar writes it. */
-const KEY_WORDS: Record<Exclude<keyof WorkflowsSearch, "q">, string> = {
-  app: "application",
-  show: "état",
-};
-
-/** The words a key of the bar completes to, in its order. */
-export const WORKFLOW_BAR_KEYS = [KEY_WORDS.app, KEY_WORDS.show];
-
-/** The states as the bar writes them, in French. */
-export const STATE_WORDS: Record<WorkflowState, string> = {
-  failing: "avec-échecs",
-  late: "en-retard",
-  disabled: "désactivé",
-};
-
-const KEYS = wordIndex(KEY_WORDS, { app: ["app"] });
-const STATES = wordIndex(STATE_WORDS, { failing: ["échecs"], disabled: ["désactivés"] });
+/** What the key typed filters on, whichever language it is in. */
+export const workflowKeyOf = wordIndex("workflowKeys");
+const statesOf = wordIndex("workflowStates", { failing: ["échecs"], disabled: ["désactivés"] });
 
 /** The query the words of the bar say, and what it could not read in them. */
 export function parseWorkflowQuery(text: string) {
@@ -38,9 +24,14 @@ export function parseWorkflowQuery(text: string) {
   const problems: string[] = [];
   const words: string[] = [];
   for (const token of tokensOf(text)) {
-    const key = token.key === undefined ? undefined : KEYS.get(plain(token.key));
+    const key = token.key === undefined ? undefined : workflowKeyOf().get(plain(token.key));
     if (token.key !== undefined && key === undefined) {
-      problems.push(`« ${token.key} » n'est pas un filtre : ${WORKFLOW_BAR_KEYS.join(", ")}.`);
+      problems.push(
+        i18n.t("query.notAFilter", {
+          key: token.key,
+          keys: Object.values(barWords("workflowKeys")).join(", "),
+        }),
+      );
       continue;
     }
     if (key === undefined) {
@@ -49,7 +40,7 @@ export function parseWorkflowQuery(text: string) {
     }
     const value = token.value.trim();
     if (value === "") {
-      problems.push(`« ${token.key}: » attend une valeur.`);
+      problems.push(i18n.t("query.valueExpected", { key: token.key }));
       continue;
     }
     if (key === "app") {
@@ -57,9 +48,14 @@ export function parseWorkflowQuery(text: string) {
       query.app = value;
       continue;
     }
-    const state = STATES.get(plain(value));
+    const state = statesOf().get(plain(value));
     if (state === undefined) {
-      problems.push(`« ${value} » : un état parmi ${Object.values(STATE_WORDS).join(", ")}.`);
+      problems.push(
+        i18n.t("query.notAState", {
+          value,
+          states: Object.values(barWords("workflowStates")).join(", "),
+        }),
+      );
     } else {
       query.show = state;
     }
@@ -73,12 +69,13 @@ export function parseWorkflowQuery(text: string) {
 
 /** The words of the bar for a query, a condition each; then the words of the input, under `q`. */
 export function workflowQueryParts(query: WorkflowsSearch) {
+  const keys = barWords("workflowKeys");
   const parts: { key: keyof WorkflowsSearch; text: string }[] = [];
   if (query.app) {
-    parts.push({ key: "app", text: `${KEY_WORDS.app}:${quoted(query.app)}` });
+    parts.push({ key: "app", text: `${keys.app}:${quoted(query.app)}` });
   }
   if (query.show) {
-    parts.push({ key: "show", text: `${KEY_WORDS.show}:${STATE_WORDS[query.show]}` });
+    parts.push({ key: "show", text: `${keys.show}:${barWords("workflowStates")[query.show]}` });
   }
   if (query.q) {
     parts.push({ key: "q", text: query.q });

@@ -30,7 +30,8 @@
     "newProject": "New project",
     "save": "Save",
     "openEditor": "Open the editor",
-    "replace": "Replace"
+    "replace": "Replace",
+    "openInEditor": "Open in the editor"
   },
   "loading": {
     "projects": "Loading projects…",
@@ -62,7 +63,8 @@
     "warning": "Warning",
     "workflow": "Workflow",
     "api": "API",
-    "step": "Step"
+    "step": "Step",
+    "application": "Application"
   },
   "technicalDetail": "Technical details: <code>{{detail}}</code>",
   "copy": {
@@ -153,5 +155,20 @@
     "start": "Stopped: click to read again every {{seconds}} s",
     "on": "Live · {{seconds}} s",
     "off": "Live off"
-  }
+  },
+  "query": {
+    "help": "Enter applies the query; the arrows move through the suggestions; Backspace, in the empty field, takes back the last condition.",
+    "remove": "Remove {{condition}}",
+    "conditions": "Conditions",
+    "suggestions": "Suggestions",
+    "notAFilter": "“{{key}}” is not a filter: {{keys}}.",
+    "valueExpected": "“{{key}}:” expects a value.",
+    "notAState": "“{{value}}”: a state among {{states}}.",
+    "notAStatus": "“{{value}}”: statuses among {{statuses}}.",
+    "notAVersion": "“{{value}}” is not a version: a number, 1 or more.",
+    "notATime": "“{{value}}”: a time span (30m, 24h, 7d) or a date (2026-11-01).",
+    "notADuration": "“{{value}}”: a duration such as >5s, <1m or 2s..10s.",
+    "notAnOrder": "“{{value}}”: an order among {{orders}}."
+  },
+  "noApiIn": "No API is deployed in {{name}}."
 }

@@ -86,6 +86,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
   >();
   /** The executor has no Postgres or Valkey for Dev. */
   devUnavailable = false;
+  /** The branches whose tables changed without their migration, by name, whatever the project. */
+  readonly unwritten = new Map<string, NonNullable<BranchComparison["unwritten"]>>();
   /** What its answer to a deploy of Dev waits for: an executor that takes its time. */
   devAnswers: Promise<unknown> = Promise.resolve();
 
@@ -101,6 +103,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.checks.length = 0;
     this.down = false;
     this.devUnavailable = false;
+    this.unwritten.clear();
     this.devAnswers = Promise.resolve();
     this.history.clear();
     this.merges.length = 0;
@@ -570,6 +573,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
           ],
     );
     const inTargetTree = workspace.trees.get(targetHead ?? "") ?? new Map<string, FakeFile>();
+    const unwritten = at ? undefined : this.unwritten.get(source);
     const migrations = [...after.keys()]
       .filter((path) => /^packages\/db\/migrations\/[^/]+\/migration\.sql$/.test(path))
       .filter((path) => !inTargetTree.has(path))
@@ -584,6 +588,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       commits: { total: commits.length, items: commits },
       files: { total: files.length, items: files },
       migrations,
+      ...(unwritten && { unwritten }),
     };
   }
 

@@ -12,6 +12,7 @@ import type { z } from "zod";
 import { DB } from "#src/database";
 import { isUniqueViolation } from "#src/postgres-errors";
 import { bestEffort, inBackground } from "#src/projects/background";
+import { BranchCommits } from "#src/projects/branch-commits.service";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { GiteaRequests, giteaRepository } from "#src/projects/gitea-requests";
@@ -86,6 +87,7 @@ export class MergeRequestsService {
     @Inject(DB) private readonly db: Db,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+    @Inject(BranchCommits) private readonly branchCommits: BranchCommits,
     @Inject(DevService) private readonly dev: DevService,
     @Inject(HostClient) private readonly hosts: HostClient,
   ) {}
@@ -270,7 +272,8 @@ export class MergeRequestsService {
    * Merges it on the heads the page showed (ADR 0029): a fast-forward, else a merge commit by the
    * person who merges, then the target pushed when there is a remote. A push the server refuses,
    * or a branch it moved, leaves the request open, and the tool takes the server's branches. The
-   * target is then checked, and deployed again when Dev runs it, as after a commit.
+   * target is then checked, and deployed again when Dev runs it, as after a commit. Refused for
+   * tables whose migration is missing (`refuseUnwritten`).
    */
   async merge(projectId: string, number: number, body: z.output<typeof mergeMergeRequestSchema>) {
     await this.repositories.existing(projectId);
@@ -280,6 +283,10 @@ export class MergeRequestsService {
     if (row.state !== "open") {
       throw new ExecutorError(409, "merge_request_closed", `#${number} is ${row.state}`);
     }
+    const unwritten = await this.branchCommits.refuseUnwritten(
+      projectId,
+      await this.executor.compare(projectId, row.source, row.target),
+    );
     let merged;
     try {
       merged = await this.repositories.mergeBranches(projectId, {
@@ -315,12 +322,17 @@ export class MergeRequestsService {
       })
       .where(eq(mergeRequestsTable.id, row.id))
       .returning();
-    this.afterMerge(projectId, row.target);
+    await this.afterMerge(projectId, row.target, merged.commit, unwritten);
     return viewOf(updated!);
   }
 
-  /** The target moved: checked, and deployed again when Dev runs it, as after a commit. */
-  private afterMerge(projectId: string, target: string) {
+  /**
+   * The target moved: checked, and deployed again when Dev runs it, as after a commit. The
+   * migration its source lacked, it lacks too now: written there, or said there as it was on the
+   * source, which holds Dev and what starts from this branch.
+   */
+  private async afterMerge(projectId: string, target: string, commit: string, unwritten: boolean) {
+    if (unwritten) await this.branchCommits.writeMigration(projectId, { branch: target, commit });
     inBackground(this.logger, `Checks of ${projectId} on ${target} not started`, () =>
       this.executor.startChecks(projectId, target),
     );
@@ -351,6 +363,7 @@ export class MergeRequestsService {
     ) {
       throw new ExecutorError(409, "branch_moved", "A branch moved since it was read");
     }
+    const unwritten = await this.branchCommits.refuseUnwritten(projectId, compared);
     const ofHost = async () => {
       const commit = await mirror.merge(number, compared.source.head);
       return { commit, method: "merge_commit" as const };
@@ -383,7 +396,7 @@ export class MergeRequestsService {
     await bestEffort(this.logger, `Branches of ${projectId} not fetched`, () =>
       this.repositories.fetch(projectId),
     );
-    this.afterMerge(projectId, target);
+    await this.afterMerge(projectId, target, merged.commit, unwritten);
     return {
       ...request.view,
       state: "merged" as const,

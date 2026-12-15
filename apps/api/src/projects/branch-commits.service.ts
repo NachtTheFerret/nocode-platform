@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { type Db, environmentsTable } from "@repo/db";
+import type { BranchComparison } from "@repo/schemas";
 import { and, eq } from "drizzle-orm";
 
 import { DB } from "#src/database";
@@ -59,6 +60,28 @@ export class BranchCommits {
         `The branch ${branch} is the one of ${environment}, which is protected`,
       );
     }
+  }
+
+  /**
+   * A merge that would bring tables without their migration (test of 2026-12-16, N1): the code
+   * would read what the database does not have. It waits while the tool writes it, and is refused
+   * for the branch of a protected environment when the tool could not. Elsewhere, says whether it
+   * brings one.
+   */
+  async refuseUnwritten(projectId: string, { source, target, unwritten }: BranchComparison) {
+    if (unwritten === undefined) return false;
+    const refused = (why: string) =>
+      new ExecutorError(
+        409,
+        "migration_unwritten",
+        `The migration of the tables of ${source.name} ${why}`,
+      );
+    if (unwritten === "writing") throw refused("is being written");
+    const environment = await this.protectedBy(projectId, target.name);
+    if (environment !== undefined) {
+      throw refused(`could not be written, and ${environment} is protected`);
+    }
+    return true;
   }
 
   /**

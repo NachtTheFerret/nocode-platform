@@ -34,6 +34,7 @@
     "requestBranch": "Une demande de fusion est ouverte sur cette branche : fusionnez-la ou fermez-la d'abord.",
     "notMerged": "La branche a reçu un commit qu'aucune autre n'a : relisez ce qu'elle contient avant de la supprimer.",
     "migrationsUnreadable": "L'outil ne sait pas lire l'historique des migrations : un « snapshot.json » manque, ou vient d'une autre version de drizzle-kit. Réparez-le sur votre poste.",
+    "migrationUnwritten": "La migration du dernier changement de tables manque encore : écrivez-la dans l'éditeur, puis recommencez.",
     "migrationsChanged": "Ces migrations ont changé depuis, ou un déploiement est en cours : attendez sa fin, puis rouvrez cette fenêtre.",
     "migrationsElsewhere": "Un autre environnement a peut-être appliqué une de ces migrations.",
     "remoteRefused": "Le dépôt distant a refusé : ses règles (une protection, un hook) disent pourquoi. Rien n'a changé.",

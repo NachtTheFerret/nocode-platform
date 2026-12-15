@@ -1,8 +1,22 @@
 import type { IndexedTable, TableColumn, TableEdit, TableReference } from "@repo/element-index";
 import { isSqlName } from "@repo/element-index";
 import { Plus, X } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
+import {
+  ColumnConstraintsButton,
+  columnChipsOf,
+  columnConstrainable,
+} from "#src/components/column-constraints";
+import { Chips } from "#src/components/field-table";
 import { FormError } from "#src/components/form";
 import {
   type ColumnRow,
@@ -18,7 +32,9 @@ import { wordsOf } from "#src/lib/type-words";
 // The form of a table (gardening test of 2026-12-14, J3): its columns, each renamed, made optional
 // or required, or taken off, and one added with the row of « Nouvelle table », written in its file.
 // A rename goes through TypeScript, which renames the code that reads the column too; the migration
-// is written at the commit, as for any change of the tables.
+// is written at the commit, as for any change of the tables. Each column's constraints, as chips,
+// and the popover that writes them (J23, column-constraints.tsx); the checks of the code under
+// the columns, read only.
 
 /** What the form writes; read only without. */
 export interface TableFormEdits {
@@ -112,6 +128,7 @@ export function TableForm({
   locked?: boolean;
 }) {
   const titleId = useId();
+  const rulesId = useId();
   const [error, setError] = useState<string>();
   const [adding, setAdding] = useState<ColumnRow>();
   const [sending, setSending] = useState(false);
@@ -164,8 +181,8 @@ export function TableForm({
         <table aria-label={`Colonnes de ${table.name ?? "la table"}`} className="w-full text-sm">
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
-              {/* The names read whole: the widest part of the row. */}
-              <th scope="col" className={`${head} w-2/5`}>
+              {/* The names read whole; the constraints, as chips, take the room left. */}
+              <th scope="col" className={`${head} w-1/4`}>
                 Colonne
               </th>
               <th scope="col" className={head}>
@@ -176,6 +193,9 @@ export function TableForm({
               </th>
               <th scope="col" className={head}>
                 Par défaut
+              </th>
+              <th scope="col" className={head}>
+                Contraintes
               </th>
               <th scope="col" className="px-1">
                 <span className="sr-only">Retirer</span>
@@ -198,11 +218,57 @@ export function TableForm({
                 onRemove={() =>
                   write(() => edits!.edit({ kind: "column-remove", at: column.at.from }))
                 }
+                constraints={
+                  columnConstrainable(column) && (
+                    // Its fields say their own refusal, as a drawer's settings do.
+                    <ColumnConstraintsButton
+                      column={column}
+                      disabled={!edits || locked}
+                      onConstrain={(constraints, from) =>
+                        edits!.edit({
+                          kind: "column-constraints",
+                          table: place,
+                          column: column.name,
+                          constraints,
+                          from,
+                        })
+                      }
+                      onUnique={(unique) =>
+                        edits!.edit({
+                          kind: "column-unique",
+                          table: place,
+                          column: column.name,
+                          unique,
+                        })
+                      }
+                    />
+                  )
+                }
               />
             ))}
           </tbody>
         </table>
       </div>
+      {table.checks && table.checks.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <h3 id={rulesId} className="text-xs font-medium text-muted-foreground">
+            Règles écrites dans le code
+          </h3>
+          <ul aria-labelledby={rulesId} className="flex flex-col gap-1">
+            {table.checks.map((check) => (
+              <li
+                key={check.at.from}
+                className="rounded-md border bg-muted/40 px-2 py-1 font-mono text-[11px] break-all"
+              >
+                {check.code}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Le formulaire ne les écrit pas : elles se changent dans la vue Code.
+          </p>
+        </div>
+      )}
       {adding ? (
         <form
           ref={added}
@@ -252,6 +318,7 @@ function ColumnLine({
   onRename,
   onOptional,
   onRemove,
+  constraints,
 }: {
   column: TableColumn;
   type: string;
@@ -259,6 +326,8 @@ function ColumnLine({
   onRename: (name: string) => Promise<string | undefined>;
   onOptional: (optional: boolean) => Promise<string | undefined>;
   onRemove: () => Promise<string | undefined>;
+  /** The button of its constraints; none for the key. */
+  constraints: ReactNode;
 }) {
   const [name, setName] = useState(column.name);
   const [wasName, setWasName] = useState(column.name);
@@ -325,6 +394,15 @@ function ColumnLine({
       </td>
       <td className="px-3 py-1 text-xs text-muted-foreground">
         {fill && <span className={fill.code ? "font-mono" : undefined}>{fill.said}</span>}
+      </td>
+      <td className="px-3 py-1">
+        <div className="flex min-w-48 items-center gap-1">
+          {/* The chips take the cell, the button at its end: no chip under another. */}
+          <div className="min-w-0 flex-1">
+            <Chips chips={columnChipsOf(column)} />
+          </div>
+          {constraints}
+        </div>
       </td>
       <td className="px-1 py-1">
         {!key && (

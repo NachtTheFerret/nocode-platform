@@ -4293,6 +4293,100 @@ export class ChargeOrderWorkflow {
     expect(formats).toHaveLength(4);
   });
 
+  it("gives « est dans » the values of its column to check, and a value per line for another (K14)", async () => {
+    const column = (name: string, type: string, more: object = {}) => ({
+      name,
+      type,
+      at: AT,
+      ...more,
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            columns: [
+              column("id", "uuid"),
+              column("status", "text", { values: ["new", "paid", "shipped"] }),
+              column("client", "text"),
+              column("total_cents", "integer"),
+            ],
+          },
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const where = drawer.getByRole("region", { name: "Où" });
+    const add = async (name: string) => {
+      await where.getByRole("button", { name: "Ajouter une condition" }).click();
+      await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions(name);
+      await where.getByRole("combobox", { name: "Comparaison" }).last().selectOptions("est dans");
+      return where.getByRole("group", { name: `${name} est dans`, exact: true });
+    };
+    const box = (group: Locator, name: string) =>
+      group.getByRole("checkbox", { name, exact: true });
+
+    // A new condition waits for all its values; none is said, and nothing is written.
+    const status = await add("status");
+    await status.getByRole("button", { name: "Valider" }).click();
+    await expect.element(status.getByText("Cochez au moins une valeur.")).toBeVisible();
+    await box(status, "shipped").click();
+    await box(status, "new").click();
+    expect(formats).toEqual([]);
+    await status.getByRole("button", { name: "Valider" }).click();
+    // In the order of the column, whatever the order they were checked in.
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('inArray(ordersTable.status, ["new", "shipped"])');
+
+    // Read back, checked: another is written as it is checked, the next one meanwhile with it.
+    await expect.element(box(status, "new"), SOON).toBeChecked();
+    await expect.element(box(status, "paid")).not.toBeChecked();
+    await box(status, "new").click();
+    await box(status, "paid").click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('inArray(ordersTable.status, ["paid", "shipped"])');
+    await expect.element(box(status, "new")).not.toBeChecked();
+    await expect.element(box(status, "paid")).toBeChecked();
+
+    // The last one off would find no row: it is said, and the code keeps its list.
+    const written = formats.length;
+    await box(status, "paid").click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('inArray(ordersTable.status, ["shipped"])');
+    await box(status, "shipped").click();
+    await expect.element(status.getByText("Cochez au moins une valeur.")).toBeVisible();
+    expect(formats).toHaveLength(written + 1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(box(status, "shipped")).toBeChecked();
+
+    // A text and a number have no list to check: one per line.
+    const client = await add("client");
+    await client.getByRole("button", { name: "Valeur fixe" }).click();
+    await client.getByRole("textbox").fill('Ada\n\n Jean "JB" \n');
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('inArray(ordersTable.client, ["Ada", "Jean \\"JB\\""])');
+    await expect.element(client.getByRole("textbox"), SOON).toHaveValue('Ada\nJean "JB"');
+
+    const total = await add("total_cents");
+    await total.getByRole("button", { name: "Valeur fixe" }).click();
+    await total.getByRole("textbox").fill("100\ncent");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect.element(total.getByText(/^Un nombre s'écrit en chiffres/)).toBeVisible();
+    await total.getByRole("textbox").fill("100\n2,5");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("inArray(ordersTable.total_cents, [100, 2.5])");
+  });
+
   it("shows a step as its form or as its code, and writes the code of its method", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();

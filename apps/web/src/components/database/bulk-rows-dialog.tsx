@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { ListPlus } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
 import { readBulkRows, ROWS_PER_REQUEST, rowsLeft } from "#src/components/database/bulk-rows";
@@ -8,7 +9,6 @@ import { RELATIONS_REVISION } from "#src/components/database/relations";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Textarea } from "#src/components/ui/textarea";
-import { countOf, formatCount } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { cn } from "#src/lib/utils";
 
@@ -51,6 +51,7 @@ export function BulkRowsDialog({
   /** Called once none is sent any more, with how many were added. */
   onAdded: (added: number) => void;
 }) {
+  const { t } = useTranslation(["database", "common"]);
   const id = useId();
   const [text, setText] = useState("");
   /** The rows being sent: how many, and how many are in already. */
@@ -107,10 +108,10 @@ export function BulkRowsDialog({
       return;
     }
     const left = rows.length - added;
-    said ??= left === 1 ? "L'autre y reste." : `Les ${formatCount(left)} autres y restent.`;
+    said ??= t("bulk.left", { count: left });
     if (added > 0) {
       setText(rowsLeft(text, added));
-      said = `${formatCount(added)} lignes sont ajoutées et ne sont plus dans le champ. ${said}`;
+      said = `${t("bulk.partly", { count: added })} ${said}`;
     }
     setFailure(said);
   };
@@ -124,20 +125,20 @@ export function BulkRowsDialog({
       className="flex max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),48rem)] flex-col gap-3 overflow-y-auto p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Ajouter des lignes à <span className="font-mono">{table.name}</span>
+        <Trans
+          t={t}
+          i18nKey="bulk.title"
+          values={{ table: table.name }}
+          components={{ code: <span className="font-mono" /> }}
+        />
       </Dialog.Title>
       {able ? (
         <>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Collez une liste JSON d'objets, ou des lignes copiées d'un tableur ou d'un CSV, les noms
-            des colonnes en première ligne. Une colonne absente ou une cellule vide prend sa valeur
-            par défaut. Une date s'écrit 2026-12-05 ou 05/12/2026 (jour, mois, année). Jusqu'à{" "}
-            {ROWS_PER_REQUEST} lignes, elles sont ajoutées toutes ou aucune. Au-delà, elles partent
-            par paquets de {ROWS_PER_REQUEST}, dans l'ordre : l'ajout s'arrête au premier paquet
-            refusé, et les lignes des paquets d'avant restent dans la table.
+            {t("bulk.hint", { packet: ROWS_PER_REQUEST })}
           </Dialog.Description>
           <label htmlFor={id} className="sr-only">
-            Lignes à ajouter
+            {t("bulk.field")}
           </label>
           <Textarea
             id={id}
@@ -165,29 +166,37 @@ export function BulkRowsDialog({
             )}
           >
             {byPackets
-              ? `${countOf(sending.added, "ligne ajoutée", "lignes ajoutées")} sur ${formatCount(sending.total)}…`
+              ? t("bulk.progress", { count: sending.added, total: sending.total })
               : reading === undefined
-                ? "Rien de collé."
+                ? t("bulk.nothing")
                 : "error" in reading
                   ? reading.error
-                  : `${countOf(reading.rows.length, "ligne lue", "lignes lues")} en ${
-                      reading.format === "json" ? "JSON" : "CSV"
-                    }, à ajouter telles que ci-dessous.`}
+                  : t("bulk.read", {
+                      count: reading.rows.length,
+                      format: reading.format === "json" ? "JSON" : "CSV",
+                    })}
           </p>
           {ready?.converted && (
             <p className="text-sm text-muted-foreground">
-              {countOf(ready.converted.count, "valeur convertie", "valeurs converties")} : «{" "}
-              {ready.converted.from} » devient{" "}
-              <span className="font-mono">{ready.converted.to}</span>.
+              <Trans
+                t={t}
+                i18nKey="bulk.converted"
+                values={{
+                  count: ready.converted.count,
+                  from: ready.converted.from,
+                  to: ready.converted.to,
+                }}
+                components={{ code: <span className="font-mono" /> }}
+              />
             </p>
           )}
           {ready && (
             <div className="overflow-x-auto rounded-lg border">
-              <table aria-label="Aperçu des lignes à ajouter" className="w-full text-xs">
+              <table aria-label={t("bulk.preview")} className="w-full text-xs">
                 <thead className="bg-muted/40 text-left">
                   <tr>
                     <th scope="col" className="px-2 py-1 font-medium text-muted-foreground">
-                      n°
+                      {t("bulk.number")}
                     </th>
                     {ready.columns.map((column) => (
                       <th key={column} scope="col" className="px-2 py-1 font-mono font-medium">
@@ -206,7 +215,9 @@ export function BulkRowsDialog({
                           {column in row ? (
                             said(row[column])
                           ) : (
-                            <span className="font-sans text-muted-foreground italic">défaut</span>
+                            <span className="font-sans text-muted-foreground italic">
+                              {t("bulk.default")}
+                            </span>
                           )}
                         </td>
                       ))}
@@ -216,7 +227,7 @@ export function BulkRowsDialog({
               </table>
               {ready.rows.length > PREVIEWED && (
                 <p className="border-t px-2 py-1 text-xs text-muted-foreground">
-                  et {countOf(ready.rows.length - PREVIEWED, "autre ligne", "autres lignes")}
+                  {t("bulk.more", { count: ready.rows.length - PREVIEWED })}
                 </p>
               )}
             </div>
@@ -224,9 +235,7 @@ export function BulkRowsDialog({
         </>
       ) : (
         <Dialog.Description className="text-sm">
-          L'API de ce projet sert la révision {revision} de l'API d'administration, qui ajoute une
-          ligne à la fois. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir
-          la révision {RELATIONS_REVISION} et en ajouter plusieurs ensemble.
+          {t("bulk.outdated", { revision, needed: RELATIONS_REVISION })}
         </Dialog.Description>
       )}
       {failure !== undefined && (
@@ -244,21 +253,21 @@ export function BulkRowsDialog({
               setStopping(true);
             }}
           >
-            {stopping ? "Arrêt…" : "Arrêter"}
+            {stopping ? t("bulk.stopping") : t("bulk.stop")}
           </Button>
         ) : (
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending !== undefined}>
-            {able ? "Annuler" : "Fermer"}
+            {able ? t("common:actions.cancel") : t("common:actions.close")}
           </Dialog.Close>
         )}
         {able && (
           <Button disabled={!ready || sending !== undefined} onClick={() => void add()}>
             <ListPlus aria-hidden />{" "}
             {sending
-              ? "Ajout…"
+              ? t("bulk.adding")
               : ready
-                ? `Ajouter ${ready.rows.length === 1 ? "la ligne" : `les ${formatCount(ready.rows.length)} lignes`}`
-                : "Ajouter les lignes"}
+                ? t("bulk.add", { count: ready.rows.length })
+                : t("bulk.addRows")}
           </Button>
         )}
       </div>

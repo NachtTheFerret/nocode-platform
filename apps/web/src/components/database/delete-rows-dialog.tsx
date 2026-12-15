@@ -1,12 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { type Pointing, pointingSaid, refuses } from "#src/components/database/pointing-rows";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { sentenceLink } from "#src/components/ui/text-link";
-import { plural } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /**
@@ -47,6 +47,7 @@ export function DeleteRowsDialog({
   /** Shows the rows that point at the one deleted, in their table. */
   onShow: (pointing: Pointing) => void;
 }) {
+  const { t } = useTranslation(["database", "common"]);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [wasOpen, setWasOpen] = useState(open);
@@ -55,7 +56,6 @@ export function DeleteRowsDialog({
     if (open) setFailure(undefined);
   }
   const count = keys.length;
-  const rows = plural(count, "ligne", "lignes");
 
   const confirm = async () => {
     setSending(true);
@@ -80,8 +80,12 @@ export function DeleteRowsDialog({
       className="flex w-[min(calc(100vw-2rem),28rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
-        Supprimer {count === 1 ? "une ligne" : `${count} ${rows}`} de{" "}
-        <span className="font-mono">{table}</span> ?
+        <Trans
+          t={t}
+          i18nKey="delete.title"
+          values={{ count, table }}
+          components={{ code: <span className="font-mono" /> }}
+        />
       </Dialog.Title>
       <Dialog.Description render={<div />} className="flex flex-col gap-2 text-sm">
         <ul className="flex flex-col gap-0.5 font-mono text-xs text-muted-foreground">
@@ -91,15 +95,11 @@ export function DeleteRowsDialog({
             </li>
           ))}
           {count > NAMED && (
-            <li className="font-sans">
-              et {count - NAMED} {plural(count - NAMED, "autre", "autres")}
-            </li>
+            <li className="font-sans">{t("delete.more", { count: count - NAMED })}</li>
           )}
         </ul>
         {pointing === undefined ? (
-          <p className="text-muted-foreground">
-            Recherche des lignes qui renvoient à {count === 1 ? "celle-ci" : "celles-ci"}…
-          </p>
+          <p className="text-muted-foreground">{t("delete.looking", { count })}</p>
         ) : (
           pointing.map((item) => (
             <p
@@ -111,17 +111,14 @@ export function DeleteRowsDialog({
                 <>
                   {" "}
                   <button type="button" className={sentenceLink} onClick={() => onShow(item)}>
-                    Voir {item.count === 1 ? "cette ligne" : "ces lignes"}
+                    {t("delete.show", { count: item.count })}
                   </button>
                 </>
               )}
             </p>
           ))
         )}
-        <p>
-          {count === 1 ? "Elle est supprimée" : "Elles sont supprimées"} de la base de {environment}
-          . Cela ne s'annule pas.
-        </p>
+        <p>{t("delete.forGood", { count, environment })}</p>
       </Dialog.Description>
       {failure !== undefined && (
         <p role="alert" className="text-sm text-destructive">
@@ -130,7 +127,7 @@ export function DeleteRowsDialog({
       )}
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
         <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-          Annuler
+          {t("common:actions.cancel")}
         </Dialog.Close>
         <Button
           variant="destructive"
@@ -138,10 +135,7 @@ export function DeleteRowsDialog({
           disabled={sending}
           onClick={() => void confirm()}
         >
-          <Trash2 aria-hidden />{" "}
-          {sending
-            ? "Suppression…"
-            : `Supprimer ${count === 1 ? "la ligne" : `les ${count} ${rows}`}`}
+          <Trash2 aria-hidden /> {sending ? t("delete.deleting") : t("delete.confirm", { count })}
         </Button>
       </div>
     </DialogShell>

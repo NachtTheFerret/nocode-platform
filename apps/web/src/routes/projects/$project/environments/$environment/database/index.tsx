@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Clock, Server } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useReadEnvironmentEngine, useReadEnvironmentTables } from "#src/api/generated/api";
@@ -62,11 +63,12 @@ function ThroughAnApi({
   environment: Environment;
   children: (up: NonNullable<ReturnType<typeof lastUpOf>>) => ReactNode;
 }) {
+  const { t } = useTranslation(["database", "common"]);
   if (!health.data) {
     return health.isError ? (
       <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
-      <Loading>Vérification de l'environnement…</Loading>
+      <Loading>{t("common:checkingEnvironment")}</Loading>
     );
   }
   const up = lastUpOf(health.data);
@@ -79,7 +81,7 @@ function ThroughAnApi({
         children(up)
       ) : (
         <p className="text-sm text-muted-foreground">
-          Aucune API ne répond dans {environment.name} : la base ne se lit pas par elles.
+          {t("noApi", { environment: environment.name })}
         </p>
       )}
     </>
@@ -100,29 +102,22 @@ function WithTables({
   /** The tables, and whether the API of the project writes their rows here. */
   children: (tables: AdminTablesTablesItem[], writes: boolean) => ReactNode;
 }) {
+  const { t } = useTranslation("database");
   const tables = useReadEnvironmentTables(ids.projectId, ids.environmentId, {
     query: { retry: retryUnlessEnvironment },
   });
   if (!tables.data) {
     if (!tables.isError) {
-      return <Loading>Lecture des tables…</Loading>;
+      return <Loading>{t("loading")}</Loading>;
     }
     if (problemOf(tables.error) === "outdated") {
-      return (
-        <p className="text-sm text-muted-foreground">
-          Le projet ne donne pas ses tables : il sert la révision {revision} de l'API
-          d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour
-          avoir la révision 6.
-        </p>
-      );
+      return <p className="text-sm text-muted-foreground">{t("outdated", { revision })}</p>;
     }
     return <LoadError onRetry={tables.refetch}>{failureOf(tables.error)}</LoadError>;
   }
   return (
     <>
-      <StaleNotice query={tables}>
-        Les tables n'ont pas pu être relues : la page les montre telles qu'elles étaient.
-      </StaleNotice>
+      <StaleNotice query={tables}>{t("stale")}</StaleNotice>
       {children(tables.data.tables, tables.data.writes)}
     </>
   );
@@ -145,6 +140,7 @@ function EngineTab({
   environment: Environment;
   health: Health;
 }) {
+  const { t } = useTranslation("database");
   // The data first: the last check that found an API up keeps the engine on the page while a later
   // one fails, which is said above it; the engine reads on by itself.
   const up = lastUpOf(health.data);
@@ -166,10 +162,10 @@ function EngineTab({
     <div className="flex flex-col gap-6">
       <section aria-labelledby="read-by" className="flex flex-col gap-2">
         <h2 id="read-by" className="text-base font-semibold">
-          Lue par
+          {t("engine.readBy")}
         </h2>
         {apis.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucune API n'est déployée ici.</p>
+          <p className="text-sm text-muted-foreground">{t("engine.noApi")}</p>
         ) : (
           <ul className="flex flex-wrap gap-2">
             {apis.map((application) => {
@@ -204,9 +200,9 @@ function EngineTab({
               <p className="flex items-start gap-2 text-sm text-status-waiting">
                 <Clock aria-hidden className="mt-0.5 size-4 shrink-0" />
                 <span>
-                  L'horloge de la base {offset > 0 ? "avance" : "retarde"} de{" "}
-                  {formatMs(Math.abs(offset))} sur celle de ce navigateur : les dates des runs et
-                  des réveils peuvent sembler décalées d'autant.
+                  {t(offset > 0 ? "engine.clockAhead" : "engine.clockBehind", {
+                    by: formatMs(Math.abs(offset)),
+                  })}
                 </span>
               </p>
             )}
@@ -224,6 +220,7 @@ function EngineTab({
  * that read it.
  */
 function DatabasePage() {
+  const { t } = useTranslation(["database", "common"]);
   const params = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -235,21 +232,17 @@ function DatabasePage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Base de données" },
+    { label: t("common:nav.database") },
   );
   const health = useEnvironmentHealth(place);
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Base de données";
+    const title = missing ? t("common:missing.environment") : t("common:nav.database");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <MissingEnvironment
-          query={projects}
-          heading={title}
-          error="La base n'a pas pu se charger."
-        />
+        <MissingEnvironment query={projects} heading={title} error={t("failed")} />
       </>
     );
   }
@@ -268,12 +261,12 @@ function DatabasePage() {
   );
   return (
     <>
-      <PageTitle parts={["Base de données", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.database"), environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
-        <PageHeading>Base de données</PageHeading>
+        <PageHeading>{t("common:nav.database")}</PageHeading>
         <PageTabs
-          label="Parties de la base de données"
+          label={t("tabs.label")}
           value={tab}
           onChange={(next) =>
             void navigate({
@@ -285,7 +278,7 @@ function DatabasePage() {
           tabs={[
             {
               value: "data",
-              label: "Données",
+              label: t("tabs.data"),
               content: tables((described, writes, revision) => (
                 <DataView
                   ids={place}
@@ -305,7 +298,7 @@ function DatabasePage() {
             },
             {
               value: "mcd",
-              label: "MCD",
+              label: t("tabs.schema"),
               content: tables((described) => (
                 <McdView
                   tables={described}
@@ -316,7 +309,7 @@ function DatabasePage() {
             },
             {
               value: "engine",
-              label: "Moteur",
+              label: t("tabs.engine"),
               content: (
                 <EngineTab
                   place={place}

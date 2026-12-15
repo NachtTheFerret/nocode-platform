@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import {
+  getListEnvironmentRowsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListHiddenStatsMockHandler,
   getListProjectsMockHandler,
@@ -10,6 +11,7 @@ import {
   getReadApplicationMetricsMockHandler,
   getReadApplicationRoutesMockHandler,
   getReadEnvironmentDurationStatsMockHandler,
+  getReadEnvironmentEngineMockHandler,
   getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
@@ -18,6 +20,7 @@ import {
   getReadEnvironmentRunStatsMockHandler,
   getReadEnvironmentStepMockHandler,
   getReadEnvironmentStepStatsMockHandler,
+  getReadEnvironmentTablesMockHandler,
 } from "#src/api/generated/api.msw";
 import type {
   AdminRun,
@@ -32,15 +35,18 @@ import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
 import {
   apiRoutes,
+  engine,
   healthFrom,
   linkedRepository,
   MAIN_API,
   OTHER_RUN,
+  orderRows,
   project,
   RUN,
   run,
   runs,
   step,
+  tables,
   up,
   workflows,
 } from "#src/test-fixtures";
@@ -311,7 +317,7 @@ const DATA = [
 ].filter((said) => said !== "");
 
 const FRENCH =
-  /[àâçèéêëîïôùûœ]|\s[:;?!](?:\s|$)|\b(?:[cdjlmnst]|qu)['’][a-zà-ÿ]|\b(?:aucune?|ce|cette|dans|de|des|du|et|la|le|les|leurs?|nouveau|nouvelle|ou|par|pas|pour|projets?|ses|son|sur|un|une|vers|vos|vous)\b/i;
+  /[àâçèéêëîïôùûœ]|\s[:;?!](?:\s|$)|\b(?:[cdjlmnst]|qu)['’][a-zà-ÿ]|\b(?:aucune?|brouillons?|ce|cette|colonnes?|dans|de|des|du|erreurs?|et|fichiers?|la|le|les|leurs?|lignes?|listes?|nouveau|nouvelle|ou|par|pas|pour|projets?|ses|son|sur|un|une|valeurs?|vers|vos|vous)\b/i;
 
 /** Every text of the page and of the names, tooltips and hints of its elements, in French. */
 function frenchOnPage(root: Element = document.body) {
@@ -335,12 +341,23 @@ function frenchOnPage(root: Element = document.body) {
 
 const [local, production] = project.environments as [Environment, Environment];
 
+/** An API that reads and writes the rows of its tables (revision 15). */
+const rows = () =>
+  worker.use(
+    getReadEnvironmentHealthMockHandler(healthFrom({ ...up, revision: 15 })),
+    getReadEnvironmentTablesMockHandler(tables),
+    getListEnvironmentRowsMockHandler(orderRows),
+    getReadEnvironmentEngineMockHandler(engine),
+  );
+
 const PAGES: {
   path: string;
   heading: string | RegExp;
   region?: string;
   given?: () => void;
   called?: string;
+  /** The button that opens, once in English, a part the page does not show at first. */
+  opens?: string | RegExp;
 }[] = [
   { path: "/", heading: "Projects" },
   { path: "/projects/new", heading: "New project" },
@@ -409,11 +426,25 @@ const PAGES: {
     heading: project.applications[0]!.name,
     given: reading,
   })),
+  // Its data, with the panel of a row, a new one, the filters and what is pasted; then its schema
+  // and its engine.
+  ...[undefined, /^Open the row/, "Add a row", "Add in bulk", "Filter"].map((opens) => ({
+    path: `/projects/${project.slug}/environments/${local.slug}/database`,
+    heading: "Database",
+    given: rows,
+    called: opens === undefined ? "its data" : `then ${String(opens)}`,
+    ...(opens === undefined ? {} : { opens }),
+  })),
+  ...["mcd", "engine"].map((tab) => ({
+    path: `/projects/${project.slug}/environments/${local.slug}/database?tab=${tab}`,
+    heading: "Database",
+    given: rows,
+  })),
   { path: "/settings", heading: "Settings" },
 ];
 
 describe("in English", () => {
-  for (const { path, heading, region, given, called } of PAGES) {
+  for (const { path, heading, region, given, called, opens } of PAGES) {
     it(`${path}${region ? `, ${region}` : ""}${given ? `, ${called ?? "counting its runs"}` : ""}, says nothing in French`, async () => {
       worker.use(
         http.get("*/projects/:projectId/repository", () => HttpResponse.json(linkedRepository)),
@@ -431,6 +462,13 @@ describe("in English", () => {
       setPreferences({ language: "en" });
       await showLanguage("en");
       await expect.element(getByRole("heading", { level: 1, name: heading })).toBeVisible();
+
+      if (opens !== undefined) {
+        await getByRole("button", { name: opens, exact: true }).first().click();
+        await expect
+          .element(getByRole("button", { name: /^(?:Close|Cancel|Add the filter)$/ }).first())
+          .toBeVisible();
+      }
 
       const part = region && getByRole("region", { name: region, exact: true });
       // A heading may read the same in both languages: wait for the part itself.

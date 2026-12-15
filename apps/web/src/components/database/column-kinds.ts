@@ -1,3 +1,6 @@
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
+
 // How the form of a row enters each column, by its type in Postgres as the admin API gives it
 // (Drizzle's names: `boolean`, `date`, `timestamp(3) with time zone`, `time`…): a switch, a date,
 // a date and time, a time. Any other type, and any value such a field cannot show, is its text.
@@ -53,10 +56,9 @@ export function numberKindOf(type: string): NumberKind | undefined {
 }
 
 /** What a field of a number says of a text that is not one. */
-export const NOT_A_NUMBER: Record<NumberKind, string> = {
-  integer: "Un nombre entier : 25.",
-  decimal: "Un nombre : 25 ou 25,5.",
-};
+export const NOT_A_NUMBER = wordsOf<NumberKind>(["integer", "decimal"], (kind) =>
+  i18n.t(`database:notANumber.${kind}`),
+);
 
 /**
  * A number typed as French writes it, `25,5` or `1 250`, as Postgres reads it: `25.5`, `1250`.

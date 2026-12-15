@@ -1,5 +1,6 @@
 import type { IndexedTable, TableColumn, TableEdit, TableReference } from "@repo/element-index";
-import { isSqlName } from "@repo/element-index";
+import { isSqlName, versionsSaid } from "@repo/element-index";
+import type { OldVersionColumn } from "@repo/schemas";
 import { Plus, X } from "lucide-react";
 import {
   type FormEvent,
@@ -66,6 +67,8 @@ const TYPE_WORDS: Record<string, string> = {
 };
 
 /** The type of a column in words: a relation by the table it points at, a list as such. */
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 function typeOf(column: TableColumn, tables: readonly TableReference[]) {
   if (column.references) {
     const variable = column.references.table;
@@ -117,6 +120,7 @@ export function TableForm({
   tables,
   edits,
   locked = false,
+  oldVersionColumns = [],
 }: {
   table: IndexedTable;
   /** Its place among the tables of its file, from 0: where a column is added. */
@@ -126,6 +130,8 @@ export function TableForm({
   edits?: TableFormEdits | undefined;
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   locked?: boolean;
+  /** The columns the old versions of the workflows use: none of them is removed (step 9). */
+  oldVersionColumns?: readonly OldVersionColumn[] | undefined;
 }) {
   const titleId = useId();
   const rulesId = useId();
@@ -216,7 +222,16 @@ export function TableForm({
                   )
                 }
                 onRemove={() =>
-                  write(() => edits!.edit({ kind: "column-remove", at: column.at.from }))
+                  write(async () => {
+                    const using = oldVersionColumns.filter(
+                      (use) => use.table === table.name && use.column === column.name,
+                    );
+                    if (using.length > 0) {
+                      // Its runs left on that version would fail at the step that names it.
+                      return `${capitalized(versionsSaid(using))} utilise la colonne ${column.name} : ses runs pas finis échoueraient. Retirez d'abord cette version, quand plus aucun run ne l'utilise.`;
+                    }
+                    return edits!.edit({ kind: "column-remove", at: column.at.from });
+                  })
                 }
                 constraints={
                   columnConstrainable(column) && (

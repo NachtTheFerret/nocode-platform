@@ -15,6 +15,7 @@ import {
   breakingWithoutVersion,
   indexProject,
   KEPT_VERSION,
+  oldVersionUses,
   type ProjectIndex,
   readFile,
   versionStarts,
@@ -1637,6 +1638,12 @@ function summaryOf(head: string, index: ProjectIndex, truncated: boolean) {
       return summary;
     }),
     problems: index.problems,
+    // The outlines stay here: what the old versions use goes with the summary, each once.
+    oldVersionColumns: [
+      ...new Map(
+        oldVersionUses(index.elements).map(({ at: _at, ...use }) => [JSON.stringify(use), use]),
+      ).values(),
+    ],
     truncated,
   };
 }

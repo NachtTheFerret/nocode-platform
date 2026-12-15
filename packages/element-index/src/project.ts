@@ -1,3 +1,4 @@
+import { columnsGoneForOldVersions } from "./old-versions";
 import { placeOf, withoutExtension } from "./places";
 import { readFile } from "./read-file";
 import { type KnownElement, resolveWorkflow } from "./resolve";
@@ -172,6 +173,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
     }
   }
 
+  problems.push(...columnsGoneForOldVersions(elements));
   return { elements, problems };
 }
 

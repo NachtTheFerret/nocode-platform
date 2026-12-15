@@ -1554,6 +1554,7 @@ export function FilePane({
                 tables={relationTargets}
                 edits={tableEdits}
                 locked={locked}
+                oldVersionColumns={index.data?.oldVersionColumns}
               />
             ))}
             <p className="text-xs text-muted-foreground">

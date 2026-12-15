@@ -67,6 +67,7 @@ const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
 const index: ElementIndex = {
   branch: "main",
   head: HEAD,
+  oldVersionColumns: [],
   truncated: false,
   problems: [],
   elements: [],

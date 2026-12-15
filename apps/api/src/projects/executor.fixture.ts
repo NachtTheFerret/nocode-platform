@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { indexProject, kindOfPath, readFile } from "@repo/element-index";
+import { indexProject, oldVersionUses, kindOfPath, readFile } from "@repo/element-index";
 import {
   CONFLICT_MARKER,
   type Job,
@@ -326,6 +326,11 @@ export class FakeExecutor implements Public<ExecutorClient> {
         return summary;
       }),
       problems,
+      oldVersionColumns: [
+        ...new Map(
+          oldVersionUses(elements).map(({ at: _at, ...use }) => [JSON.stringify(use), use]),
+        ).values(),
+      ],
       truncated: false,
     };
   }

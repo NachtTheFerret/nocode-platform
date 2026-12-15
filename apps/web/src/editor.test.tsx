@@ -550,6 +550,8 @@ describe("the editor of a project", () => {
     await expect.element(row("docker")).toHaveAccessibleDescription("Fichier secondaire");
     await expect.element(row("package.json")).not.toHaveAccessibleDescription("Fichier secondaire");
     expect(greyed("pnpm-lock.yaml, lecture seule")).toBe(true);
+    // The folder of the open file, read after the root.
+    await expect.element(row("bootstrap.ts")).toBeVisible();
     expect(greyed("bootstrap.ts")).toBe(true);
     expect(greyed("package.json")).toBe(false);
     expect(greyed("apps")).toBe(false);

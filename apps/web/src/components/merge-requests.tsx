@@ -1,0 +1,1113 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { newMergeRequestSchema, type RepositoryHost } from "@repo/schemas";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  ExternalLink,
+  FolderGit2,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  type LucideIcon,
+  Plus,
+} from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
+
+import {
+  closeMergeRequest,
+  createMergeRequest,
+  getCompareMergeRequestQueryKey,
+  getGetMergeRequestQueryKey,
+  getGetRepositoryQueryKey,
+  getListMergeRequestsQueryKey,
+  mergeMergeRequest,
+  useCompareMergeRequest,
+  useGetMergeRequest,
+  useGetRepository,
+  useListMergeRequests,
+} from "#src/api/generated/api";
+import type {
+  BranchComparison,
+  MergeRequest,
+  Project,
+  Repository,
+} from "#src/api/generated/api.schemas";
+import { WARNING_TEXT } from "#src/components/checks-status";
+import { QueryState, StateBlock } from "#src/components/load-state";
+import { PageHeading } from "#src/components/page-heading";
+import {
+  HOST_NAMES,
+  keepsMergeRequests,
+  repositoryRefusal,
+} from "#src/components/repository-settings";
+import { statusClass } from "#src/components/status";
+import { Time } from "#src/components/time";
+import { Button, buttonVariants } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
+import { Input } from "#src/components/ui/input";
+import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { Select } from "#src/components/ui/select";
+import { textLink } from "#src/components/ui/text-link";
+import { fieldErrors } from "#src/lib/field-errors";
+import { mergeRequestLink, projectEditorLink, projectSettingsLink } from "#src/lib/links";
+import { setPreferences, usePreference } from "#src/lib/preferences";
+import { cn } from "#src/lib/utils";
+
+type Host = Exclude<RepositoryHost, "git">;
+
+/** Where each host lists the merge requests of a repository, from its address. */
+const HOST_REQUESTS_PATH: Record<Host, string> = {
+  github: "/pulls",
+  gitlab: "/-/merge_requests",
+  gitea: "/pulls",
+  forgejo: "/pulls",
+};
+
+/** The page of the merge requests of a repository at its host; null for an address it cannot read. */
+export function hostRequestsUrl(url: string, host: Host) {
+  try {
+    const address = new URL(url);
+    address.username = "";
+    address.password = "";
+    address.search = "";
+    address.hash = "";
+    address.pathname = `${address.pathname.replace(/\/$/, "").replace(/\.git$/, "")}${HOST_REQUESTS_PATH[host]}`;
+    return address.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** A promotion: the branch of an environment into the branch of the next (ADR 0029). */
+const PROMOTIONS = [
+  ["dev", "staging"],
+  ["staging", "production"],
+] as const;
+
+/** The environment `source` is promoted to, if it is the branch of one that is: its branch and name. */
+export function promotionOf(project: Project, source: string) {
+  for (const [from, to] of PROMOTIONS) {
+    const origin = project.environments.find((environment) => environment.slug === from);
+    const next = project.environments.find((environment) => environment.slug === to);
+    if (origin?.branch === source && next?.branch) {
+      return { target: next.branch, environment: next.name };
+    }
+  }
+  return null;
+}
+
+const STATES: Record<MergeRequest["state"], { label: string; status: string; icon: LucideIcon }> = {
+  open: { label: "Ouverte", status: "running", icon: GitPullRequest },
+  merged: { label: "Fusionnée", status: "completed", icon: GitMerge },
+  closed: { label: "Fermée", status: "cancelled", icon: GitPullRequestClosed },
+};
+
+function StatePill({ state }: { state: MergeRequest["state"] }) {
+  const { label, status, icon: Icon } = STATES[state];
+  const { text, tint } = statusClass(status);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-1.5 text-xs font-medium whitespace-nowrap",
+        text,
+        tint,
+      )}
+    >
+      <Icon aria-hidden className="size-3.5" />
+      {label}
+    </span>
+  );
+}
+
+/** Two branches, the source into the target. */
+function BranchPair({ source, target }: { source: string; target: string }) {
+  return (
+    <span className="font-mono">
+      {source} → {target}
+    </span>
+  );
+}
+
+const short = (sha: string) => sha.slice(0, 7);
+
+/**
+ * The merge requests of a project (ADR 0029): those the tool keeps, with no remote or a git server
+ * with none of its own; or, for a host that has its own, the way there, since the tool does not
+ * mirror them yet and never merges in their place.
+ */
+export function MergeRequests({ project }: { project: Project }) {
+  const repository = useGetRepository(project.id);
+  return (
+    <QueryState
+      query={repository}
+      loading="Chargement du dépôt…"
+      error="Le dépôt n'a pas pu se lire : le serveur de l'outil n'a pas répondu."
+    >
+      {(read) => <MergeRequestsOf project={project} repository={read} />}
+    </QueryState>
+  );
+}
+
+function MergeRequestsOf({ project, repository }: { project: Project; repository: Repository }) {
+  if (repository.createdAt === null) {
+    return (
+      <StateBlock
+        icon={FolderGit2}
+        className="py-8"
+        actions={
+          <Link
+            {...projectSettingsLink(project.slug, "repository")}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Créer le dépôt
+          </Link>
+        }
+      >
+        <p>Ce projet n'a pas encore de dépôt : ses demandes de fusion viendront avec lui.</p>
+      </StateBlock>
+    );
+  }
+  if (keepsMergeRequests(repository) === false) {
+    const remote = repository.remote!;
+    const host = remote.host!.kind as Host;
+    const url = hostRequestsUrl(remote.url, host);
+    return (
+      <StateBlock
+        icon={GitPullRequest}
+        className="py-8"
+        actions={
+          url !== null && (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Ouvrir sur {HOST_NAMES[host]} <ExternalLink aria-hidden />
+            </a>
+          )
+        }
+      >
+        <p>
+          Les demandes de fusion de ce dépôt se font sur {HOST_NAMES[host]}. L'outil ne les reflète
+          pas encore, et ne fusionne pas à sa place : la fusion échapperait à ses relectures.
+        </p>
+      </StateBlock>
+    );
+  }
+  return <MergeRequestList project={project} repository={repository} />;
+}
+
+function MergeRequestList({ project, repository }: { project: Project; repository: Repository }) {
+  const query = useListMergeRequests(project.id);
+  const [creating, setCreating] = useState(false);
+  const workspace = repository.workspace;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">
+          Une demande fait entrer une branche dans une autre, après avoir montré ce qu'elle apporte.
+        </p>
+        {workspace !== null && (
+          <Button onClick={() => setCreating(true)}>
+            <Plus aria-hidden /> Nouvelle demande
+          </Button>
+        )}
+      </div>
+      {workspace === null && (
+        <p className="text-sm">
+          Le serveur d'exécution ne répond pas : les branches ne se lisent pas, et aucune demande ne
+          s'ouvre pour l'instant.
+        </p>
+      )}
+      <QueryState
+        query={query}
+        loading="Chargement des demandes…"
+        error="Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu."
+      >
+        {({ requests }) =>
+          requests.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aucune demande de fusion pour l'instant.
+            </p>
+          ) : (
+            <ul aria-label="Demandes de fusion" className="divide-y rounded-xl border bg-card">
+              {requests.map((request) => (
+                <li key={request.number} className="flex flex-col gap-1 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatePill state={request.state} />
+                    <Link
+                      {...mergeRequestLink(project.slug, request.number)}
+                      className={cn("min-w-0 font-medium break-words", textLink)}
+                    >
+                      <span className="text-muted-foreground">#{request.number}</span>{" "}
+                      {request.title}
+                    </Link>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    <BranchPair source={request.source} target={request.target} /> · ouverte par{" "}
+                    {request.author.name} <Time value={request.createdAt} />
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </QueryState>
+      {workspace !== null && (
+        <NewMergeRequest
+          open={creating}
+          onOpenChange={setCreating}
+          project={project}
+          workspace={workspace}
+          requests={query.data?.requests ?? []}
+        />
+      )}
+    </div>
+  );
+}
+
+interface NewRequest {
+  title: string;
+  source: string;
+  target: string;
+  author: { name: string; email: string };
+}
+
+/** What a new request starts with: the promotion of `dev`, when the project has it. */
+function newRequest(
+  project: Project,
+  workspace: NonNullable<Repository["workspace"]>,
+  author: NewRequest["author"],
+): NewRequest {
+  const names = workspace.branches.map((branch) => branch.name);
+  const source = names.includes("dev") ? "dev" : workspace.defaultBranch;
+  const promotion = promotionOf(project, source);
+  return {
+    title: promotion ? `Promouvoir ${source} vers ${promotion.environment}` : "",
+    source,
+    target:
+      promotion?.target ?? (source === workspace.defaultBranch ? "" : workspace.defaultBranch),
+    author,
+  };
+}
+
+/** A failure of a dialog, with a link in it at times: said as it comes. */
+function Failure({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {children}
+    </p>
+  );
+}
+
+/**
+ * A new request, by the author kept in this browser (ADR 0020): its source among the branches,
+ * its target among them or among the branches of the environments that the repository lacks,
+ * which the merge makes.
+ */
+function NewMergeRequest({
+  open,
+  onOpenChange,
+  project,
+  workspace,
+  requests,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  project: Project;
+  workspace: NonNullable<Repository["workspace"]>;
+  requests: MergeRequest[];
+}) {
+  const id = useId();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const savedAuthor = usePreference((preferences) => preferences.author);
+  const [value, setValue] = useState(() => newRequest(project, workspace, savedAuthor));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState<ReactNode>();
+  const [sending, setSending] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setValue(newRequest(project, workspace, savedAuthor));
+      setErrors({});
+      setFailure(undefined);
+    }
+  }
+  const names = workspace.branches.map((branch) => branch.name);
+  // The branches of the environments the repository lacks: a first promotion makes them.
+  const absent = [
+    ...new Set(
+      project.environments.flatMap((environment) =>
+        environment.branch !== null && !names.includes(environment.branch)
+          ? [environment.branch]
+          : [],
+      ),
+    ),
+  ];
+  const change = (part: Partial<NewRequest>) => setValue((previous) => ({ ...previous, ...part }));
+  const error = (key: string) => errors[key];
+
+  return (
+    <DialogShell open={open} onOpenChange={onOpenChange} className="max-w-[32rem] p-5">
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setFailure(undefined);
+          const parsed = newMergeRequestSchema.safeParse(value);
+          if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error.issues));
+            return;
+          }
+          setErrors({});
+          setSending(true);
+          // Kept for the next request or commit, whatever the server answers.
+          setPreferences({ author: parsed.data.author });
+          try {
+            const created = await createMergeRequest(project.id, parsed.data);
+            void queryClient.invalidateQueries({
+              queryKey: getListMergeRequestsQueryKey(project.id),
+            });
+            onOpenChange(false);
+            void navigate(mergeRequestLink(project.slug, created.number));
+          } catch (failed) {
+            const problem = (failed as { info?: { problem?: string } }).info?.problem;
+            const existing = requests.find(
+              (request) =>
+                request.state === "open" &&
+                request.source === parsed.data.source &&
+                request.target === parsed.data.target,
+            );
+            if (problem === "merge_request_exists" && existing) {
+              setFailure(
+                <>
+                  Une demande ouverte fait déjà entrer {existing.source} dans {existing.target} :{" "}
+                  <Link {...mergeRequestLink(project.slug, existing.number)} className={textLink}>
+                    #{existing.number}
+                  </Link>
+                  .
+                </>,
+              );
+            } else {
+              if (problem === "host_requests") {
+                // Its host was recognized on the way: the page sends people there.
+                void queryClient.invalidateQueries({
+                  queryKey: getGetRepositoryQueryKey(project.id),
+                });
+              }
+              setFailure(repositoryRefusal(failed));
+            }
+          } finally {
+            setSending(false);
+          }
+        }}
+      >
+        <Dialog.Title className="text-base font-semibold">Nouvelle demande de fusion</Dialog.Title>
+        <Field data-invalid={error("title") !== undefined}>
+          <FieldLabel htmlFor={`${id}-title`}>Titre</FieldLabel>
+          <Input
+            id={`${id}-title`}
+            value={value.title}
+            aria-invalid={error("title") !== undefined}
+            onChange={(event) => change({ title: event.target.value })}
+          />
+          {error("title") !== undefined && <FieldError errors={[{ message: error("title") }]} />}
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field data-invalid={error("source") !== undefined}>
+            <FieldLabel htmlFor={`${id}-source`}>Source</FieldLabel>
+            <Select
+              id={`${id}-source`}
+              value={value.source}
+              className="font-mono"
+              onChange={(event) => change({ source: event.target.value })}
+            >
+              {names.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+            {error("source") !== undefined && (
+              <FieldError errors={[{ message: error("source") }]} />
+            )}
+          </Field>
+          <Field data-invalid={error("target") !== undefined}>
+            <FieldLabel htmlFor={`${id}-target`}>Cible</FieldLabel>
+            <Select
+              id={`${id}-target`}
+              value={value.target}
+              className="font-mono"
+              aria-invalid={error("target") !== undefined}
+              onChange={(event) => change({ target: event.target.value })}
+            >
+              {value.target === "" && <option value="">—</option>}
+              {names.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+              {absent.map((name) => (
+                <option key={name} value={name}>
+                  {name} (absente : la fusion la crée)
+                </option>
+              ))}
+            </Select>
+            {error("target") !== undefined && (
+              <FieldError errors={[{ message: error("target") }]} />
+            )}
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field data-invalid={error("author.name") !== undefined}>
+            <FieldLabel htmlFor={`${id}-name`}>Auteur</FieldLabel>
+            <Input
+              id={`${id}-name`}
+              value={value.author.name}
+              autoComplete="name"
+              aria-invalid={error("author.name") !== undefined}
+              onChange={(event) =>
+                change({ author: { ...value.author, name: event.target.value } })
+              }
+            />
+            {error("author.name") !== undefined && (
+              <FieldError errors={[{ message: error("author.name") }]} />
+            )}
+          </Field>
+          <Field data-invalid={error("author.email") !== undefined}>
+            <FieldLabel htmlFor={`${id}-email`}>E-mail de l'auteur</FieldLabel>
+            <Input
+              id={`${id}-email`}
+              type="email"
+              value={value.author.email}
+              autoComplete="email"
+              aria-invalid={error("author.email") !== undefined}
+              onChange={(event) =>
+                change({ author: { ...value.author, email: event.target.value } })
+              }
+            />
+            {error("author.email") !== undefined && (
+              <FieldError errors={[{ message: error("author.email") }]} />
+            )}
+          </Field>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          La demande montre les commits, les fichiers et les migrations que la fusion apporterait,
+          relus à chaque ouverture. Rien n'est fusionné avant « Fusionner ».
+        </p>
+        {failure !== undefined && <Failure>{failure}</Failure>}
+        <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
+          <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
+            Annuler
+          </Dialog.Close>
+          <Button type="submit" disabled={sending}>
+            {sending ? "Ouverture…" : "Ouvrir la demande"}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}
+
+export const MERGE_REQUEST_TABS = ["commits", "files", "migrations"] as const;
+export type MergeRequestTab = (typeof MERGE_REQUEST_TABS)[number];
+
+/** One request: what it is, what merging it would do, and what it brings, in tabs. */
+export function MergeRequestPage({
+  project,
+  number,
+  tab,
+  onTab,
+}: {
+  project: Project;
+  /** Null for an address that names no request. */
+  number: number | null;
+  tab: MergeRequestTab;
+  onTab: (tab: MergeRequestTab) => void;
+}) {
+  const query = useGetMergeRequest(project.id, number ?? 0, {
+    query: { enabled: number !== null },
+  });
+  const missing = "Cette demande de fusion n'existe pas dans ce projet.";
+  if (number === null) {
+    return (
+      <>
+        <PageHeading>Demande de fusion</PageHeading>
+        <p>{missing}</p>
+      </>
+    );
+  }
+  return query.data === undefined ? (
+    <>
+      <PageHeading>Demande de fusion #{number}</PageHeading>
+      <QueryState
+        query={query}
+        loading="Chargement de la demande…"
+        error="La demande n'a pas pu se lire : le serveur de l'outil n'a pas répondu."
+        missing={(error) =>
+          (error as { info?: { problem?: string } } | null)?.info?.problem === "not_found"
+            ? missing
+            : undefined
+        }
+      >
+        {() => null}
+      </QueryState>
+    </>
+  ) : (
+    <MergeRequestDetails project={project} request={query.data} tab={tab} onTab={onTab} />
+  );
+}
+
+const METHODS: Record<NonNullable<MergeRequest["merge"]>["method"], (target: string) => string> = {
+  fast_forward: (target) => `${target} a avancé jusqu'à la source`,
+  merge_commit: () => "un commit de fusion",
+  created: (target) => `la branche ${target} a été créée à son commit`,
+};
+
+function MergeRequestDetails({
+  project,
+  request,
+  tab,
+  onTab,
+}: {
+  project: Project;
+  request: MergeRequest;
+  tab: MergeRequestTab;
+  onTab: (tab: MergeRequestTab) => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <PageHeading>
+          {request.title}{" "}
+          <span className="font-normal text-muted-foreground">#{request.number}</span>
+        </PageHeading>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <StatePill state={request.state} />
+          <BranchPair source={request.source} target={request.target} />
+          <span className="text-muted-foreground">
+            · ouverte par {request.author.name} <Time value={request.createdAt} />
+          </span>
+        </div>
+        {request.merge !== null && (
+          <p className="text-sm">
+            Fusionnée par {request.merge.by.name} <Time value={request.mergedAt} /> :{" "}
+            {METHODS[request.merge.method](request.target)} ·{" "}
+            <code className="font-mono" title={request.merge.commit}>
+              {short(request.merge.commit)}
+            </code>
+          </p>
+        )}
+        {request.state === "closed" && (
+          <p className="text-sm text-muted-foreground">
+            Fermée <Time value={request.closedAt} />, sans être fusionnée.
+          </p>
+        )}
+      </div>
+      {request.state === "open" && (
+        <OpenRequest project={project} request={request} tab={tab} onTab={onTab} />
+      )}
+    </>
+  );
+}
+
+/** What merging would do, as the executor reads the two branches now. */
+const MERGE_TEXT: Record<BranchComparison["state"], string> = {
+  fast_forward:
+    "La cible avance jusqu'au dernier commit de la source, sans nouveau commit : elle n'a rien que la source n'ait.",
+  merge:
+    "Un commit de fusion réunit les deux branches : la cible a des commits que la source n'a pas.",
+  absent: "La cible n'existe pas encore : la fusion la crée au dernier commit de la source.",
+  conflicts:
+    "Des fichiers changent des deux côtés : corrigez-les sur la source, puis rechargez la demande. Rien ne se fusionne tant qu'ils sont en conflit.",
+  up_to_date: "La cible a déjà tout ce que la source apporte : rien à fusionner.",
+  unrelated: "Les deux branches n'ont aucun commit en commun : elles ne se fusionnent pas.",
+};
+
+const MERGEABLE = new Set<BranchComparison["state"]>(["fast_forward", "merge", "absent"]);
+
+function OpenRequest({
+  project,
+  request,
+  tab,
+  onTab,
+}: {
+  project: Project;
+  request: MergeRequest;
+  tab: MergeRequestTab;
+  onTab: (tab: MergeRequestTab) => void;
+}) {
+  const comparison = useCompareMergeRequest(project.id, request.number);
+  const read = comparison.data;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {read !== undefined && MERGEABLE.has(read.state) ? (
+          <MergeButton project={project} request={request} comparison={read} />
+        ) : (
+          <Button disabled>
+            <GitMerge aria-hidden /> Fusionner
+          </Button>
+        )}
+        <CloseButton project={project} request={request} />
+      </div>
+      <QueryState
+        query={comparison}
+        loading="Lecture des deux branches…"
+        error="Les deux branches n'ont pas pu se comparer : le serveur d'exécution n'a pas répondu."
+        missing={(error) =>
+          (error as { info?: { problem?: string } } | null)?.info?.problem === "not_found"
+            ? `La branche ${request.source} n'existe plus : la demande ne peut que se fermer.`
+            : undefined
+        }
+      >
+        {(compared) => (
+          <>
+            <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-sm">
+              <p>{MERGE_TEXT[compared.state]}</p>
+              {compared.conflicts.length > 0 && (
+                <ul aria-label="Fichiers en conflit" className="flex list-disc flex-col pl-5">
+                  {compared.conflicts.map((path) => (
+                    <li key={path} className="font-mono break-all">
+                      {path}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <PageTabs
+              label="Ce que la fusion apporte"
+              value={tab}
+              onChange={onTab}
+              tabs={comparisonTabs(project, compared)}
+            />
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}
+
+/** « et 12 de plus » under a list cut by the executor. */
+function More({ shown, total }: { shown: number; total: number }) {
+  return total > shown ? (
+    <p className="text-xs text-muted-foreground">
+      Et {total - shown} de plus, que la liste ne montre pas.
+    </p>
+  ) : null;
+}
+
+const FILE_STATUS: Record<BranchComparison["files"]["items"][number]["status"], string> = {
+  added: "Ajouté",
+  modified: "Modifié",
+  deleted: "Supprimé",
+  renamed: "Renommé",
+};
+
+function comparisonTabs(project: Project, compared: BranchComparison): PageTab<MergeRequestTab>[] {
+  const source = compared.source.name;
+  return [
+    {
+      value: "commits",
+      label: "Commits",
+      count: compared.commits.total,
+      content:
+        compared.commits.total === 0 ? (
+          <p className="text-sm text-muted-foreground">Aucun commit à apporter.</p>
+        ) : (
+          <>
+            <ul className="flex flex-col divide-y rounded-xl border bg-card">
+              {compared.commits.items.map((commit) => (
+                <li key={commit.sha} className="flex flex-col gap-0.5 px-4 py-2.5 text-sm">
+                  <span className="break-words">{commit.subject}</span>
+                  <span className="text-xs text-muted-foreground">
+                    <code className="font-mono" title={commit.sha}>
+                      {short(commit.sha)}
+                    </code>{" "}
+                    · {commit.author.name} · <Time value={commit.date} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <More shown={compared.commits.items.length} total={compared.commits.total} />
+          </>
+        ),
+    },
+    {
+      value: "files",
+      label: "Fichiers",
+      count: compared.files.total,
+      content:
+        compared.files.total === 0 ? (
+          <p className="text-sm text-muted-foreground">Aucun fichier changé.</p>
+        ) : (
+          <>
+            <ul className="flex flex-col divide-y rounded-xl border bg-card">
+              {compared.files.items.map((file) => (
+                <li key={file.path} className="flex flex-wrap gap-x-2 px-4 py-2 text-sm">
+                  <span className="w-20 shrink-0 text-muted-foreground">
+                    {FILE_STATUS[file.status]}
+                  </span>{" "}
+                  {file.status === "deleted" ? (
+                    <span className="min-w-0 font-mono break-all">{file.path}</span>
+                  ) : (
+                    // Opened as the source has it, in the editor.
+                    <Link
+                      {...projectEditorLink(project.slug, { branch: source, path: file.path })}
+                      className={cn("min-w-0 font-mono break-all", textLink)}
+                    >
+                      {file.path}
+                    </Link>
+                  )}
+                  {file.from !== undefined && (
+                    <span className="text-muted-foreground">
+                      depuis <span className="font-mono break-all">{file.from}</span>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <More shown={compared.files.items.length} total={compared.files.total} />
+          </>
+        ),
+    },
+    {
+      value: "migrations",
+      label: "Migrations",
+      count: compared.migrations.length,
+      content:
+        compared.migrations.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Aucune migration que la cible n'ait pas.</p>
+        ) : (
+          <ul className="flex flex-col divide-y rounded-xl border bg-card">
+            {compared.migrations.map((migration) => (
+              <li key={migration.path} className="flex flex-col gap-1 px-4 py-2.5 text-sm">
+                <Link
+                  {...projectEditorLink(project.slug, { branch: source, path: migration.path })}
+                  className={cn("font-mono break-all", textLink)}
+                >
+                  {migration.path}
+                </Link>
+                {migration.unread === true && (
+                  <p className="text-muted-foreground">
+                    Trop grande pour être lue : ouvrez-la avant de fusionner.
+                  </p>
+                )}
+                {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
+              </li>
+            ))}
+          </ul>
+        ),
+    },
+  ];
+}
+
+type Warning = BranchComparison["migrations"][number]["warnings"][number];
+
+/** What a migration may do to the rows already there (J33): the words of the editor's badge. */
+function Warnings({ warnings }: { warnings: Warning[] }) {
+  return (
+    <ul className="flex list-disc flex-col gap-0.5 pl-5 text-muted-foreground">
+      {warnings.map((warning) => (
+        <li
+          key={`${warning.kind}:${warning.table}:${warning.column ?? ""}:${warning.constraint ?? ""}`}
+        >
+          <code className="font-mono text-foreground">
+            {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
+          </code>{" "}
+          : {WARNING_TEXT[warning.kind](warning.table, warning.constraint)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How to type a name exactly: with its capitals, said, since the test is case-sensitive. */
+function typeHint(name: string) {
+  const capitals = name.match(/\p{Lu}/gu)?.length ?? 0;
+  return capitals === 0
+    ? `Tapez ${name}.`
+    : `Tapez ${name}, avec ${capitals > 1 ? "ses majuscules" : "sa majuscule"}.`;
+}
+
+/** Why a merge was refused, and what the page did about it. */
+function mergeRefusal(error: unknown) {
+  switch ((error as { info?: { problem?: string } }).info?.problem) {
+    case "branch_moved":
+      return "Une des branches a changé depuis la lecture : la page les a relues, vérifiez avant de fusionner de nouveau.";
+    case "remote_moved":
+      return "La branche a changé sur le dépôt distant : l'outil l'a récupérée, et la page l'a relue. Vérifiez avant de fusionner de nouveau.";
+    case "remote_refused":
+      return "Le dépôt distant a refusé la branche fusionnée : rien n'est fusionné. Ses règles (un hook, une protection) disent pourquoi.";
+    case "merge_conflict":
+      return "Des fichiers changent des deux côtés : la fusion n'a rien écrit.";
+    case "merge_request_closed":
+      return "Cette demande est déjà fusionnée ou fermée : la page l'a relue.";
+    default:
+      return repositoryRefusal(error);
+  }
+}
+
+/**
+ * « Fusionner »: the name of the environment typed when the target is the branch of a protected
+ * one (as the actions on its runs, ADR 0028), a plain yes otherwise; the migrations that may touch
+ * its rows said first. On the heads the page read: if either moved, it reads them again.
+ */
+function MergeButton({
+  project,
+  request,
+  comparison,
+}: {
+  project: Project;
+  request: MergeRequest;
+  comparison: BranchComparison;
+}) {
+  const id = useId();
+  const queryClient = useQueryClient();
+  const field = useRef<HTMLInputElement>(null);
+  const savedAuthor = usePreference((preferences) => preferences.author);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [author, setAuthor] = useState(savedAuthor);
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const environment = project.environments.find(
+    (candidate) => candidate.protected && candidate.branch === request.target,
+  );
+  const exact = environment === undefined || typed === environment.name;
+  const warnings = comparison.migrations.flatMap((migration) => migration.warnings);
+  const unread = comparison.migrations.filter((migration) => migration.unread === true);
+  const authorMissing = savedAuthor.name.trim() === "" || savedAuthor.email.trim() === "";
+
+  const reread = () => {
+    void queryClient.invalidateQueries({
+      queryKey: getCompareMergeRequestQueryKey(project.id, request.number),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: getGetMergeRequestQueryKey(project.id, request.number),
+    });
+  };
+
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setTyped("");
+          setFailure(undefined);
+          setAuthor(savedAuthor);
+          setOpen(true);
+        }}
+      >
+        <GitMerge aria-hidden /> Fusionner
+      </Button>
+      <DialogShell
+        alert={environment !== undefined}
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) setOpen(next);
+        }}
+        className="max-w-[30rem] p-5"
+        initialFocus={environment !== undefined ? field : undefined}
+      >
+        <form
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!exact || busy) return;
+            setFailure(undefined);
+            setBusy(true);
+            setPreferences({ author });
+            try {
+              const merged = await mergeMergeRequest(project.id, request.number, {
+                expected: { source: comparison.source.head, target: comparison.target.head },
+                author,
+              });
+              queryClient.setQueryData(
+                getGetMergeRequestQueryKey(project.id, request.number),
+                merged,
+              );
+              void queryClient.invalidateQueries({
+                queryKey: getListMergeRequestsQueryKey(project.id),
+              });
+              // Its branches moved: the settings and the editor read them again.
+              void queryClient.invalidateQueries({
+                queryKey: getGetRepositoryQueryKey(project.id),
+              });
+              setOpen(false);
+            } catch (error) {
+              setFailure(mergeRefusal(error));
+              reread();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <Dialog.Title className="text-base font-semibold">
+              Fusionner {request.source} dans {request.target} ?
+            </Dialog.Title>
+            <p className="text-xs text-muted-foreground">
+              #{request.number} · {request.title}
+            </p>
+          </div>
+          <Dialog.Description className="text-sm">
+            {MERGE_TEXT[comparison.state]}{" "}
+            {comparison.commits.total > 0 &&
+              `${comparison.commits.total} commit${comparison.commits.total > 1 ? "s" : ""} entre${comparison.commits.total > 1 ? "nt" : ""} dans ${request.target}.`}
+          </Dialog.Description>
+          {(warnings.length > 0 || unread.length > 0) && (
+            <div className="flex flex-col gap-1 text-sm">
+              <p className="font-medium">
+                Les migrations qu'elle apporte peuvent toucher aux lignes :
+              </p>
+              {warnings.length > 0 && <Warnings warnings={warnings} />}
+              {unread.map((migration) => (
+                <p key={migration.path} className="text-muted-foreground">
+                  <code className="font-mono break-all">{migration.path}</code> n'a pas pu être lue
+                  : ouvrez-la avant de fusionner.
+                </p>
+              ))}
+            </div>
+          )}
+          {authorMissing && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor={`${id}-name`}>Auteur</FieldLabel>
+                <Input
+                  id={`${id}-name`}
+                  value={author.name}
+                  autoComplete="name"
+                  onChange={(event) => setAuthor({ ...author, name: event.target.value })}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-email`}>E-mail de l'auteur</FieldLabel>
+                <Input
+                  id={`${id}-email`}
+                  type="email"
+                  value={author.email}
+                  autoComplete="email"
+                  onChange={(event) => setAuthor({ ...author, email: event.target.value })}
+                />
+              </Field>
+            </div>
+          )}
+          {environment !== undefined && (
+            <Field>
+              <FieldLabel htmlFor={`${id}-environment`}>
+                <span>
+                  {request.target} est la branche de {environment.name}. Pour confirmer, tapez le
+                  nom de l'environnement :{" "}
+                  <strong className="font-semibold">{environment.name}</strong>
+                </span>
+              </FieldLabel>
+              <Input
+                ref={field}
+                id={`${id}-environment`}
+                value={typed}
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby={`${id}-hint`}
+                onChange={(event) => setTyped(event.target.value)}
+              />
+              <FieldDescription id={`${id}-hint`}>{typeHint(environment.name)}</FieldDescription>
+            </Field>
+          )}
+          {failure !== undefined && <Failure>{failure}</Failure>}
+          <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
+            <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
+              Retour
+            </Dialog.Close>
+            <Button type="submit" disabled={!exact || busy}>
+              {busy ? "Fusion…" : "Fusionner"}
+            </Button>
+          </div>
+          {!exact && (
+            <p className="text-xs text-muted-foreground">
+              Le bouton s'active quand le nom est tapé en entier.
+            </p>
+          )}
+        </form>
+      </DialogShell>
+    </>
+  );
+}
+
+/** « Fermer »: the request stays in the list, closed; it does not open again. */
+function CloseButton({ project, request }: { project: Project; request: MergeRequest }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setFailure(undefined);
+          setOpen(true);
+        }}
+      >
+        Fermer
+      </Button>
+      <DialogShell
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) setOpen(next);
+        }}
+        className="max-w-[27.5rem] p-5"
+      >
+        <div className="flex flex-col gap-4">
+          <Dialog.Title className="text-base font-semibold">
+            Fermer la demande #{request.number} ?
+          </Dialog.Title>
+          <Dialog.Description className="text-sm">
+            Elle reste dans la liste, fermée, et ne se rouvre pas : ouvrez-en une autre au besoin.
+            Les branches ne changent pas.
+          </Dialog.Description>
+          {failure !== undefined && <Failure>{failure}</Failure>}
+          <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
+            <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
+              Retour
+            </Dialog.Close>
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                setFailure(undefined);
+                setBusy(true);
+                try {
+                  const closed = await closeMergeRequest(project.id, request.number);
+                  queryClient.setQueryData(
+                    getGetMergeRequestQueryKey(project.id, request.number),
+                    closed,
+                  );
+                  void queryClient.invalidateQueries({
+                    queryKey: getListMergeRequestsQueryKey(project.id),
+                  });
+                  setOpen(false);
+                } catch (error) {
+                  setFailure(mergeRefusal(error));
+                  void queryClient.invalidateQueries({
+                    queryKey: getGetMergeRequestQueryKey(project.id, request.number),
+                  });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Fermeture…" : "Fermer la demande"}
+            </Button>
+          </div>
+        </div>
+      </DialogShell>
+    </>
+  );
+}

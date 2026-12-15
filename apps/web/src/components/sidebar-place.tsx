@@ -8,6 +8,7 @@ import {
   CodeXml,
   Database,
   FolderOpen,
+  GitPullRequest,
   Layers,
   LayoutDashboard,
   List,
@@ -43,6 +44,7 @@ import {
   newProjectLink,
   overviewLink,
   placeOf,
+  mergeRequestsLink,
   projectEditorLink,
   projectLink,
   projectSettingsLink,
@@ -116,6 +118,12 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
         exact
         icon={<FolderOpen aria-hidden />}
         label="Vue du projet"
+        rail={rail}
+      />
+      <PlaceLink
+        link={mergeRequestsLink(project.slug)}
+        icon={<GitPullRequest aria-hidden />}
+        label="Demandes de fusion"
         rail={rail}
       />
       <PlaceLink

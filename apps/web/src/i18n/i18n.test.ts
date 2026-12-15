@@ -3,8 +3,9 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { i18n, showLanguage } from "#src/i18n/i18n";
-import { DEFAULT_LANGUAGE, LANGUAGE_CODES, SOURCE_LANGUAGE } from "#src/i18n/languages";
+import { LANGUAGE_CODES, SOURCE_LANGUAGE } from "#src/i18n/languages";
 import { SOURCE_WORDS } from "#src/i18n/source";
+import { TEST_LANGUAGE } from "#src/test-language";
 
 const files: Record<string, Record<string, unknown> | undefined> = {
   ...import.meta.glob<Record<string, unknown>>("../locales/*/*.json", {
@@ -129,7 +130,7 @@ describe("the formats of the values", () => {
   });
 
   it("join « de » to a name in French, and not in English", async () => {
-    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    onTestFinished(() => showLanguage(TEST_LANGUAGE));
     const said = (application: string) =>
       i18n.t("projects:matrix.replaceKey", { application, environment: "Local" });
 
@@ -143,7 +144,7 @@ describe("the formats of the values", () => {
 
 describe("the language shown", () => {
   it("is the last one asked for, and the page says it", async () => {
-    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    onTestFinished(() => showLanguage(TEST_LANGUAGE));
 
     await Promise.all([showLanguage("fr"), showLanguage("en")]);
     expect(i18n.t("nav.settings")).toBe("Settings");

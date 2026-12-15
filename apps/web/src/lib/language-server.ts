@@ -88,7 +88,7 @@ export class LanguageServerClient {
           processId: null,
           rootUri: ROOT,
           workspaceFolders: [{ uri: ROOT, name: "projet" }],
-          clientInfo: { name: "Outil no-code" },
+          clientInfo: { name: "No-code tool" },
           capabilities: {
             general: { positionEncodings: ["utf-16"] },
             textDocument: {

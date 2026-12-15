@@ -17,8 +17,17 @@ import {
 import { createQueryClient } from "#src/query-client";
 import { createAppRouter } from "#src/router";
 import { health, localRepository, noRepository } from "#src/test-fixtures";
+import { resetTestPreferences, TEST_LANGUAGE } from "#src/test-language";
+
+/** The language of a viewer who chose other things, and not that one. */
+function keepTestLanguage() {
+  const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "{}") as object;
+  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ language: TEST_LANGUAGE, ...saved }));
+}
 
 export interface RenderOptions {
+  /** None chosen: the page reads as it does to a new viewer. */
+  language?: "default";
   /**
    * The preferences the viewer kept, as a reload of the page reads them: what the test stored
    * before. By default, those of a new viewer.
@@ -38,16 +47,19 @@ export interface RenderOptions {
  */
 export async function renderApp(
   path: string,
-  { keepPreferences = false, strict = false }: RenderOptions = {},
+  { keepPreferences = false, language, strict = false }: RenderOptions = {},
 ) {
   if (keepPreferences) {
+    if (language === undefined) keepTestLanguage();
     // What a reload reads: what is stored, as the page takes the write of another tab.
     window.dispatchEvent(
       new StorageEvent("storage", { key: PREFERENCES_KEY, storageArea: localStorage }),
     );
-  } else {
+  } else if (language === "default") {
     localStorage.removeItem(PREFERENCES_KEY);
     resetPreferences();
+  } else {
+    resetTestPreferences();
   }
   applyPreferences(getPreferences());
   await showLanguage(getPreferences().language);

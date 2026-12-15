@@ -34,7 +34,6 @@ import { APPLICATION_TABS } from "#src/components/application-view";
 import { MERGE_REQUEST_TABS } from "#src/components/merge-requests";
 import { WORKFLOW_TABS } from "#src/components/workflow-view";
 import { showLanguage } from "#src/i18n/i18n";
-import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
 import {
   apiRoutes,
@@ -812,6 +811,13 @@ const PAGES: {
 ];
 
 describe("in English", () => {
+  it("is what a new viewer reads", async () => {
+    const { getByRole } = await renderApp("/settings", { language: "default" });
+    await expect.element(getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("en");
+    await expect.element(getByRole("combobox", { name: "Language" })).toHaveValue("en");
+  });
+
   for (const { path, heading, region, given, called, opens, clicks = [] } of PAGES) {
     it(`${path}${region ? `, ${region}` : ""}${given ? `, ${called ?? "counting its runs"}` : ""}, says nothing in French`, async () => {
       worker.use(
@@ -823,9 +829,7 @@ describe("in English", () => {
       // All it reads is there: what comes late has its texts too.
       await expect.poll(() => queryClient.isFetching()).toBe(0);
       // The same page in French is seen as such: the check would otherwise prove nothing.
-      if (DEFAULT_LANGUAGE !== "en") {
-        expect(frenchOnPage()).not.toEqual([]);
-      }
+      expect(frenchOnPage()).not.toEqual([]);
 
       setPreferences({ language: "en" });
       await showLanguage("en");

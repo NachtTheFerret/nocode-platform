@@ -6,7 +6,8 @@ import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
 import { DRAWER_MIN, DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
-import { getPreferences, PREFERENCES_KEY, resetPreferences } from "#src/lib/preferences";
+import { getPreferences, PREFERENCES_KEY } from "#src/lib/preferences";
+import { resetTestPreferences } from "#src/test-language";
 
 /** A drawer of 400 px against the right of a box of 1000 px. */
 function Drawer() {
@@ -59,8 +60,7 @@ function drag(element: Element, by: number) {
 }
 
 beforeEach(() => {
-  localStorage.removeItem(PREFERENCES_KEY);
-  resetPreferences();
+  resetTestPreferences();
 });
 
 describe("the edge of a drawer", () => {

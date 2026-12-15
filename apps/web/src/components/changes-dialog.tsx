@@ -648,7 +648,7 @@ export function ChangesDialog({
         )}
         {flagged.length > 0 && (
           <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
-            <ul aria-label="Erreurs TypeScript" className="flex flex-col gap-1">
+            <ul aria-label={t("commit.typeErrors")} className="flex flex-col gap-1">
               {flagged.map(({ path, count }) => (
                 <li key={path}>
                   <Trans

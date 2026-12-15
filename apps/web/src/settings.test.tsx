@@ -193,7 +193,7 @@ describe("the settings", () => {
     expect(getPreferences().theme).toBe("dark");
     expect(getPreferences().tables).toEqual({});
     await expect
-      .element(screen.getByRole("group", { name: "Thème" }).getByRole("button", { name: "Sombre" }))
+      .element(screen.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }))
       .toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });

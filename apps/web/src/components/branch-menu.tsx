@@ -507,7 +507,7 @@ function NewBranchDialog({
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="feature/factures-pdf"
+            placeholder="feature/pdf-invoices"
             aria-invalid={shownProblem !== undefined || undefined}
             aria-describedby={`${ids.name}-hint`}
             onChange={(changed) => setName(changed.target.value)}

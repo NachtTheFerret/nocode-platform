@@ -16,5 +16,5 @@ export const LANGUAGE_CODES = Object.keys(LANGUAGES) as [Language, ...Language[]
 /** The language the texts are first written in, and the one shown for a text not translated. */
 export const SOURCE_LANGUAGE: Language = "en";
 
-/** What a new viewer reads. French until every page is translated, then English. */
-export const DEFAULT_LANGUAGE: Language = "fr";
+/** What a new viewer reads, until they choose another in the settings. */
+export const DEFAULT_LANGUAGE: Language = "en";

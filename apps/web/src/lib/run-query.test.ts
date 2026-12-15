@@ -3,7 +3,6 @@ import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import type { z } from "zod";
 
 import { showLanguage } from "#src/i18n/i18n";
-import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import {
   apiParams,
   durationBounds,
@@ -14,6 +13,7 @@ import {
   type RunQuery,
 } from "#src/lib/run-query";
 import { parseWorkflowQuery } from "#src/lib/workflow-query";
+import { TEST_LANGUAGE } from "#src/test-language";
 
 // A view keeps the query of the page as it is: a condition the page reads that a view cannot keep
 // fails the type check.
@@ -132,7 +132,7 @@ describe("the words of the bar in another language", () => {
   const english = "status:failed,queued since:7d sort:oldest";
 
   it("are read in every language, and written in the one shown", async () => {
-    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    onTestFinished(() => showLanguage(TEST_LANGUAGE));
     for (const [language, written] of [
       ["en", english],
       ["fr", french],
@@ -151,7 +151,7 @@ describe("the words of the bar in another language", () => {
   });
 
   it("say what they could not read in the language shown", async () => {
-    onTestFinished(() => showLanguage(DEFAULT_LANGUAGE));
+    onTestFinished(() => showLanguage(TEST_LANGUAGE));
     await showLanguage("en");
     expect(parseQuery("version:two").problems).toEqual([
       "“two” is not a version: a number, 1 or more.",

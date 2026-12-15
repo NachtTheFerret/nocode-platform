@@ -1,4 +1,5 @@
 {
+  "productHome": "{{name}}, accueil",
   "nav": {
     "label": "Navigation",
     "close": "Fermer la navigation",

@@ -53,3 +53,7 @@ progress. Removing or moving a step does: the workflow then gets a new version.
 The tool does it at the commit: the old code is kept beside the workflow, in
 `<workflow>.v<N>.workflow.ts`, for the runs that still need it. Once no environment has any left,
 the Problems panel offers to remove it. **Help › Versions** in the console says more.
+
+You do not need to write the number yourself. If you do, the commit window says how many runs still
+use the old version, and **Keep the old code** writes it beside the workflow, in the same commit.
+Without it, these runs are blocked until you restore that code.

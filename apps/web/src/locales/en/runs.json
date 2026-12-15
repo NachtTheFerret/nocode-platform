@@ -114,6 +114,8 @@
   "left": {
     "said_one": "{{runs}} still uses v{{version}} of <slug>{{slug}}</slug>: without this file, it will be blocked.",
     "said_other": "{{runs}} still use v{{version}} of <slug>{{slug}}</slug>: without this file, they will be blocked.",
+    "saidCode_one": "{{runs}} still uses v{{version}} of <slug>{{slug}}</slug>: without its code, it will be blocked.",
+    "saidCode_other": "{{runs}} still use v{{version}} of <slug>{{slug}}</slug>: without its code, they will be blocked.",
     "ofEnvironment_one": "{{count, number}} run of {{name}}",
     "ofEnvironment_other": "{{count, number}} runs of {{name}}"
   },

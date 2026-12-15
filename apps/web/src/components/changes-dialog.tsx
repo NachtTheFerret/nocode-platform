@@ -160,6 +160,8 @@ export function ChangesDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
+  // While « Garder l'ancien code » writes its drafts.
+  const [keepingCode, setKeepingCode] = useState(false);
   // What the person agreed to lose, as it was said: asked again once something else goes.
   const [agreed, setAgreed] = useState<string>();
 
@@ -261,6 +263,7 @@ export function ChangesDialog({
     branch,
     drafts: drafts.drafts,
     checked,
+    raised: raises.map((raise) => raise.path),
     enabled: open,
   });
 
@@ -682,7 +685,21 @@ export function ChangesDialog({
             <p className="text-muted-foreground">{t("commit.errorsHint")}</p>
           </div>
         )}
-        <StrandedRuns stranded={stranded} />
+        <StrandedRuns
+          project={project}
+          branch={branch}
+          drafts={drafts}
+          stranded={stranded}
+          disabled={sending || keepingCode}
+          onKeeping={setKeepingCode}
+          onKept={(paths) => {
+            setUnchecked(
+              (current) => new Set([...current].filter((path) => !paths.includes(path))),
+            );
+            // The button goes with what it answered: the focus stays in the window.
+            document.getElementById(`${id}-message`)?.focus();
+          }}
+        />
         {missing.length > 0 && (
           <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
             <ul aria-label={t("commit.missing")} className="flex flex-col gap-1">
@@ -753,12 +770,16 @@ export function ChangesDialog({
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
             {t("common:actions.close")}
           </Dialog.Close>
-          <Button type="submit" disabled={sending || checked.length === 0 || tablesReading}>
+          <Button
+            type="submit"
+            disabled={sending || keepingCode || checked.length === 0 || tablesReading}
+          >
             <GitCommitHorizontal aria-hidden />
             {sending
               ? t("commit.committing")
               : t(
-                  flagged.length + missing.length + stranded.length > 0 ||
+                  flagged.length + missing.length > 0 ||
+                    stranded.some(({ left }) => left.length > 0) ||
                     data.some(({ rows }) => rows !== 0)
                     ? "commit.submitAnyway"
                     : "commit.submit",

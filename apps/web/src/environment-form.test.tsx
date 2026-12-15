@@ -807,13 +807,18 @@ describe("the settings of an environment the tool reads", () => {
       .toHaveAttribute("href", `${settings}#site`);
   });
 
-  it("marks Production as protected, which the next lot will act on", async () => {
+  // A second switch, « Environnement protégé », greyed as still to come, said what the first does
+  // since the actions on the runs (ADR 0028): the two were taken for one another (test of
+  // 2026-12-15, K33).
+  it("has one switch that protects an environment, which says all it does (K33)", async () => {
     const screen = await renderApp(settings);
-
-    const guard = screen.getByRole("switch", { name: "Environnement protégé" });
-    await expect.element(guard).toHaveAttribute("aria-disabled", "true");
-    await expect.element(guard).toBeChecked();
-    await screen.getByRole("textbox", { name: "Nom" }).fill("Recette");
-    await expect.element(guard).not.toBeChecked();
+    const guard = screen.getByRole("switch", { name: /protégé/i });
+    await expect
+      .element(guard)
+      .toHaveAccessibleDescription(
+        "Sa branche s'ouvre en lecture seule dans l'éditeur, et l'outil n'y commite pas. Une action sur ses runs ou ses workflows, ou une fusion dans sa branche, demande de taper son nom. Pour Staging et Production.",
+      );
+    expect(guard.elements()).toHaveLength(1);
+    expect(screen.getByText("À venir").query()).toBeNull();
   });
 });

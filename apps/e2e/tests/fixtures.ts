@@ -15,6 +15,7 @@ import { type E2eFixture, readFixture, type ShopEnvironment } from "#fixtures/en
 
 /** The preferences of the console a test may set, as it keeps them under PREFERENCES_KEY. */
 interface Preferences {
+  language?: "en" | "fr";
   theme?: "dark" | "light" | "system";
   density?: "compact" | "comfort";
   textSize?: "small" | "medium" | "large";
@@ -28,6 +29,8 @@ interface Preferences {
   tables?: Record<string, unknown>;
 }
 
+// The specs read the console in French, unless they say another language: `smoke.spec.ts` opens it
+// as a new viewer, in English.
 export const PREFERENCES_KEY = "nocode.preferences";
 
 /** The pages of the console over what the global setup created. */
@@ -243,7 +246,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
             // A document without storage (about:blank): nothing to set.
           }
         },
-        { key: PREFERENCES_KEY, value: JSON.stringify({ live: 0, ...preferences }), order: opened },
+        {
+          key: PREFERENCES_KEY,
+          value: JSON.stringify({ language: "fr", live: 0, ...preferences }),
+          order: opened,
+        },
       );
       if (until === "networkidle") {
         await page.goto(path, { waitUntil: "networkidle" });

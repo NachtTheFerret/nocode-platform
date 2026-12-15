@@ -233,7 +233,7 @@ function RemoteFields({
           id={`${id}-url`}
           type="url"
           value={url}
-          placeholder="https://github.com/equipe/projet.git"
+          placeholder="https://github.com/team/project.git"
           autoComplete="off"
           spellCheck={false}
           aria-invalid={errors.url !== undefined}
@@ -1031,7 +1031,7 @@ function Branches({
               <Input
                 id={`${id}-name`}
                 value={name}
-                placeholder="feature/commandes"
+                placeholder="feature/orders"
                 autoComplete="off"
                 spellCheck={false}
                 className="font-mono"

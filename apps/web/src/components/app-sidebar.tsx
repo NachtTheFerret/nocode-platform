@@ -169,7 +169,7 @@ function SidebarContent({
           <Link
             to="/"
             className="flex h-8 min-w-0 items-center gap-2 rounded-md px-1 font-semibold tracking-tight pointer-coarse:h-11"
-            aria-label="Outil no-code, accueil"
+            aria-label={t("productHome", { name: t("common:appName") })}
           >
             <span
               aria-hidden

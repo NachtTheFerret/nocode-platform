@@ -7,13 +7,9 @@ import {
   getReadEnvironmentHealthMockHandler,
 } from "#src/api/generated/api.msw";
 import type { Project } from "#src/api/generated/api.schemas";
-import {
-  getPreferences,
-  PREFERENCES_KEY,
-  resetPreferences,
-  setPreferences,
-} from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { healthFrom, PROJECT, project, up } from "#src/test-fixtures";
+import { resetTestPreferences } from "#src/test-language";
 import { mockApi, renderApp } from "#src/testing";
 
 // The cards of the home page and what finds a project among them (P2 C of the big test).
@@ -166,8 +162,7 @@ describe("the card of a project", () => {
   });
 
   it("says when the project was last opened in this browser", async () => {
-    localStorage.removeItem(PREFERENCES_KEY);
-    resetPreferences();
+    resetTestPreferences();
     setPreferences({
       opened: { [PROJECT]: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() },
     });

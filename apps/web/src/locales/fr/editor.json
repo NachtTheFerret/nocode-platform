@@ -393,6 +393,7 @@
     "conventional": "Le projet suit Conventional Commits : type(portée): description.",
     "versions": "Nouvelles versions",
     "versionsHelp": "Comment marchent les versions",
+    "typeErrors": "Erreurs TypeScript",
     "errorsHint": "Les vérifications du commit les trouveront aussi. Seuls les fichiers ouverts dans l'éditeur sont comptés.",
     "stranded": "Runs sans leur code",
     "missing": "Fichiers qui manquent",

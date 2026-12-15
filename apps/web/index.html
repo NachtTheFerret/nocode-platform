@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" class="dark" style="color-scheme: dark">
+<html lang="en" class="dark" style="color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
     <!-- cover: the safe areas of a notched phone are real; resizes-content: the keyboard of Chrome on
@@ -13,13 +13,14 @@
     <script>
       // Before the first paint, what applyPreferences (src/lib/preferences.ts) applies once the
       // app runs, with the same defaults: the theme, dark unless the viewer chose otherwise, the
-      // density and the size of the text.
+      // density and the size of the text; and the language, for a screen reader.
       (function () {
         var saved = {};
         try {
           saved = JSON.parse(localStorage.getItem("nocode.preferences") || "{}") || {};
         } catch (error) {}
         var root = document.documentElement;
+        if (typeof saved.language === "string") root.lang = saved.language;
         var dark =
           saved.theme === "light"
             ? false
@@ -55,7 +56,7 @@
       type="font/woff2"
       crossorigin
     />
-    <title>Outil no-code</title>
+    <title>No-code tool</title>
   </head>
   <body>
     <div id="root"></div>

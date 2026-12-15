@@ -250,7 +250,7 @@ export class ProjectsService {
     const id = await withSlug(
       PROJECT_SLUG,
       body.slug,
-      slugOf(body.name, "projet"),
+      slugOf(body.name, "project"),
       async () =>
         (await this.db.select({ slug: projectsTable.slug }).from(projectsTable)).map(
           (row) => row.slug,

@@ -28,11 +28,11 @@ import {
   applyPreferences,
   DEFAULT_PREFERENCES,
   getPreferences,
-  resetPreferences,
   setPreferences,
   usePreference,
 } from "#src/lib/preferences";
 import { LOCAL, manyRuns, PROJECT, project, RUN, run, step, workflows } from "#src/test-fixtures";
+import { resetTestPreferences } from "#src/test-language";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -45,7 +45,7 @@ const worker = mockApi(
 );
 
 afterEach(() => {
-  resetPreferences();
+  resetTestPreferences();
   applyPreferences(getPreferences());
   delete document.documentElement.dataset.motionOff;
   vi.restoreAllMocks();

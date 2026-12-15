@@ -1,7 +1,8 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { getListHiddenStatsQueryKey } from "#src/api/generated/api";
 import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
@@ -278,6 +279,34 @@ describe("the charts of an environment", () => {
     expect(screen.getByRole("region", { name: "Lancements" }).elements()).toEqual([]);
     expect([...of("durations"), ...of("steps"), ...of("errors")]).toEqual([]);
     expect(of("runs").every((url) => !url.searchParams.has("workflow"))).toBe(true);
+  });
+
+  it("reads no chart once what is hidden is known, until the workflows are too", async () => {
+    asked = [];
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    worker.use(
+      getListHiddenStatsMockHandler({ workflows: ["fulfill-order"] }),
+      getListEnvironmentWorkflowsMockHandler(async () => {
+        await listed;
+        return workflows;
+      }),
+    );
+    const screen = await renderApp(page);
+    const hidden = getListHiddenStatsQueryKey(project.id);
+    await expect.poll(() => screen.queryClient.getQueryData(hidden)).toBeDefined();
+    // The time the charts took to ask, when they did not wait.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect([...of("durations"), ...of("steps"), ...of("errors")]).toEqual([]);
+
+    release();
+    for (const route of ["durations", "steps", "errors"]) {
+      await expect.poll(() => of(route).length, { message: route }).toBeGreaterThan(0);
+      expect(of(route).map((url) => url.searchParams.get("workflow"))).toEqual(["ship-order"]);
+    }
   });
 
   it("gives how long the runs lasted, active by default and in all on demand", async () => {

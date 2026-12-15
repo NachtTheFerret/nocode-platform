@@ -78,8 +78,10 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
   const known = workflows.data?.workflows.map((each) => each.slug);
   const left = workflow === "" && hidden && known ? hiddenAmong(known, hidden) : [];
   const shown = known?.filter((slug) => !left.includes(slug)) ?? [];
-  // Read once what is hidden is known; a list of the workflows that fails counts them all.
-  const ready = hidden !== undefined && (left.length === 0 || known !== undefined);
+  // Read once what is hidden is known and, when something is, the workflows to name in its place: a
+  // list of them that fails counts them all.
+  const ready =
+    hidden !== undefined && (hidden.size === 0 || known !== undefined || workflows.isError);
   const scope: StatWindow = {
     ids,
     period,

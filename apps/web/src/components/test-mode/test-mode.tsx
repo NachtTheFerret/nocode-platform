@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import {
   advanceTestRun,
+  relaunchRun,
   startTestRun,
   useListDrafts,
   useListEnvironmentRuns,
@@ -31,6 +32,7 @@ import { PageTabs } from "#src/components/ui/page-tabs";
 import { overviewLink, placeOf, runLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { usePreference } from "#src/lib/preferences";
+import { actionsOf } from "#src/lib/run-actions";
 import { useRun } from "#src/lib/run-queries";
 import { isFinal, problemOf } from "#src/lib/runs";
 import {
@@ -524,10 +526,19 @@ function TestRun({
               disabled={action.busy}
               onClick={() =>
                 void act(api, async () => {
-                  await startTestRun(projectId, environmentId, api.applicationId, {
-                    workflow: data.workflow,
-                    input: data.input,
-                  });
+                  // A relaunch, when the run is one the app relaunches and says so (revision 17):
+                  // each of the two runs then names the other (K25). Else a run like another.
+                  if (
+                    data.relaunchOf !== undefined &&
+                    actionsOf(data.status).includes("relaunch")
+                  ) {
+                    await relaunchRun(projectId, environmentId, api.applicationId, data.id);
+                  } else {
+                    await startTestRun(projectId, environmentId, api.applicationId, {
+                      workflow: data.workflow,
+                      input: data.input,
+                    });
+                  }
                   onLaunched();
                 })
               }

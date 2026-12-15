@@ -874,6 +874,32 @@ describe("the test mode of the editor", () => {
       .toEqual({ workflow: "ship-order", input: sleeping.input });
   });
 
+  // It started a run like another: « Déclenché par : un appel » (test of 2026-12-15, K25).
+  it("relaunches a run that ended as a relaunch of it, so that each names the other (K25)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const relaunched: string[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 17,
+          features: [...localMeta.features, "actions", "runs.relaunch"],
+        }),
+      ),
+      http.get(`${ADMIN}/runs/:runId`, () =>
+        HttpResponse.json({ ...run, workflow: "ship-order", relaunchOf: null, relaunches: [] }),
+      ),
+      http.post(`${ADMIN}/runs/:runId/relaunch`, ({ params }) => {
+        relaunched.push(String(params.runId));
+        return HttpResponse.json({ id: "02b382b4-0000-7000-8000-000000000002" }, { status: 201 });
+      }),
+    );
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await expect.poll(() => relaunched).toEqual([run.id]);
+    expect(asked.filter((call) => call.method === "POST" && call.path === "runs")).toEqual([]);
+  });
+
   // The tab « Journaux » said « Plus tard » : after a 500, the log was in Monitoring, out of the
   // test mode (test of 2026-12-13, J22).
   it("shows the log of the API tested in its tab « Journaux », as Monitoring shows it (J22)", async () => {

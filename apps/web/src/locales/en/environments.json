@@ -147,5 +147,69 @@
     "testing": "Testing…",
     "keyFirst": "The environment key first",
     "none": "Not deployed: the tool has no address for it in {{where}}."
+  },
+  "dev": {
+    "status": {
+      "running": "running",
+      "restarting": "restarting",
+      "stopped": "stopped"
+    },
+    "logs": {
+      "of": "Logs of {{name}}",
+      "open": "Logs",
+      "hint": "The end of what it wrote in Dev, the latest lines at the bottom.",
+      "hintStarted": "The end of what it wrote in Dev, the latest lines at the bottom. It started <when/>.",
+      "none": "It wrote nothing."
+    },
+    "title": "Deployed code",
+    "redeploy": "Redeploy",
+    "loading": "Reading Dev…",
+    "stale": "Dev could not be refreshed: it is shown as it was.",
+    "never": "· not deployed yet",
+    "deployed": "· deployed <when/>",
+    "behind": "<code>{{branch}}</code> has moved on since: <code>{{commit}}</code> is not deployed yet.",
+    "checksFailed": "The commit <code>{{commit}}</code> that Dev runs failed its checks.",
+    "checksFailedAt": "The commit <code>{{commit}}</code> that Dev runs failed its checks: {{step}}.",
+    "seeChecks": "See the checks",
+    "checksOf": "Checks of <code>{{commit}}</code>",
+    "deploying": "Deploying: {{step}}",
+    "succeeded": "Last deployment succeeded <when/>",
+    "failed": "Last deployment failed.",
+    "failedAt": "Last deployment failed: {{step}}.",
+    "codeBefore": "Dev runs the previous code.",
+    "details": "See the details",
+    "deployOf": "Deployment of <code>{{branch}}</code>",
+    "noApi": "The project has no API to run yet.",
+    "restarts_one": "· restarted {{count, number}} time",
+    "restarts_other": "· restarted {{count, number}} times",
+    "started": "· started <when/>"
+  },
+  "local": {
+    "keyInvalid": "The ADMIN_API_KEY key from the .env of an application: at least 32 characters, without spaces",
+    "notKept": "This browser keeps nothing: allow storage for this site, then try again.",
+    "title": "Link your local project",
+    "hint": "Local is the project that runs on your machine. This browser reads it directly on <code>localhost</code>: its data does not go through the tool's server.",
+    "steps": {
+      "getAndStart": "1. Put the project on your machine, then start it",
+      "start": "1. Start your project on your machine",
+      "allow": "2. Allow this site to read your machine",
+      "key": "3. Paste the local admin key"
+    },
+    "withoutRemote": "Its code is only on the tool's execution server: your machine cannot get it as is. Download it, or link it to a remote repository (GitHub, GitLab…) and clone that repository on your machine. Then, in its folder:",
+    "download": "Download the code of {{branch}} (.zip)",
+    "linkRemote": "Link a remote repository",
+    "archiveHint": "The archive holds the committed code of {{branch}}, without the changes not committed yet.",
+    "onPort": "{{name}} on port {{port}}",
+    "allowHint": "Your browser will ask you once for access to the local network: accept it.",
+    "link": "Link",
+    "keyHint": "<code>ADMIN_API_KEY</code>, in the <code>.env</code> of your applications. It stays in this browser: the tool's server never sees it.",
+    "yours": "Your local project",
+    "readAtHint": "Local is read by this browser at {{addresses}}",
+    "readAt": "On your machine · read by this browser at <addresses/>",
+    "forgetHint": "Forget the local admin key kept in this browser: you will have to paste it again",
+    "forget": "Forget the key of this browser",
+    "silent": "Your local project is not responding",
+    "silentHint": "Nothing responds at <addresses/>. Run <code>pnpm dev</code>, then Try again.",
+    "tried": "Tried <when/>."
   }
 }

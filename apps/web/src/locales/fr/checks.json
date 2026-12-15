@@ -1,0 +1,143 @@
+{
+  "steps": {
+    "checkout": "Récupération du code",
+    "install": "Installation (pnpm install)",
+    "checks": "Vérifications (types, lint)",
+    "build": "Construction",
+    "database": "Base et Valkey",
+    "migrate": "Migrations de la base",
+    "start": "Démarrage des applications",
+    "generate": "Migrations (drizzle-kit)",
+    "commit": "Commit des migrations"
+  },
+  "states": {
+    "pending": "à venir",
+    "running": "en cours",
+    "passed": "réussie",
+    "failed": "en échec",
+    "skipped": "sautée"
+  },
+  "drafts_one": "{{count, number}} brouillon",
+  "drafts_many": "{{count, number}} brouillons",
+  "drafts_other": "{{count, number}} brouillons",
+  "running": {
+    "word": "Vérifications en cours",
+    "alone": "Vérifications en cours : {{step}}",
+    "withDrafts": "Vérifications en cours avec {{drafts}} : {{step}}"
+  },
+  "passed": {
+    "alone": "Vérifications réussies",
+    "withDrafts": "Vérifications réussies avec {{drafts}}"
+  },
+  "failed": {
+    "alone": "Vérifications en échec",
+    "aloneAt": "Vérifications en échec : {{step}}",
+    "withDrafts": "Vérifications en échec avec {{drafts}}",
+    "withDraftsAt": "Vérifications en échec avec {{drafts}} : {{step}}"
+  },
+  "job": {
+    "started": "Commit <code>{{commit}}</code>, lancé <when/>.",
+    "startedWithDrafts": "Commit <code>{{commit}}</code> avec {{drafts}}, lancé <when/>.",
+    "waiting": "En attente du serveur d'exécution.",
+    "step": "<name>{{step}}</name> : <state>{{state}}</state>",
+    "stepWithCode": "<name>{{step}}</name> : <state>{{state}}</state> (code {{code}})"
+  },
+  "takes": {
+    "commit": "le commit seul",
+    "drafts": "le commit et {{drafts}}"
+  },
+  "hint": {
+    "first": "« Vérifier » prend {{takes}}.",
+    "commitOnly": "Ce résultat est celui du commit seul : « Relancer » prend {{takes}}.",
+    "changed": "Les brouillons ont changé depuis : « Relancer » prend {{takes}}."
+  },
+  "loading": "Lecture des vérifications…",
+  "unreadable": "Vérifications illisibles",
+  "unchecked": {
+    "word": "Non vérifiée",
+    "message": "Non vérifiée : aucune vérification sur cette branche."
+  },
+  "ofBranch": "Vérifications de la branche {{branch}}",
+  "loadFailed": "Les vérifications n'ont pas pu se lire.",
+  "none": "Aucune vérification sur cette branche.",
+  "details": "Voir le détail",
+  "check": "Vérifier",
+  "runAgain": "Relancer",
+  "ofCode": "Vérifications de <code>{{branch}}</code>",
+  "open": "Ouvrir {{name}}",
+  "deploy": {
+    "running": "Déploiement de {{environment}} en cours",
+    "failed": "Déploiement de {{environment}} en échec",
+    "of": "Déploiement de {{environment}}",
+    "codeBefore": "{{environment}} fait tourner le code d'avant.",
+    "ofCode": "Déploiement de <code>{{branch}}</code>"
+  },
+  "answers": {
+    "missing": "Choisissez pour chacun : renommage ou ajout.",
+    "notStarted": "Rien n'est lancé : {{why}}",
+    "label": "Renommages de la migration",
+    "hint": "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts : dites-le pour chacun.",
+    "choose": "Choisir…",
+    "rename": "Renommage de {{name}}",
+    "add": "Ajout",
+    "dropped": "À supprimer, données comprises : {{things}}.",
+    "starting": "Lancement…",
+    "write": "Écrire la migration"
+  },
+  "warnings": {
+    "title": "Ce qu'elle peut faire aux lignes déjà là :",
+    "notNullWithoutDefault": "ajoutée obligatoire, sans valeur par défaut : la migration échoue si « {{table}} » a des lignes",
+    "setNotNull": "rendue obligatoire : la migration échoue si une ligne de « {{table}} » n'en a pas",
+    "typeChange": "type changé : la migration échoue si une valeur ne se convertit pas",
+    "dropColumn": "supprimée, avec ses valeurs",
+    "dropTable": "supprimée, avec ses lignes",
+    "addCheck": "règle « {{constraint}} » ajoutée : la migration échoue si une ligne de « {{table}} » ne la respecte pas",
+    "addUnique": "rendue sans doublon : la migration échoue si deux lignes de « {{table}} » ont la même valeur"
+  },
+  "rows": {
+    "statementGone": "La migration n'a plus cette instruction telle que drizzle-kit l'écrit : corrigez-la dans l'éditeur.",
+    "giveTo": "Donner une valeur aux lignes existantes de {{name}}",
+    "give": "Donner une valeur aux lignes existantes",
+    "value": "Valeur des lignes existantes de <code>{{name}}</code>",
+    "write": "Écrire dans la migration",
+    "hint": "Postgres la convertit au type de la colonne : un nombre, un jour (2026-12-14), true, une valeur de l'enum. La migration devient un brouillon, à commiter."
+  },
+  "migration": {
+    "open": "Ouvrir la migration",
+    "running": "Migration en cours",
+    "runningAt": "Migration en cours : {{step}}",
+    "databaseRunningAt": "Migration de la base en cours : {{step}}",
+    "toCheck": "Migration à vérifier",
+    "committedToCheck": "Migration de la base commitée, à vérifier",
+    "committedAsToCheck": "Migration de la base commitée : {{commit}}, à vérifier",
+    "committedAs": "Migration de la base commitée : {{commit}}",
+    "committedCode": "Migration de la base commitée : <code>{{commit}}</code>",
+    "upToDate": "Base à jour : aucune migration à écrire",
+    "refused": "Migration refusée",
+    "refusedHint": "Migration refusée : renommages ou ajouts à préciser",
+    "failed": "Migration en échec",
+    "failedAt": "Migration en échec : {{step}}",
+    "ofBranch": "Migration de la branche {{branch}}",
+    "details": "Voir le détail de la migration",
+    "runAgain": "Relancer la migration",
+    "onBranch": "Migration de la base sur <code>{{branch}}</code>",
+    "write": "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts. Écrivez cette migration sur votre poste (<code>pnpm --filter @repo/db db:generate</code>), puis commitez-la.",
+    "writeThese": "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts : {{things}}. Écrivez cette migration sur votre poste (<code>pnpm --filter @repo/db db:generate</code>), puis commitez-la."
+  },
+  "things": {
+    "table": "la table {{name}}",
+    "column": "la colonne {{name}}",
+    "default": "la valeur par défaut de {{name}}",
+    "enum": "l'enum {{name}}",
+    "view": "la vue {{name}}",
+    "index": "l'index {{name}}",
+    "sequence": "la séquence {{name}}",
+    "schema": "le schéma {{name}}",
+    "role": "le rôle {{name}}",
+    "policy": "la politique {{name}}",
+    "check": "la contrainte {{name}}",
+    "unique": "la contrainte d'unicité {{name}}",
+    "primary_key": "la clé primaire {{name}}",
+    "foreign key": "la clé étrangère {{name}}"
+  }
+}

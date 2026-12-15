@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, LoaderCircle, RotateCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   deployDev,
@@ -18,14 +19,14 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { withoutAnsi } from "#src/lib/ansi";
 import { cn } from "#src/lib/utils";
 
-const STATUS: Record<DevApplication["status"], string> = {
-  running: "en marche",
-  restarting: "redémarre",
-  stopped: "arrêtée",
-};
+const STATUS = wordsOf<DevApplication["status"]>(["running", "restarting", "stopped"], (status) =>
+  i18n.t(`environments:dev.status.${status}`),
+);
 
 const short = (commit: string) => commit.slice(0, 7);
 
@@ -40,6 +41,7 @@ function scrollToEnd(element: HTMLElement | null) {
 
 /** What an application of Dev wrote, its last start included, in a dialog. */
 function Logs({ application }: { application: DevApplication }) {
+  const { t } = useTranslation(["environments", "common"]);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -47,10 +49,10 @@ function Logs({ application }: { application: DevApplication }) {
         variant="ghost"
         size="sm"
         className="h-7 px-2 text-xs"
-        aria-label={`Journaux de ${application.name}`}
+        aria-label={t("dev.logs.of", { name: application.name })}
         onClick={() => setOpen(true)}
       >
-        Journaux
+        {t("dev.logs.open")}
       </Button>
       <DialogShell
         open={open}
@@ -58,19 +60,21 @@ function Logs({ application }: { application: DevApplication }) {
         className="flex max-h-[min(calc(100dvh-2rem),48rem)] w-[min(calc(100vw-2rem),56rem)] max-w-none flex-col gap-3 p-5"
       >
         <Dialog.Title className="text-base font-semibold">
-          Journaux de {application.name}
+          {t("dev.logs.of", { name: application.name })}
         </Dialog.Title>
         <Dialog.Description className="text-sm text-muted-foreground">
-          La fin de ce qu'elle a écrit dans Dev, les dernières lignes en bas.
           {application.startedAt ? (
-            <>
-              {" "}
-              Elle a démarré <Time value={application.startedAt} />.
-            </>
-          ) : null}
+            <Trans
+              t={t}
+              i18nKey="dev.logs.hintStarted"
+              components={{ when: <Time value={application.startedAt} /> }}
+            />
+          ) : (
+            t("dev.logs.hint")
+          )}
         </Dialog.Description>
         {application.output === "" ? (
-          <p className="text-sm text-muted-foreground">Elle n'a rien écrit.</p>
+          <p className="text-sm text-muted-foreground">{t("dev.logs.none")}</p>
         ) : (
           <pre
             ref={scrollToEnd}
@@ -80,7 +84,9 @@ function Logs({ application }: { application: DevApplication }) {
           </pre>
         )}
         <div className="flex justify-end">
-          <Dialog.Close render={<Button variant="ghost" />}>Fermer</Dialog.Close>
+          <Dialog.Close render={<Button variant="ghost" />}>
+            {t("common:actions.close")}
+          </Dialog.Close>
         </div>
       </DialogShell>
     </>
@@ -99,6 +105,7 @@ export function DevDeployment({
   projectId: string;
   environmentId: string;
 }) {
+  const { t } = useTranslation("environments");
   const queryClient = useQueryClient();
   const heading = useId();
   const dev = useReadDev(projectId, environmentId, {
@@ -170,7 +177,7 @@ export function DevDeployment({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="text-base font-semibold">
-          Code déployé
+          {t("dev.title")}
         </h2>
         <Button
           variant="outline"
@@ -178,7 +185,7 @@ export function DevDeployment({
           disabled={!state || starting || deploying}
           onClick={() => void deploy()}
         >
-          <RotateCw aria-hidden /> Redéployer
+          <RotateCw aria-hidden /> {t("dev.redeploy")}
         </Button>
       </div>
 
@@ -187,24 +194,28 @@ export function DevDeployment({
         dev.isError ? (
           <LoadError onRetry={dev.refetch}>{repositoryRefusal(dev.error)}</LoadError>
         ) : (
-          <Loading>Lecture de Dev…</Loading>
+          <Loading>{t("dev.loading")}</Loading>
         )
       ) : (
         <>
           <StaleNotice query={dev} why={dev.isError ? repositoryRefusal(dev.error) : undefined}>
-            Dev n'a pas pu être relu : il est montré tel qu'il était.
+            {t("dev.stale")}
           </StaleNotice>
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <code className="font-mono">{state.branch}</code>
             {state.commit === null ? (
-              <span className="text-muted-foreground">· pas encore déployé</span>
+              <span className="text-muted-foreground">{t("dev.never")}</span>
             ) : (
               <>
                 <span aria-hidden>·</span>
                 <code className="font-mono">{short(state.commit)}</code>
                 {state.deployedAt !== null && (
                   <span className="text-muted-foreground">
-                    · déployé <Time value={state.deployedAt} />
+                    <Trans
+                      t={t}
+                      i18nKey="dev.deployed"
+                      components={{ when: <Time value={state.deployedAt} /> }}
+                    />
                   </span>
                 )}
               </>
@@ -212,8 +223,12 @@ export function DevDeployment({
           </p>
           {state.head !== null && state.head !== state.commit && !deploying && (
             <p className="text-muted-foreground">
-              <code className="font-mono">{state.branch}</code> a avancé depuis :{" "}
-              <code className="font-mono">{short(state.head)}</code> n'est pas encore déployé.
+              <Trans
+                t={t}
+                i18nKey="dev.behind"
+                values={{ branch: state.branch, commit: short(state.head) }}
+                components={{ code: <code className="font-mono" /> }}
+              />
             </p>
           )}
 
@@ -221,9 +236,15 @@ export function DevDeployment({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <CircleX aria-hidden className="size-4 text-destructive" />
               <span className="text-destructive">
-                Le commit <code className="font-mono">{short(deployed)}</code> que Dev fait tourner
-                a échoué à ses vérifications
-                {checksStep ? ` : ${STEP_NAMES[checksStep.name].toLowerCase()}` : ""}.
+                <Trans
+                  t={t}
+                  i18nKey={checksStep ? "dev.checksFailedAt" : "dev.checksFailed"}
+                  values={{
+                    commit: short(deployed),
+                    step: checksStep && STEP_NAMES[checksStep.name].toLowerCase(),
+                  }}
+                  components={{ code: <code className="font-mono" /> }}
+                />
               </span>
               <Button
                 variant="ghost"
@@ -231,16 +252,19 @@ export function DevDeployment({
                 className="h-7 px-2 text-xs"
                 onClick={() => setChecksShown(true)}
               >
-                Voir les vérifications
+                {t("dev.seeChecks")}
               </Button>
               <JobDialog
                 job={checksFailed}
                 open={checksShown}
                 onOpenChange={setChecksShown}
                 title={
-                  <>
-                    Vérifications de <code className="font-mono">{short(deployed)}</code>
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="dev.checksOf"
+                    values={{ commit: short(deployed) }}
+                    components={{ code: <code className="font-mono" /> }}
+                  />
                 }
               />
             </div>
@@ -252,24 +276,30 @@ export function DevDeployment({
                 <>
                   <LoaderCircle aria-hidden className="size-4 animate-spin text-muted-foreground" />
                   <span role="status">
-                    Déploiement en cours :{" "}
-                    {STEP_NAMES[runningStep?.name ?? "checkout"].toLowerCase()}
+                    {t("dev.deploying", {
+                      step: STEP_NAMES[runningStep?.name ?? "checkout"].toLowerCase(),
+                    })}
                   </span>
                 </>
               ) : job.status === "passed" ? (
                 <>
                   <CircleCheck aria-hidden className="size-4 text-status-completed" />
                   <span>
-                    Dernier déploiement réussi <Time value={job.endedAt} />
+                    <Trans
+                      t={t}
+                      i18nKey="dev.succeeded"
+                      components={{ when: <Time value={job.endedAt} /> }}
+                    />
                   </span>
                 </>
               ) : (
                 <>
                   <CircleX aria-hidden className="size-4 text-destructive" />
                   <span>
-                    Dernier déploiement en échec
-                    {failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}.
-                    {state.commit !== null && " Dev fait tourner le code d'avant."}
+                    {failedStep
+                      ? t("dev.failedAt", { step: STEP_NAMES[failedStep.name].toLowerCase() })
+                      : t("dev.failed")}
+                    {state.commit !== null && ` ${t("dev.codeBefore")}`}
                   </span>
                 </>
               )}
@@ -279,23 +309,26 @@ export function DevDeployment({
                 className="h-7 px-2 text-xs"
                 onClick={() => setDetails(true)}
               >
-                Voir le détail
+                {t("dev.details")}
               </Button>
               <JobDialog
                 job={job}
                 open={details}
                 onOpenChange={setDetails}
                 title={
-                  <>
-                    Déploiement de <code className="font-mono">{job.branch}</code>
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="dev.deployOf"
+                    values={{ branch: job.branch }}
+                    components={{ code: <code className="font-mono" /> }}
+                  />
                 }
               />
             </div>
           )}
 
           {state.applications.length === 0 ? (
-            <p className="text-muted-foreground">Le projet n'a pas encore d'API à faire tourner.</p>
+            <p className="text-muted-foreground">{t("dev.noApi")}</p>
           ) : (
             <ul className="flex flex-col divide-y rounded-lg border">
               {state.applications.map((application) => (
@@ -316,12 +349,16 @@ export function DevDeployment({
                     </span>
                     {application.restarts > 0 && (
                       <span className="text-muted-foreground">
-                        · relancée {application.restarts} fois
+                        {t("dev.restarts", { count: application.restarts })}
                       </span>
                     )}
                     {application.status === "running" && application.startedAt !== null && (
                       <span className="text-muted-foreground">
-                        · démarrée <Time value={application.startedAt} />
+                        <Trans
+                          t={t}
+                          i18nKey="dev.started"
+                          components={{ when: <Time value={application.startedAt} /> }}
+                        />
                       </span>
                     )}
                   </span>

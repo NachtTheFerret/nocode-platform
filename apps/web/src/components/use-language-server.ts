@@ -1,16 +1,21 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { FileLanguage } from "#src/lib/files";
+import { getReadDraftQueryOptions } from "#src/api/generated/api";
+import type { Drafts } from "#src/api/generated/api.schemas";
+import { drafted } from "#src/components/index-with-drafts";
+import { errorsCounted } from "#src/components/language-server";
+import { type FileLanguage, languageOf } from "#src/lib/files";
 import {
   LanguageServerClient,
   type LanguageServerStatus,
   languageServerUrl,
+  ROOT,
 } from "#src/lib/language-server";
+import type { LanguageId } from "#src/lib/open-files";
 
 /** The languages the language server reads, by the id the protocol gives them. */
-export const LANGUAGE_IDS: Partial<
-  Record<FileLanguage, "typescript" | "typescriptreact" | "javascript" | "javascriptreact">
-> = {
+export const LANGUAGE_IDS: Partial<Record<FileLanguage, LanguageId>> = {
   typescript: "typescript",
   tsx: "typescriptreact",
   javascript: "javascript",
@@ -87,4 +92,78 @@ export function useLanguageServer(projectId: string, branch: string, wanted: boo
   }, [session, projectId, branch, started, attempt]);
 
   return { client, status, reconnect: () => setAttempt((count) => count + 1) };
+}
+
+/**
+ * Tells the language server of a branch the drafts of its code (K16), as they are listed and read:
+ * it reads the other files in the folder of the branch, which has what is committed only. Nothing
+ * is read while the server is not wanted (`client` null).
+ *
+ * A file counted with errors, then left for the one `shown`, is counted again as the drafts
+ * change: an event created since may be the one it imports.
+ */
+export function useDraftsInServer(
+  client: LanguageServerClient | null,
+  projectId: string,
+  branch: string,
+  drafts: Drafts | undefined,
+  counted: {
+    shown: string | undefined;
+    errors: ReadonlyMap<string, number>;
+    onErrors: (path: string, errors: number) => void;
+  },
+) {
+  const latest = useRef(counted);
+  useEffect(() => {
+    latest.current = counted;
+  });
+  const code = useMemo(
+    () =>
+      client === null
+        ? []
+        : (drafts?.drafts ?? []).flatMap((draft) => {
+            const languageId = LANGUAGE_IDS[languageOf(draft.path)];
+            return languageId && draft.encoding === "utf-8" ? [{ draft, languageId }] : [];
+          }),
+    [client, drafts],
+  );
+  const read = useQueries({
+    queries: code.map(({ draft }) =>
+      getReadDraftQueryOptions(
+        projectId,
+        { branch, path: draft.path },
+        {
+          query: {
+            enabled: draft.kind !== "deleted",
+            // As the pane of the file reads it: what it saves is set in the cache.
+            staleTime: Number.POSITIVE_INFINITY,
+            retry: false,
+          },
+        },
+      ),
+    ),
+    combine: drafted,
+  });
+  const head = drafts?.head;
+  useEffect(() => {
+    if (!client || head === undefined) return;
+    client.files.setDrafts(
+      head,
+      code.map(({ draft, languageId }, index) => ({
+        uri: `${ROOT}${draft.path}`,
+        languageId,
+        text: draft.kind === "deleted" ? null : read[index]?.content,
+      })),
+    );
+    if (client.status !== "ready") return;
+    const { errors, shown } = latest.current;
+    for (const { draft } of code) {
+      if (draft.path === shown || !errors.has(draft.path)) continue;
+      void errorsCounted(client, draft.path).then((count) => {
+        // Shown since: its editor counts them.
+        if (count === undefined || latest.current.shown === draft.path) return;
+        latest.current.onErrors(draft.path, count);
+      });
+    }
+  }, [client, head, code, read]);
 }

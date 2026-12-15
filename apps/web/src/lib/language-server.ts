@@ -1,4 +1,5 @@
 import { env } from "#src/env";
+import { OpenFiles } from "#src/lib/open-files";
 
 /**
  * The root the editor names the files of a branch by: the executor turns it into the folder of
@@ -76,6 +77,8 @@ export class LanguageServerClient {
   status: LanguageServerStatus = "connecting";
   /** Resolved once `initialize` is answered; rejected when the server is not there. */
   readonly ready: Promise<void>;
+  /** What it reads as the console has it: the file shown, and the drafts of the others. */
+  readonly files = new OpenFiles((method, params) => this.notify(method, params));
 
   constructor(url: string, createSocket: (url: string) => WebSocket = (to) => new WebSocket(to)) {
     this.socket = createSocket(url);
@@ -103,6 +106,7 @@ export class LanguageServerClient {
         }).then(
           () => {
             this.notify("initialized", {});
+            this.files.start();
             this.setStatus("ready");
             resolve();
           },

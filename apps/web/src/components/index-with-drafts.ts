@@ -15,7 +15,8 @@ export type IndexWithDrafts = Omit<ElementIndex, "elements"> & {
 };
 
 /** Each draft read, or undefined while it is not: the same array while none changes. */
-const drafted = (results: UseQueryResult<Draft, unknown>[]) => results.map((result) => result.data);
+export const drafted = (results: UseQueryResult<Draft, unknown>[]) =>
+  results.map((result) => result.data);
 
 /**
  * The index of a branch with its drafts over it (V3-ajouter-etape): what a creation saved as

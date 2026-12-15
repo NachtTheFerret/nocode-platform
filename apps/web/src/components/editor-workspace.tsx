@@ -45,7 +45,11 @@ import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import type { CodeTarget } from "#src/components/use-code-commands";
-import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
+import {
+  LANGUAGE_IDS,
+  useDraftsInServer,
+  useLanguageServer,
+} from "#src/components/use-language-server";
 import { anyDraftUnsaved, draftQueue, subscribeDraftsUnsaved } from "#src/lib/draft-queue";
 import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
 import { useHoldUnload } from "#src/lib/hold-unload";
@@ -234,6 +238,11 @@ export function EditorWorkspace({
     branch,
     path !== undefined && LANGUAGE_IDS[languageOf(path)] !== undefined,
   );
+  useDraftsInServer(languageServer.client, project.id, branch, drafts.data, {
+    shown: path,
+    errors,
+    onErrors: countErrors,
+  });
 
   // The folders of a file opened, open in the tree: once per file, so that one can close them.
   const [openedFor, setOpenedFor] = useState(path);

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runCommand } from "#src/command";
 import { InvalidRequest } from "#src/names";
-import { type Git, gitPrefix, NotFound, Repository, TooLarge } from "#src/repository";
+import { type Change, type Git, gitPrefix, NotFound, Repository, TooLarge } from "#src/repository";
 
 let root: string;
 let dir: string;
@@ -319,5 +319,65 @@ describe("a file of a branch", () => {
       content: "before",
     });
     expect(await new Repository(dir, git).head("moving")).toBe(after);
+  });
+});
+
+describe("a commit of many files", () => {
+  const author = { name: "Ada", email: "ada@example.com" };
+  const commitOf = (repository: Repository, branch: string, changes: Change[]) =>
+    repository.commit({ branch, parent: null, message: "Start", author, changes });
+  const filesNamed = (count: number) =>
+    Array.from({ length: count }, (_, at) => ({ path: `src/${at}.ts`, content: `// ${at}\n` }));
+
+  it("writes them all in as many git processes as two", async () => {
+    const two = watched();
+    await commitOf(two.repository, "two", filesNamed(2));
+    const many = watched();
+    const { commit } = await commitOf(many.repository, "many", filesNamed(250));
+    // Each process costs ~25 ms on Windows: one per file made the first commit of a project 5 s.
+    expect(many.seen.processes).toBe(two.seen.processes);
+    const listed = await text(["ls-tree", "-r", "--name-only", commit]);
+    expect(listed.split("\n")).toHaveLength(250);
+    expect(await text(["show", `${commit}:src/249.ts`])).toBe("// 249");
+  });
+
+  it("writes the bytes of each as they are, whatever they look like to git", async () => {
+    const { repository } = watched();
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 13, 10, 10, 0xff]);
+    const contents: Record<string, Buffer> = {
+      "empty.txt": Buffer.alloc(0),
+      "no-line-feed.txt": Buffer.from("é"),
+      // What git reads the files with would take these lines for its own, were they not counted.
+      "commands.txt": Buffer.from("blob\nmark :1\ndata 3\nabc\nget-mark :1\ndone\n"),
+      "crlf.txt": Buffer.from("a\r\nb\r\n"),
+      "same-1.txt": Buffer.from("same\n"),
+      "same-2.txt": Buffer.from("same\n"),
+      "logo.png": bytes,
+    };
+    const { commit } = await commitOf(
+      repository,
+      "bytes",
+      Object.entries(contents).map(([path, content]) =>
+        path === "logo.png"
+          ? { path, content: content.toString("base64"), encoding: "base64" as const }
+          : { path, content: content.toString() },
+      ),
+    );
+    for (const [path, content] of Object.entries(contents)) {
+      expect((await git(["cat-file", "blob", `${commit}:${path}`])).stdout).toEqual(content);
+    }
+  });
+
+  it("writes none for a commit that only deletes", async () => {
+    const { repository } = watched();
+    const { commit: parent } = await commitOf(repository, "deletes", filesNamed(2));
+    const { commit } = await repository.commit({
+      branch: "deletes",
+      parent,
+      message: "Delete",
+      author,
+      changes: [{ path: "src/0.ts", content: null }],
+    });
+    expect(await text(["ls-tree", "-r", "--name-only", commit])).toBe("src/1.ts");
   });
 });

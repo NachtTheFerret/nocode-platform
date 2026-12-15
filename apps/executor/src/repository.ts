@@ -737,19 +737,13 @@ export class Repository {
     try {
       await this.git(parent ? ["read-tree", parent] : ["read-tree", "--empty"], { env });
       const modes = parent ? await this.modes(parent, paths) : new Map<string, string>();
-      const lines: string[] = [];
-      for (const change of changes) {
-        if (change.content === null) {
-          lines.push(`0 ${ZERO}\t${change.path}`);
-          continue;
-        }
-        const input =
-          change.encoding === "base64" ? Buffer.from(change.content, "base64") : change.content;
-        const hash = (await this.git(["hash-object", "-w", "--stdin"], { input })).stdout
-          .toString()
-          .trim();
-        lines.push(`${modes.get(change.path) ?? "100644"} ${hash}\t${change.path}`);
-      }
+      const blobs = await this.writeBlobs(changes);
+      const lines = changes.map(({ path }) => {
+        const blob = blobs.get(path);
+        return blob === undefined
+          ? `0 ${ZERO}\t${path}`
+          : `${modes.get(path) ?? "100644"} ${blob}\t${path}`;
+      });
       try {
         await this.git(["update-index", "-z", "--index-info"], {
           env,
@@ -768,6 +762,30 @@ export class Repository {
     } finally {
       await rm(index, { force: true });
     }
+  }
+
+  /**
+   * Writes the files of changes in the repository, and gives the blob of each by its path: none
+   * for a deleted one. One `git fast-import` for all: `git hash-object` reads one content a
+   * process from its input, and several only from files, which the account of the project would
+   * have to be let read. Each content goes after its length: nothing in it is read as a command.
+   */
+  private async writeBlobs(changes: Change[]) {
+    const written = changes.flatMap(({ path, content, encoding = "utf-8" }) =>
+      content === null ? [] : [{ path, bytes: Buffer.from(content, encoding) }],
+    );
+    if (written.length === 0) return new Map<string, string>();
+    const input = written.flatMap(({ bytes }, at) => [
+      Buffer.from(`blob\nmark :${at + 1}\ndata ${bytes.length}\n`),
+      bytes,
+      Buffer.from(`\nget-mark :${at + 1}\n`),
+    ]);
+    const { stdout } = await this.git(["fast-import", "--quiet", "--done"], {
+      input: Buffer.concat([...input, Buffer.from("done\n")]),
+    });
+    const blobs = stdout.toString().trim().split("\n").map(objectId);
+    if (blobs.length !== written.length) throw new Error(`git wrote ${blobs.length} files`);
+    return new Map(written.map(({ path }, at) => [path, blobs[at]!]));
   }
 
   /** The id of the empty tree, which git always knows: nothing is written for it. */

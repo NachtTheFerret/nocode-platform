@@ -119,7 +119,7 @@
   },
   "retiring": {
     "down": "is not responding",
-    "outdated": "does not count its runs by version yet: update the code of the tool, in the project settings"
+    "outdated": "does not count its runs by version yet: update the code of the tool, in the settings of the project"
   },
   "columns": {
     "status": "Status",

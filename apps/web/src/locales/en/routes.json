@@ -1,0 +1,92 @@
+{
+  "in": {
+    "path": "in the path",
+    "query": "in the query",
+    "header": "in the header",
+    "cookie": "in the cookie"
+  },
+  "status": {
+    "200": "OK",
+    "201": "Created",
+    "204": "No content",
+    "400": "Input refused",
+    "401": "Not authenticated",
+    "403": "Forbidden",
+    "404": "Not found",
+    "409": "Conflict",
+    "422": "Refused"
+  },
+  "invalidInput": "Invalid input",
+  "starts": "Starts the workflow <to>{{workflow}}</to>.",
+  "parametersOf": "Parameters of {{route}}",
+  "body": "Body (JSON)",
+  "bodyOptional": "Body (JSON), optional",
+  "bodyOf": "Body of {{route}}",
+  "responseOf": "Response {{status}} of {{route}}",
+  "copyCall": "Copy the call of {{route}}",
+  "callOf": "Call of {{route}} with curl",
+  "outdated": "This API does not serve the documentation of its routes (<code>/docs-json</code>): update the code of the tool, in the settings of the project.",
+  "root": "root",
+  "type": {
+    "text": "text",
+    "integer": "integer",
+    "number": "number",
+    "boolean": "boolean",
+    "list": "list",
+    "object": "object",
+    "value": "value",
+    "anyValue": "any value",
+    "listOf": "list of {{type}}",
+    "recursive": "{{name}} (the same, nested)",
+    "or": "{{first}} or {{second}}"
+  },
+  "format": {
+    "date-time": "date and time",
+    "date": "date",
+    "time": "time",
+    "email": "email address",
+    "uri": "web address",
+    "url": "web address"
+  },
+  "rule": {
+    "oneOf": "one of: {{values}}",
+    "minimum": "{{value}} at least",
+    "maximum": "{{value}} at most",
+    "above": "more than {{value}}",
+    "below": "less than {{value}}",
+    "pattern": "matching {{pattern}}",
+    "default": "{{value}} by default",
+    "minCharacters_one": "{{count, number}} character at least",
+    "minCharacters_other": "{{count, number}} characters at least",
+    "maxCharacters_one": "{{count, number}} character at most",
+    "maxCharacters_other": "{{count, number}} characters at most",
+    "minItems_one": "{{count, number}} item at least",
+    "minItems_other": "{{count, number}} items at least",
+    "maxItems_one": "{{count, number}} item at most",
+    "maxItems_other": "{{count, number}} items at most"
+  },
+  "example": {
+    "text": "text",
+    "email": "name@example.com",
+    "url": "https://example.com",
+    "title": "Example call"
+  },
+  "fields": {
+    "field": "Field",
+    "type": "Type",
+    "notes": "What to know",
+    "required": "Required",
+    "requiredAside": "required"
+  },
+  "parameters": "Parameters",
+  "responses": "Responses",
+  "title": "Routes",
+  "stale": "The routes could not be refreshed: they are shown as they were.",
+  "unread": "Its routes could not be read.",
+  "loading": "Reading its routes…",
+  "none": "It serves no routes.",
+  "noneOfProject": "It serves no routes of the project.",
+  "system": "system",
+  "systemHint": "The admin API that every generated API serves: the tool calls it with the key of the environment.",
+  "systemRoutes": "System routes"
+}

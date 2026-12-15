@@ -1,6 +1,7 @@
 import type { SchemaField as IndexedField } from "@repo/element-index";
 
-import { plural } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 
 // What the console reads of a JSON Schema from the OpenAPI of an API: the fields of a body or of
 // a response, in words, and a value that fits it for an example of a call.
@@ -21,25 +22,28 @@ export interface SchemaField {
 const isSchema = (value: unknown): value is JsonSchema =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const FORMATS: Record<string, string> = {
-  uuid: "uuid",
-  "date-time": "date et heure",
-  date: "date",
-  time: "heure",
-  email: "adresse e-mail",
-  uri: "adresse web",
-  url: "adresse web",
-};
+/** A format in words; one that is not here reads as it is written, `uuid` among them. */
+const FORMATS: Record<string, string> = wordsOf(
+  ["date-time", "date", "time", "email", "uri", "url"] as const,
+  (format) => i18n.t(`routes:format.${format}`),
+);
+
+/** « texte ou null » */
+const orOf = (words: string[]) =>
+  words.reduce((first, second) => i18n.t("routes:type.or", { first, second }));
 
 /** The type of a schema in words: « texte », « entier », « liste d'objets », « uuid ou null ». */
 export function typeOf(schema: JsonSchema): string {
   if (schema["x-recursive"] === true) {
-    return typeof schema.title === "string" ? `${schema.title} (le même, imbriqué)` : "objet";
+    return typeof schema.title === "string"
+      ? i18n.t("routes:type.recursive", { name: schema.title })
+      : i18n.t("routes:type.object");
   }
   for (const key of ["anyOf", "oneOf"] as const) {
     const options = schema[key];
     if (Array.isArray(options) && options.length > 0) {
-      return [...new Set(options.filter(isSchema).map(typeOf))].join(" ou ");
+      const types = [...new Set(options.filter(isSchema).map(typeOf))];
+      return types.length === 0 ? "" : orOf(types);
     }
   }
   const nullable = schema.nullable === true;
@@ -51,17 +55,19 @@ export function typeOf(schema: JsonSchema): string {
         case "string":
           return typeof schema.format === "string"
             ? (FORMATS[schema.format] ?? schema.format)
-            : "texte";
+            : i18n.t("routes:type.text");
         case "integer":
-          return "entier";
+          return i18n.t("routes:type.integer");
         case "number":
-          return "nombre";
+          return i18n.t("routes:type.number");
         case "boolean":
-          return "booléen";
+          return i18n.t("routes:type.boolean");
         case "array":
-          return isSchema(schema.items) ? `liste de ${typeOf(schema.items)}` : "liste";
+          return isSchema(schema.items)
+            ? i18n.t("routes:type.listOf", { type: typeOf(schema.items) })
+            : i18n.t("routes:type.list");
         case "object":
-          return "objet";
+          return i18n.t("routes:type.object");
         case "null":
           return "null";
         default:
@@ -69,19 +75,23 @@ export function typeOf(schema: JsonSchema): string {
       }
     });
   if (words.length === 0) {
-    words.push(Array.isArray(schema.enum) ? "valeur" : "valeur libre");
+    words.push(i18n.t(Array.isArray(schema.enum) ? "routes:type.value" : "routes:type.anyValue"));
   }
   if (nullable && !words.includes("null")) {
     words.push("null");
   }
-  return words.join(" ou ");
+  return orOf(words);
 }
 
 /** What a schema asks of a value besides its type. */
 export function rulesOf(schema: JsonSchema): string[] {
   const rules: string[] = [];
   if (Array.isArray(schema.enum)) {
-    rules.push(`un de : ${schema.enum.map((value) => JSON.stringify(value)).join(", ")}`);
+    rules.push(
+      i18n.t("routes:rule.oneOf", {
+        values: schema.enum.map((value) => JSON.stringify(value)).join(", "),
+      }),
+    );
   }
   const bound = (key: string, words: (value: number) => string) => {
     const value = schema[key];
@@ -89,19 +99,19 @@ export function rulesOf(schema: JsonSchema): string[] {
       rules.push(words(value));
     }
   };
-  bound("minimum", (value) => `${value} au moins`);
-  bound("maximum", (value) => `${value} au plus`);
-  bound("exclusiveMinimum", (value) => `plus de ${value}`);
-  bound("exclusiveMaximum", (value) => `moins de ${value}`);
-  bound("minLength", (value) => `${value} ${plural(value, "caractère")} au moins`);
-  bound("maxLength", (value) => `${value} ${plural(value, "caractère")} au plus`);
-  bound("minItems", (value) => `${value} ${plural(value, "élément")} au moins`);
-  bound("maxItems", (value) => `${value} ${plural(value, "élément")} au plus`);
+  bound("minimum", (value) => i18n.t("routes:rule.minimum", { value: String(value) }));
+  bound("maximum", (value) => i18n.t("routes:rule.maximum", { value: String(value) }));
+  bound("exclusiveMinimum", (value) => i18n.t("routes:rule.above", { value: String(value) }));
+  bound("exclusiveMaximum", (value) => i18n.t("routes:rule.below", { value: String(value) }));
+  bound("minLength", (count) => i18n.t("routes:rule.minCharacters", { count }));
+  bound("maxLength", (count) => i18n.t("routes:rule.maxCharacters", { count }));
+  bound("minItems", (count) => i18n.t("routes:rule.minItems", { count }));
+  bound("maxItems", (count) => i18n.t("routes:rule.maxItems", { count }));
   if (typeof schema.pattern === "string") {
-    rules.push(`de la forme ${schema.pattern}`);
+    rules.push(i18n.t("routes:rule.pattern", { pattern: schema.pattern }));
   }
   if (schema.default !== undefined) {
-    rules.push(`${JSON.stringify(schema.default)} par défaut`);
+    rules.push(i18n.t("routes:rule.default", { value: JSON.stringify(schema.default) }));
   }
   return rules;
 }
@@ -195,7 +205,7 @@ function exampleOfField(field: IndexedField, inner: () => unknown): unknown {
     case "date":
       return exampleOf({ type: "string", format: "date-time" });
     case "enum":
-      return field.values?.[0] ?? "texte";
+      return field.values?.[0] ?? i18n.t("routes:example.text");
     case "object":
       return inner();
     default:
@@ -240,12 +250,12 @@ export function exampleOf(schema: JsonSchema, depth = 0): unknown {
         case "date":
           return "2026-01-01";
         case "email":
-          return "nom@exemple.fr";
+          return i18n.t("routes:example.email");
         case "uri":
         case "url":
-          return "https://exemple.fr";
+          return i18n.t("routes:example.url");
         default:
-          return "texte";
+          return i18n.t("routes:example.text");
       }
     case "integer":
     case "number":

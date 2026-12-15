@@ -148,5 +148,65 @@
   "charts": "Charts",
   "period": "Period",
   "allWorkflows": "all",
-  "allHidden": "All its workflows are hidden from the statistics."
+  "allHidden": "All its workflows are hidden from the statistics.",
+  "health": {
+    "others_one": "{{count, number}} other",
+    "others_other": "{{count, number}} others",
+    "title": "Health",
+    "checked": "last checked <when/>",
+    "runsUnread": "The runs cannot be read at the moment.",
+    "noAnswer": "No API is responding: the runs cannot be read.",
+    "failures": "Failures",
+    "sinceStart": "since the start: the project does not count the last hours",
+    "failedIn": "{{failed}} in {{hours}} h",
+    "failingWorkflows": "Failing workflows",
+    "allFailures": "All failures",
+    "noFailure": "none",
+    "last": "latest: <when/>",
+    "watch": "To watch",
+    "lateRuns_one": "{{count, number}} late run",
+    "lateRuns_other": "{{count, number}} late runs",
+    "lateWorkflows": "Late workflows",
+    "shouldResume": "<name>{{workflow}}</name> should have resumed <when/>",
+    "oldestShouldResume": "the oldest should have resumed <when/>",
+    "pendingEvents_one": "{{count, number}} pending event",
+    "pendingEvents_other": "{{count, number}} pending events",
+    "database": "The database",
+    "oldestSince": "the oldest, emitted <when/>",
+    "nothingLate": "nothing late"
+  },
+  "byApplication": {
+    "title": "By application",
+    "active": "Active",
+    "started": "Started in 24 h",
+    "failed": "Failed in 24 h"
+  },
+  "cards": {
+    "notDeployedIn": "Not deployed in {{environment}}.",
+    "addAddress": "Add its address",
+    "replaceKey": "Replace the key of {{name}}",
+    "response": "Response",
+    "checked": "Checked",
+    "startedIn": "Started {{hours}} h",
+    "failedIn": "Failed {{hours}} h",
+    "now": "at the moment",
+    "lastFailure": "Last failure <when/>"
+  },
+  "change": {
+    "dayBefore": "the day before",
+    "hoursBefore": "the {{hours}} h before",
+    "same": "same as {{before}}",
+    "by": "{{change}} from {{before}}"
+  },
+  "page": {
+    "openSettings": "Open the settings",
+    "read": "read <when/>",
+    "keyLost": "The tool no longer has the key of {{environment}}, without which nothing can be read there. “Redeploy”, above, makes a new one.",
+    "keyMissing": "The tool does not have the key of {{environment}}. Give it in its settings.",
+    "lastLocalValues": "Last values read from your local project",
+    "lastValues": "Last values read <when/>.",
+    "runsUnread": "The runs cannot be read",
+    "whatIsARun": "A run is one execution of a workflow.",
+    "allRuns": "All runs"
+  }
 }

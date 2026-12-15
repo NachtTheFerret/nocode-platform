@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type {
   ApplicationRoutes,
@@ -10,6 +11,8 @@ import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { sentenceLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { filedBy } from "#src/lib/application-groups";
 import {
   exampleOf,
@@ -36,31 +39,23 @@ const METHOD_TONE: Record<string, string> = {
 /** The colour of a method's text; none for a method with no colour of its own (HEAD, OPTIONS). */
 export const methodTone = (method: string): string | undefined => METHOD_TONE[method];
 
-const PLACE: Record<string, string> = {
-  path: "chemin",
-  query: "requête",
-  header: "en-tête",
-  cookie: "cookie",
-};
+/** Where a parameter goes: « dans chemin ». */
+const PLACE: Record<string, string> = wordsOf(
+  ["path", "query", "header", "cookie"] as const,
+  (place) => i18n.t(`routes:in.${place}`),
+);
 
 /** What a status says, beside its number. */
-const STATUS: Record<string, string> = {
-  "200": "OK",
-  "201": "Créé",
-  "204": "Sans contenu",
-  "400": "Entrée refusée",
-  "401": "Non authentifié",
-  "403": "Interdit",
-  "404": "Introuvable",
-  "409": "Conflit",
-  "422": "Refusé",
-};
+const STATUS: Record<string, string> = wordsOf(
+  ["200", "201", "204", "400", "401", "403", "404", "409", "422"] as const,
+  (status) => i18n.t(`routes:status.${status}`),
+);
 
 /** What the generated APIs say of a refusal, in English, as the console says it. */
-const SAID: Record<string, string> = {
-  "An input that is not valid": "Entrée invalide",
-  "Not Found": "Introuvable",
-};
+const SAID: Record<string, string> = wordsOf(
+  ["An input that is not valid", "Not Found"] as const,
+  (said) => i18n.t(said === "Not Found" ? "routes:status.404" : "routes:invalidInput"),
+);
 
 /** A path as the definition writes it (`/orders/:id`), as OpenAPI does (`/orders/{id}`). */
 const openApiPath = (path: string) => path.replace(/:([A-Za-z_]\w*)/g, "{$1}");
@@ -132,6 +127,7 @@ export function MethodBadge({ method }: { method: string }) {
 
 /** The fields of a body or a response, in a table that scrolls on a phone. */
 function Fields({ fields, label }: { fields: SchemaField[]; label: string }) {
+  const { t } = useTranslation("routes");
   return (
     <div
       tabIndex={0}
@@ -143,9 +139,9 @@ function Fields({ fields, label }: { fields: SchemaField[]; label: string }) {
       <table className="w-full text-sm">
         <thead className="border-b text-left text-xs text-muted-foreground">
           <tr>
-            <th className="px-3 py-1.5 font-medium">Champ</th>
-            <th className="px-3 py-1.5 font-medium">Type</th>
-            <th className="px-3 py-1.5 font-medium">Ce qu'il faut savoir</th>
+            <th className="px-3 py-1.5 font-medium">{t("fields.field")}</th>
+            <th className="px-3 py-1.5 font-medium">{t("fields.type")}</th>
+            <th className="px-3 py-1.5 font-medium">{t("fields.notes")}</th>
           </tr>
         </thead>
         <tbody>
@@ -154,8 +150,8 @@ function Fields({ fields, label }: { fields: SchemaField[]; label: string }) {
               <td className="px-3 py-1.5 font-mono text-xs whitespace-nowrap">
                 {field.path}
                 {field.required && (
-                  <span className="ml-1 font-sans text-destructive" title="Requis">
-                    *<span className="sr-only"> requis</span>
+                  <span className="ml-1 font-sans text-destructive" title={t("fields.required")}>
+                    *<span className="sr-only"> {t("fields.requiredAside")}</span>
                   </span>
                 )}
               </td>
@@ -200,38 +196,42 @@ export function RouteDoc({
   /** Its documentation shown: not where the one of its workflow, the same, is already. */
   described?: boolean;
 }) {
+  const { t } = useTranslation("routes");
   const id = `${route.method}-${route.path}`.replace(/[^\w-]/g, "-");
+  const called = `${route.method} ${route.path}`;
   const curl = curlOf(route, base);
   return (
     <div className="flex flex-col gap-4">
       {described && route.description && <Markdown source={route.description} level={4} />}
       {workflow && (
         <p className="text-sm">
-          Lance le workflow{" "}
-          <Link
-            {...workflowLink(place, workflow)}
-            className={cn("hit-area font-mono text-[0.8rem]", sentenceLink)}
-          >
-            {workflow}
-          </Link>
-          .
+          <Trans
+            t={t}
+            i18nKey="starts"
+            values={{ workflow }}
+            components={{
+              to: (
+                <Link
+                  {...workflowLink(place, workflow)}
+                  className={cn("hit-area font-mono text-[0.8rem]", sentenceLink)}
+                />
+              ),
+            }}
+          />
         </p>
       )}
       {route.parameters.length > 0 && (
         <section aria-labelledby={`${id}-parameters`} className="flex flex-col gap-2">
           <h3 id={`${id}-parameters`} className="text-sm font-semibold">
-            Paramètres
+            {t("parameters")}
           </h3>
           <Fields
-            label={`Paramètres de ${route.method} ${route.path}`}
+            label={t("parametersOf", { route: called })}
             fields={route.parameters.map((parameter) => ({
               path: parameter.name,
-              type: parameter.schema ? typeOf(parameter.schema as JsonSchema) : "texte",
+              type: parameter.schema ? typeOf(parameter.schema as JsonSchema) : t("type.text"),
               required: parameter.required,
-              description: [
-                PLACE[parameter.in] ? `dans ${PLACE[parameter.in]}` : null,
-                parameter.description,
-              ]
+              description: [PLACE[parameter.in] ?? null, parameter.description]
                 .filter(Boolean)
                 .join(" · "),
               rules: [],
@@ -242,18 +242,15 @@ export function RouteDoc({
       {route.body?.schema && (
         <section aria-labelledby={`${id}-body`} className="flex flex-col gap-2">
           <h3 id={`${id}-body`} className="text-sm font-semibold">
-            Corps (JSON){route.body.required ? "" : ", facultatif"}
+            {t(route.body.required ? "body" : "bodyOptional")}
           </h3>
-          <Shape
-            schema={route.body.schema as JsonSchema}
-            label={`Corps de ${route.method} ${route.path}`}
-          />
+          <Shape schema={route.body.schema as JsonSchema} label={t("bodyOf", { route: called })} />
         </section>
       )}
       {route.responses.length > 0 && (
         <section aria-labelledby={`${id}-responses`} className="flex flex-col gap-2">
           <h3 id={`${id}-responses`} className="text-sm font-semibold">
-            Réponses
+            {t("responses")}
           </h3>
           <ul className="flex flex-col gap-3">
             {route.responses.map((response) => (
@@ -276,7 +273,7 @@ export function RouteDoc({
                 {response.schema && (
                   <Shape
                     schema={response.schema as JsonSchema}
-                    label={`Réponse ${response.status} de ${route.method} ${route.path}`}
+                    label={t("responseOf", { status: response.status, route: called })}
                   />
                 )}
               </li>
@@ -287,13 +284,13 @@ export function RouteDoc({
       <section aria-labelledby={`${id}-example`} className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h3 id={`${id}-example`} className="text-sm font-semibold">
-            Exemple d'appel
+            {t("example.title")}
           </h3>
-          <CopyButton value={curl} label={`Copier l'appel de ${route.method} ${route.path}`} />
+          <CopyButton value={curl} label={t("copyCall", { route: called })} />
         </div>
         <pre
           tabIndex={0}
-          aria-label={`Appel de ${route.method} ${route.path} avec curl`}
+          aria-label={t("callOf", { route: called })}
           className="overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
           data-scroll=""
         >
@@ -328,17 +325,16 @@ export function RoutesSection({
   workflowOf: (route: Route) => string | undefined;
   place: EnvironmentPlace;
 }) {
+  const { t } = useTranslation("routes");
   return (
     <section aria-labelledby="its-routes" className="flex flex-col gap-2">
       {/* The tab says it: the heading is for a screen reader, which lists them. */}
       <h2 id="its-routes" className="sr-only">
-        Routes
+        {t("title")}
       </h2>
       {routes.data ? (
         <>
-          <StaleNotice query={routes}>
-            Les routes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
-          </StaleNotice>
+          <StaleNotice query={routes}>{t("stale")}</StaleNotice>
           <RouteList
             routes={routes.data.routes}
             base={base}
@@ -349,15 +345,13 @@ export function RoutesSection({
       ) : routes.isError ? (
         problemOf(routes.error) === "outdated" ? (
           <p className="text-sm text-muted-foreground">
-            Cette API ne sert pas la documentation de ses routes (
-            <InlineCode>/docs-json</InlineCode>) : mettez à jour le code de l'outil, dans les
-            réglages du projet.
+            <Trans t={t} i18nKey="outdated" components={{ code: <InlineCode /> }} />
           </p>
         ) : (
-          <LoadError onRetry={routes.refetch}>Ses routes n'ont pas pu se lire.</LoadError>
+          <LoadError onRetry={routes.refetch}>{t("unread")}</LoadError>
         )
       ) : (
-        <Loading>Lecture de ses routes…</Loading>
+        <Loading>{t("loading")}</Loading>
       )}
     </section>
   );
@@ -379,6 +373,7 @@ function RouteList({
   workflowOf: (route: Route) => string | undefined;
   place: EnvironmentPlace;
 }) {
+  const { t } = useTranslation("routes");
   const own = routes.filter((route) => !route.system);
   const system = routes.filter((route) => route.system);
   const items = (filed: Route[], label?: string) => (
@@ -388,27 +383,22 @@ function RouteList({
     <div className="flex flex-col gap-4">
       {own.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          {system.length === 0
-            ? "Elle ne sert aucune route."
-            : "Elle ne sert aucune route du projet."}
+          {system.length === 0 ? t("none") : t("noneOfProject")}
         </p>
       )}
       {filedBy(own, (route) => route.module).map(({ key: module, items: filed }, _, all) => (
         <div key={module ?? ""} className="flex flex-col gap-1.5">
           {(all.length > 1 || module !== null || system.length > 0) && (
-            <h3 className="font-mono text-xs text-muted-foreground">{module ?? "racine"}</h3>
+            <h3 className="font-mono text-xs text-muted-foreground">{module ?? t("root")}</h3>
           )}
           {items(filed)}
         </div>
       ))}
       {system.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <h3 className="font-mono text-xs text-muted-foreground">système</h3>
-          <p className="text-xs text-muted-foreground">
-            L'API d'administration que sert toute API générée : l'outil l'appelle avec la clé de
-            l'environnement.
-          </p>
-          {items(system, "Routes système")}
+          <h3 className="font-mono text-xs text-muted-foreground">{t("system")}</h3>
+          <p className="text-xs text-muted-foreground">{t("systemHint")}</p>
+          {items(system, t("systemRoutes"))}
         </div>
       )}
     </div>

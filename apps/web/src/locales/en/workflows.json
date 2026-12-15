@@ -76,5 +76,18 @@
     "engineTooOld": "The engine of this project does not have this setting yet: update the tool's code, in the project's settings.",
     "inCode": "Change it in the Code view.",
     "open": "Open its settings"
+  },
+  "kinds": {
+    "workflow": "Workflow",
+    "function": "Function",
+    "event": "Event",
+    "table": "Table"
+  },
+  "trigger": {
+    "event": "Started by the event {{event}}",
+    "route": "Started by an HTTP request: {{route}}",
+    "http": "Started by an HTTP request",
+    "manual": "Started by hand",
+    "manualShort": "manual"
   }
 }

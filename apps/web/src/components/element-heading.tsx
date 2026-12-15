@@ -7,16 +7,17 @@ import {
 } from "@repo/element-index";
 import { Zap } from "lucide-react";
 import { type ReactNode, useDeferredValue, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { cn } from "#src/lib/utils";
 
 /** The kind of an element, as the editor names it. */
-export const KIND_WORDS = {
-  workflow: "Workflow",
-  function: "Fonction",
-  event: "Événement",
-  table: "Table",
-} as const satisfies Record<IndexedElement["kind"], string>;
+export const KIND_WORDS = wordsOf<IndexedElement["kind"]>(
+  ["workflow", "function", "event", "table"],
+  (kind) => i18n.t(`workflows:kinds.${kind}`),
+);
 
 /**
  * What an element file declares, read again from the text it shows, drafts and typing included
@@ -100,6 +101,7 @@ export function TriggerChip({
   element: { kind: string; trigger?: Trigger };
   shrinks?: boolean;
 }) {
+  const { t } = useTranslation("workflows");
   const { trigger } = element;
   if (element.kind !== "workflow" || trigger === undefined) return null;
   // Shrunk below its icon and three letters, the event goes to a second line of the chip, out of
@@ -126,7 +128,7 @@ export function TriggerChip({
           <span
             // Its floor: its icon, its padding and its border.
             className={cn(chip, shrinks && "flex-[1_1_calc(0.75rem+14px)]")}
-            title={`Lancé par l'événement ${trigger.event}`}
+            title={t("trigger.event", { event: trigger.event })}
           >
             {/* As high as a line: alone on it, it stays in the middle of the chip. */}
             <Zap aria-hidden className="h-4 w-3 shrink-0 text-muted-foreground" />
@@ -141,15 +143,15 @@ export function TriggerChip({
   if (trigger.type === "http") {
     const route = [trigger.method, trigger.path].filter(Boolean).join(" ");
     return fits(
-      <span className={words} title={`Lancé par une requête HTTP${route ? ` : ${route}` : ""}`}>
+      <span className={words} title={route ? t("trigger.route", { route }) : t("trigger.http")}>
         <span className="truncate">{route || "HTTP"}</span>
       </span>,
     );
   }
   return trigger.type === "manual"
     ? fits(
-        <span className={words} title="Lancé à la main">
-          <span className="truncate">manuel</span>
+        <span className={words} title={t("trigger.manual")}>
+          <span className="truncate">{t("trigger.manualShort")}</span>
         </span>,
       )
     : null;

@@ -1,0 +1,30 @@
+{
+  "root": "the root",
+  "serves": "Serves {{parts}} · port {{port}}",
+  "servesNothing": "Serves nothing yet · port {{port}}",
+  "copyAddress": "Copy the address of {{name}}",
+  "revision": "Admin API v1, revision {{revision}}",
+  "documentation": "Documentation",
+  "newTab": "(new tab)",
+  "notDeployedIn": "{{name}} is not deployed in {{environment}}.",
+  "checking": "Checking the application…",
+  "activeRuns": "Active runs",
+  "late": "Late",
+  "uncounted": "Its runs are not counted separately.",
+  "failuresIn_one": "{{count, number}} failure in {{hours}} h",
+  "failuresIn_other": "{{count, number}} failures in {{hours}} h",
+  "workflowsUnread": "The workflows could not be read.",
+  "descriptionsUnread": "The descriptions of the APIs could not be read: its workflows cannot be listed.",
+  "noWorkflow": "It describes no workflow.",
+  "undescribed": "It does not describe its workflows: update the code of the tool, in the settings of the project, to see them here.",
+  "parts": "Parts of {{name}}",
+  "tabs": {
+    "overview": "Overview",
+    "routes": "Routes",
+    "performance": "Performance",
+    "logs": "Logs"
+  },
+  "missing": "Application not found",
+  "missingHint": "This project does not have this application, or no longer does.",
+  "loadFailed": "The application could not be loaded."
+}

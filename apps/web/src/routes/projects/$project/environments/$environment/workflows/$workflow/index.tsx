@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ListTree } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { usePlace } from "#src/components/environment-state";
@@ -23,6 +24,7 @@ export const Route = createFileRoute(
 
 /** A workflow of an environment, by its slug. */
 function WorkflowPage() {
+  const { t } = useTranslation(["workflow", "common"]);
   const params = Route.useParams();
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -39,21 +41,17 @@ function WorkflowPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Workflows", link: workflowsLink(ids) },
+    { label: t("common:nav.workflows"), link: workflowsLink(ids) },
     { label: params.workflow },
   );
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Workflow";
+    const title = missing ? t("common:missing.environment") : t("common:words.workflow");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <MissingEnvironment
-          query={projects}
-          heading={title}
-          error="Le workflow n'a pas pu se charger."
-        />
+        <MissingEnvironment query={projects} heading={title} error={t("loadFailed")} />
       </>
     );
   }
@@ -67,7 +65,7 @@ function WorkflowPage() {
         actions={
           <HeaderAction
             icon={<ListTree aria-hidden />}
-            label="Runs"
+            label={t("common:nav.runs")}
             link={runsLink(place, { workflow: params.workflow })}
           />
         }

@@ -1,0 +1,105 @@
+{
+  "noAnswer": {
+    "runs": "Aucune API ne répond dans {{environment}} : ses runs ne se lisent pas.",
+    "workflow": "Aucune API ne répond dans {{environment}} : sa base ne se lit pas, et aucune description gardée ne décrit ce workflow."
+  },
+  "emittedBy": ", émis par <rows/>",
+  "heardBy": {
+    "started": ", qui lance <started/>",
+    "unblocked": ", qui débloque <unblocked/>",
+    "both": ", qui lance <started/> et débloque <unblocked/>",
+    "nothing": ", que rien n'écoute"
+  },
+  "activity": {
+    "unknown": "La base de {{environment}} ne le connaît pas : aucun run ne s'y lit.",
+    "lateRuns_one": "{{count, number}} run, le plus ancien devait reprendre <when/>",
+    "lateRuns_many": "{{count, number}} runs, le plus ancien devait reprendre <when/>",
+    "lateRuns_other": "{{count, number}} runs, le plus ancien devait reprendre <when/>",
+    "title": "Activité",
+    "unread": "Ses chiffres n'ont pas pu se lire.",
+    "stale": "Ses chiffres n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "unfinished": "Pas finis",
+    "lastRun": "Dernier run",
+    "lastFailure": "Dernier échec"
+  },
+  "versions": {
+    "codeGone_one": "Le code de la v{{version}} n'est plus dans {{environment}} : un run pas fini ne peut plus avancer.",
+    "codeGone_many": "Le code de la v{{version}} n'est plus dans {{environment}} : {{count, number}} runs pas finis ne peuvent plus avancer.",
+    "codeGone_other": "Le code de la v{{version}} n'est plus dans {{environment}} : {{count, number}} runs pas finis ne peuvent plus avancer.",
+    "first": "Première version",
+    "raised": "Numéro monté sans changement cassant",
+    "state": {
+      "current": "courante",
+      "retired": "retirée",
+      "draining": "en vidage"
+    },
+    "title": "Versions",
+    "how": "Comment marchent les versions",
+    "its": "Ses versions",
+    "version": "Version",
+    "stateLabel": "État",
+    "unfinished": "Runs pas finis",
+    "why": "Pourquoi",
+    "commit": "Commit",
+    "trigger": "Déclencheur",
+    "created": "Créée"
+  },
+  "module": "module {{module}}",
+  "parts": "Parties de {{workflow}}",
+  "unknown": "Aucune API de {{environment}} ne décrit ce workflow, et la base ne le connaît pas.",
+  "documentation": {
+    "undocumented": "L'API ne documente pas la route <code>{{route}}</code> : le mode d'emploi se lit dans son OpenAPI (<code>/docs-json</code>), que les projets générés servent.",
+    "title": "Documentation",
+    "unread": "Sa documentation n'a pas pu se lire.",
+    "loading": "Lecture de sa documentation…",
+    "none": "Pas de documentation écrite : ajoutez une « description » à ce workflow dans la définition du projet."
+  },
+  "steps": {
+    "unread": "Ses étapes n'ont pas pu se lire sur la branche <code>{{branch}}</code>.",
+    "title": "Ses étapes <aside>sur la branche <code>{{branch}}</code></aside>",
+    "of": "Étapes de {{workflow}}",
+    "loading": "Lecture de ses étapes…",
+    "view": "Vue des étapes",
+    "flowchart": "Organigramme",
+    "stack": "Pile",
+    "readOnly": "Lecture seule : code déployé."
+  },
+  "does": {
+    "title": "Ce qu'il fait",
+    "unread": "Les descriptions des API n'ont pas pu se lire : ce qu'il émet et ce qu'il attend ne se disent pas.",
+    "startedBy": "Lancé par",
+    "emits": "Émet",
+    "waitsFor": "Attend",
+    "nobodyEmits": ", qu'aucun workflow décrit n'émet",
+    "seeInFlow": "Le voir dans le flux"
+  },
+  "runs": {
+    "loading": "Lecture de ses runs…",
+    "title": "Derniers runs",
+    "all": "Tous ses runs",
+    "unread": "Ses runs n'ont pas pu se lire.",
+    "stale": "Ses runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "none": "Aucun run pour l'instant."
+  },
+  "currentVersion": "Version courante, et le commit qui l'a créée",
+  "durable": "Durable : chaque lancement est un run",
+  "inRequest": "Dans la requête qui l'appelle",
+  "disabled": "Désactivé",
+  "test": "Essayer en mode test",
+  "descriptionsStale": "Les descriptions des API n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+  "loading": "Lecture du workflow…",
+  "descriptionsUnread": "Les descriptions des API n'ont pas pu se lire : ce workflow ne s'y cherche pas.",
+  "databaseUnread": "Les workflows de la base n'ont pas pu se lire.",
+  "route": {
+    "stale": "Sa route n'a pas pu être relue : elle est montrée telle qu'elle était.",
+    "unread": "Sa route n'a pas pu se lire.",
+    "loading": "Lecture de sa route…"
+  },
+  "statistics": {
+    "title": "Statistiques",
+    "hide": "Masquer des statistiques",
+    "hint": "Ses runs ne comptent plus dans les graphiques du tableau de bord et du Monitoring, dans chaque environnement du projet. Ils restent dans la liste des runs et sur cette page.",
+    "failed": "Le réglage n'a pas pu s'enregistrer : réessayez."
+  },
+  "loadFailed": "Le workflow n'a pas pu se charger."
+}

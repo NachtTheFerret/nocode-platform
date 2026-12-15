@@ -1,0 +1,103 @@
+{
+  "noAnswer": {
+    "runs": "No API is responding in {{environment}}: its runs cannot be read.",
+    "workflow": "No API is responding in {{environment}}: its database cannot be read, and no saved description describes this workflow."
+  },
+  "emittedBy": ", emitted by <rows/>",
+  "heardBy": {
+    "started": ", which starts <started/>",
+    "unblocked": ", which unblocks <unblocked/>",
+    "both": ", which starts <started/> and unblocks <unblocked/>",
+    "nothing": ", which nothing listens to"
+  },
+  "activity": {
+    "unknown": "The database of {{environment}} does not know it: it has no runs to read.",
+    "lateRuns_one": "{{count, number}} run, which should have resumed <when/>",
+    "lateRuns_other": "{{count, number}} runs, the oldest of which should have resumed <when/>",
+    "title": "Activity",
+    "unread": "Its figures could not be read.",
+    "stale": "Its figures could not be refreshed: they are shown as they were.",
+    "unfinished": "Unfinished",
+    "lastRun": "Last run",
+    "lastFailure": "Last failure"
+  },
+  "versions": {
+    "codeGone_one": "The code of v{{version}} is no longer in {{environment}}: an unfinished run cannot go on.",
+    "codeGone_other": "The code of v{{version}} is no longer in {{environment}}: {{count, number}} unfinished runs cannot go on.",
+    "first": "First version",
+    "raised": "Number raised without a breaking change",
+    "state": {
+      "current": "current",
+      "retired": "retired",
+      "draining": "draining"
+    },
+    "title": "Versions",
+    "how": "How versions work",
+    "its": "Its versions",
+    "version": "Version",
+    "stateLabel": "State",
+    "unfinished": "Unfinished runs",
+    "why": "Why",
+    "commit": "Commit",
+    "trigger": "Trigger",
+    "created": "Created"
+  },
+  "module": "module {{module}}",
+  "parts": "Parts of {{workflow}}",
+  "unknown": "No API of {{environment}} describes this workflow, and the database does not know it.",
+  "documentation": {
+    "undocumented": "The API does not document the route <code>{{route}}</code>: how to call it is read from its OpenAPI (<code>/docs-json</code>), which generated projects serve.",
+    "title": "Documentation",
+    "unread": "Its documentation could not be read.",
+    "loading": "Reading its documentation…",
+    "none": "No written documentation: add a “description” to this workflow in the definition of the project."
+  },
+  "steps": {
+    "unread": "Its steps could not be read on the branch <code>{{branch}}</code>.",
+    "title": "Its steps <aside>on the branch <code>{{branch}}</code></aside>",
+    "of": "Steps of {{workflow}}",
+    "loading": "Reading its steps…",
+    "view": "View of the steps",
+    "flowchart": "Flowchart",
+    "stack": "Stack",
+    "readOnly": "Read only: deployed code."
+  },
+  "does": {
+    "title": "What it does",
+    "unread": "The descriptions of the APIs could not be read: what it emits and what it waits for cannot be shown.",
+    "startedBy": "Started by",
+    "emits": "Emits",
+    "waitsFor": "Waits for",
+    "nobodyEmits": ", which no described workflow emits",
+    "seeInFlow": "See it in the flow"
+  },
+  "runs": {
+    "loading": "Reading its runs…",
+    "title": "Latest runs",
+    "all": "All its runs",
+    "unread": "Its runs could not be read.",
+    "stale": "Its runs could not be refreshed: they are shown as they were.",
+    "none": "No runs yet."
+  },
+  "currentVersion": "Current version, and the commit that created it",
+  "durable": "Durable: each start is a run",
+  "inRequest": "Within the request that calls it",
+  "disabled": "Disabled",
+  "test": "Try in test mode",
+  "descriptionsStale": "The descriptions of the APIs could not be refreshed: they are shown as they were.",
+  "loading": "Reading the workflow…",
+  "descriptionsUnread": "The descriptions of the APIs could not be read: this workflow cannot be looked up in them.",
+  "databaseUnread": "The workflows of the database could not be read.",
+  "route": {
+    "stale": "Its route could not be refreshed: it is shown as it was.",
+    "unread": "Its route could not be read.",
+    "loading": "Reading its route…"
+  },
+  "statistics": {
+    "title": "Statistics",
+    "hide": "Hide from the statistics",
+    "hint": "Its runs no longer count in the charts of the dashboard and of Monitoring, in every environment of the project. They stay in the list of runs and on this page.",
+    "failed": "The setting could not be saved: try again."
+  },
+  "loadFailed": "The workflow could not be loaded."
+}

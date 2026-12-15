@@ -78,7 +78,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 17,
+      revision: 18,
       features: [
         "meta",
         "workflows.counts",
@@ -108,6 +108,7 @@ describe("the reads of the admin API", () => {
         "tables.onDelete",
         "runs.retries",
         "runs.relaunch",
+        "runs.turn",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -118,7 +119,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([17, 28]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([18, 29]);
     // The commit the app runs, as it was told at its start.
     expect(
       (await adminOf(t.db, { app: { id: "shipping" }, commit: "4e1f0c2a9b" }).meta()).commit,
@@ -578,6 +579,39 @@ describe("the reads of the admin API", () => {
     const relaunched = await admin.run(second);
     expect(relaunched?.relaunchOf).toBe(first);
     expect(relaunched?.relaunches).toEqual([]);
+  });
+
+  it("gives the turn a run waits for, and the run that has it (K19)", async () => {
+    const workflow = {
+      ...testWorkflow("booking", (ctx) => ctx.sleep("nap", "1h")),
+      oneAtATime: "item",
+    };
+    const wf = await t.engine({ workflows: [workflow], roles: false });
+    const admin = createAdmin(t.db);
+    const first = await wf.trigger(workflow.slug, { item: "van" });
+    const second = await wf.trigger(workflow.slug, { item: "van" });
+    // Nothing is known of its turn before a worker reads its input.
+    expect((await admin.run(second))?.turn).toBeNull();
+    await wf.execute(first);
+    await wf.execute(second);
+
+    expect(await admin.run(second)).toMatchObject({
+      status: "pending",
+      turn: {
+        value: '"van"',
+        behind: { id: first, status: "sleeping", createdAt: expect.any(Date) },
+      },
+    });
+    // The one whose turn it is waits for nothing, asleep as it is.
+    expect((await admin.run(first))?.turn).toBeNull();
+    // A request holds the turn: it is not a run.
+    await t.db.execute(sql`update wf.turns set holder = ${randomUUID()}, until = now()`);
+    expect((await admin.run(second))?.turn).toEqual({ value: '"van"', behind: null });
+    // Its turn now, or that of nobody: it waits for a worker, as any other run.
+    await t.db.execute(sql`update wf.turns set holder = ${second}, until = null`);
+    expect((await admin.run(second))?.turn).toBeNull();
+    await t.db.execute(sql`delete from wf.turns`);
+    expect((await admin.run(second))?.turn).toBeNull();
   });
 
   it("gives the worker that holds a running run, and a compensation as one", async () => {

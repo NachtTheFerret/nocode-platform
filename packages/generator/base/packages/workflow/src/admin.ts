@@ -10,6 +10,7 @@ import {
   wfEvents,
   wfRuns,
   wfSteps,
+  wfTurns,
   wfWorkflows,
   wfWorkflowVersions,
 } from "./tables";
@@ -33,7 +34,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 17;
+export const ADMIN_REVISION = 18;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -86,6 +87,9 @@ export const ADMIN_FEATURES = [
   // Revision 17: the run a run relaunches, and the runs that relaunch it (`runs/:id`,
   // `relaunchOf`, `relaunches`).
   "runs.relaunch",
+  // Revision 18: the turn a run waits for, when its workflow runs one at a time (`runs/:id`,
+  // `turn`).
+  "runs.turn",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -259,6 +263,34 @@ function runOf(row: typeof wfRuns.$inferSelect & { workflow: string }) {
     finishedAt: row.finishedAt,
     /** When it is due next: a sleep, the end of a wait, or a retry. */
     wakeAt: row.wakeAt,
+  };
+}
+
+/**
+ * The turn a run of a workflow that runs one at a time waits for, and the run that has it, unless a
+ * request does: a workflow HTTP is not recorded.
+ */
+async function turnOfRun(db: WorkflowDb, run: typeof wfRuns.$inferSelect, slug: string) {
+  if (run.status !== "pending" || run.turnKey === null) {
+    return null;
+  }
+  const [turn] = await db
+    .select({
+      holder: wfTurns.holder,
+      run: { id: wfRuns.id, status: wfRuns.status, createdAt: wfRuns.createdAt },
+    })
+    .from(wfTurns)
+    .leftJoin(wfRuns, eq(wfRuns.id, wfTurns.holder))
+    .where(and(eq(wfTurns.slug, slug), eq(wfTurns.value, run.turnKey)));
+  // Its own turn, or that of nobody: it waits for a worker, as any other run.
+  if (!turn || turn.holder === run.id) {
+    return null;
+  }
+  return {
+    /** The value the workflow runs one at a time by, as JSON; empty for the whole workflow. */
+    value: run.turnKey,
+    /** None when a request has the turn: it is no run. */
+    behind: turn.run,
   };
 }
 
@@ -1002,6 +1034,8 @@ export function createAdmin(
         relaunchOf: run.relaunchOf,
         /** Revision 17: the runs made from it the same way, the oldest first, `MAX_RUNS` at most. */
         relaunches,
+        /** Revision 18: the turn it waits for, if it does. */
+        turn: await turnOfRun(db, run, row.workflow),
         /** The emission that started it, if an event did. */
         trigger:
           run.triggerOccurrenceId === null

@@ -106,6 +106,35 @@ function watched(afterFirstAnswer?: () => Promise<void>) {
   return { repository: new Repository(dir, counting), seen };
 }
 
+/** A commit the repository does not hold, as that of any real submodule. */
+const ELSEWHERE = "1234567890abcdef1234567890abcdef12345678";
+
+/**
+ * A git that answers as a recent one does (2.56), whichever runs the tests: `<commit> submodule`
+ * for a submodule whose commit the repository lacks, where an older one says that its path is
+ * missing.
+ */
+const recentGit: Git = async (args, options = {}) => {
+  const said = (answer: string) =>
+    answer.replaceAll(
+      /^\S+:(?:vendor\/lib|flows\/a\.workflow\.ts) missing$/gm,
+      `${ELSEWHERE} submodule`,
+    );
+  const { converse } = options;
+  const result = await git(args, {
+    ...options,
+    ...(converse && {
+      converse: (conversation) =>
+        converse({
+          write: (input) => conversation.write(input),
+          line: async () => said(await conversation.line()),
+          bytes: (size) => conversation.bytes(size),
+        }),
+    }),
+  });
+  return { ...result, stdout: Buffer.from(said(result.stdout.toString("latin1")), "latin1") };
+};
+
 const MAX = 2 * 1024 * 1024;
 const files = {
   "src/a.ts": "export const a = 1;\n",
@@ -134,8 +163,7 @@ beforeAll(async () => {
   head = await commitEntries("main", [
     ...Object.entries(files).map(([path, content]) => ({ path, content })),
     { path: "link", mode: "120000", content: "src/a.ts" },
-    // A submodule whose commit the repository does not hold, as with any real one.
-    { path: "vendor/lib", mode: "160000", sha: "1234567890abcdef1234567890abcdef12345678" },
+    { path: "vendor/lib", mode: "160000", sha: ELSEWHERE },
     // One whose commit it holds: the repository's own first commit.
     { path: "self", mode: "160000", sha: first },
   ]);
@@ -243,6 +271,12 @@ describe("a file of a branch", () => {
     );
   });
 
+  it("finds no file where a submodule is, however git says so", async () => {
+    await expect(
+      new Repository(dir, recentGit).readFile("main", "vendor/lib", MAX),
+    ).rejects.toThrow(new NotFound("No file vendor/lib on main"));
+  });
+
   it("reads a link as the path it leads to", async () => {
     const { repository } = watched();
     expect(await repository.readFile("main", "link", MAX)).toMatchObject({
@@ -319,6 +353,34 @@ describe("a file of a branch", () => {
       content: "before",
     });
     expect(await new Repository(dir, git).head("moving")).toBe(after);
+  });
+});
+
+describe("the workflow files of a history", () => {
+  it.each([
+    ["the git that runs the tests", git],
+    ["a recent git", recentGit],
+  ])("are read past a submodule named as one, with %s", async (_, run) => {
+    const branch = run === git ? "flows" : "flows-recent";
+    const content = "export class B {}\n";
+    const commit = await commitEntries(branch, [
+      { path: "flows/a.workflow.ts", mode: "160000", sha: ELSEWHERE },
+      { path: "flows/b.workflow.ts", content },
+    ]);
+    const repository = new Repository(dir, run);
+    const histories = await repository.workflowHistory(
+      commit,
+      ["flows/a.workflow.ts", "flows/b.workflow.ts"],
+      { commits: 10, perFile: 10, bytes: 1000 },
+    );
+    expect(histories.get("flows/a.workflow.ts")).toMatchObject([{ commit, text: null }]);
+    expect(histories.get("flows/b.workflow.ts")).toMatchObject([{ commit, text: content }]);
+    const found = await repository.findWorkflowFile(commit, (_path, read) => read === content, {
+      commits: 10,
+      bytes: 1000,
+      batch: 10,
+    });
+    expect(found).toEqual({ path: "flows/b.workflow.ts", commit, text: content });
   });
 });
 

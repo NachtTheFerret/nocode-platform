@@ -1,6 +1,7 @@
 import {
   type AdminRun,
   type EnvironmentProblem,
+  FAILED_DEPENDENCY,
   FINAL_STATUSES,
   type RunStatus,
   type StepRole,
@@ -123,10 +124,10 @@ export const staleRun = () => i18n.t("runs:staleRun");
 /** A run whose journal has no row yet, in its timeline and in the side pane. */
 export const noStepsYet = () => i18n.t("runs:noStepsYet");
 
-/** The problem of an environment, when the platform answered 502 for it. */
+/** The problem of an environment, when the platform answered 424 for it. */
 export function problemOf(error: unknown): EnvironmentProblem | undefined {
   const failure = error as { status?: number; info?: { problem?: EnvironmentProblem } } | null;
-  return failure?.status === 502 ? failure.info?.problem : undefined;
+  return failure?.status === FAILED_DEPENDENCY ? failure.info?.problem : undefined;
 }
 
 /** What a failed read of an environment shows: its problem, or the failure of the platform. */
@@ -143,10 +144,15 @@ export function statusOf(error: unknown) {
   return (error as { status?: number } | null)?.status;
 }
 
-/** A 4xx: the platform refused the request itself (a run it does not have, a malformed id). */
+/**
+ * A 4xx: the platform refused the request itself (a run it does not have, a malformed id). Not the
+ * one about what it asked and that failed: the same request may go through a moment later.
+ */
 export function isClientError(error: unknown) {
   const status = statusOf(error);
-  return typeof status === "number" && status >= 400 && status < 500;
+  return (
+    typeof status === "number" && status >= 400 && status < 500 && status !== FAILED_DEPENDENCY
+  );
 }
 
 /**

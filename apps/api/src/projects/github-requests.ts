@@ -1,4 +1,4 @@
-import type { MergeRequest } from "@repo/schemas";
+import { FAILED_DEPENDENCY, type MergeRequest } from "@repo/schemas";
 
 import { ExecutorError } from "#src/projects/executor-client";
 import { HostApi } from "#src/projects/host-api";
@@ -143,7 +143,7 @@ export class GitHubRequests extends HostApi implements HostRequests {
     if (answer.status === 404) {
       // A repository the token cannot see is not found to it.
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "host_forbidden",
         `GitHub shows no repository ${this.repository.fullName} to this token`,
       );

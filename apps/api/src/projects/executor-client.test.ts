@@ -113,11 +113,11 @@ describe("ExecutorClient", () => {
       ["other", "remote_failed"],
     ] as const) {
       answer = { status: 502, body: { status: 502, title: "Remote", reason } };
-      expect(await failure(client.fetch(PROJECT, "t"))).toMatchObject({ statusCode: 502, problem });
+      expect(await failure(client.fetch(PROJECT, "t"))).toMatchObject({ statusCode: 424, problem });
     }
     answer = { status: 504, body: { status: 504, title: "The command took too long" } };
     expect(await failure(client.fetch(PROJECT, "t"))).toMatchObject({
-      statusCode: 502,
+      statusCode: 424,
       problem: "remote_unreachable",
     });
   });
@@ -155,7 +155,7 @@ describe("ExecutorClient", () => {
       body: { status: 502, title: "The remote refused the push", reason: "refused" },
     };
     expect(await failure(client.mergeBranches(PROJECT, input))).toMatchObject({
-      statusCode: 502,
+      statusCode: 424,
       problem: "remote_refused",
     });
 

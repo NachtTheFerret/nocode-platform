@@ -422,7 +422,7 @@ describe("the charts of an environment", () => {
       http.get("*/projects/:projectId/environments/:environmentId/stats/durations", () =>
         HttpResponse.json(
           { problem: "failed", message: "The API of the project failed" },
-          { status: 502 },
+          { status: 424 },
         ),
       ),
     );

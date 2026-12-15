@@ -47,6 +47,7 @@ import {
   adminWorkflowEnabledSchema,
   deleteRowsSchema,
   type EnvironmentHealth,
+  FAILED_DEPENDENCY,
   filtersUseIn,
   insertRowSchema,
   insertRowsSchema,
@@ -394,7 +395,11 @@ const json = (status: number, body: unknown) =>
 /** An error of the reader as the API of the tool answers it. */
 function answerOf(error: unknown) {
   if (error instanceof EnvironmentError) {
-    return json(502, { statusCode: 502, problem: error.problem, message: error.message });
+    return json(FAILED_DEPENDENCY, {
+      statusCode: FAILED_DEPENDENCY,
+      problem: error.problem,
+      message: error.message,
+    });
   }
   if (error instanceof RelayRefusal) {
     return json(error.status, {

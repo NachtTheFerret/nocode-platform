@@ -1,3 +1,4 @@
+import { FAILED_DEPENDENCY } from "@repo/schemas";
 import { QueryClient } from "@tanstack/react-query";
 
 import { getListProjectsQueryKey } from "#src/api/generated/api";
@@ -10,7 +11,9 @@ function isClientError(error: unknown) {
     error !== null &&
     "status" in error &&
     typeof error.status === "number" &&
-    error.status < 500
+    error.status < 500 &&
+    // What the platform asked failed: an environment, a host. It may go through the next time.
+    error.status !== FAILED_DEPENDENCY
   );
 }
 

@@ -67,7 +67,7 @@ Quatre lectures, en `GET`, sur le pool en lecture seule (4 s) :
 
 L'outil relaie chaque lecture comme celles de la révision 3 : sa requête vérifiée avant d'être
 envoyée (une période sans début, un intervalle inconnu, plus de 50 lignes : 400 sans rien demander),
-puis telle quelle ; un projet d'avant la révision 8 répond 502 `outdated`, et un 400 du projet est
+puis telle quelle ; un projet d'avant la révision 8 répond 424 `outdated`, et un 400 du projet est
 relayé avec ses mots. Le navigateur fait de même pour Local (ADR 0020).
 
 ### Hors de cette décision

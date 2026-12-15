@@ -28,15 +28,15 @@ async function answersOf() {
 
 describe("the document of the routes of the projects", () => {
   it("says every answer a route gives, not only its success", async () => {
-    const relayed = ["200", "400", "404", "409", "502"];
+    const relayed = ["200", "400", "404", "409", "424"];
     /** A write relayed: refused too in a protected environment, or by the project (403). */
-    const written = (success: string) => [success, "400", "403", "404", "409", "502"];
+    const written = (success: string) => [success, "400", "403", "404", "409", "424"];
     /** A route of the test mode, relayed to Dev: refused on Staging and Production (403). */
-    const tested = (success: string) => [success, "400", "403", "404", "409", "502"];
+    const tested = (success: string) => [success, "400", "403", "404", "409", "424"];
     /** An action of the operator, relayed to the API that runs the workflow (ADR 0028). */
-    const acted = (success: string) => [success, "400", "404", "409", "502"];
+    const acted = (success: string) => [success, "400", "404", "409", "424"];
     /** What the executor or the remote may answer, on top of `more`. */
-    const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
+    const repository = (...more: string[]) => [...more, "400", "404", "424", "503"].toSorted();
     /** What the executor may answer of drafts, on top of `more`. */
     const drafts = (...more: string[]) => [...more, "400", "404", "503"].toSorted();
 
@@ -102,16 +102,16 @@ describe("the document of the routes of the projects", () => {
       linkRemote: repository("200", "409"),
       replaceRepositoryToken: repository("200", "409"),
       setRepositoryHost: repository("200", "409"),
-      listMergeRequests: drafts("200", "409", "502"),
-      createMergeRequest: drafts("201", "409", "502"),
-      getMergeRequest: drafts("200", "409", "502"),
-      compareMergeRequest: drafts("200", "409", "502"),
-      mergeMergeRequest: drafts("200", "409", "502"),
-      closeMergeRequest: drafts("200", "409", "502"),
-      checkMergeRequestMigrations: drafts("200", "409", "502"),
-      listMergeConflicts: drafts("200", "409", "502"),
-      getMergeConflict: drafts("200", "409", "502"),
-      resolveMergeConflicts: drafts("201", "409", "502"),
+      listMergeRequests: drafts("200", "409", "424"),
+      createMergeRequest: drafts("201", "409", "424"),
+      getMergeRequest: drafts("200", "409", "424"),
+      compareMergeRequest: drafts("200", "409", "424"),
+      mergeMergeRequest: drafts("200", "409", "424"),
+      closeMergeRequest: drafts("200", "409", "424"),
+      checkMergeRequestMigrations: drafts("200", "409", "424"),
+      listMergeConflicts: drafts("200", "409", "424"),
+      getMergeConflict: drafts("200", "409", "424"),
+      resolveMergeConflicts: drafts("201", "409", "424"),
       setCommitConvention: repository("200"),
       fetchRepository: repository("200", "409"),
       createRepositoryBranch: repository("201", "409"),
@@ -141,7 +141,7 @@ describe("the document of the routes of the projects", () => {
       discardBranchDrafts: drafts("204"),
       mergeDraft: drafts("200", "409"),
       searchRepository: drafts("200"),
-      commitDrafts: [...drafts("201", "409"), "502"].toSorted(),
+      commitDrafts: [...drafts("201", "409"), "424"].toSorted(),
       startMigrations: drafts("202", "409"),
       startLockfile: drafts("202", "409"),
       startChecks: drafts("202"),

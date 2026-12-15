@@ -59,7 +59,7 @@ Ajoutée le 14 décembre 2026 pour l'onglet Données (test de jardinage du 13 d�
   aucune, dans une transaction. Une instruction par ligne, pour que le refus dise laquelle
   (« Row 3: … ») : une seule instruction de plusieurs lignes ne le dirait pas.
 
-Un projet d'avant la révision 15 : l'outil refuse ces demandes (502 `outdated`) sans les lui
+Un projet d'avant la révision 15 : l'outil refuse ces demandes (424 `outdated`) sans les lui
 envoyer, et la console fait sans elles : les identifiants sans le nom de leur ligne, une
 suppression sans compte, et l'ajout en lot dit de régénérer le projet.
 

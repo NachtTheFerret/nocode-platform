@@ -283,8 +283,8 @@ describe("the query of the runs, from revision 3", () => {
     worker.use(
       http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
         HttpResponse.json(
-          { statusCode: 502, problem: "environment_error", message: "The environment failed" },
-          { status: 502 },
+          { statusCode: 424, problem: "environment_error", message: "The environment failed" },
+          { status: 424 },
         ),
       ),
     );
@@ -303,8 +303,8 @@ describe("the query of the runs, from revision 3", () => {
     worker.use(
       http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
         HttpResponse.json(
-          { statusCode: 502, problem: "environment_error", message: "The environment failed" },
-          { status: 502 },
+          { statusCode: 424, problem: "environment_error", message: "The environment failed" },
+          { status: 424 },
         ),
       ),
     );

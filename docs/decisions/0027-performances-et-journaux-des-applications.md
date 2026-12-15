@@ -142,7 +142,7 @@ du marché, et des SDK. Les API générées le suivent.
   ses requêtes, ses erreurs et ses durées par ces mesures, et ses erreurs dans les journaux.
 - **Dev garde son tampon de l'exécuteur** pour une application qui ne démarre pas. Elle ne peut pas
   répondre à son API d'administration : ses journaux viennent alors de l'exécuteur, comme aujourd'hui.
-- **Un projet d'avant la révision 9** répond 502 `outdated`, et la console dit de le régénérer, comme
+- **Un projet d'avant la révision 9** répond 424 `outdated`, et la console dit de le régénérer, comme
   pour les statistiques.
 
 ### La sécurité

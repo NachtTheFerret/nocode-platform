@@ -4,6 +4,7 @@ import { indexProject, oldVersionUses, isIndexSource, readFile } from "@repo/ele
 import {
   type BranchComparison,
   CONFLICT_MARKER,
+  FAILED_DEPENDENCY,
   type Job,
   MAX_DRAFT_LENGTH,
   type MergeConflict,
@@ -124,13 +125,17 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const remote = this.remotes.get(url);
     if (!remote) {
       throw new ExecutorError(
-        502,
+        FAILED_DEPENDENCY,
         "remote_unreachable",
         "The remote repository could not be reached",
       );
     }
     if (remote.token !== undefined && remote.token !== token) {
-      throw new ExecutorError(502, "remote_auth", "The remote repository refused the token");
+      throw new ExecutorError(
+        FAILED_DEPENDENCY,
+        "remote_auth",
+        "The remote repository refused the token",
+      );
     }
     return remote;
   }
@@ -238,7 +243,11 @@ export class FakeExecutor implements Public<ExecutorClient> {
     if (workspace.remote !== null) {
       const remote = this.remote(workspace.remote, input.token);
       if (remote.refuses?.includes(input.name)) {
-        throw new ExecutorError(502, "remote_refused", "The remote repository refused the push");
+        throw new ExecutorError(
+          FAILED_DEPENDENCY,
+          "remote_refused",
+          "The remote repository refused the push",
+        );
       }
       if (remote.branches.get(input.name) !== head) {
         throw new ExecutorError(409, "remote_moved", `The remote's ${input.name} moved`);
@@ -805,7 +814,11 @@ export class FakeExecutor implements Public<ExecutorClient> {
     if (paths.length === 0) throw new ExecutorError(409, "up_to_date", "It has it already");
     const remote = workspace.remote === null ? null : this.remote(workspace.remote, input.token);
     if (remote?.refuses?.includes(input.name)) {
-      throw new ExecutorError(502, "remote_refused", "The remote repository refused the push");
+      throw new ExecutorError(
+        FAILED_DEPENDENCY,
+        "remote_refused",
+        "The remote repository refused the push",
+      );
     }
     const commit = this.written(workspace, tree, [head, update], input);
     workspace.branches.set(input.name, commit);
@@ -929,7 +942,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       const remote = this.remote(workspace.remote, input.token);
       if (remote.refuses?.includes(input.target)) {
         throw new ExecutorError(
-          502,
+          FAILED_DEPENDENCY,
           "remote_refused",
           `The remote repository refused the push (pre-receive hook declined)`,
         );

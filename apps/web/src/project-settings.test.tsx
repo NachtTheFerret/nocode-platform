@@ -1427,8 +1427,8 @@ describe("the repository of a project", () => {
         tries += 1;
         return tries === 1
           ? HttpResponse.json(
-              { statusCode: 502, problem: "remote_auth", message: "refused" },
-              { status: 502 },
+              { statusCode: 424, problem: "remote_auth", message: "refused" },
+              { status: 424 },
             )
           : HttpResponse.json({
               ...linkedRepository,
@@ -1507,8 +1507,8 @@ describe("the repository of a project", () => {
         sent.push(body);
         return body.host === "auto"
           ? HttpResponse.json(
-              { statusCode: 502, problem: "remote_unreachable", message: "unreachable" },
-              { status: 502 },
+              { statusCode: 424, problem: "remote_unreachable", message: "unreachable" },
+              { status: 424 },
             )
           : HttpResponse.json({
               ...linkedRepository,
@@ -1801,8 +1801,8 @@ describe("the repository of a project", () => {
       worker.use(
         http.post("*/projects/:projectId/repository/branches/delete", () =>
           HttpResponse.json(
-            { statusCode: 502, problem: "remote_refused", message: "pre-receive hook declined" },
-            { status: 502 },
+            { statusCode: 424, problem: "remote_refused", message: "pre-receive hook declined" },
+            { status: 424 },
           ),
         ),
       );

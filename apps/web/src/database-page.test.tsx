@@ -286,7 +286,7 @@ describe("the database of an environment", () => {
       http.get("*/projects/:projectId/environments/:environmentId/tables", () =>
         HttpResponse.json(
           { problem: "outdated", message: "The project serves revision 2 of the admin API" },
-          { status: 502 },
+          { status: 424 },
         ),
       ),
     );
@@ -677,7 +677,7 @@ describe("the rows of a table, written from the tab Données", () => {
     },
     {
       why: "a write sent with no answer, which may have been made",
-      status: 502,
+      status: 424,
       answer: { problem: "unreachable", message: "no answer within 5 s" },
       said: "Injoignable : pas de réponse. L'écriture a pu se faire : relisez la table avant de recommencer.",
     },
@@ -707,8 +707,8 @@ describe("the rows of a table, written from the tab Données", () => {
     worker.use(
       http.delete("*/projects/:projectId/environments/:environmentId/tables/:table/rows", () =>
         HttpResponse.json(
-          { statusCode: 502, problem: "unreachable", message: "no answer within 5 s" },
-          { status: 502 },
+          { statusCode: 424, problem: "unreachable", message: "no answer within 5 s" },
+          { status: 424 },
         ),
       ),
     );

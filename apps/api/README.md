@@ -62,7 +62,7 @@ pris par les pages de la console).
   part (`unattributed`), et une application qui décrit un workflow durable que la base ne connaît
   pas lit sans doute une autre base (`notInDatabase`) : ses chiffres ne sont pas donnés. La
   réponse est partagée 5 s entre ceux qui la demandent, et relue dès que l'environnement est
-  enregistré, supprimé ou redéployé en Dev (une autre clé, une autre adresse). Jamais 502.
+  enregistré, supprimé ou redéployé en Dev (une autre clé, une autre adresse). Jamais 424.
 - `GET …/environments/:id/plan` donne ce que dit chaque API d'elle-même : lu maintenant, sinon la
   dernière description gardée (`deployments.plan`, jamais un run), avec le problème de la
   lecture. La description gardée n'est réécrite que si elle change, ou au bout de 5 minutes, et
@@ -75,7 +75,7 @@ pris par les pages de la console).
   pour cette application, à sa propre adresse seulement (400 sinon, rien n'est envoyé), lue sans
   le cache d'une minute ; ou la page d'une application web, sans clé. Elle répond 200 avec l'état
   (`up` ou le problème), l'application qui a répondu (`self`, révision 2) et le temps de réponse,
-  jamais 502.
+  jamais 424.
 
 - L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
   au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.
@@ -100,7 +100,7 @@ pris par les pages de la console).
   navigateur vers un hôte : beaucoup de pages qui le lisent à la fois attendent qu'une se libère,
   dans les 5 s de leur appel, au lieu d'ouvrir autant de connexions.
 - L'outil ne se connecte qu'aux adresses que permet `ENVIRONMENT_ADDRESSES` ; une adresse
-  refusée répond 502 `blocked`, avec l'adresse où elle mène et pourquoi, et la page de
+  refusée répond 424 `blocked`, avec l'adresse où elle mène et pourquoi, et la page de
   l'environnement le dit (« Adresse bloquée »). Il le vérifie au moment de la connexion, sur
   l'adresse où il se connecte, sans résoudre le nom une seconde fois : toutes les adresses d'un
   nom doivent être permises, et une adresse IP écrite dans l'adresse de l'environnement, que Node
@@ -120,13 +120,15 @@ pris par les pages de la console).
     une adresse d'environnement ne mène alors ni au serveur ni à son réseau. Gardez `any` quand
     des environnements tournent sur la machine ou le réseau local. Dans l'image de l'outil :
     `-e ENVIRONMENT_ADDRESSES=public` au `docker run` (`docs/deploiement.md`).
-- Ce qui échoue chez lui répond 502, avec son problème : `unreachable`, `refused`, `closed`,
+- Ce qui échoue chez lui répond 424, avec son problème : `unreachable`, `refused`, `closed`,
   `incompatible`, `failed`, `blocked`, ou `outdated` quand le projet sert une révision trop
   ancienne pour ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il
   refuse) repart en 400, avec le début de son message ; ailleurs, c'est l'outil qui a fait la
   requête, et c'est un `failed`. Un run ou une étape absents répondent 404, sauf si l'API
-  d'administration est fermée (`closed`), ce que dit sa `meta`.
-  `GET …/health` ne répond jamais 502 : le problème d'une application est dans sa ligne.
+  d'administration est fermée (`closed`), ce que dit sa `meta`. Jamais 502 ni 504, pour
+  l'environnement comme pour un dépôt distant : Cloudflare met sa page à leur place, et la
+  console perdrait le problème.
+  `GET …/health` ne répond jamais 424 : le problème d'une application est dans sa ligne.
 - `GET …/runs` relaie les conditions de la révision 3 (plusieurs workflows et statuts, version,
   période, durée, mots de l'erreur et de l'entrée, étape, tri) et `GET …/runs/facets` leurs
   comptes ; à un projet plus ancien, ce que seule la révision 3 lit répond `outdated` (ADR 0018).
@@ -181,7 +183,7 @@ requête qui en a besoin, jamais rendu à la page (seuls ses 4 derniers caractè
 - `POST …/repository/branches`, `GET …/repository/tree` et `GET …/repository/file` : une branche
   depuis une autre (poussée), un dossier et un fichier d'une branche.
 - Ce qui échoue répond `{ statusCode, problem, message }` : `executor_unavailable` (503),
-  `remote_auth`, `remote_unreachable`, `remote_failed` (502), `remote_moved`, `remote_not_empty`,
+  `remote_auth`, `remote_unreachable`, `remote_failed` (424), `remote_moved`, `remote_not_empty`,
   `has_remote`, `no_remote`, `workspace_exists`, `branch_exists`, `branch_moved` (409),
   `not_found`, `invalid`, `too_large`. `GET …/repository` répond même quand l'exécuteur se tait,
   avec `workspace: null`.

@@ -1078,8 +1078,8 @@ describe("the page of a run", () => {
         }
         if (reads === 2) {
           return HttpResponse.json(
-            { statusCode: 502, problem: "unreachable", message: "did not answer" },
-            { status: 502 },
+            { statusCode: 424, problem: "unreachable", message: "did not answer" },
+            { status: 424 },
           );
         }
         return HttpResponse.json({ ...run, status: "completed", error: null });
@@ -1226,8 +1226,8 @@ describe("the page of a run", () => {
     worker.use(
       http.get("*/projects/:projectId/environments/:environmentId/runs/:runId", () =>
         HttpResponse.json(
-          { statusCode: 502, problem: "unreachable", message: "did not answer" },
-          { status: 502 },
+          { statusCode: 424, problem: "unreachable", message: "did not answer" },
+          { status: 424 },
         ),
       ),
     );

@@ -15,7 +15,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiAcceptedResponse,
-  ApiBadGatewayResponse,
+  ApiFailedDependencyResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -292,7 +292,10 @@ export class DraftsController {
     description: "A draft is behind its branch or holds conflicts, or the branch or remote moved",
     standardSchema: error,
   })
-  @ApiBadGatewayResponse({ description: "The remote refused the push", standardSchema: error })
+  @ApiFailedDependencyResponse({
+    description: "The remote refused the push",
+    standardSchema: error,
+  })
   commitDrafts(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: commitDraftsSchema }) body: z.output<typeof commitDraftsSchema>,

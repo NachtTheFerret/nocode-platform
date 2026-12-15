@@ -1,0 +1,168 @@
+{
+  "createRepository": "Créer le dépôt",
+  "noRepository": "Ce projet n'a pas encore de dépôt : ses demandes de fusion viendront avec lui.",
+  "new": {
+    "open": "Nouvelle demande",
+    "title": "Nouvelle demande de fusion",
+    "name": "Titre",
+    "source": "Source",
+    "target": "Cible",
+    "createsTarget": "La fusion crée cette branche.",
+    "hint": "La demande montre les commits, les fichiers et les migrations que la fusion apporterait, relus à chaque ouverture. Rien n'est fusionné avant « Fusionner ».",
+    "opening": "Ouverture…",
+    "submit": "Ouvrir la demande",
+    "exists": "Une demande ouverte fait déjà entrer {{source}} dans {{target}} : <to>#{{number}}</to>.",
+    "toCreate": "{{name}} (à créer)"
+  },
+  "executorDown": "Le serveur d'exécution ne répond pas : les branches ne se lisent pas, et aucune demande ne s'ouvre pour l'instant.",
+  "loading": "Chargement des demandes…",
+  "failed": "Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu.",
+  "none": "Aucune demande de fusion pour l'instant.",
+  "author": "Auteur",
+  "email": "E-mail de l'auteur",
+  "one": {
+    "missing": "Cette demande de fusion n'existe pas dans ce projet.",
+    "title": "Demande de fusion",
+    "loading": "Chargement de la demande…",
+    "failed": "La demande n'a pas pu se lire : le serveur de l'outil n'a pas répondu.",
+    "titled": "Demande de fusion #{{number}}",
+    "page": "Demande #{{number}}"
+  },
+  "host": "l'hébergeur",
+  "brought": {
+    "loading": "Lecture de ce que la fusion a apporté…",
+    "failed": "Ce que la fusion a apporté n'a pas pu se lire : le serveur d'exécution n'a pas répondu.",
+    "notKept": "Cette demande a été fusionnée avant que l'outil ne garde ce qu'une fusion apporte.",
+    "rewritten": "Les commits de cette fusion ne sont plus dans le dépôt : son historique a été réécrit.",
+    "label": "Ce que la fusion a apporté"
+  },
+  "merge": {
+    "action": "Fusionner",
+    "warnings": "Les migrations qu'elle apporte peuvent toucher aux lignes :",
+    "merging": "Fusion…",
+    "typeAll": "Le bouton s'active quand le nom est tapé en entier.",
+    "type": "Tapez {{name}}.",
+    "typeCapitals_one": "Tapez {{name}}, avec sa majuscule.",
+    "typeCapitals_many": "Tapez {{name}}, avec ses majuscules.",
+    "typeCapitals_other": "Tapez {{name}}, avec ses majuscules.",
+    "title": "Fusionner {{source}} dans {{target}} ?",
+    "commits_one": "{{count, number}} commit entre dans {{target}}.",
+    "commits_many": "{{count, number}} commits entrent dans {{target}}.",
+    "commits_other": "{{count, number}} commits entrent dans {{target}}.",
+    "checksFail": "Les vérifications de {{source}} échouent sur ce commit : voyez l'onglet Vérifications.",
+    "unread": "<code>{{path}}</code> n'a pas pu être lue : ouvrez-la avant de fusionner.",
+    "confirm": "{{target}} est la branche de {{environment}}. Pour confirmer, tapez le nom de l'environnement : <b>{{environment}}</b>"
+  },
+  "compare": {
+    "loading": "Lecture des deux branches…",
+    "failed": "Les deux branches n'ont pas pu se comparer : le serveur d'exécution n'a pas répondu.",
+    "sourceGone": "La branche {{branch}} n'existe plus : la demande ne peut que se fermer.",
+    "fork": "Cette demande vient d'un fork : {{branch}} est la branche d'un autre dépôt, que l'outil n'a pas. Relisez-la et fusionnez-la sur {{host}}.",
+    "conflicts": "Fichiers en conflit",
+    "label": "Ce que la fusion apporte"
+  },
+  "checks": {
+    "title": "Vérifications",
+    "failed": "Les vérifications n'ont pas pu se lire : le serveur d'exécution n'a pas répondu.",
+    "log": "Voir le journal",
+    "hint": "Celles de la barre de l'éditeur (types, lint, construction), sur le commit seul : les brouillons n'entrent pas dans une fusion. Leurs résultats se perdent quand le serveur d'exécution redémarre.",
+    "of": "Vérifications de {{branch}}",
+    "unchecked": "Le dernier commit de {{branch}} (<code>{{commit}}</code>) n'a pas encore été vérifié.",
+    "running": "Vérification de <code>{{commit}}</code> en cours : {{step}}.",
+    "passed": "Les vérifications passent sur <code>{{commit}}</code>.",
+    "failedAt": "Les vérifications échouent sur <code>{{commit}}</code> : {{step}}.",
+    "stopped": "Les vérifications échouent sur <code>{{commit}}</code> : le serveur d'exécution s'est arrêté."
+  },
+  "files": {
+    "hide": "Masquer",
+    "changes": "Changements",
+    "reading": "Lecture des changements…",
+    "tooMany": "Trop de changements pour les montrer ici.",
+    "title": "Fichiers",
+    "none": "Aucun fichier changé.",
+    "from": "depuis <code>{{path}}</code>",
+    "of": "de {{path}}",
+    "unread": "Les changements de ce fichier n'ont pas pu se lire. {{reason}}",
+    "binary": "Fichier binaire ({{size}}) : ses changements ne se montrent pas ici.",
+    "status": {
+      "added": "Ajouté",
+      "modified": "Modifié",
+      "deleted": "Supprimé",
+      "renamed": "Renommé"
+    }
+  },
+  "commits": {
+    "title": "Commits",
+    "none": "Aucun commit à apporter."
+  },
+  "migrations": {
+    "title": "Migrations",
+    "none": "Aucune migration que la cible n'ait pas.",
+    "tooLarge": "Trop grande pour être lue : ouvrez-la avant de fusionner.",
+    "readingSql": "Lecture du SQL…",
+    "sqlOf": "SQL de {{path}}",
+    "replaying": "Rejeu sur une base vide…",
+    "unread": "Le SQL de cette migration n'a pas pu se lire. {{reason}}",
+    "failsOnNew": "La migration <code>{{path}}</code> s'applique à la base de {{target}}, mais pas à une base neuve, où les dates les rangent autrement : « {{message}} ». Corrigez-la sur la source avant de fusionner.",
+    "fails": "La migration <code>{{path}}</code> ne s'appliquera pas à la base de {{target}} : « {{message}} ». Corrigez-la sur la source avant de fusionner : le déploiement échouerait.",
+    "unchecked": "Elles n'ont pas pu être vérifiées. {{reason}}",
+    "apply": "Rejouées sur une base vide après celles de {{target}}, elles s'appliquent toutes.",
+    "stopped": "Elles n'ont pas pu être vérifiées : le rejeu s'arrête à <code>{{path}}</code>, « {{message}} »."
+  },
+  "refused": {
+    "branchMoved": "Une des branches a changé depuis la lecture : la page les a relues, vérifiez avant de fusionner de nouveau.",
+    "remoteMoved": "La branche a changé sur le dépôt distant : l'outil l'a récupérée, et la page l'a relue. Vérifiez avant de fusionner de nouveau.",
+    "remoteRefused": "Le dépôt distant a refusé la branche fusionnée : rien n'est fusionné. Ses règles (un hook, une protection) disent pourquoi.",
+    "conflict": "Des fichiers changent des deux côtés : la fusion n'a rien écrit.",
+    "closed": "Cette demande est déjà fusionnée ou fermée : la page l'a relue.",
+    "host": "L'hébergeur a refusé la fusion. Rien n'est fusionné : ses règles (protection de la branche, façons de fusionner permises) se changent dans les réglages du dépôt chez lui, ou la demande s'y fusionne.",
+    "hostSaying": "L'hébergeur a refusé la fusion : « {{said}} ». Rien n'est fusionné : ses règles (protection de la branche, façons de fusionner permises) se changent dans les réglages du dépôt chez lui, ou la demande s'y fusionne."
+  },
+  "back": "Retour",
+  "close": {
+    "action": "Fermer",
+    "hint": "Elle reste dans la liste, fermée, et ne se rouvre pas : ouvrez-en une autre au besoin. Les branches ne changent pas.",
+    "closing": "Fermeture…",
+    "submit": "Fermer la demande",
+    "title": "Fermer la demande #{{number}} ?"
+  },
+  "promotion": {
+    "title": "Promotion",
+    "see": "Voir la promotion #{{number}}",
+    "noSource": "La branche {{source}} n'existe pas encore.",
+    "promoteFirst": "La branche {{source}} n'existe pas encore : promouvez d'abord {{before}} vers {{environment}}.",
+    "open": "Promouvoir {{source}} vers {{environment}}",
+    "hint": "{{environment}} suit la branche <code>{{target}}</code>. Une promotion y fait entrer <code>{{source}}</code>, la branche de {{origin}}, par une demande de fusion. Elle ne déploie rien.",
+    "hintAbsent": "{{environment}} suit la branche <code>{{target}}</code>, qui n'existe pas encore : la première promotion la crée. Une promotion y fait entrer <code>{{source}}</code>, la branche de {{origin}}, par une demande de fusion. Elle ne déploie rien.",
+    "nothing": "Rien à promouvoir pour l'instant : {{target}} est au même commit que {{source}}.",
+    "create": "Créer {{target}} au commit de {{source}}"
+  },
+  "states": {
+    "open": "Ouverte",
+    "merged": "Fusionnée",
+    "closed": "Fermée"
+  },
+  "hint": "Une demande fait entrer une branche dans une autre, après avoir montré ce qu'elle apporte.",
+  "mirrored": "Ce sont celles de {{host}}, relues à chaque ouverture : les relectures et les commentaires se font là-bas.",
+  "openOn": "Ouvrir sur {{host}}",
+  "openedBy": "ouverte par {{name}} <when/>",
+  "itsHost": "son hébergeur",
+  "mergedBy": {
+    "fast_forward": "Fusionnée par {{name}} <when/> : {{target}} a avancé jusqu'à la source · <code>{{commit}}</code>",
+    "merge_commit": "Fusionnée par {{name}} <when/> : un commit de fusion · <code>{{commit}}</code>",
+    "created": "Fusionnée par {{name}} <when/> : la branche {{target}} a été créée à son commit · <code>{{commit}}</code>",
+    "host": "Fusionnée par {{name}} <when/> : sur {{host}} · <code>{{commit}}</code>"
+  },
+  "closedAt": "Fermée <when/>, sans être fusionnée.",
+  "effect": {
+    "fast_forward": "La cible avance jusqu'au dernier commit de la source, sans nouveau commit : elle n'a rien que la source n'ait.",
+    "merge": "Un commit de fusion réunit les deux branches : la cible a des commits que la source n'a pas.",
+    "absent": "La cible n'existe pas encore : la fusion la crée au dernier commit de la source.",
+    "conflicts": "Des fichiers changent des deux côtés : réglez leurs conflits ici, ou corrigez-les sur la source. Rien ne se fusionne tant qu'ils sont en conflit.",
+    "up_to_date": "La cible a déjà tout ce que la source apporte : rien à fusionner.",
+    "unrelated": "Les deux branches n'ont aucun commit en commun : elles ne se fusionnent pas."
+  },
+  "more_one": "Et {{count, number}} de plus, que la liste ne montre pas.",
+  "more_many": "Et {{count, number}} de plus, que la liste ne montre pas.",
+  "more_other": "Et {{count, number}} de plus, que la liste ne montre pas."
+}

@@ -188,5 +188,10 @@
     "chosen_other": "{{count, number}} chosen",
     "failed": "The list could not be loaded.",
     "remove": "Remove the filter {{label}}"
+  },
+  "diff": {
+    "of": "Differences of {{path}}",
+    "added": "added",
+    "removed": "removed"
   }
 }

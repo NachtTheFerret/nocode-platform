@@ -13,6 +13,7 @@ import {
   Plus,
 } from "lucide-react";
 import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   closeMergeRequest,
@@ -62,6 +63,8 @@ import { Input } from "#src/components/ui/input";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { diffLines } from "#src/lib/diff";
 import { fieldErrors } from "#src/lib/field-errors";
 import { sizeOf } from "#src/lib/format";
@@ -155,14 +158,15 @@ export function promotionInto(
   return { source: origin.branch, origin };
 }
 
-const STATES: Record<MergeRequest["state"], { label: string; status: string; icon: LucideIcon }> = {
-  open: { label: "Ouverte", status: "running", icon: GitPullRequest },
-  merged: { label: "Fusionnée", status: "completed", icon: GitMerge },
-  closed: { label: "Fermée", status: "cancelled", icon: GitPullRequestClosed },
+const STATES: Record<MergeRequest["state"], { status: string; icon: LucideIcon }> = {
+  open: { status: "running", icon: GitPullRequest },
+  merged: { status: "completed", icon: GitMerge },
+  closed: { status: "cancelled", icon: GitPullRequestClosed },
 };
 
 function StatePill({ state }: { state: MergeRequest["state"] }) {
-  const { label, status, icon: Icon } = STATES[state];
+  const { t } = useTranslation("requests");
+  const { status, icon: Icon } = STATES[state];
   const { text, tint } = statusClass(status);
   return (
     <span
@@ -173,7 +177,7 @@ function StatePill({ state }: { state: MergeRequest["state"] }) {
       )}
     >
       <Icon aria-hidden className="size-3.5" />
-      {label}
+      {t(`states.${state}`)}
     </span>
   );
 }
@@ -195,19 +199,17 @@ const short = (sha: string) => sha.slice(0, 7);
  * mirror them yet and never merges in their place.
  */
 export function MergeRequests({ project }: { project: Project }) {
+  const { t } = useTranslation(["requests", "repository"]);
   const repository = useGetRepository(project.id);
   return (
-    <QueryState
-      query={repository}
-      loading="Chargement du dépôt…"
-      error="Le dépôt n'a pas pu se lire : le serveur de l'outil n'a pas répondu."
-    >
+    <QueryState query={repository} loading={t("repository:loading")} error={t("repository:failed")}>
       {(read) => <MergeRequestsOf project={project} repository={read} />}
     </QueryState>
   );
 }
 
 function MergeRequestsOf({ project, repository }: { project: Project; repository: Repository }) {
+  const { t } = useTranslation("requests");
   if (repository.createdAt === null) {
     return (
       <StateBlock
@@ -218,11 +220,11 @@ function MergeRequestsOf({ project, repository }: { project: Project; repository
             {...projectSettingsLink(project.slug, "repository")}
             className={buttonVariants({ variant: "outline" })}
           >
-            Créer le dépôt
+            {t("createRepository")}
           </Link>
         }
       >
-        <p>Ce projet n'a pas encore de dépôt : ses demandes de fusion viendront avec lui.</p>
+        <p>{t("noRepository")}</p>
       </StateBlock>
     );
   }
@@ -230,6 +232,7 @@ function MergeRequestsOf({ project, repository }: { project: Project; repository
 }
 
 function MergeRequestList({ project, repository }: { project: Project; repository: Repository }) {
+  const { t } = useTranslation(["requests", "common"]);
   const query = useListMergeRequests(project.id);
   const [creating, setCreating] = useState(false);
   const workspace = repository.workspace;
@@ -239,9 +242,8 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Une demande fait entrer une branche dans une autre, après avoir montré ce qu'elle apporte.
-          {mirror &&
-            ` Ce sont celles de ${mirror.name}, relues à chaque ouverture : les relectures et les commentaires se font là-bas.`}
+          {t("hint")}
+          {mirror && ` ${t("mirrored", { host: mirror.name })}`}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {mirror && hostUrl && (
@@ -251,37 +253,30 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
               rel="noreferrer"
               className={buttonVariants({ variant: "outline" })}
             >
-              Ouvrir sur {mirror.name} <ExternalLink aria-hidden />
+              {t("openOn", { host: mirror.name })} <ExternalLink aria-hidden />
             </a>
           )}
           {workspace !== null && (
             <Button onClick={() => setCreating(true)}>
-              <Plus aria-hidden /> Nouvelle demande
+              <Plus aria-hidden /> {t("new.open")}
             </Button>
           )}
         </div>
       </div>
-      {workspace === null && (
-        <p className="text-sm">
-          Le serveur d'exécution ne répond pas : les branches ne se lisent pas, et aucune demande ne
-          s'ouvre pour l'instant.
-        </p>
-      )}
+      {workspace === null && <p className="text-sm">{t("executorDown")}</p>}
       <QueryState
         query={query}
-        loading="Chargement des demandes…"
-        error={readFailure(
-          query.error,
-          "Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu.",
-        )}
+        loading={t("loading")}
+        error={readFailure(query.error, t("failed"))}
       >
         {({ requests }) =>
           requests.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Aucune demande de fusion pour l'instant.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("none")}</p>
           ) : (
-            <ul aria-label="Demandes de fusion" className="divide-y rounded-xl border bg-card">
+            <ul
+              aria-label={t("common:nav.mergeRequests")}
+              className="divide-y rounded-xl border bg-card"
+            >
               {requests.map((request) => (
                 <li key={request.number} className="flex flex-col gap-1 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -295,8 +290,13 @@ function MergeRequestList({ project, repository }: { project: Project; repositor
                     </Link>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    <BranchPair source={request.source} target={request.target} /> · ouverte par{" "}
-                    {request.author.name} <Time value={request.createdAt} />
+                    <BranchPair source={request.source} target={request.target} /> ·{" "}
+                    <Trans
+                      t={t}
+                      i18nKey="openedBy"
+                      values={{ name: request.author.name }}
+                      components={{ when: <Time value={request.createdAt} /> }}
+                    />
                   </p>
                 </li>
               ))}
@@ -389,6 +389,7 @@ function NewMergeRequest({
   /** The pair it starts from: a promotion's, from the dashboard of its environment. */
   initial?: Pair;
 }) {
+  const { t } = useTranslation(["requests", "common"]);
   const id = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -467,13 +468,23 @@ function NewMergeRequest({
             );
             if (problem === "merge_request_exists" && existing) {
               setFailure(
-                <>
-                  Une demande ouverte fait déjà entrer {existing.source} dans {existing.target} :{" "}
-                  <Link {...mergeRequestLink(project.slug, existing.number)} className={textLink}>
-                    #{existing.number}
-                  </Link>
-                  .
-                </>,
+                <Trans
+                  t={t}
+                  i18nKey="new.exists"
+                  values={{
+                    source: existing.source,
+                    target: existing.target,
+                    number: existing.number,
+                  }}
+                  components={{
+                    to: (
+                      <Link
+                        {...mergeRequestLink(project.slug, existing.number)}
+                        className={textLink}
+                      />
+                    ),
+                  }}
+                />,
               );
             } else {
               setFailure(repositoryRefusal(failed));
@@ -485,9 +496,9 @@ function NewMergeRequest({
           }
         }}
       >
-        <Dialog.Title className="text-base font-semibold">Nouvelle demande de fusion</Dialog.Title>
+        <Dialog.Title className="text-base font-semibold">{t("new.title")}</Dialog.Title>
         <Field data-invalid={error("title") !== undefined}>
-          <FieldLabel htmlFor={`${id}-title`}>Titre</FieldLabel>
+          <FieldLabel htmlFor={`${id}-title`}>{t("new.name")}</FieldLabel>
           <Input
             id={`${id}-title`}
             value={value.title}
@@ -498,7 +509,7 @@ function NewMergeRequest({
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field data-invalid={error("source") !== undefined}>
-            <FieldLabel htmlFor={`${id}-source`}>Source</FieldLabel>
+            <FieldLabel htmlFor={`${id}-source`}>{t("new.source")}</FieldLabel>
             <Select
               id={`${id}-source`}
               value={value.source}
@@ -516,7 +527,7 @@ function NewMergeRequest({
             )}
           </Field>
           <Field data-invalid={error("target") !== undefined}>
-            <FieldLabel htmlFor={`${id}-target`}>Cible</FieldLabel>
+            <FieldLabel htmlFor={`${id}-target`}>{t("new.target")}</FieldLabel>
             <Select
               id={`${id}-target`}
               value={value.target}
@@ -533,14 +544,12 @@ function NewMergeRequest({
               ))}
               {absent.map((name) => (
                 <option key={name} value={name}>
-                  {name} (à créer)
+                  {t("new.toCreate", { name })}
                 </option>
               ))}
             </Select>
             {absent.includes(value.target) && (
-              <FieldDescription id={`${id}-target-hint`}>
-                La fusion crée cette branche.
-              </FieldDescription>
+              <FieldDescription id={`${id}-target-hint`}>{t("new.createsTarget")}</FieldDescription>
             )}
             {error("target") !== undefined && (
               <FieldError errors={[{ message: error("target") }]} />
@@ -549,7 +558,7 @@ function NewMergeRequest({
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field data-invalid={error("author.name") !== undefined}>
-            <FieldLabel htmlFor={`${id}-name`}>Auteur</FieldLabel>
+            <FieldLabel htmlFor={`${id}-name`}>{t("author")}</FieldLabel>
             <Input
               id={`${id}-name`}
               value={value.author.name}
@@ -564,7 +573,7 @@ function NewMergeRequest({
             )}
           </Field>
           <Field data-invalid={error("author.email") !== undefined}>
-            <FieldLabel htmlFor={`${id}-email`}>E-mail de l'auteur</FieldLabel>
+            <FieldLabel htmlFor={`${id}-email`}>{t("email")}</FieldLabel>
             <Input
               id={`${id}-email`}
               type="email"
@@ -580,17 +589,14 @@ function NewMergeRequest({
             )}
           </Field>
         </div>
-        <p className="text-xs text-muted-foreground">
-          La demande montre les commits, les fichiers et les migrations que la fusion apporterait,
-          relus à chaque ouverture. Rien n'est fusionné avant « Fusionner ».
-        </p>
+        <p className="text-xs text-muted-foreground">{t("new.hint")}</p>
         {failure !== undefined && <Failure>{failure}</Failure>}
         <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending}>
-            {sending ? "Ouverture…" : "Ouvrir la demande"}
+            {sending ? t("new.opening") : t("new.submit")}
           </Button>
         </div>
       </form>
@@ -614,28 +620,26 @@ export function MergeRequestPage({
   tab: MergeRequestTab;
   onTab: (tab: MergeRequestTab) => void;
 }) {
+  const { t } = useTranslation("requests");
   const query = useGetMergeRequest(project.id, number ?? 0, {
     query: { enabled: number !== null },
   });
-  const missing = "Cette demande de fusion n'existe pas dans ce projet.";
+  const missing = t("one.missing");
   if (number === null) {
     return (
       <>
-        <PageHeading>Demande de fusion</PageHeading>
+        <PageHeading>{t("one.title")}</PageHeading>
         <p>{missing}</p>
       </>
     );
   }
   return query.data === undefined ? (
     <>
-      <PageHeading>Demande de fusion #{number}</PageHeading>
+      <PageHeading>{t("one.titled", { number })}</PageHeading>
       <QueryState
         query={query}
-        loading="Chargement de la demande…"
-        error={readFailure(
-          query.error,
-          "La demande n'a pas pu se lire : le serveur de l'outil n'a pas répondu.",
-        )}
+        loading={t("one.loading")}
+        error={readFailure(query.error, t("one.failed"))}
         missing={(error) =>
           (error as { info?: { problem?: string } } | null)?.info?.problem === "not_found"
             ? missing
@@ -650,17 +654,6 @@ export function MergeRequestPage({
   );
 }
 
-const METHODS: Record<
-  NonNullable<MergeRequest["merge"]>["method"],
-  (target: string, host: string) => string
-> = {
-  fast_forward: (target) => `${target} a avancé jusqu'à la source`,
-  merge_commit: () => "un commit de fusion",
-  created: (target) => `la branche ${target} a été créée à son commit`,
-  // How the host merged it (a squash, a rebase…) is the host's to say.
-  host: (_target, host) => `sur ${host}`,
-};
-
 function MergeRequestDetails({
   project,
   request,
@@ -672,6 +665,7 @@ function MergeRequestDetails({
   tab: MergeRequestTab;
   onTab: (tab: MergeRequestTab) => void;
 }) {
+  const { t } = useTranslation("requests");
   const repository = useGetRepository(project.id);
   const hostName = mirrorOf(repository.data)?.name;
   const top = useRef<HTMLDivElement>(null);
@@ -686,7 +680,13 @@ function MergeRequestDetails({
           <StatePill state={request.state} />
           <BranchPair source={request.source} target={request.target} />
           <span className="text-muted-foreground">
-            · ouverte par {request.author.name} <Time value={request.createdAt} />
+            ·{" "}
+            <Trans
+              t={t}
+              i18nKey="openedBy"
+              values={{ name: request.author.name }}
+              components={{ when: <Time value={request.createdAt} /> }}
+            />
           </span>
           {request.url !== undefined && (
             // Its reviews, its comments and its approvals are made there (ADR 0029).
@@ -696,23 +696,36 @@ function MergeRequestDetails({
               rel="noreferrer"
               className={cn("inline-flex items-center gap-1", textLink)}
             >
-              Ouvrir sur {hostName ?? "l'hébergeur"}{" "}
+              {t("openOn", { host: hostName ?? t("host") })}{" "}
               <ExternalLink aria-hidden className="size-3.5" />
             </a>
           )}
         </div>
         {request.merge !== null && (
           <p className="text-sm">
-            Fusionnée par {request.merge.by.name} <Time value={request.mergedAt} /> :{" "}
-            {METHODS[request.merge.method](request.target, hostName ?? "son hébergeur")} ·{" "}
-            <code className="font-mono" title={request.merge.commit}>
-              {short(request.merge.commit)}
-            </code>
+            <Trans
+              t={t}
+              i18nKey={`mergedBy.${request.merge.method}`}
+              values={{
+                name: request.merge.by.name,
+                target: request.target,
+                host: hostName ?? t("itsHost"),
+                commit: short(request.merge.commit),
+              }}
+              components={{
+                when: <Time value={request.mergedAt} />,
+                code: <code className="font-mono" title={request.merge.commit} />,
+              }}
+            />
           </p>
         )}
         {request.state === "closed" && (
           <p className="text-sm text-muted-foreground">
-            Fermée <Time value={request.closedAt} />, sans être fusionnée.
+            <Trans
+              t={t}
+              i18nKey="closedAt"
+              components={{ when: <Time value={request.closedAt} /> }}
+            />
           </p>
         )}
       </div>
@@ -760,21 +773,19 @@ function MergedRequest({
   tab: MergeRequestTab;
   onTab: (tab: MergeRequestTab) => void;
 }) {
+  const { t } = useTranslation("requests");
   const comparison = useCompareMergeRequest(project.id, request.number);
   return (
     <QueryState
       query={comparison}
-      loading="Lecture de ce que la fusion a apporté…"
-      error={readFailure(
-        comparison.error,
-        "Ce que la fusion a apporté n'a pas pu se lire : le serveur d'exécution n'a pas répondu.",
-      )}
+      loading={t("brought.loading")}
+      error={readFailure(comparison.error, t("brought.failed"))}
       missing={(error) => {
         switch ((error as { info?: { problem?: string } } | null)?.info?.problem) {
           case "merge_not_kept":
-            return "Cette demande a été fusionnée avant que l'outil ne garde ce qu'une fusion apporte.";
+            return t("brought.notKept");
           case "not_found":
-            return "Les commits de cette fusion ne sont plus dans le dépôt : son historique a été réécrit.";
+            return t("brought.rewritten");
           default:
             return undefined;
         }
@@ -782,7 +793,7 @@ function MergedRequest({
     >
       {(compared) => (
         <PageTabs
-          label="Ce que la fusion a apporté"
+          label={t("brought.label")}
           // The checks are those of a source still to merge.
           value={tab === "checks" ? "commits" : tab}
           onChange={onTab}
@@ -794,17 +805,10 @@ function MergedRequest({
 }
 
 /** What merging would do, as the executor reads the two branches now. */
-const MERGE_TEXT: Record<BranchComparison["state"], string> = {
-  fast_forward:
-    "La cible avance jusqu'au dernier commit de la source, sans nouveau commit : elle n'a rien que la source n'ait.",
-  merge:
-    "Un commit de fusion réunit les deux branches : la cible a des commits que la source n'a pas.",
-  absent: "La cible n'existe pas encore : la fusion la crée au dernier commit de la source.",
-  conflicts:
-    "Des fichiers changent des deux côtés : réglez leurs conflits ici, ou corrigez-les sur la source. Rien ne se fusionne tant qu'ils sont en conflit.",
-  up_to_date: "La cible a déjà tout ce que la source apporte : rien à fusionner.",
-  unrelated: "Les deux branches n'ont aucun commit en commun : elles ne se fusionnent pas.",
-};
+const MERGE_TEXT = wordsOf<BranchComparison["state"]>(
+  ["fast_forward", "merge", "absent", "conflicts", "up_to_date", "unrelated"],
+  (state) => i18n.t(`requests:effect.${state}`),
+);
 
 const MERGEABLE = new Set<BranchComparison["state"]>(["fast_forward", "merge", "absent"]);
 
@@ -825,8 +829,9 @@ function OpenRequest({
   /** What takes the focus when the button that had it goes. */
   focusAfter: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation("requests");
   const comparison = useCompareMergeRequest(project.id, request.number);
-  const host = hostName ?? "l'hébergeur";
+  const host = hostName ?? t("host");
   const read = comparison.data;
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   const migrations = useMigrationCheck(project, request, read);
@@ -843,24 +848,21 @@ function OpenRequest({
           />
         ) : (
           <Button disabled>
-            <GitMerge aria-hidden /> Fusionner
+            <GitMerge aria-hidden /> {t("merge.action")}
           </Button>
         )}
         <CloseButton project={project} request={request} />
       </div>
       <QueryState
         query={comparison}
-        loading="Lecture des deux branches…"
-        error={readFailure(
-          comparison.error,
-          "Les deux branches n'ont pas pu se comparer : le serveur d'exécution n'a pas répondu.",
-        )}
+        loading={t("compare.loading")}
+        error={readFailure(comparison.error, t("compare.failed"))}
         missing={(error) => {
           switch ((error as { info?: { problem?: string } } | null)?.info?.problem) {
             case "not_found":
-              return `La branche ${request.source} n'existe plus : la demande ne peut que se fermer.`;
+              return t("compare.sourceGone", { branch: request.source });
             case "fork_request":
-              return `Cette demande vient d'un fork : ${request.source} est la branche d'un autre dépôt, que l'outil n'a pas. Relisez-la et fusionnez-la sur ${host}.`;
+              return t("compare.fork", { branch: request.source, host });
             default:
               return undefined;
           }
@@ -871,7 +873,7 @@ function OpenRequest({
             <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-sm">
               <p>{MERGE_TEXT[compared.state]}</p>
               {compared.conflicts.length > 0 && (
-                <ul aria-label="Fichiers en conflit" className="flex list-disc flex-col pl-5">
+                <ul aria-label={t("compare.conflicts")} className="flex list-disc flex-col pl-5">
                   {compared.conflicts.map((path) => (
                     <li key={path} className="font-mono break-all">
                       {path}
@@ -887,7 +889,7 @@ function OpenRequest({
               )}
             </div>
             <PageTabs
-              label="Ce que la fusion apporte"
+              label={t("compare.label")}
               value={tab}
               onChange={onTab}
               tabs={[
@@ -899,7 +901,7 @@ function OpenRequest({
                 ),
                 {
                   value: "checks",
-                  label: "Vérifications",
+                  label: t("checks.title"),
                   content: (
                     <SourceChecks
                       projectId={project.id}
@@ -955,6 +957,7 @@ function SourceChecks({
   head: string;
   checks: ReturnType<typeof useSourceChecks>;
 }) {
+  const { t } = useTranslation(["requests", "checks"]);
   const queryClient = useQueryClient();
   const [shown, setShown] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -962,20 +965,11 @@ function SourceChecks({
   const { jobs, job } = checks;
   if (jobs.data === undefined) {
     return (
-      <QueryState
-        query={jobs}
-        loading="Lecture des vérifications…"
-        error="Les vérifications n'ont pas pu se lire : le serveur d'exécution n'a pas répondu."
-      >
+      <QueryState query={jobs} loading={t("checks:loading")} error={t("checks.failed")}>
         {() => null}
       </QueryState>
     );
   }
-  const sha = (
-    <code className="font-mono" title={head}>
-      {short(head)}
-    </code>
-  );
   const failed = job?.steps.find((step) => step.status === "failed");
   const at = job?.steps.find((step) => step.status === "running");
   const run = async () => {
@@ -996,47 +990,61 @@ function SourceChecks({
     <div className="flex flex-col gap-3 text-sm">
       <p>
         {job === undefined ? (
-          <>
-            Le dernier commit de {branch} ({sha}) n'a pas encore été vérifié.
-          </>
+          <Trans
+            t={t}
+            i18nKey="checks.unchecked"
+            values={{ branch, commit: short(head) }}
+            components={{ code: <code className="font-mono" title={head} /> }}
+          />
         ) : running(job) ? (
-          <>
-            Vérification de {sha} en cours : {STEP_NAMES[at?.name ?? "checkout"].toLowerCase()}.
-          </>
+          <Trans
+            t={t}
+            i18nKey="checks.running"
+            values={{
+              commit: short(head),
+              step: STEP_NAMES[at?.name ?? "checkout"].toLowerCase(),
+            }}
+            components={{ code: <code className="font-mono" title={head} /> }}
+          />
         ) : job.status === "passed" ? (
-          <>Les vérifications passent sur {sha}.</>
+          <Trans
+            t={t}
+            i18nKey="checks.passed"
+            values={{ commit: short(head) }}
+            components={{ code: <code className="font-mono" title={head} /> }}
+          />
         ) : (
-          <>
-            Les vérifications échouent sur {sha} :{" "}
-            {failed ? STEP_NAMES[failed.name].toLowerCase() : "le serveur d'exécution s'est arrêté"}
-            .
-          </>
+          <Trans
+            t={t}
+            i18nKey={failed ? "checks.failedAt" : "checks.stopped"}
+            values={{
+              commit: short(head),
+              step: failed && STEP_NAMES[failed.name].toLowerCase(),
+            }}
+            components={{ code: <code className="font-mono" title={head} /> }}
+          />
         )}
       </p>
       <div className="flex flex-wrap gap-2">
         {!running(job) && (
           <Button variant="outline" size="sm" disabled={starting} onClick={() => void run()}>
-            {job === undefined ? "Vérifier" : "Relancer"}
+            {job === undefined ? t("checks:check") : t("checks:runAgain")}
           </Button>
         )}
         {job !== undefined && (
           <Button variant="ghost" size="sm" onClick={() => setShown(true)}>
-            Voir le journal
+            {t("checks.log")}
           </Button>
         )}
       </div>
       {failure !== undefined && <Failure>{failure}</Failure>}
-      <p className="text-xs text-muted-foreground">
-        Celles de la barre de l'éditeur (types, lint, construction), sur le commit seul : les
-        brouillons n'entrent pas dans une fusion. Leurs résultats se perdent quand le serveur
-        d'exécution redémarre.
-      </p>
+      <p className="text-xs text-muted-foreground">{t("checks.hint")}</p>
       {job !== undefined && (
         <JobDialog
           job={job}
           open={shown}
           onOpenChange={setShown}
-          title={`Vérifications de ${branch}`}
+          title={t("checks.of", { branch })}
         />
       )}
     </div>
@@ -1057,6 +1065,7 @@ function FileRow({
   branch: string;
   file: ComparedFile;
 }) {
+  const { t } = useTranslation("requests");
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
@@ -1076,7 +1085,12 @@ function FileRow({
         )}
         {file.from !== undefined && (
           <span className="text-muted-foreground">
-            depuis <span className="font-mono break-all">{file.from}</span>
+            <Trans
+              t={t}
+              i18nKey="files.from"
+              values={{ path: file.from }}
+              components={{ code: <span className="font-mono break-all" /> }}
+            />
           </span>
         )}{" "}
         <Button
@@ -1087,8 +1101,8 @@ function FileRow({
           aria-controls={`${id}-changes`}
           onClick={() => setOpen(!open)}
         >
-          {open ? "Masquer" : "Changements"}
-          <span className="sr-only"> de {file.path}</span>
+          {open ? t("files.hide") : t("files.changes")}
+          <span className="sr-only"> {t("files.of", { path: file.path })}</span>
         </Button>
       </div>
       <div id={`${id}-changes`} hidden={!open}>
@@ -1116,6 +1130,7 @@ function FileChanges({
   branch: string;
   file: ComparedFile;
 }) {
+  const { t } = useTranslation("requests");
   const from = compared.base ?? compared.target.head;
   const readBefore = file.status !== "added" && from !== null;
   const readAfter = file.status !== "deleted";
@@ -1140,16 +1155,16 @@ function FileChanges({
   if (failed) {
     return (
       <LoadError onRetry={() => void failed.refetch()}>
-        Les changements de ce fichier n'ont pas pu se lire. {repositoryRefusal(failed.error)}
+        {t("files.unread", { reason: repositoryRefusal(failed.error) })}
       </LoadError>
     );
   }
-  if (!ready) return <p className="text-muted-foreground">Lecture des changements…</p>;
+  if (!ready) return <p className="text-muted-foreground">{t("files.reading")}</p>;
   if (binary) {
-    return <p>Fichier binaire ({sizeOf(binary.size)}) : ses changements ne se montrent pas ici.</p>;
+    return <p>{t("files.binary", { size: sizeOf(binary.size) })}</p>;
   }
   if (lines === null || lines === undefined) {
-    return <p>Trop de changements pour les montrer ici.</p>;
+    return <p>{t("files.tooMany")}</p>;
   }
   return (
     <div className="max-h-[32rem] overflow-auto rounded-lg border font-mono text-xs leading-5">
@@ -1164,19 +1179,16 @@ function FileChanges({
 
 /** « et 12 de plus » under a list cut by the executor. */
 function More({ shown, total }: { shown: number; total: number }) {
+  const { t } = useTranslation("requests");
   return total > shown ? (
-    <p className="text-xs text-muted-foreground">
-      Et {total - shown} de plus, que la liste ne montre pas.
-    </p>
+    <p className="text-xs text-muted-foreground">{t("more", { count: total - shown })}</p>
   ) : null;
 }
 
-const FILE_STATUS: Record<BranchComparison["files"]["items"][number]["status"], string> = {
-  added: "Ajouté",
-  modified: "Modifié",
-  deleted: "Supprimé",
-  renamed: "Renommé",
-};
+const FILE_STATUS = wordsOf<BranchComparison["files"]["items"][number]["status"]>(
+  ["added", "modified", "deleted", "renamed"],
+  (status) => i18n.t(`requests:files.status.${status}`),
+);
 
 /**
  * What a merge brings, or brought. `branch`: the one that has its files, where they open.
@@ -1191,11 +1203,11 @@ function comparisonTabs(
   return [
     {
       value: "commits",
-      label: "Commits",
+      label: i18n.t("requests:commits.title"),
       count: compared.commits.total,
       content:
         compared.commits.total === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun commit à apporter.</p>
+          <p className="text-sm text-muted-foreground">{i18n.t("requests:commits.none")}</p>
         ) : (
           <>
             <ul className="flex flex-col divide-y rounded-xl border bg-card">
@@ -1217,11 +1229,11 @@ function comparisonTabs(
     },
     {
       value: "files",
-      label: "Fichiers",
+      label: i18n.t("requests:files.title"),
       count: compared.files.total,
       content:
         compared.files.total === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun fichier changé.</p>
+          <p className="text-sm text-muted-foreground">{i18n.t("requests:files.none")}</p>
         ) : (
           <>
             <ul className="flex flex-col divide-y rounded-xl border bg-card">
@@ -1241,11 +1253,11 @@ function comparisonTabs(
     },
     {
       value: "migrations",
-      label: "Migrations",
+      label: i18n.t("requests:migrations.title"),
       count: compared.migrations.length,
       content:
         compared.migrations.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucune migration que la cible n'ait pas.</p>
+          <p className="text-sm text-muted-foreground">{i18n.t("requests:migrations.none")}</p>
         ) : (
           <>
             {migrationCheck}
@@ -1260,7 +1272,7 @@ function comparisonTabs(
                   </Link>
                   {migration.unread === true && (
                     <p className="text-muted-foreground">
-                      Trop grande pour être lue : ouvrez-la avant de fusionner.
+                      {i18n.t("requests:migrations.tooLarge")}
                     </p>
                   )}
                   {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
@@ -1296,6 +1308,7 @@ function MigrationSql({
   branch: string;
   path: string;
 }) {
+  const { t } = useTranslation("requests");
   const file = useReadRepositoryFile(
     project.id,
     { branch, path, commit: compared.source.head },
@@ -1304,16 +1317,16 @@ function MigrationSql({
   if (file.data === undefined) {
     return file.isError ? (
       <LoadError onRetry={() => void file.refetch()}>
-        Le SQL de cette migration n'a pas pu se lire. {repositoryRefusal(file.error)}
+        {t("migrations.unread", { reason: repositoryRefusal(file.error) })}
       </LoadError>
     ) : (
-      <p className="text-muted-foreground">Lecture du SQL…</p>
+      <p className="text-muted-foreground">{t("migrations.readingSql")}</p>
     );
   }
   return (
     <pre
       role="group"
-      aria-label={`SQL de ${path}`}
+      aria-label={t("migrations.sqlOf", { path })}
       // Reached by the keyboard: a long one scrolls in its frame.
       tabIndex={0}
       className="max-h-80 overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
@@ -1347,17 +1360,17 @@ function useMigrationCheck(project: Project, request: MergeRequest, compared?: B
 
 /** The migration that will not apply, if the replay found one: before the merge, and as it is made. */
 function FailingMigration({ check, target }: { check: MigrationCheck; target: string }) {
+  const { t } = useTranslation("requests");
   if (check.state !== "failed") return null;
-  const path = <code className="font-mono break-all">{check.path}</code>;
-  return check.on === "new" ? (
+  const values = { path: check.path, target, message: check.message };
+  return (
     <p className="text-sm text-destructive">
-      La migration {path} s'applique à la base de {target}, mais pas à une base neuve, où les dates
-      les rangent autrement : « {check.message} ». Corrigez-la sur la source avant de fusionner.
-    </p>
-  ) : (
-    <p className="text-sm text-destructive">
-      La migration {path} ne s'appliquera pas à la base de {target} : « {check.message} ».
-      Corrigez-la sur la source avant de fusionner : le déploiement échouerait.
+      <Trans
+        t={t}
+        i18nKey={check.on === "new" ? "migrations.failsOnNew" : "migrations.fails"}
+        values={values}
+        components={{ code: <code className="font-mono break-all" /> }}
+      />
     </p>
   );
 }
@@ -1370,33 +1383,34 @@ function MigrationCheckLine({
   query: ReturnType<typeof useMigrationCheck>;
   target: string;
 }) {
+  const { t } = useTranslation("requests");
   const check = query.data;
   if (check === undefined) {
     if (query.isError) {
       return (
         <p className="text-sm text-muted-foreground">
-          Elles n'ont pas pu être vérifiées. {repositoryRefusal(query.error)}
+          {t("migrations.unchecked", { reason: repositoryRefusal(query.error) })}
         </p>
       );
     }
     return query.fetchStatus === "idle" ? null : (
       <p role="status" className="text-sm text-muted-foreground">
-        Rejeu sur une base vide…
+        {t("migrations.replaying")}
       </p>
     );
   }
   switch (check.state) {
     case "passed":
-      return (
-        <p className="text-sm">
-          Rejouées sur une base vide après celles de {target}, elles s'appliquent toutes.
-        </p>
-      );
+      return <p className="text-sm">{t("migrations.apply", { target })}</p>;
     case "unknown":
       return (
         <p className="text-sm text-muted-foreground">
-          Elles n'ont pas pu être vérifiées : le rejeu s'arrête à{" "}
-          <code className="font-mono break-all">{check.path}</code>, « {check.message} ».
+          <Trans
+            t={t}
+            i18nKey="migrations.stopped"
+            values={{ path: check.path, message: check.message }}
+            components={{ code: <code className="font-mono break-all" /> }}
+          />
         </p>
       );
     default:
@@ -1409,6 +1423,7 @@ type Warning = BranchComparison["migrations"][number]["warnings"][number];
 
 /** What a migration may do to the rows already there (J33): the words of the editor's badge. */
 function Warnings({ warnings }: { warnings: Warning[] }) {
+  const { t } = useTranslation(["requests", "common"]);
   return (
     <ul className="flex list-disc flex-col gap-0.5 pl-5 text-muted-foreground">
       {warnings.map((warning) => (
@@ -1417,8 +1432,10 @@ function Warnings({ warnings }: { warnings: Warning[] }) {
         >
           <code className="font-mono text-foreground">
             {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
-          </code>{" "}
-          : {WARNING_TEXT[warning.kind](warning.table, warning.constraint)}
+          </code>
+          {t("common:afterLabel", {
+            text: WARNING_TEXT[warning.kind](warning.table, warning.constraint),
+          })}
         </li>
       ))}
     </ul>
@@ -1429,27 +1446,29 @@ function Warnings({ warnings }: { warnings: Warning[] }) {
 function typeHint(name: string) {
   const capitals = name.match(/\p{Lu}/gu)?.length ?? 0;
   return capitals === 0
-    ? `Tapez ${name}.`
-    : `Tapez ${name}, avec ${capitals > 1 ? "ses majuscules" : "sa majuscule"}.`;
+    ? i18n.t("requests:merge.type", { name })
+    : i18n.t("requests:merge.typeCapitals", { name, count: capitals });
 }
 
 /** Why a merge was refused, and what the page did about it. */
 function mergeRefusal(error: unknown) {
   switch ((error as { info?: { problem?: string } }).info?.problem) {
     case "branch_moved":
-      return "Une des branches a changé depuis la lecture : la page les a relues, vérifiez avant de fusionner de nouveau.";
+      return i18n.t("requests:refused.branchMoved");
     case "remote_moved":
-      return "La branche a changé sur le dépôt distant : l'outil l'a récupérée, et la page l'a relue. Vérifiez avant de fusionner de nouveau.";
+      return i18n.t("requests:refused.remoteMoved");
     case "remote_refused":
-      return "Le dépôt distant a refusé la branche fusionnée : rien n'est fusionné. Ses règles (un hook, une protection) disent pourquoi.";
+      return i18n.t("requests:refused.remoteRefused");
     case "merge_conflict":
-      return "Des fichiers changent des deux côtés : la fusion n'a rien écrit.";
+      return i18n.t("requests:refused.conflict");
     case "merge_request_closed":
-      return "Cette demande est déjà fusionnée ou fermée : la page l'a relue.";
+      return i18n.t("requests:refused.closed");
     case "host_refused": {
       // Merge commits not allowed, a review required…: its words, and where to change its rules.
       const said = (error as { info?: { said?: string } }).info?.said;
-      return `L'hébergeur a refusé la fusion${said ? ` : « ${said} »` : ""}. Rien n'est fusionné : ses règles (protection de la branche, façons de fusionner permises) se changent dans les réglages du dépôt chez lui, ou la demande s'y fusionne.`;
+      return said
+        ? i18n.t("requests:refused.hostSaying", { said })
+        : i18n.t("requests:refused.host");
     }
     default:
       return repositoryRefusal(error);
@@ -1476,6 +1495,7 @@ function MergeButton({
   /** What the replay of its migrations said, once it did. */
   migrations: MigrationCheck | undefined;
 }) {
+  const { t } = useTranslation("requests");
   const id = useId();
   const queryClient = useQueryClient();
   const field = useRef<HTMLInputElement>(null);
@@ -1512,7 +1532,7 @@ function MergeButton({
           setOpen(true);
         }}
       >
-        <GitMerge aria-hidden /> Fusionner
+        <GitMerge aria-hidden /> {t("merge.action")}
       </Button>
       <DialogShell
         alert={environment !== undefined}
@@ -1560,7 +1580,7 @@ function MergeButton({
         >
           <div className="flex flex-col gap-1">
             <Dialog.Title className="text-base font-semibold">
-              Fusionner {request.source} dans {request.target} ?
+              {t("merge.title", { source: request.source, target: request.target })}
             </Dialog.Title>
             <p className="text-xs text-muted-foreground">
               #{request.number} · {request.title}
@@ -1569,12 +1589,14 @@ function MergeButton({
           <Dialog.Description className="text-sm">
             {MERGE_TEXT[comparison.state]}{" "}
             {comparison.commits.total > 0 &&
-              `${comparison.commits.total} commit${comparison.commits.total > 1 ? "s" : ""} entre${comparison.commits.total > 1 ? "nt" : ""} dans ${request.target}.`}
+              t("merge.commits", {
+                count: comparison.commits.total,
+                target: request.target,
+              })}
           </Dialog.Description>
           {checks?.status === "failed" && (
             <p className="text-sm text-destructive">
-              Les vérifications de {request.source} échouent sur ce commit : voyez l'onglet
-              Vérifications.
+              {t("merge.checksFail", { source: request.source })}
             </p>
           )}
           {migrations !== undefined && (
@@ -1582,14 +1604,16 @@ function MergeButton({
           )}
           {(warnings.length > 0 || unread.length > 0) && (
             <div className="flex flex-col gap-1 text-sm">
-              <p className="font-medium">
-                Les migrations qu'elle apporte peuvent toucher aux lignes :
-              </p>
+              <p className="font-medium">{t("merge.warnings")}</p>
               {warnings.length > 0 && <Warnings warnings={warnings} />}
               {unread.map((migration) => (
                 <p key={migration.path} className="text-muted-foreground">
-                  <code className="font-mono break-all">{migration.path}</code> n'a pas pu être lue
-                  : ouvrez-la avant de fusionner.
+                  <Trans
+                    t={t}
+                    i18nKey="merge.unread"
+                    values={{ path: migration.path }}
+                    components={{ code: <code className="font-mono break-all" /> }}
+                  />
                 </p>
               ))}
             </div>
@@ -1597,7 +1621,7 @@ function MergeButton({
           {authorMissing && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field>
-                <FieldLabel htmlFor={`${id}-name`}>Auteur</FieldLabel>
+                <FieldLabel htmlFor={`${id}-name`}>{t("author")}</FieldLabel>
                 <Input
                   id={`${id}-name`}
                   value={author.name}
@@ -1606,7 +1630,7 @@ function MergeButton({
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor={`${id}-email`}>E-mail de l'auteur</FieldLabel>
+                <FieldLabel htmlFor={`${id}-email`}>{t("email")}</FieldLabel>
                 <Input
                   id={`${id}-email`}
                   type="email"
@@ -1621,9 +1645,12 @@ function MergeButton({
             <Field>
               <FieldLabel htmlFor={`${id}-environment`}>
                 <span>
-                  {request.target} est la branche de {environment.name}. Pour confirmer, tapez le
-                  nom de l'environnement :{" "}
-                  <strong className="font-semibold">{environment.name}</strong>
+                  <Trans
+                    t={t}
+                    i18nKey="merge.confirm"
+                    values={{ target: request.target, environment: environment.name }}
+                    components={{ b: <strong className="font-semibold" /> }}
+                  />
                 </span>
               </FieldLabel>
               <Input
@@ -1641,17 +1668,13 @@ function MergeButton({
           {failure !== undefined && <Failure>{failure}</Failure>}
           <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
             <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
-              Retour
+              {t("back")}
             </Dialog.Close>
             <Button type="submit" disabled={!exact || busy}>
-              {busy ? "Fusion…" : "Fusionner"}
+              {busy ? t("merge.merging") : t("merge.action")}
             </Button>
           </div>
-          {!exact && (
-            <p className="text-xs text-muted-foreground">
-              Le bouton s'active quand le nom est tapé en entier.
-            </p>
-          )}
+          {!exact && <p className="text-xs text-muted-foreground">{t("merge.typeAll")}</p>}
         </form>
       </DialogShell>
     </>
@@ -1660,6 +1683,7 @@ function MergeButton({
 
 /** « Fermer »: the request stays in the list, closed; it does not open again. */
 function CloseButton({ project, request }: { project: Project; request: MergeRequest }) {
+  const { t } = useTranslation("requests");
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -1673,7 +1697,7 @@ function CloseButton({ project, request }: { project: Project; request: MergeReq
           setOpen(true);
         }}
       >
-        Fermer
+        {t("close.action")}
       </Button>
       <DialogShell
         open={open}
@@ -1684,16 +1708,13 @@ function CloseButton({ project, request }: { project: Project; request: MergeReq
       >
         <div className="flex flex-col gap-4">
           <Dialog.Title className="text-base font-semibold">
-            Fermer la demande #{request.number} ?
+            {t("close.title", { number: request.number })}
           </Dialog.Title>
-          <Dialog.Description className="text-sm">
-            Elle reste dans la liste, fermée, et ne se rouvre pas : ouvrez-en une autre au besoin.
-            Les branches ne changent pas.
-          </Dialog.Description>
+          <Dialog.Description className="text-sm">{t("close.hint")}</Dialog.Description>
           {failure !== undefined && <Failure>{failure}</Failure>}
           <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
             <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
-              Retour
+              {t("back")}
             </Dialog.Close>
             <Button
               disabled={busy}
@@ -1720,7 +1741,7 @@ function CloseButton({ project, request }: { project: Project; request: MergeReq
                 }
               }}
             >
-              {busy ? "Fermeture…" : "Fermer la demande"}
+              {busy ? t("close.closing") : t("close.submit")}
             </Button>
           </div>
         </div>
@@ -1741,6 +1762,7 @@ export function PromotionCard({
   project: Project;
   environment: Project["environments"][number];
 }) {
+  const { t } = useTranslation("requests");
   const id = useId();
   const promotion = promotionInto(project, environment);
   const repository = useGetRepository(project.id, { query: { enabled: promotion !== null } });
@@ -1770,7 +1792,7 @@ export function PromotionCard({
         {...mergeRequestLink(project.slug, open.number)}
         className={buttonVariants({ variant: "outline" })}
       >
-        Voir la promotion #{open.number}
+        {t("promotion.see", { number: open.number })}
       </Link>
     );
   } else if (names !== undefined && !names.includes(source)) {
@@ -1778,8 +1800,13 @@ export function PromotionCard({
     const before = promotionInto(project, origin);
     action = (
       <p className="text-sm text-muted-foreground">
-        La branche {source} n'existe pas encore
-        {before === null ? "." : ` : promouvez d'abord ${before.source} vers ${origin.name}.`}
+        {before === null
+          ? t("promotion.noSource", { source })
+          : t("promotion.promoteFirst", {
+              source,
+              before: before.source,
+              environment: origin.name,
+            })}
       </p>
     );
   } else if (held === "mirror" && absent) {
@@ -1787,7 +1814,8 @@ export function PromotionCard({
   } else if (names !== undefined) {
     action = (
       <Button onClick={() => setCreating(true)}>
-        <GitPullRequest aria-hidden /> Promouvoir {source} vers {environment.name}
+        <GitPullRequest aria-hidden />{" "}
+        {t("promotion.open", { source, environment: environment.name })}
       </Button>
     );
   }
@@ -1798,19 +1826,17 @@ export function PromotionCard({
     >
       <div className="flex min-w-0 flex-col gap-1">
         <h2 id={`${id}-title`} className="text-base font-semibold">
-          Promotion
+          {t("promotion.title")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {environment.name} suit la branche <code className="font-mono">{target}</code>
-          {absent ? ", qui n'existe pas encore : la première promotion la crée" : ""}. Une promotion
-          y fait entrer <code className="font-mono">{source}</code>, la branche de {origin.name},
-          par une demande de fusion. Elle ne déploie rien.
+          <Trans
+            t={t}
+            i18nKey={absent ? "promotion.hintAbsent" : "promotion.hint"}
+            values={{ environment: environment.name, target, source, origin: origin.name }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         </p>
-        {same && (
-          <p className="text-sm">
-            Rien à promouvoir pour l'instant : {target} est au même commit que {source}.
-          </p>
-        )}
+        {same && <p className="text-sm">{t("promotion.nothing", { target, source })}</p>}
       </div>
       {action !== null && <div className="shrink-0">{action}</div>}
       {read.workspace !== null && (
@@ -1841,6 +1867,7 @@ function CreateTarget({
   source: string;
   target: string;
 }) {
+  const { t } = useTranslation("requests");
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -1863,7 +1890,7 @@ function CreateTarget({
           }
         }}
       >
-        <GitBranch aria-hidden /> Créer {target} au commit de {source}
+        <GitBranch aria-hidden /> {t("promotion.create", { target, source })}
       </Button>
       {failure !== undefined && <Failure>{failure}</Failure>}
     </div>

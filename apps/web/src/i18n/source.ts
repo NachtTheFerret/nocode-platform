@@ -10,6 +10,7 @@ import flow from "../locales/en/flow.json";
 import monitoring from "../locales/en/monitoring.json";
 import projects from "../locales/en/projects.json";
 import repository from "../locales/en/repository.json";
+import requests from "../locales/en/requests.json";
 import routes from "../locales/en/routes.json";
 import run from "../locales/en/run.json";
 import runs from "../locales/en/runs.json";
@@ -34,6 +35,7 @@ export const SOURCE_WORDS = {
   monitoring,
   projects,
   repository,
+  requests,
   routes,
   run,
   runs,

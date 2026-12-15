@@ -2507,9 +2507,12 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
 });
 
 describe("the drawer writes the values of a part (V3-valeur)", () => {
-  /** The emission of SHIP_ORDER, its drawer open: its field order_id is input.order_id. */
-  const emission = async () => {
-    const screen = await open();
+  /**
+   * The emission of SHIP_ORDER, its drawer open: its field order_id is input.order_id. In the page
+   * a test has `opened`, if any: a second one beside it would have the same buttons.
+   */
+  const emission = async (opened?: Awaited<ReturnType<typeof open>>) => {
+    const screen = opened ?? (await open());
     await screen.getByRole("button", { name: /^Émettre/ }).click();
     const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
     const sent = drawer.getByRole("region", { name: "Données envoyées" });
@@ -2559,7 +2562,7 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(getPreferences().editorView).toBe("code");
 
     await screen.getByRole("button", { name: "Pile", exact: true }).click();
-    const { orderId } = await emission();
+    const { orderId } = await emission(screen);
     await orderId.getByRole("button", { name: "Expression" }).click();
     await orderId.getByRole("button", { name: "Ouvrir dans le code" }).click();
     // `{ order_id: input.order_id }` of the emission: the caret before its value.

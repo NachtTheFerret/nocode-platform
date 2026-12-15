@@ -44,6 +44,7 @@ import {
 } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
+import { OneAtATime } from "#src/projects/one-at-a-time";
 import { HostClient, recognizeHost } from "#src/projects/repository-hosts";
 
 /**
@@ -87,8 +88,8 @@ const hostOf = (row: Row) =>
 export class RepositoryService {
   private readonly logger = new Logger(RepositoryService.name);
   private readonly base = existsSync(BUNDLED_BASE) ? BUNDLED_BASE : undefined;
-  /** The creation under way of each project, which the next one waits for. */
-  private readonly creating = new Map<string, Promise<unknown>>();
+  /** One creation at a time per project, from its check of the row to its insert. */
+  private readonly creations = new OneAtATime();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -254,31 +255,12 @@ export class RepositoryService {
   }
 
   /**
-   * One creation at a time per project, from its check of the row to its insert: each waits for
-   * the one before it to settle, whatever its outcome, as the locks of the executor do. Two
-   * projects never wait for each other.
-   */
-  private oneAtATime<T>(projectId: string, action: () => Promise<T>): Promise<T> {
-    const before = this.creating.get(projectId) ?? Promise.resolve();
-    const result = before.then(action, action);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.creating.set(projectId, tail);
-    void tail.then(() => {
-      if (this.creating.get(projectId) === tail) this.creating.delete(projectId);
-    });
-    return result;
-  }
-
-  /**
    * Gives a project its repository: a new monorepo, committed on `defaultBranch` and pushed to an
    * empty remote if one is given, or a remote as it is. A failure leaves no workspace behind; a
    * second request meanwhile waits, then finds the repository made (409).
    */
   create(projectId: string, body: z.output<typeof createRepositorySchema>) {
-    return this.oneAtATime(projectId, () => this.make(projectId, body));
+    return this.creations.run(projectId, () => this.make(projectId, body));
   }
 
   private async make(projectId: string, body: z.output<typeof createRepositorySchema>) {

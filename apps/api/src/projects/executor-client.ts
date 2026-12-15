@@ -273,10 +273,23 @@ export class ExecutorClient {
     return this.call<ExecutorWorkspace>("GET", projectId, "workspace");
   }
 
-  /** What merging `source` into `target` would do and bring (ADR 0029). */
-  compare(projectId: string, source: string, target: string) {
+  /**
+   * What merging `source` into `target` would do and bring (ADR 0029); `at` these commits, what
+   * their merge brought (a null target: it was absent).
+   */
+  compare(
+    projectId: string,
+    source: string,
+    target: string,
+    at?: { source: string; target: string | null },
+  ) {
     return this.call<BranchComparison>("GET", projectId, "comparison", {
-      query: { source, target },
+      query: {
+        source,
+        target,
+        ...(at && { sourceCommit: at.source }),
+        ...(at?.target && { targetCommit: at.target }),
+      },
     });
   }
 

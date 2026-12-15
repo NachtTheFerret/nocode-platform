@@ -219,7 +219,9 @@ export class MergeRequestsService {
 
   /**
    * What merging it would do and bring, read again each time: the branches move. A host's, on its
-   * branches as they are, taken first.
+   * branches as they are, taken first. One the tool merged: what it brought, at the commits both
+   * were at, whatever became of the branches since (409 `merge_not_kept` for one merged before
+   * they were kept).
    */
   async compare(projectId: string, number: number) {
     await this.repositories.existing(projectId);
@@ -230,7 +232,14 @@ export class MergeRequestsService {
       return this.executor.compare(projectId, request.source, request.target);
     }
     const row = await this.row(projectId, number);
-    return this.executor.compare(projectId, row.source, row.target);
+    if (row.state !== "merged") return this.executor.compare(projectId, row.source, row.target);
+    if (row.mergedSource === null) {
+      throw new ExecutorError(409, "merge_not_kept", `#${number} merged before this was kept`);
+    }
+    return this.executor.compare(projectId, row.source, row.target, {
+      source: row.mergedSource,
+      target: row.mergedTarget,
+    });
   }
 
   /**
@@ -276,6 +285,9 @@ export class MergeRequestsService {
         mergedByEmail: body.author.email,
         mergeCommit: merged.commit,
         mergeMethod: merged.method,
+        // The heads the merge was made on: the executor refuses any other.
+        mergedSource: body.expected.source,
+        mergedTarget: body.expected.target,
       })
       .where(eq(mergeRequestsTable.id, row.id))
       .returning();

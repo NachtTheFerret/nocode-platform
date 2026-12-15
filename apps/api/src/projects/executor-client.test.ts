@@ -164,6 +164,13 @@ describe("ExecutorClient", () => {
     expect(received.at(-1)?.url).toBe(
       `/v1/projects/${PROJECT}/comparison?source=dev&target=feature%2Fa+b`,
     );
+    // At the commits of a merge done; into a target that was absent, its source's alone.
+    const at = { source: "a".repeat(40), target: "b".repeat(40) };
+    const merged = `/v1/projects/${PROJECT}/comparison?source=dev&target=main&sourceCommit=${at.source}`;
+    await client.compare(PROJECT, "dev", "main", at);
+    expect(received.at(-1)?.url).toBe(`${merged}&targetCommit=${at.target}`);
+    await client.compare(PROJECT, "dev", "main", { ...at, target: null });
+    expect(received.at(-1)?.url).toBe(merged);
   });
 
   it("passes on what the executor refuses of the request", async () => {

@@ -9129,6 +9129,41 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     expect(again.body.commits.total).toBe(2);
   });
 
+  // A merged request compared its branches as they are: both have it all (test of 2026-12-15, K28).
+  it("keeps what a merged request brought, whatever its branches became (K28)", async () => {
+    const id = await project();
+    await change(id, "dev", { "a.ts": "a\n" }, "feat: a");
+    const before = { source: head(id, "dev"), target: head(id, "main") };
+    await open(id, "dev", "main").expect(201);
+    answered(await merge(id, 1), 200);
+    await change(id, "dev", { "b.ts": "b\n" }, "feat: b");
+
+    const compared = () => api().get(`/projects/${id}/merge-requests/1/comparison`);
+    expect((await compared().expect(200)).body).toMatchObject({
+      source: { name: "dev", head: before.source },
+      target: { name: "main", head: before.target },
+      state: "fast_forward",
+      commits: { total: 1, items: [{ subject: "feat: a" }] },
+      files: { total: 1, items: [{ path: "a.ts", status: "added" }] },
+    });
+
+    // Into a branch it made: from nothing.
+    await open(id, "dev", "staging").expect(201);
+    answered(await merge(id, 2), 200);
+    const created = await api().get(`/projects/${id}/merge-requests/2/comparison`).expect(200);
+    expect(created.body).toMatchObject({
+      target: { name: "staging", head: null },
+      state: "absent",
+    });
+
+    // Merged before the commits were kept: said, never guessed.
+    await db
+      .update(mergeRequestsTable)
+      .set({ mergedSource: null, mergedTarget: null })
+      .where(and(eq(mergeRequestsTable.projectId, id), eq(mergeRequestsTable.number, 1)));
+    expect((await compared().expect(409)).body).toMatchObject({ problem: "merge_not_kept" });
+  });
+
   it("fast-forwards the target, then checks it", async () => {
     const id = await project();
     await change(id, "dev", { "a.ts": "a\n" }, "feat: a");

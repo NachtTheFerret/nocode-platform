@@ -112,6 +112,32 @@ export type MergeInput = {
   author: { name: string; email: string };
 };
 
+/** What a branch made of a file in conflict: `binary` is not text, or too large to show. */
+export type ConflictSide = "text" | "binary" | "absent";
+
+/** A file two branches both changed, which git does not merge (K27). */
+export type ConflictFile = {
+  path: string;
+  /** In the commit both branches come from. */
+  base: ConflictSide;
+  source: ConflictSide;
+  target: ConflictSide;
+  /** False for what is not the matter of one file (a folder in place of a file, a double rename). */
+  settles: boolean;
+  /** The same while its three texts are. */
+  revision: string;
+};
+
+/** The conflicts of a merge settled: each file as a branch has it, or as the text given. */
+export type ResolutionInput = Omit<MergeInput, "expected"> & {
+  expected: { source: string; target: string };
+  files: {
+    path: string;
+    keep?: "source" | "target" | undefined;
+    content?: string | undefined;
+  }[];
+};
+
 export type GitOptions = {
   input?: string | Buffer;
   env?: Record<string, string>;
@@ -1352,6 +1378,155 @@ export class Repository {
     return { target, commit, previous: targetHead, method };
   }
 
+  /**
+   * The files that conflict when `source` is merged into `target` (K27): what each branch made of
+   * them, and whether the tool settles them, one file at a time. None: the merge has no conflict.
+   */
+  async conflicts(sourceName: string, targetName: string, maxBytes: number) {
+    const pair = await this.conflictsOf(sourceName, targetName);
+    const files: ConflictFile[] = [];
+    for (let at = 0; at < pair.files.length; at += CONFLICT_BATCH) {
+      const batch = pair.files.slice(at, at + CONFLICT_BATCH);
+      const texts = await this.readTexts(
+        batch.flatMap((file) =>
+          [file.base, file.source, file.target].map((side) => side?.blob ?? ZERO),
+        ),
+        maxBytes,
+      );
+      for (const [index, file] of batch.entries()) {
+        const { path, settles } = file;
+        const [base, source, target] = texts
+          .slice(index * 3, index * 3 + 3)
+          .map((text) => (text === null ? "absent" : isText(text) ? "text" : "binary"));
+        const revision = [file.base, file.source, file.target]
+          .map((side) => side?.blob.slice(0, 12) ?? "-")
+          .join(".");
+        files.push({ path, base: base!, source: source!, target: target!, settles, revision });
+      }
+    }
+    return {
+      source: { name: pair.source, head: pair.sourceHead },
+      target: { name: pair.target, head: pair.targetHead },
+      files,
+    };
+  }
+
+  /**
+   * One file in conflict: its text in the commit both branches come from and in each of them, null
+   * where it is not there or is not text; and both put together, git's marks around what differs,
+   * when the two have one.
+   */
+  async conflict(sourceName: string, targetName: string, path: string, maxBytes: number) {
+    const pair = await this.conflictsOf(sourceName, targetName);
+    const file = pair.files.find((one) => one.path === repoPath(path));
+    if (!file) throw new NotFound(`No conflict in ${path}`);
+    const [base, source, target] = (
+      await this.readTexts(
+        [file.base, file.source, file.target].map((side) => side?.blob ?? ZERO),
+        maxBytes,
+      )
+    ).map((text) => (isText(text) ? text : null));
+    let merged: string | null = null;
+    if (typeof source === "string" && typeof target === "string") {
+      const ancestor = file.base?.blob ?? (await this.writeText(""));
+      const { stdout } = await this.git(
+        [
+          "merge-file",
+          "-p",
+          "--object-id",
+          "-L",
+          pair.source,
+          "-L",
+          "base",
+          "-L",
+          pair.target,
+          file.source!.blob,
+          ancestor,
+          file.target!.blob,
+        ],
+        // Its exit code is the number of conflicts; a negative one, read as 255, is a failure.
+        { accept: (code) => code > 0 && code < 128 },
+      );
+      merged = stdout.toString();
+    }
+    return { path: file.path, base: base!, source: source!, target: target!, merged };
+  }
+
+  /**
+   * Settles the conflicts of a merge (K27): a merge commit of the target on the **source**, by the
+   * author, each file in conflict as chosen and all the others as git merged them. The merge the
+   * request asks for is then a fast-forward, and its target changed by nothing but it. Refused, with
+   * nothing written, when either branch moved, or while a file is left in conflict.
+   */
+  async resolveConflicts(input: ResolutionInput, publish?: Publish) {
+    const pair = await this.conflictsOf(input.source, input.target);
+    for (const [name, head, expected] of [
+      [pair.source, pair.sourceHead, input.expected.source],
+      [pair.target, pair.targetHead, input.expected.target],
+    ] as const) {
+      if (head !== objectId(expected)) {
+        throw new Conflict(`The branch ${name} moved: it is at ${head}`, "branch_moved");
+      }
+    }
+    if (pair.files.length === 0) {
+      throw new Conflict(
+        `Merging ${pair.source} into ${pair.target} has no conflict`,
+        "up_to_date",
+      );
+    }
+    const chosen = new Map(input.files.map((file) => [repoPath(file.path), file]));
+    if (chosen.size < input.files.length) throw new InvalidRequest("A file is settled twice");
+    const known = new Set(pair.files.map((file) => file.path));
+    const unknown = [...chosen.keys()].filter((path) => !known.has(path));
+    if (unknown.length > 0) throw new InvalidRequest(`No conflict in ${unknown.join(", ")}`);
+    const left = pair.files.filter((file) => !file.settles || !chosen.has(file.path));
+    if (left.length > 0) {
+      throw new Conflict(
+        `Merging ${pair.source} into ${pair.target} conflicts`,
+        "merge_conflict",
+        left.map((file) => file.path),
+      );
+    }
+    const blobs = await this.writeBlobs(
+      [...chosen].flatMap(([path, { content }]) =>
+        content === undefined ? [] : [{ path, content }],
+      ),
+    );
+    const lines = pair.files.map((file) => {
+      const blob = blobs.get(file.path);
+      const side = chosen.get(file.path)!.keep === "target" ? file.target : file.source;
+      if (blob !== undefined) {
+        return `${(file.source ?? file.target)!.mode} ${blob}\t${file.path}`;
+      }
+      return side === undefined
+        ? `0 ${ZERO}\t${file.path}`
+        : `${side.mode} ${side.blob}\t${file.path}`;
+    });
+    const index = join(this.dir, `nocode-index-${randomUUID()}`);
+    const env = { GIT_INDEX_FILE: index };
+    let tree: string;
+    try {
+      await this.git(["read-tree", pair.tree], { env });
+      await this.git(["update-index", "-z", "--index-info"], {
+        env,
+        input: `${lines.join("\0")}\0`,
+      });
+      tree = (await this.git(["write-tree"], { env })).stdout.toString().trim();
+    } finally {
+      await rm(index, { force: true });
+    }
+    const commit = await this.mergeCommit(tree, [pair.sourceHead, pair.targetHead], input);
+    try {
+      await this.move(pair.source, commit, pair.sourceHead, publish);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${pair.source} moved`, "branch_moved");
+      }
+      throw error;
+    }
+    return { branch: pair.source, commit, previous: pair.sourceHead };
+  }
+
   /** A merge commit of a tree, signed by the person who merges. */
   private async mergeCommit(
     tree: string,
@@ -1378,6 +1553,30 @@ export class Repository {
     return (await this.git(["hash-object", "-w", "--stdin"], { input: text })).stdout
       .toString()
       .trim();
+  }
+
+  /**
+   * The conflicts of `source` merged into `target`, as `git merge-tree` tells them: the entries of
+   * the index left unmerged (stage 1 the common ancestor, 2 the target, 3 the source), then why, in
+   * words of its own for each file.
+   */
+  private async conflictsOf(sourceName: string, targetName: string) {
+    const source = branchName(sourceName);
+    const target = branchName(targetName);
+    const sourceHead = await this.requireHead(source);
+    const targetHead = await this.requireHead(target);
+    if ((await this.mergeBase(targetHead, sourceHead)) === null) {
+      throw new Conflict(
+        `The branches ${source} and ${target} have no commit in common`,
+        "unrelated_histories",
+      );
+    }
+    const { stdout } = await this.git(
+      ["merge-tree", "--write-tree", "-z", "--messages", targetHead, sourceHead],
+      { accept: (code) => code === 1 },
+    );
+    const { tree, files } = unmergedOf(stdout.toString());
+    return { source, target, sourceHead, targetHead, tree, files };
   }
 
   /** The best commit two commits share, or null when their histories have none. */
@@ -1535,6 +1734,77 @@ export class Repository {
     );
     return paths.map((path, index) => ({ path, sql: texts[index] ?? null }));
   }
+}
+
+/** How many files in conflict have their texts read at a time. */
+const CONFLICT_BATCH = 20;
+
+/** A text a person reads: git calls binary what has a NUL. */
+const isText = (text: string | null | undefined) =>
+  typeof text === "string" && !text.includes("\0");
+
+/**
+ * The conflicts one choice settles: one path, as either branch has it or as a text. Of the others
+ * (a folder in place of a file, a file renamed twice), git makes several paths of one conflict.
+ */
+const SETTLED = new Set([
+  "CONFLICT (contents)",
+  "CONFLICT (binary)",
+  "CONFLICT (modify/delete)",
+  "CONFLICT (rename/delete)",
+]);
+
+/** A file, and not a link nor a submodule. */
+const FILE_MODES = new Set(["100644", "100755"]);
+
+type Side = { mode: string; blob: string };
+type Unmerged = {
+  path: string;
+  base: Side | undefined;
+  source: Side | undefined;
+  target: Side | undefined;
+  settles: boolean;
+};
+
+/**
+ * What `git merge-tree -z --messages` says: the tree, with the conflicts marked in it; the entries
+ * left unmerged, `<mode> <blob> <stage>\t<path>`; an empty field; then the messages, each the number
+ * of its paths, the paths, its kind and its text.
+ */
+function unmergedOf(output: string) {
+  const fields = output.split("\0");
+  const tree = objectId(fields[0]!);
+  const files = new Map<string, Unmerged>();
+  let at = 1;
+  for (; at < fields.length && fields[at] !== ""; at++) {
+    const [, mode, blob, stage, path] = /^(\d+) ([0-9a-f]+) ([123])\t([\s\S]+)$/.exec(fields[at]!)!;
+    const file = files.get(path!) ?? {
+      path: path!,
+      base: undefined,
+      source: undefined,
+      target: undefined,
+      settles: true,
+    };
+    const side = { mode: mode!, blob: blob! };
+    if (stage === "1") file.base = side;
+    else if (stage === "2") file.target = side;
+    else file.source = side;
+    if (!FILE_MODES.has(mode!)) file.settles = false;
+    files.set(path!, file);
+  }
+  for (at += 1; at < fields.length && fields[at] !== "";) {
+    const count = Number(fields[at]);
+    const paths = fields.slice(at + 1, at + 1 + count);
+    const kind = fields[at + 1 + count]!;
+    if (kind.startsWith("CONFLICT") && !SETTLED.has(kind)) {
+      for (const path of paths) {
+        const file = files.get(path);
+        if (file) file.settles = false;
+      }
+    }
+    at += count + 3;
+  }
+  return { tree, files: [...files.values()] };
 }
 
 /** The arguments of `git log` that leave out what any branch but `name` has. */

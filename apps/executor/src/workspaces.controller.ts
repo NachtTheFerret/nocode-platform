@@ -204,6 +204,8 @@ const mergedBranchesSchema = z.object({
   target: z.string().min(1).max(200),
 });
 
+const conflictSchema = mergedBranchesSchema.extend({ path: z.string().min(1).max(1000) });
+
 /**
  * Two branches: what merging the source into the target would do (ADR 0029); or, given the commits
  * both were at, what their merge brought. No `targetCommit` beside `sourceCommit`: the target was
@@ -228,6 +230,25 @@ const branchMergeSchema = mergedBranchesSchema.extend({
     email: z.string().trim().min(3).max(320),
   }),
   token: z.string().min(1).max(4096).optional(),
+});
+
+/**
+ * The conflicts of a merge settled (K27): each file as the source or the target has it, deleted if
+ * that branch deleted it, or a text.
+ */
+const conflictResolutionSchema = branchMergeSchema.extend({
+  expected: z.object({ source: commitId, target: commitId }),
+  files: z
+    .array(
+      z.union([
+        z.strictObject({
+          path: z.string().min(1).max(1000),
+          keep: z.enum(["source", "target"]),
+        }),
+        z.strictObject({ path: z.string().min(1).max(1000), content: z.string() }),
+      ]),
+    )
+    .max(1000),
 });
 
 const jobSchema = z.discriminatedUnion("kind", [
@@ -461,6 +482,34 @@ export class WorkspacesController {
     @Query({ schema: mergedBranchesSchema }) query: z.output<typeof mergedBranchesSchema>,
   ) {
     return this.workspaces.checkMigrations(projectId, query);
+  }
+
+  /** The files that conflict when a branch is merged into another: none when it merges. */
+  @Get("conflicts")
+  conflicts(
+    @Param("projectId") projectId: string,
+    @Query({ schema: mergedBranchesSchema }) query: z.output<typeof mergedBranchesSchema>,
+  ) {
+    return this.workspaces.conflicts(projectId, query);
+  }
+
+  /** One of them: its text in each branch, and both put together with git's marks. */
+  @Get("conflicts/file")
+  conflict(
+    @Param("projectId") projectId: string,
+    @Query({ schema: conflictSchema }) query: z.output<typeof conflictSchema>,
+  ) {
+    return this.workspaces.conflict(projectId, query);
+  }
+
+  /** Settles them by a merge commit of the target on the source, which is pushed. */
+  @Post("conflict-resolutions")
+  @HttpCode(201)
+  resolveConflicts(
+    @Param("projectId") projectId: string,
+    @Body({ schema: conflictResolutionSchema }) body: z.output<typeof conflictResolutionSchema>,
+  ) {
+    return this.workspaces.resolveConflicts(projectId, body);
   }
 
   /** Merges a branch into another: a fast-forward, or a merge commit; then the target is pushed. */

@@ -719,3 +719,263 @@ describe("the migrations a merge would leave (K29)", { timeout: 30_000 }, () => 
     expect((await check(id, "ailleurs", "main").expect(409)).body.code).toBe("unrelated_histories");
   });
 });
+
+describe("the resolution of conflicts (K27)", { timeout: 20_000 }, () => {
+  const REVISION = expect.stringMatching(/^(?:(?:[0-9a-f]{12}|-)(?:\.|$)){3}/);
+  const conflicts = (id: string, source: string, target: string) =>
+    api("get", `/v1/projects/${id}/conflicts`).query({ source, target });
+  const conflict = (id: string, source: string, target: string, path: string) =>
+    api("get", `/v1/projects/${id}/conflicts/file`).query({ source, target, path });
+  const resolve = async (
+    id: string,
+    source: string,
+    target: string,
+    files: Record<string, unknown>[],
+    expected?: { source: string; target: string },
+  ) => {
+    const heads = expected ?? { source: await head(id, source), target: await head(id, target) };
+    const response = await api("post", `/v1/projects/${id}/conflict-resolutions`).send({
+      source,
+      target,
+      expected: heads,
+      files,
+      message: `Merge branch '${target}' into ${source}`,
+      author: merger,
+    });
+    return response;
+  };
+
+  /** `dev` and `main`, each changing the same files, and one of its own. */
+  async function apart() {
+    const id = await project({
+      "a.ts": "one\ntwo\nthree\n",
+      "gone.ts": "kept here\n",
+      "lost.ts": "kept there\n",
+      "same.ts": "same\n",
+    });
+    await branch(id, "dev", "main");
+    const dev = await change(id, "dev", undefined, {
+      "a.ts": "one\ntwo, on dev\nthree\n",
+      "gone.ts": "kept here, on dev\n",
+      "lost.ts": null,
+      "new.ts": "of dev\n",
+      "dev.ts": "dev alone\n",
+    });
+    const main = await change(id, "main", undefined, {
+      "a.ts": "one\ntwo, on main\nthree\n",
+      "gone.ts": null,
+      "lost.ts": "kept there, on main\n",
+      "new.ts": "of main\n",
+      "main.ts": "main alone\n",
+    });
+    return { id, dev, main };
+  }
+
+  it("gives the files in conflict, what each branch made of them, and both texts", async () => {
+    const { id, dev, main } = await apart();
+    const { body } = await conflicts(id, "dev", "main").expect(200);
+    expect(body).toEqual({
+      source: { name: "dev", head: dev },
+      target: { name: "main", head: main },
+      files: [
+        {
+          path: "a.ts",
+          base: "text",
+          source: "text",
+          target: "text",
+          settles: true,
+          revision: REVISION,
+        },
+        {
+          path: "gone.ts",
+          base: "text",
+          source: "text",
+          target: "absent",
+          settles: true,
+          revision: REVISION,
+        },
+        {
+          path: "lost.ts",
+          base: "text",
+          source: "absent",
+          target: "text",
+          settles: true,
+          revision: REVISION,
+        },
+        {
+          path: "new.ts",
+          base: "absent",
+          source: "text",
+          target: "text",
+          settles: true,
+          revision: REVISION,
+        },
+      ],
+    });
+
+    expect((await conflict(id, "dev", "main", "a.ts").expect(200)).body).toEqual({
+      path: "a.ts",
+      base: "one\ntwo\nthree\n",
+      source: "one\ntwo, on dev\nthree\n",
+      target: "one\ntwo, on main\nthree\n",
+      merged: "one\n<<<<<<< dev\ntwo, on dev\n=======\ntwo, on main\n>>>>>>> main\nthree\n",
+    });
+    expect((await conflict(id, "dev", "main", "gone.ts").expect(200)).body).toEqual({
+      path: "gone.ts",
+      base: "kept here\n",
+      source: "kept here, on dev\n",
+      target: null,
+      merged: null,
+    });
+    expect((await conflict(id, "dev", "main", "new.ts").expect(200)).body.merged).toContain(
+      "<<<<<<< dev\nof dev\n=======\nof main\n>>>>>>> main\n",
+    );
+    // No conflict there, or none at all.
+    await conflict(id, "dev", "main", "same.ts").expect(404);
+    await branch(id, "copie", "main");
+    expect((await conflicts(id, "copie", "main").expect(200)).body.files).toEqual([]);
+  });
+
+  it("makes a merge commit of the target on the source, with each file as chosen; the request then goes forward", async () => {
+    const { id, dev, main } = await apart();
+    const body = answered(
+      await resolve(id, "dev", "main", [
+        { path: "a.ts", content: "one\ntwo, on both\nthree\n" },
+        { path: "gone.ts", keep: "source" },
+        { path: "lost.ts", keep: "source" },
+        { path: "new.ts", keep: "target" },
+      ]),
+      201,
+    );
+    expect(body).toEqual({
+      branch: "dev",
+      commit: expect.stringMatching(SHA),
+      previous: dev,
+      pushed: false,
+    });
+    expect(await head(id, "dev")).toBe(body.commit);
+    expect(await head(id, "main")).toBe(main);
+    expect(await inRepository(id, ["log", "-1", "--format=%P|%an|%s", "dev"])).toBe(
+      `${dev} ${main}|Grace|Merge branch 'main' into dev`,
+    );
+    const text = (path: string) => inRepository(id, ["show", `dev:${path}`]);
+    expect(await text("a.ts")).toBe("one\ntwo, on both\nthree");
+    expect(await text("gone.ts")).toBe("kept here, on dev");
+    expect(await text("new.ts")).toBe("of main");
+    expect((await inRepository(id, ["ls-tree", "--name-only", "dev"])).split("\n")).toEqual([
+      "a.ts",
+      "dev.ts",
+      "gone.ts",
+      "main.ts",
+      "new.ts",
+      "same.ts",
+    ]);
+    expect((await compare(id, "dev", "main").expect(200)).body.state).toBe("fast_forward");
+  });
+
+  it("refuses a file left in conflict, one that is in none, a branch that moved and a merge with none", async () => {
+    const { id, dev, main } = await apart();
+    const all = [
+      { path: "a.ts", keep: "source" },
+      { path: "gone.ts", keep: "target" },
+      { path: "lost.ts", keep: "target" },
+      { path: "new.ts", keep: "source" },
+    ];
+    const left = answered(await resolve(id, "dev", "main", all.slice(1)), 409);
+    expect(left).toMatchObject({ code: "merge_conflict", paths: ["a.ts"] });
+    answered(await resolve(id, "dev", "main", [...all, { path: "same.ts", keep: "source" }]), 400);
+    answered(await resolve(id, "dev", "main", [...all, all[0]!]), 400);
+    answered(await resolve(id, "dev", "main", [{ path: "a.ts" }, ...all.slice(1)]), 400);
+
+    const moved = await change(id, "main", undefined, { "z.ts": "z\n" });
+    expect(
+      answered(await resolve(id, "dev", "main", all, { source: dev, target: main }), 409),
+    ).toEqual(expect.objectContaining({ code: "branch_moved" }));
+    expect(await head(id, "dev")).toBe(dev);
+    const body = answered(
+      await resolve(id, "dev", "main", all, { source: dev, target: moved }),
+      201,
+    );
+    expect(
+      (await inRepository(id, ["ls-tree", "--name-only", body.commit])).split("\n"),
+    ).not.toContain("gone.ts");
+    // Nothing in conflict any more: there is nothing to settle.
+    expect(answered(await resolve(id, "dev", "main", []), 409).code).toBe("up_to_date");
+  });
+
+  it("keeps a binary file of either branch, and says the conflicts that are not of one file", async () => {
+    const id = await project({ "logo.bin": "\0start", "guide.md": "guide\n" });
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, {
+      "logo.bin": "\0dev",
+      "guide.md": null,
+      "guide.md/a": "a\n",
+    });
+    await change(id, "main", undefined, { "logo.bin": "\0main", "guide.md": "guide, on main\n" });
+    const { body } = await conflicts(id, "dev", "main").expect(200);
+    expect(body.files).toContainEqual({
+      path: "logo.bin",
+      base: "binary",
+      source: "binary",
+      target: "binary",
+      settles: true,
+      revision: REVISION,
+    });
+    const folder = (body.files as { path: string; settles: boolean }[]).find(
+      (file) => file.path !== "logo.bin",
+    );
+    expect(folder).toMatchObject({ settles: false });
+    expect((await conflict(id, "dev", "main", "logo.bin").expect(200)).body).toEqual({
+      path: "logo.bin",
+      base: null,
+      source: null,
+      target: null,
+      merged: null,
+    });
+    const refused = answered(
+      await resolve(id, "dev", "main", [
+        { path: "logo.bin", keep: "target" },
+        { path: folder!.path, keep: "source" },
+      ]),
+      409,
+    );
+    expect(refused).toMatchObject({ code: "merge_conflict", paths: [folder!.path] });
+
+    const other = await project({ "logo.bin": "\0start" });
+    await branch(other, "dev", "main");
+    await change(other, "dev", undefined, { "logo.bin": "\0dev" });
+    await change(other, "main", undefined, { "logo.bin": "\0main" });
+    answered(await resolve(other, "dev", "main", [{ path: "logo.bin", keep: "target" }]), 201);
+    expect(await inRepository(other, ["rev-parse", "dev:logo.bin"])).toBe(
+      await inRepository(other, ["rev-parse", "main:logo.bin"]),
+    );
+  });
+
+  it("pushes the source, which stays where it is when the remote refuses", async () => {
+    const { origin, work } = await server("conflits", { "a.ts": "a\n" });
+    await git(work, ["switch", "-c", "dev"]);
+    await writeFile(join(work, "a.ts"), "a, on dev\n");
+    await git(work, ["commit", "-am", "Dev"]);
+    await git(work, ["push", "origin", "dev"]);
+    await git(work, ["switch", "main"]);
+    await writeFile(join(work, "a.ts"), "a, on main\n");
+    await git(work, ["commit", "-am", "Main"]);
+    await git(work, ["push", "origin", "main"]);
+    const id = await project({}, origin);
+
+    // The remote moves on its side: its history wins.
+    await git(work, ["switch", "dev"]);
+    await writeFile(join(work, "b.ts"), "b\n");
+    await git(work, ["add", "-A"]);
+    await git(work, ["commit", "-m", "More"]);
+    await git(work, ["push", "origin", "dev"]);
+    const before = await head(id, "dev");
+    const files = [{ path: "a.ts", keep: "source" }];
+    expect(answered(await resolve(id, "dev", "main", files), 409).code).toBe("remote_moved");
+    expect(await head(id, "dev")).toBe(before);
+
+    await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
+    const body = answered(await resolve(id, "dev", "main", files), 201);
+    expect(await git(root, [`--git-dir=${origin}`, "rev-parse", "dev"])).toBe(body.commit);
+  });
+});

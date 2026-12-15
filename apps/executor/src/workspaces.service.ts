@@ -53,6 +53,7 @@ import {
   type RemoteAuth,
   Repository,
   type Change,
+  type ResolutionInput,
 } from "#src/repository";
 import { patternOf, type SearchQuery } from "#src/search";
 import { runSearch } from "#src/searcher";
@@ -1692,6 +1693,35 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       return this.published(repository, input.token, (publish) =>
         repository.mergeBranches(input, publish),
+      );
+    });
+  }
+
+  /** The files that conflict when a branch is merged into another (K27). */
+  conflicts(projectId: string, input: { source: string; target: string }) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.conflicts(input.source, input.target, MAX_FILE_BYTES);
+    });
+  }
+
+  /** One of them, with the texts of both branches. */
+  conflict(projectId: string, input: { source: string; target: string; path: string }) {
+    return this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.conflict(input.source, input.target, input.path, MAX_FILE_BYTES);
+    });
+  }
+
+  /**
+   * Settles the conflicts of a merge by a commit on the source, then pushed when the project has a
+   * remote: the source stays where it is when the push is refused.
+   */
+  resolveConflicts(projectId: string, input: ResolutionInput & { token?: string | undefined }) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return this.published(repository, input.token, (publish) =>
+        repository.resolveConflicts(input, publish),
       );
     });
   }

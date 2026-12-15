@@ -577,10 +577,12 @@ function commentsIn(text: string) {
   );
 }
 
+// Hundreds of edits each, formatted and read again: about 1 s alone, over 5 s on the machine of the
+// CI, which runs the other checks beside them.
 describe.each([
   ["the demo written by hand", demo],
   ["what the generator writes", generated],
-])("the writer on %s", (_name, corpus) => {
+])("the writer on %s", { timeout: 30_000 }, (_name, corpus) => {
   it("reads a corpus that is formatted, with workflows to edit", async () => {
     expect(corpus.length).toBeGreaterThan(5);
     for (const file of corpus) expect(await formatted(file, file.text)).toBe(file.text);

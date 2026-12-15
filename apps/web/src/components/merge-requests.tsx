@@ -997,6 +997,10 @@ function OpenRequest({
   );
 }
 
+/** The protected environment whose branch is merged into, if it is one's. */
+const protectedTarget = (project: Project, target: string) =>
+  project.environments.find((candidate) => candidate.protected && candidate.branch === target);
+
 /**
  * Reads what merging would do again once a branch moves. The tool writes the migration and the
  * lockfile of a commit seconds after it, so after a request opened on that commit: its page kept
@@ -1630,9 +1634,7 @@ function MergeButton({
   const [busy, setBusy] = useState(false);
   const heads = `${comparison.source.head} ${comparison.target.head}`;
   const said = failure ?? (busy || openedOn === heads ? undefined : t("merge.moved"));
-  const environment = project.environments.find(
-    (candidate) => candidate.protected && candidate.branch === request.target,
-  );
+  const environment = protectedTarget(project, request.target);
   const exact = environment === undefined || typed === environment.name;
   const warnings = comparison.migrations.flatMap((migration) => migration.warnings);
   const unread = comparison.migrations.filter((migration) => migration.unread === true);

@@ -33,8 +33,8 @@ export class BranchCommits {
     @Inject(DevService) private readonly dev: DevService,
   ) {}
 
-  /** A protected environment's branch is read only in the tool: no draft, no merge, no commit. */
-  async refuseProtected(projectId: string, branch: string) {
+  /** The name of the protected environment that runs a branch, if one does. */
+  private async protectedBy(projectId: string, branch: string) {
     const [environment] = await this.db
       .select({ name: environmentsTable.name })
       .from(environmentsTable)
@@ -46,13 +46,35 @@ export class BranchCommits {
         ),
       )
       .limit(1);
-    if (environment) {
+    return environment?.name;
+  }
+
+  /** A protected environment's branch is read only in the tool: no draft, no merge, no commit. */
+  async refuseProtected(projectId: string, branch: string) {
+    const environment = await this.protectedBy(projectId, branch);
+    if (environment !== undefined) {
       throw new ExecutorError(
         409,
         "branch_protected",
-        `The branch ${branch} is the one of ${environment.name}, which is protected`,
+        `The branch ${branch} is the one of ${environment}, which is protected`,
       );
     }
+  }
+
+  /**
+   * Writes the migration of the tables of a branch after a commit on it: asked first, and awaited
+   * (the executor answers at once with the job queued), it runs before the checks and Dev, which
+   * the executor runs one after the other: they read the branch with it. A failure to start it
+   * takes nothing from the commit.
+   */
+  async writeMigration(projectId: string, { branch, commit }: { branch: string; commit: string }) {
+    await bestEffort(this.logger, `Migrations of ${projectId} on ${branch} not started`, () =>
+      this.repositories.startMigrations(
+        projectId,
+        branch,
+        `chore: database migration (${commit.slice(0, 7)})`,
+      ),
+    );
   }
 
   /** A commit of the tool is on a branch: its lockfile, its migration, its checks, and Dev. */
@@ -73,16 +95,8 @@ export class BranchCommits {
     }
     if (paths.some((path) => SCHEMA_FILES.test(path))) {
       // Its tables changed: their migration is written and committed by the tool, as the board
-      // V3-nouvel-element said. Asked first, and awaited (the executor answers at once with the
-      // job queued), it runs before the checks and Dev, which the executor runs one after the
-      // other: they read the branch with it. A failure to start it takes nothing from the commit.
-      await bestEffort(this.logger, `Migrations of ${projectId} on ${branch} not started`, () =>
-        this.repositories.startMigrations(
-          projectId,
-          branch,
-          `chore: database migration (${commit.slice(0, 7)})`,
-        ),
-      );
+      // V3-nouvel-element said.
+      await this.writeMigration(projectId, { branch, commit });
     }
     // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
     // start it takes nothing from the commit.

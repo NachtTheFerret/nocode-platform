@@ -3,6 +3,7 @@ import { MAX_REWRITES } from "@repo/schemas";
 
 import { formatRepositoryFile, searchRepository } from "#src/api/generated/api";
 import { readShown, settledFile } from "#src/components/new-element";
+import { i18n } from "#src/i18n/i18n";
 
 // The imports a file moved from the explorer breaks, named again at its new place (F-deplacer):
 // the files that import it, found by a search of the branch, and its own imports, seen from its
@@ -79,7 +80,7 @@ export async function importRewrites(
   let imports = 0;
   for (const { path, settled } of read) {
     if ("failure" in settled) {
-      throw new MoveRefused(`Le brouillon de ${path} n'est pas encore enregistré.`);
+      throw new MoveRefused(i18n.t("editor:drafts.unsaved", { file: path }));
     }
     // A file a draft deletes, or no text: nothing to name again.
     if (!settled.shown) continue;
@@ -91,7 +92,7 @@ export async function importRewrites(
   }
   if (changed.length > MAX_REWRITES) {
     throw new MoveRefused(
-      `${changed.length} fichiers importent ce fichier : un déplacement en réécrit ${MAX_REWRITES} au plus.`,
+      i18n.t("editor:move.tooMany", { count: changed.length, most: MAX_REWRITES }),
     );
   }
   const rewrites = await Promise.all(

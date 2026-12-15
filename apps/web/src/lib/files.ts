@@ -1,3 +1,4 @@
+import { i18n } from "#src/i18n/i18n";
 // The files of a repository as the editor reads them: their language, why one is read only,
 // their names and folders. Paths are relative to the root of the repository, with `/`.
 
@@ -62,15 +63,19 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
   json: "JSON",
   yaml: "YAML",
   markdown: "Markdown",
-  env: "Variables d'environnement",
+  get env() {
+    return i18n.t("editor:files.environment");
+  },
   dockerfile: "Dockerfile",
   sql: "SQL",
   csv: "CSV",
-  text: "Texte",
+  get text() {
+    return i18n.t("editor:files.text");
+  },
 };
 
-/** Files a tool writes, by name, which the editor opens read only, and why. */
-const WRITTEN_BY = new Map([["pnpm-lock.yaml", "ce fichier est écrit par pnpm"]]);
+/** Files a tool writes, by name, which the editor opens read only, and the tool. */
+const WRITTEN_BY = new Map([["pnpm-lock.yaml", "pnpm"]]);
 
 /**
  * Files a tool generates, by path (ADR 0019): drizzle-kit's snapshots and journal, which it reads
@@ -78,15 +83,17 @@ const WRITTEN_BY = new Map([["pnpm-lock.yaml", "ce fichier est écrit par pnpm"]
  * migration's SQL is not one of them: it is fixed while no environment applied it (J33).
  */
 const GENERATED: [RegExp, string][] = [
-  [/(^|\/)migrations\/[^/]+\/(snapshot|_journal)\.json$/, "ce fichier est écrit par drizzle-kit"],
-  [/(^|\/)routeTree\.gen\.ts$/, "ce fichier est écrit par TanStack Router"],
-  [/(^|\/)src\/api\/generated\//, "ce fichier est écrit par orval"],
+  [/(^|\/)migrations\/[^/]+\/(snapshot|_journal)\.json$/, "drizzle-kit"],
+  [/(^|\/)routeTree\.gen\.ts$/, "TanStack Router"],
+  [/(^|\/)src\/api\/generated\//, "orval"],
 ];
 
 /** Why a file opens read only, or undefined when it can be changed. */
 export function readOnlyReason(path: string, type: "file" | "symlink" = "file") {
-  if (type === "symlink") return "c'est un lien symbolique";
-  return WRITTEN_BY.get(fileName(path)) ?? GENERATED.find(([pattern]) => pattern.test(path))?.[1];
+  if (type === "symlink") return i18n.t("editor:files.symlink");
+  const tool =
+    WRITTEN_BY.get(fileName(path)) ?? GENERATED.find(([pattern]) => pattern.test(path))?.[1];
+  return tool && i18n.t("editor:files.writtenBy", { tool });
 }
 
 /** A migration as drizzle-kit writes it: a folder of its own in a `migrations` folder. */
@@ -98,9 +105,7 @@ const MIGRATION = /(^|\/)migrations\/[^/]+\/migration\.sql$/;
  * and a migration that failed had to be rewritten by hand (test of 2026-12-14, J33).
  */
 export function migrationNote(path: string) {
-  return MIGRATION.test(path)
-    ? "Migration écrite par drizzle-kit au commit qui a changé les tables, et appliquée à chaque déploiement. Corrigez-la tant qu'aucun environnement ne l'a appliquée (une migration en échec ne l'est pas) ; ensuite, ne la modifiez plus : écrivez-en une nouvelle."
-    : undefined;
+  return MIGRATION.test(path) ? i18n.t("editor:files.migration") : undefined;
 }
 
 /**

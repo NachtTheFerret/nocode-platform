@@ -1,13 +1,13 @@
 import { useQueries } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { getReadRepositoryFileQueryOptions } from "#src/api/generated/api";
 import { IconButton } from "#src/components/ui/icon-button";
 import type { ReferenceList } from "#src/components/use-code-commands";
 import type { CodeLocation } from "#src/lib/code-locations";
 import { fileName } from "#src/lib/files";
-import { countOf } from "#src/lib/format";
 
 /** The line of a text, from 0, its indent left out. */
 const lineOf = (text: string | null | undefined, line: number) =>
@@ -35,6 +35,7 @@ export function ReferencesPanel({
   onOpen: (location: CodeLocation) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation("editor");
   const files = [...new Set(list.items.map((item) => item.path))];
   const others = files.filter((file) => file !== path);
   const reads = useQueries({
@@ -72,12 +73,21 @@ export function ReferencesPanel({
           tabIndex={-1}
           className="flex-1 text-sm font-semibold outline-none"
         >
-          Références de <code className="font-mono">{list.name}</code>{" "}
+          <Trans
+            t={t}
+            i18nKey="code.referencesOf"
+            values={{ name: list.name }}
+            components={{ code: <code className="font-mono" /> }}
+          />{" "}
           <span className="font-normal text-muted-foreground">
-            · {countOf(list.items.length, "référence")} dans {countOf(files.length, "fichier")}
+            ·{" "}
+            {t("code.referenceCount", {
+              count: list.items.length,
+              files: t("files.count", { count: files.length }),
+            })}
           </span>
         </h2>
-        <IconButton label="Fermer les références" onClick={onClose}>
+        <IconButton label={t("code.closeReferences")} onClick={onClose}>
           <X aria-hidden />
         </IconButton>
       </div>

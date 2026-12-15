@@ -1159,7 +1159,7 @@ describe("the drafts of the editor", () => {
     await screen.queryClient.invalidateQueries({
       queryKey: getListDraftsQueryKey(project.id, { branch: "main" }),
     });
-    await expect.element(screen.getByText(/^ce brouillon a été enregistré ailleurs/)).toBeVisible();
+    await expect.element(screen.getByText(/^Ce brouillon a été enregistré ailleurs/)).toBeVisible();
     // « Reprendre le brouillon enregistré » shows theirs, and drops what was typed here.
     const before = saves.length;
     await screen.getByRole("button", { name: "Reprendre le brouillon enregistré" }).click();

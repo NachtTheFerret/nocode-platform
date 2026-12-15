@@ -2,6 +2,9 @@
 // Code view and whatever else asks TypeScript for them. No CodeMirror here, so that a part of the
 // console that only asks does not pull the editor in.
 
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
+
 /** A position of the language server: a line, and a character in UTF-16. */
 export type Position = { line: number; character: number };
 
@@ -57,23 +60,28 @@ const KINDS: Record<number, CompletionKind> = {
  * an expression): a letter in a chip of the colour its code has, functions, names or types.
  */
 export const COMPLETION_ICONS = {
-  function: { letter: "ƒ", color: "var(--code-number)", name: "fonction" },
-  method: { letter: "m", color: "var(--code-number)", name: "méthode" },
-  property: { letter: "p", color: "var(--code-key)", name: "propriété" },
-  variable: { letter: "v", color: "var(--code-key)", name: "variable" },
-  constant: { letter: "c", color: "var(--code-key)", name: "constante" },
-  class: { letter: "C", color: "var(--code-literal)", name: "classe" },
-  interface: { letter: "I", color: "var(--code-literal)", name: "interface" },
-  type: { letter: "T", color: "var(--code-literal)", name: "type" },
-  enum: { letter: "E", color: "var(--code-literal)", name: "énumération" },
-  namespace: { letter: "N", color: "var(--code-literal)", name: "espace de noms" },
-  keyword: { letter: "k", color: "var(--muted-foreground)", name: "mot-clé" },
-  text: { letter: "t", color: "var(--muted-foreground)", name: "texte" },
-  file: { letter: "F", color: "var(--code-string)", name: "fichier" },
-  folder: { letter: "D", color: "var(--code-string)", name: "dossier" },
+  function: { letter: "ƒ", color: "var(--code-number)" },
+  method: { letter: "m", color: "var(--code-number)" },
+  property: { letter: "p", color: "var(--code-key)" },
+  variable: { letter: "v", color: "var(--code-key)" },
+  constant: { letter: "c", color: "var(--code-key)" },
+  class: { letter: "C", color: "var(--code-literal)" },
+  interface: { letter: "I", color: "var(--code-literal)" },
+  type: { letter: "T", color: "var(--code-literal)" },
+  enum: { letter: "E", color: "var(--code-literal)" },
+  namespace: { letter: "N", color: "var(--code-literal)" },
+  keyword: { letter: "k", color: "var(--muted-foreground)" },
+  text: { letter: "t", color: "var(--muted-foreground)" },
+  file: { letter: "F", color: "var(--code-string)" },
+  folder: { letter: "D", color: "var(--code-string)" },
 } as const;
 
 export type CompletionKind = keyof typeof COMPLETION_ICONS;
+
+/** Each kind in words. */
+export const COMPLETION_NAMES = wordsOf(Object.keys(COMPLETION_ICONS) as CompletionKind[], (kind) =>
+  i18n.t(`editor:completions.${kind}`),
+);
 
 /** The kind of an item by the number the protocol gives it; none for a kind it has no icon for. */
 export function completionKindOf(kind: number | undefined): CompletionKind | undefined {

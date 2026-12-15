@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { searchRepository } from "#src/api/generated/api";
 import type { RepositorySearchResult } from "#src/api/generated/api.schemas";
@@ -9,8 +10,8 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import type { CodeTarget } from "#src/components/use-code-commands";
+import { i18n } from "#src/i18n/i18n";
 import { fileName, folderOf } from "#src/lib/files";
-import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /** How the text is matched: each an option of the field, off at first. */
@@ -25,9 +26,9 @@ interface Options {
  * has the focus: the key, not the character, as Option and a letter types one on a Mac.
  */
 const OPTIONS = [
-  { name: "caseSensitive", text: "Aa", label: "Respecter la casse", code: "KeyC" },
-  { name: "wholeWord", text: "ab", label: "Mot entier", code: "KeyW" },
-  { name: "regex", text: ".*", label: "Expression régulière", code: "KeyR" },
+  { name: "caseSensitive", text: "Aa", code: "KeyC" },
+  { name: "wholeWord", text: "ab", code: "KeyW" },
+  { name: "regex", text: ".*", code: "KeyR" },
 ] as const;
 
 /** The longest text the server searches. */
@@ -72,6 +73,7 @@ export function SearchPanel({
   request: SearchRequest | undefined;
   onOpen: (path: string, at: CodeTarget) => void;
 }) {
+  const { t } = useTranslation("editor");
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
@@ -138,8 +140,8 @@ export function SearchPanel({
           <Input
             ref={field}
             type="search"
-            aria-label="Chercher dans les fichiers"
-            placeholder="Chercher"
+            aria-label={t("search.label")}
+            placeholder={t("search.placeholder")}
             maxLength={LONGEST}
             spellCheck={false}
             autoComplete="off"
@@ -153,8 +155,8 @@ export function SearchPanel({
           {OPTIONS.map((option) => (
             <IconButton
               key={option.name}
-              label={option.label}
-              title={`${option.label} (Alt ${option.code.slice(3)})`}
+              label={t(`search.options.${option.name}`)}
+              title={`${t(`search.options.${option.name}`)} (Alt ${option.code.slice(3)})`}
               aria-keyshortcuts={`Alt+${option.code.slice(3)}`}
               aria-pressed={options[option.name]}
               className="font-mono text-xs aria-pressed:bg-primary/15 aria-pressed:text-foreground aria-pressed:inset-ring-1 aria-pressed:inset-ring-primary/50"
@@ -180,7 +182,7 @@ export function SearchPanel({
       </div>
       {shown && shown.files.length > 0 && (
         <ul
-          aria-label="Lignes trouvées"
+          aria-label={t("search.lines")}
           className={cn(
             "min-h-0 flex-1 overflow-auto py-1 transition-opacity duration-fast",
             search.isPlaceholderData && "opacity-60",
@@ -222,36 +224,38 @@ function statusOf({
   shown: RepositorySearchResult | undefined;
 }) {
   if (query === "") {
-    return "Cherchez un texte dans les fichiers de la branche, brouillons compris.";
+    return i18n.t("editor:search.hint");
   }
   if (invalid !== undefined) {
-    return `Cette expression régulière ne se lit pas : ${invalid}`;
+    return i18n.t("editor:search.invalid", { reason: invalid });
   }
   if (!shown) {
     return search.isError
-      ? `La recherche a échoué. ${repositoryRefusal(search.error)}`
-      : "Recherche…";
+      ? i18n.t("editor:search.failed", { reason: repositoryRefusal(search.error) })
+      : i18n.t("editor:search.searching");
   }
   if (shown.timedOut) {
-    return "La recherche a pris plus de 5 secondes : elle s'est arrêtée. Précisez-la.";
+    return i18n.t("editor:search.timedOut");
   }
   if (shown.files.length === 0) {
-    return "Aucun résultat.";
+    return i18n.t("editor:search.none");
   }
   const found = shown.files.reduce(
     (sum, file) => sum + file.lines.reduce((count, line) => count + line.ranges.length, 0),
     0,
   );
-  return `${countOf(found, "résultat")} dans ${countOf(shown.files.length, "fichier")}`;
+  return i18n.t("editor:search.found", {
+    count: found,
+    files: i18n.t("editor:files.count", { count: shown.files.length }),
+  });
 }
 
 /** What the result leaves out: lines past the limit, files not read. */
 function Notices({ result }: { result: RepositorySearchResult }) {
+  const { t } = useTranslation("editor");
   const notes = [
-    result.truncated &&
-      "La recherche s'arrête à 2 000 lignes : précisez-la pour voir les suivantes.",
-    result.partial &&
-      "Des fichiers n'ont pas été lus : plus de 1 Mio chacun, ou au-delà de 5 000 fichiers.",
+    result.truncated && t("search.truncated"),
+    result.partial && t("search.partial"),
   ].filter((note) => note !== false);
   if (notes.length === 0) return null;
   return (
@@ -280,6 +284,7 @@ function FileResult({
   onToggle: () => void;
   onOpen: (path: string, at: CodeTarget) => void;
 }) {
+  const { t } = useTranslation("editor");
   const folder = folderOf(file.path);
   return (
     <li>
@@ -300,7 +305,9 @@ function FileResult({
         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="shrink-0">{fileName(file.path)}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{folder}</span>
-        {file.draft && <span className="shrink-0 text-xs text-status-waiting">brouillon</span>}
+        {file.draft && (
+          <span className="shrink-0 text-xs text-status-waiting">{t("drafts.one")}</span>
+        )}
         <span className="shrink-0 rounded bg-muted px-1.5 font-mono text-xs text-muted-foreground">
           {file.lines.length}
         </span>

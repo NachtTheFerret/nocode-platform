@@ -1,8 +1,9 @@
+import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
 // The test mode of the editor (ADR 0020, revised on 2026-12-09): the routes `/admin/v1/test` of
 // the APIs of the environment chosen, Local or Dev, called through the generated client. The API
 // of the tool relays them for Dev; this browser answers them for Local (`lib/local/relay.ts`), with
 // the key it keeps.
-import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 import { defaultEnvironmentOf } from "#src/lib/environment";
 import { type EnvironmentPlace, placeOf } from "#src/lib/links";
 import { getPreferences, type Preferences, setPreferences } from "#src/lib/preferences";
@@ -89,9 +90,9 @@ export function untestable(
     Partial<Pick<ProjectEnvironmentsItem, "deployedByTool" | "protected">>,
 ) {
   if (environment.deployedByTool && environment.protected) {
-    return `${environment.name} est protégé : le mode test, qui lance des runs et remet sa base à zéro, n'y tourne pas. Choisissez Local, ou retirez sa protection.`;
+    return i18n.t("testMode:why.protected", { name: environment.name });
   }
-  return `${environment.name} n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.`;
+  return i18n.t("testMode:why.deployed", { name: environment.name });
 }
 
 export function testedOf(
@@ -144,12 +145,12 @@ export function testModeClosed(error: unknown) {
  */
 export function closedText(environment: Pick<TestedEnvironment, "name" | "local">) {
   return environment.local
-    ? "Le mode test n'est pas ouvert dans Local : lancez le projet en développement (pnpm dev), sans ADMIN_TEST_MODE=off."
-    : `Le mode test de ${environment.name} n'est pas ouvert. Redéployez ${environment.name} depuis son tableau de bord : il l'ouvre en démarrant. S'il reste fermé, le code du projet est d'avant le réglage ADMIN_TEST_MODE et doit le reprendre.`;
+    ? i18n.t("testMode:why.closedLocal")
+    : i18n.t("testMode:why.closed", { name: environment.name });
 }
 
 /**
- * What a failure of the test mode says, in French: what the project or the tool said of it, or
+ * What a failure of the test mode says: what the project or the tool said of it, or
  * `fallback` for another one.
  */
 export function testFailure(
@@ -162,7 +163,9 @@ export function testFailure(
   const said = messageOf(error);
   const name = api?.name ?? environment.name;
   if (status === 400) {
-    return said === "" ? `${name} refuse ces valeurs.` : `${name} refuse : ${said}`;
+    return said === ""
+      ? i18n.t("testMode:why.badValues", { name })
+      : i18n.t("testMode:why.badValuesSaying", { name, reason: said });
   }
   if (status === 403) {
     // A Dev protected since the console last read it: the tool refuses it, as it is now.
@@ -173,34 +176,36 @@ export function testFailure(
     return closedText(environment);
   }
   if (status === 404 && said.startsWith("No API of this id")) {
-    return `${name} n'est pas déployée dans ${environment.name}.`;
+    return i18n.t("testMode:why.notDeployed", { name, environment: environment.name });
   }
   if (status === 404 && said.startsWith("No test mode")) {
-    return `${name} n'ouvre pas son mode test : ${said}`;
+    return i18n.t("testMode:why.notOpen", { name, reason: said });
   }
   const cut = status === 409 ? /^The workflow (.+) is disabled$/.exec(said)?.[1] : undefined;
   if (cut !== undefined) {
     return `${cut} est coupé dans ${environment.name} : réactivez-le pour qu'il prenne de nouveaux runs.`;
   }
   if (status === 404 || status === 409) {
-    return said === "" ? `${name} a répondu ${status}.` : `${name} a répondu ${status} : ${said}`;
+    return said === ""
+      ? i18n.t("testMode:why.status", { name, status })
+      : i18n.t("testMode:why.statusSaying", { name, status, reason: said });
   }
   const problem = problemOf(error);
   if (problem === "unreachable") {
     return environment.local && api
-      ? `${api.name} ne répond pas sur ${api.url} : lancez votre projet avec pnpm dev.`
-      : `${name} ne répond pas dans ${environment.name}.`;
+      ? i18n.t("testMode:why.unreachableLocal", { name: api.name, url: api.url })
+      : i18n.t("testMode:why.unreachable", { name, environment: environment.name });
   }
   if (problem === "refused" && environment.local) {
-    return `${name} refuse la clé de ce navigateur : reliez votre projet local de nouveau.`;
+    return i18n.t("testMode:why.refused", { name });
   }
   if (problem === "failed" && said.includes("a redirect")) {
     return environment.local && api
-      ? `${api.name} répond sur ${api.url} par une redirection, que le mode test ne suit pas : elle pourrait emporter la clé de ce navigateur. Donnez à Local l'adresse de l'API elle-même.`
-      : `${name} répond par une redirection, que le mode test ne suit pas.`;
+      ? i18n.t("testMode:why.redirectLocal", { name: api.name, url: api.url })
+      : i18n.t("testMode:why.redirect", { name });
   }
   if (problem === "outdated") {
-    return `${name} n'a pas de mode test : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 5 de l'API d'administration.`;
+    return i18n.t("testMode:why.outdated", { name });
   }
   return problem ? `${PROBLEM[problem]}.` : fallback;
 }

@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { repositoryPathSchema } from "@repo/schemas";
 import { FolderInput } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -44,6 +45,7 @@ export function MoveFileDialog({
   /** What takes the focus once it closes. */
   finalFocus?: Dialog.Popup.Props["finalFocus"];
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const id = useId();
   const [folder, setFolder] = useState(folderOf(path));
   const [sending, setSending] = useState(false);
@@ -59,9 +61,9 @@ export function MoveFileDialog({
 
   const to = pathIn(folder, fileName(path));
   const problem = !repositoryPathSchema.safeParse(to).success
-    ? "Ce dossier ne convient pas : ni « \\ », ni « . », « .. » ou « .git » entre deux « / »."
+    ? t("move.badFolder")
     : to === path
-      ? "Le fichier est déjà dans ce dossier."
+      ? t("move.sameFolder")
       : undefined;
 
   const confirm = async () => {
@@ -72,7 +74,7 @@ export function MoveFileDialog({
       await onMove(to);
       onOpenChange(false);
     } catch (error) {
-      setFailure(`Rien n'est déplacé : ${repositoryRefusal(error)}`);
+      setFailure(t("move.refused", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -89,10 +91,20 @@ export function MoveFileDialog({
     >
       <div className="flex flex-col gap-1">
         <Dialog.Title className="text-base font-semibold">
-          Déplacer <span className="font-mono break-all">{fileName(path)}</span>
+          <Trans
+            t={t}
+            i18nKey="move.title"
+            values={{ file: fileName(path) }}
+            components={{ code: <span className="font-mono break-all" /> }}
+          />
         </Dialog.Title>
         <Dialog.Description className="text-sm text-muted-foreground">
-          Il sera à son nouveau chemin sur <InlineCode>{branch}</InlineCode> au prochain commit.
+          <Trans
+            t={t}
+            i18nKey="move.hint"
+            values={{ branch }}
+            components={{ code: <InlineCode /> }}
+          />
         </Dialog.Description>
       </div>
       <form
@@ -104,7 +116,7 @@ export function MoveFileDialog({
         className="flex flex-col gap-4"
       >
         <Field>
-          <FieldLabel htmlFor={`${id}-folder`}>Dossier de destination</FieldLabel>
+          <FieldLabel htmlFor={`${id}-folder`}>{t("move.folder")}</FieldLabel>
           <Input
             id={`${id}-folder`}
             value={folder}
@@ -112,7 +124,7 @@ export function MoveFileDialog({
             readOnly={sending}
             autoComplete="off"
             spellCheck={false}
-            placeholder="La racine de la branche"
+            placeholder={t("move.root")}
             aria-invalid={problem !== undefined || undefined}
             aria-describedby={`${id}-note`}
             className="font-mono"
@@ -131,9 +143,12 @@ export function MoveFileDialog({
             className={cn("break-all", problem !== undefined && "text-destructive")}
           >
             {problem ?? (
-              <>
-                Nouveau chemin : <span className="font-mono">{to}</span>
-              </>
+              <Trans
+                t={t}
+                i18nKey="move.newPath"
+                values={{ path: to }}
+                components={{ code: <span className="font-mono" /> }}
+              />
             )}
           </FieldDescription>
         </Field>
@@ -144,10 +159,10 @@ export function MoveFileDialog({
         )}
         <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || problem !== undefined}>
-            <FolderInput aria-hidden /> {sending ? "Déplacement…" : "Déplacer"}
+            <FolderInput aria-hidden /> {sending ? t("move.moving") : t("move.action")}
           </Button>
         </div>
       </form>

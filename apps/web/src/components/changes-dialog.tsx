@@ -17,6 +17,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   commitDrafts,
@@ -40,19 +41,19 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { textLink } from "#src/components/ui/text-link";
 import { Textarea } from "#src/components/ui/textarea";
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
 import { draftQueue } from "#src/lib/draft-queue";
 import { fieldErrors } from "#src/lib/field-errors";
 import { fileName, folderOf } from "#src/lib/files";
-import { countOf, sizeOf } from "#src/lib/format";
+import { sizeOf, listOf } from "#src/lib/format";
 import { versionsHelpLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { runsLeftOf } from "#src/lib/retiring";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
-const WORDS = { added: "Ajouté", modified: "Modifié", deleted: "Supprimé" } as const;
 
 /** A draft's text against the one it was compared with: its lines, null when too many differ. */
 interface Compared {
@@ -91,8 +92,6 @@ function importsFile(path: string, file: { content: string | null } | undefined,
   return targets.some((named) => namesFile(named, target));
 }
 
-const names = new Intl.ListFormat("fr", { type: "conjunction" });
-
 /** What the dialog shows of a draft: never « reading » for what will not come. */
 type Changes =
   | { state: "loading" }
@@ -108,13 +107,13 @@ const statusOf = (error: unknown) => (error as { status?: number } | null)?.stat
 function commitRefusal(error: unknown) {
   const problem = (error as { info?: { problem?: string } }).info?.problem;
   if (problem === "draft_stale") {
-    return "La branche a changé un de ces fichiers depuis votre brouillon : fusionnez-le dans l'éditeur, puis commitez.";
+    return i18n.t("editor:commit.refused.stale");
   }
   if (problem === "draft_conflicts") {
-    return "Des conflits restent à résoudre dans un de ces fichiers : ouvrez-le dans l'éditeur.";
+    return i18n.t("editor:commit.refused.conflicts");
   }
   if (problem === "branch_moved") {
-    return "La branche a reçu un commit entre-temps : rouvrez la fenêtre, et recommencez.";
+    return i18n.t("editor:commit.refused.moved");
   }
   if (problem === "commit_convention") {
     // Changed in the settings since the window read it: the sentence of the server says which.
@@ -149,6 +148,7 @@ export function ChangesDialog({
   /** The errors TypeScript found in each file opened, by path: a file with none is not in it. */
   typeErrors?: ReadonlyMap<string, number> | undefined;
 }) {
+  const { t } = useTranslation(["editor", "common", "requests"]);
   const queryClient = useQueryClient();
   const id = useId();
   const savedAuthor = usePreference((preferences) => preferences.author);
@@ -301,8 +301,8 @@ export function ChangesDialog({
       if (modulePath === undefined) {
         return {
           failure: elementIndex.data
-            ? `Aucun module ne déclare ${raise.path} : la version ${raise.kept} ne peut pas être gardée.`
-            : "Les modules du projet se lisent encore : réessayez dans un instant.",
+            ? t("commit.noModule", { path: raise.path, version: raise.kept })
+            : t("commit.modulesReading"),
         };
       }
       const moduleSettled = await settledFile(project.id, branch, modulePath);
@@ -313,7 +313,7 @@ export function ChangesDialog({
       const workflowNow = workflowSettled.shown;
       if (!moduleNow || !workflowNow) {
         return {
-          failure: `${moduleNow ? raise.path : modulePath} ne se lit plus : rien n'est commité.`,
+          failure: t("commit.unread", { path: moduleNow ? raise.path : modulePath }),
         };
       }
       const kept = keepVersion({
@@ -394,7 +394,11 @@ export function ChangesDialog({
       });
       setPreferences({ author: parsed.data.author });
       announce(
-        `${countOf(done.committed.length, "fichier commité", "fichiers commités")} sur ${branch} : ${done.commit.slice(0, 7)}${done.pushed ? ", poussé" : ""}.`,
+        i18n.t(done.pushed ? "editor:commit.donePushed" : "editor:commit.done", {
+          count: done.committed.length,
+          branch,
+          commit: done.commit.slice(0, 7),
+        }),
       );
       setMessage("");
       // What was left out of this commit is what the next one is for.
@@ -421,17 +425,22 @@ export function ChangesDialog({
     >
       <div className="flex flex-col gap-1">
         <Dialog.Title className="text-base font-semibold">
-          Changements sur <code className="font-mono">{branch}</code>
+          <Trans
+            t={t}
+            i18nKey="commit.title"
+            values={{ branch }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         </Dialog.Title>
         <Dialog.Description className="text-sm text-muted-foreground">
           {drafts.drafts.length === 0
-            ? "Aucun brouillon sur cette branche."
-            : `${countOf(drafts.drafts.length, "fichier modifié", "fichiers modifiés")} depuis le dernier commit. Cochez ceux que vous voulez commiter, ou abandonnez le changement d'un fichier.`}
+            ? t("commit.noDrafts")
+            : t("commit.hint", { count: drafts.drafts.length })}
         </Dialog.Description>
       </div>
 
       <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
-        <ul aria-label="Fichiers" className="flex min-h-0 flex-col gap-1 overflow-auto">
+        <ul aria-label={t("files.title")} className="flex min-h-0 flex-col gap-1 overflow-auto">
           {drafts.drafts.map((draft, position) => {
             const found = changes[position];
             const counts = found?.state === "diff" ? found.counts : undefined;
@@ -446,7 +455,7 @@ export function ChangesDialog({
               >
                 <Checkbox.Root
                   id={`${id}-file-${position}`}
-                  aria-label={`Commiter ${draft.path}`}
+                  aria-label={t("commit.one", { path: draft.path })}
                   checked={isReady && !unchecked.has(draft.path)}
                   disabled={!isReady}
                   onCheckedChange={(checked) =>
@@ -473,7 +482,9 @@ export function ChangesDialog({
                     <span aria-hidden className="font-mono text-xs text-status-waiting">
                       {LETTERS[draft.kind]}
                     </span>
-                    <span className="sr-only">{WORDS[draft.kind]} : </span>
+                    <span className="sr-only">
+                      {t("common:labelled", { label: t(`drafts.kinds.${draft.kind}`), text: "" })}
+                    </span>
                     <span className="truncate font-medium">{fileName(draft.path)}</span>
                     {counts && (
                       <span className="ml-auto shrink-0 font-mono text-xs">
@@ -483,11 +494,11 @@ export function ChangesDialog({
                     )}
                   </span>
                   <span className="w-full truncate font-mono text-xs text-muted-foreground">
-                    {folderOf(draft.path) || "racine du dépôt"}
+                    {folderOf(draft.path) || t("files.root")}
                   </span>
                   {!isReady && (
                     <span className="text-xs text-destructive">
-                      {draft.stale ? "À fusionner dans l'éditeur" : "Conflits à résoudre"}
+                      {draft.stale ? t("commit.toMerge") : t("commit.toResolve")}
                     </span>
                   )}
                 </button>
@@ -496,42 +507,42 @@ export function ChangesDialog({
           })}
         </ul>
 
-        <section aria-label="Différences" className="flex min-h-0 flex-col rounded-lg border">
+        <section
+          aria-label={t("commit.differences")}
+          className="flex min-h-0 flex-col rounded-lg border"
+        >
           {shown && (
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
               <span className="min-w-0 flex-1 truncate font-mono text-xs">{shown.path}</span>
               <Button variant="ghost" size="sm" onClick={() => onOpenFile(shown.path)}>
-                Ouvrir dans l'éditeur
+                {t("common:actions.openInEditor")}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => void giveUp(shown.path)}>
-                <Undo2 aria-hidden /> Abandonner ce changement
+                <Undo2 aria-hidden /> {t("commit.discard")}
               </Button>
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
             {shown === undefined || diff === undefined ? null : diff.state === "loading" ? (
               <p className="p-3 font-sans text-sm text-muted-foreground">
-                Lecture des changements…
+                {t("requests:files.reading")}
               </p>
             ) : diff.state === "failed" ? (
               <div className="p-3 font-sans text-sm">
                 <LoadError onRetry={diff.retry}>
-                  Les changements de ce fichier n'ont pas pu se lire.{" "}
-                  {repositoryRefusal(diff.error)}
+                  {t("requests:files.unread", { reason: repositoryRefusal(diff.error) })}
                 </LoadError>
               </div>
             ) : diff.state === "gone" ? (
               <p className="p-3 font-sans text-sm">
-                {diff.what === "draft"
-                  ? "Ce brouillon n'existe plus : il a été commité ou abandonné entre-temps."
-                  : `Ce fichier n'est plus sur la branche ${branch} : fusionnez votre brouillon dans l'éditeur.`}
+                {diff.what === "draft" ? t("commit.draftGone") : t("commit.fileGone", { branch })}
               </p>
             ) : diff.state === "binary" ? (
               <p className="p-3 font-sans text-sm">
-                Fichier binaire ({sizeOf(diff.size)}) : ses changements ne se montrent pas ici.
+                {t("requests:files.binary", { size: sizeOf(diff.size) })}
               </p>
             ) : diff.lines === null ? (
-              <p className="p-3 font-sans text-sm">Trop de changements pour les montrer ici.</p>
+              <p className="p-3 font-sans text-sm">{t("requests:files.tooMany")}</p>
             ) : (
               <DiffTable path={shown.path} compared={diff} lines={diff.lines} />
             )}
@@ -548,12 +559,12 @@ export function ChangesDialog({
         }}
       >
         <Field data-invalid={errors.message !== undefined}>
-          <FieldLabel htmlFor={`${id}-message`}>Message du commit</FieldLabel>
+          <FieldLabel htmlFor={`${id}-message`}>{t("commit.message")}</FieldLabel>
           <Textarea
             id={`${id}-message`}
             value={message}
             rows={3}
-            placeholder="feat(commandes): prévenir le client à l'expédition"
+            placeholder={t("commit.example")}
             aria-invalid={errors.message !== undefined}
             aria-describedby={convention.kind === "none" ? undefined : `${id}-convention`}
             onChange={(event) => setMessage(event.target.value)}
@@ -561,12 +572,14 @@ export function ChangesDialog({
           {convention.kind !== "none" && (
             <FieldDescription id={`${id}-convention`}>
               {convention.kind === "conventional" ? (
-                "Le projet suit Conventional Commits : type(portée): description."
+                t("commit.conventional")
               ) : (
-                <>
-                  Le titre suit l'expression du projet :{" "}
-                  <code className="font-mono">{convention.pattern}</code>
-                </>
+                <Trans
+                  t={t}
+                  i18nKey="commit.pattern"
+                  values={{ pattern: convention.pattern }}
+                  components={{ code: <code className="font-mono" /> }}
+                />
               )}
             </FieldDescription>
           )}
@@ -574,7 +587,7 @@ export function ChangesDialog({
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field data-invalid={errors["author.name"] !== undefined}>
-            <FieldLabel htmlFor={`${id}-name`}>Auteur</FieldLabel>
+            <FieldLabel htmlFor={`${id}-name`}>{t("requests:author")}</FieldLabel>
             <Input
               id={`${id}-name`}
               value={author.name}
@@ -587,7 +600,7 @@ export function ChangesDialog({
             )}
           </Field>
           <Field data-invalid={errors["author.email"] !== undefined}>
-            <FieldLabel htmlFor={`${id}-email`}>E-mail de l'auteur</FieldLabel>
+            <FieldLabel htmlFor={`${id}-email`}>{t("requests:email")}</FieldLabel>
             <Input
               id={`${id}-email`}
               type="email"
@@ -608,21 +621,30 @@ export function ChangesDialog({
         )}
         {raises.length > 0 && (
           <div className="flex flex-col gap-1 text-sm">
-            <ul aria-label="Nouvelles versions" className="flex flex-col gap-1">
+            <ul aria-label={t("commit.versions")} className="flex flex-col gap-1">
               {raises.map((raise) => (
                 <li key={raise.path} className="rounded-lg bg-muted/60 px-3 py-2">
-                  <span className="font-medium">{raise.slug}</span> passe en version {raise.version}{" "}
-                  : {raise.reasons.join(", ")}. Un run garde jusqu'au bout le code avec lequel il a
-                  démarré : l'ancien code reste dans{" "}
-                  <code className="font-mono">{fileName(raise.keptPath)}</code> pour les runs en
-                  cours.
+                  <Trans
+                    t={t}
+                    i18nKey="commit.raise"
+                    values={{
+                      slug: raise.slug,
+                      version: raise.version,
+                      reasons: raise.reasons.join(", "),
+                      file: fileName(raise.keptPath),
+                    }}
+                    components={{
+                      b: <span className="font-medium" />,
+                      code: <code className="font-mono" />,
+                    }}
+                  />
                 </li>
               ))}
             </ul>
             <p>
               {/* In a tab of its own: the dialog and what it is about to commit stay. */}
               <Link {...versionsHelpLink()} target="_blank" className={textLink}>
-                Comment marchent les versions
+                {t("commit.versionsHelp")}
               </Link>
             </p>
           </div>
@@ -632,50 +654,67 @@ export function ChangesDialog({
             <ul aria-label="Erreurs TypeScript" className="flex flex-col gap-1">
               {flagged.map(({ path, count }) => (
                 <li key={path}>
-                  {countOf(count, "erreur")} TypeScript dans{" "}
-                  <button type="button" className={textLink} onClick={() => onOpenFile(path)}>
-                    {fileName(path)}
-                  </button>
+                  <Trans
+                    t={t}
+                    i18nKey="commit.errors"
+                    count={count}
+                    values={{ file: fileName(path) }}
+                    components={{
+                      to: (
+                        <button
+                          type="button"
+                          className={textLink}
+                          onClick={() => onOpenFile(path)}
+                        />
+                      ),
+                    }}
+                  />
                 </li>
               ))}
             </ul>
-            <p className="text-muted-foreground">
-              Les vérifications du commit les trouveront aussi. Seuls les fichiers ouverts dans
-              l'éditeur sont comptés.
-            </p>
+            <p className="text-muted-foreground">{t("commit.errorsHint")}</p>
           </div>
         )}
         {stranded.length > 0 && (
           <ul
-            aria-label="Runs sans leur code"
+            aria-label={t("commit.stranded")}
             className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm"
           >
             {stranded.map(({ path, undeclared, ...said }) => (
               <li key={path}>
-                <span className="font-medium">{fileName(path)}</span> est supprimé, et{" "}
-                <RunsLeftSaid {...said} /> Pour le garder, abandonnez son changement
-                {undeclared.length > 0 && ` et celui de ${names.format(undeclared.map(fileName))}`}.
+                <Trans
+                  t={t}
+                  i18nKey={undeclared.length > 0 ? "commit.strandedWith" : "commit.strandedOne"}
+                  values={{ file: fileName(path), others: listOf(undeclared.map(fileName)) }}
+                  components={{
+                    b: <span className="font-medium" />,
+                    runs: <RunsLeftSaid {...said} />,
+                  }}
+                />
               </li>
             ))}
           </ul>
         )}
         {missing.length > 0 && (
           <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
-            <ul aria-label="Fichiers qui manquent" className="flex flex-col gap-1">
+            <ul aria-label={t("commit.missing")} className="flex flex-col gap-1">
               {missing.map(({ path, position, isNew, others, draft }) => (
                 <li key={path} className="flex flex-wrap items-center gap-x-2">
                   <span>
-                    <span className="font-medium">{fileName(path)}</span> n'est pas coché :{" "}
-                    {isNew
-                      ? `${names.format(others)} ${others.length > 1 ? "en ont" : "en a"} besoin.`
-                      : `il importe encore ${names.format(others)}, que ce commit supprime.`}
+                    <Trans
+                      t={t}
+                      i18nKey={isNew ? "commit.needed" : "commit.importing"}
+                      count={others.length}
+                      values={{ file: fileName(path), others: listOf(others) }}
+                      components={{ b: <span className="font-medium" /> }}
+                    />
                   </span>
                   {ready(draft) && (
                     <Button
                       type="button"
                       variant="outline"
                       size="xs"
-                      aria-label={`L'ajouter : ${path}`}
+                      aria-label={t("commit.addNamed", { path })}
                       onClick={() => {
                         setUnchecked((current) => {
                           const next = new Set(current);
@@ -686,27 +725,30 @@ export function ChangesDialog({
                         document.getElementById(`${id}-file-${position}`)?.focus();
                       }}
                     >
-                      L'ajouter
+                      {t("commit.add")}
                     </Button>
                   )}
                 </li>
               ))}
             </ul>
-            <p className="text-muted-foreground">
-              Les vérifications de ce commit échoueront, et Dev gardera le code d'avant.
-            </p>
+            <p className="text-muted-foreground">{t("commit.missingHint")}</p>
           </div>
         )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Fermer
+            {t("common:actions.close")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || checked.length === 0}>
             <GitCommitHorizontal aria-hidden />
             {sending
-              ? "Commit…"
-              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length + missing.length + stranded.length > 0 ? " quand même" : ""}`}
+              ? t("commit.committing")
+              : t(
+                  flagged.length + missing.length + stranded.length > 0
+                    ? "commit.submitAnyway"
+                    : "commit.submit",
+                  { count: checked.length },
+                )}
           </Button>
         </div>
       </form>

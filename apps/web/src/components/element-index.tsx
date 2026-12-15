@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Archive, CircleX, Hourglass, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { readRepositoryFile, useListDrafts, useReadElementIndex } from "#src/api/generated/api";
 import type { ElementIndex, Project } from "#src/api/generated/api.schemas";
@@ -13,8 +14,9 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { useEnvironmentReadings } from "#src/components/runs-left";
 import { Button } from "#src/components/ui/button";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { announce } from "#src/lib/announce";
-import { countOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
 import { type Retiring, retiringOf } from "#src/lib/retiring";
 import { cn } from "#src/lib/utils";
@@ -23,12 +25,7 @@ type Element = ElementIndex["elements"][number];
 type Problem = ElementIndex["problems"][number];
 
 const ORDER = ["workflow", "event", "table", "function"] as const;
-const PLURALS = {
-  workflow: "Workflows",
-  event: "Événements",
-  table: "Tables",
-  function: "Fonctions",
-};
+const PLURALS = wordsOf(ORDER, (kind) => i18n.t(`editor:elements.kinds.${kind}`));
 
 const identityOf = (element: Element) =>
   element.kind === "workflow" || element.kind === "function" ? element.slug : element.name;
@@ -53,18 +50,19 @@ export function ElementIndexPanel({
   /** « Retirer » a kept version: its file deleted, as a draft, with what declares it. */
   onRetire?: (path: string) => void;
 }) {
+  const { t } = useTranslation("editor");
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   return (
     <section aria-labelledby="elements-title" className="flex flex-col gap-3">
       <h2 id="elements-title" className="text-sm font-semibold">
-        Éléments
+        {t("elements.title")}
       </h2>
       <QueryState
         query={index}
-        loading="Lecture des éléments de la branche…"
+        loading={t("elements.reading")}
         error={
           index.isError
-            ? `Les éléments de la branche n'ont pas pu se lire. ${repositoryRefusal(index.error)}`
+            ? t("elements.unread", { reason: repositoryRefusal(index.error) })
             : undefined
         }
       >
@@ -95,19 +93,22 @@ function IndexBody({
   readOnly: boolean;
   onRetire: ((path: string) => void) | undefined;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const link = (path: string) => projectEditorLink(project.slug, { branch, path });
   const retiring = useRetiring(project, index).filter(
     (entry) => entry.retiring.kind === "retirable" || entry.retiring.kind === "waiting",
   );
   if (index.elements.length === 0 && index.problems.length === 0) {
-    return <p className="text-sm text-muted-foreground">Aucun élément sur cette branche.</p>;
+    return <p className="text-sm text-muted-foreground">{t("elements.none")}</p>;
   }
   const count = index.problems.length + retiring.length;
   return (
     <>
       {count > 0 && (
         <div className="flex flex-col gap-1">
-          <h3 className="text-xs font-medium text-muted-foreground">Problèmes · {count}</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {t("elements.problems", { count })}
+          </h3>
           <ul className="flex flex-col gap-1 text-sm">
             {index.problems.map((problem) => (
               <li
@@ -116,12 +117,12 @@ function IndexBody({
               >
                 {problem.severity === "error" ? (
                   <CircleX
-                    aria-label="Erreur"
+                    aria-label={t("common:words.error")}
                     className="mt-0.5 size-4 shrink-0 text-destructive"
                   />
                 ) : (
                   <TriangleAlert
-                    aria-label="Avertissement"
+                    aria-label={t("common:words.warning")}
                     className="mt-0.5 size-4 shrink-0 text-status-waiting"
                   />
                 )}
@@ -153,12 +154,12 @@ function IndexBody({
               <li key={`retire:${path}`} className="flex gap-2">
                 {state.kind === "retirable" ? (
                   <Archive
-                    aria-label="À retirer"
+                    aria-label={t("elements.toRetire")}
                     className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                   />
                 ) : (
                   <Hourglass
-                    aria-label="En attente"
+                    aria-label={t("elements.waiting")}
                     className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                   />
                 )}
@@ -168,12 +169,19 @@ function IndexBody({
                       {fileOf(path)}
                     </Link>{" "}
                     {state.kind === "retirable"
-                      ? "peut être retiré : aucun run pas fini ne l'utilise, dans aucun environnement."
-                      : `pourra peut-être être retiré : ${state.kind === "waiting" ? state.environments.map((environment) => `${environment.name} ${environment.why}`).join(", ") : ""}.`}
+                      ? t("elements.retirable")
+                      : t("elements.maybeRetirable", {
+                          reasons:
+                            state.kind === "waiting"
+                              ? state.environments
+                                  .map((environment) => `${environment.name} ${environment.why}`)
+                                  .join(", ")
+                              : "",
+                        })}
                   </span>
                   {state.kind === "retirable" && !readOnly && onRetire && (
                     <Button size="sm" variant="outline" onClick={() => onRetire(path)}>
-                      Retirer
+                      {t("elements.retire")}
                     </Button>
                   )}
                 </span>
@@ -224,8 +232,7 @@ function IndexBody({
       })}
       {index.truncated && (
         <p className="text-xs text-muted-foreground">
-          {countOf(index.elements.length, "élément lu", "éléments lus")} : les autres fichiers sont
-          trop nombreux ou trop gros pour l'index.
+          {t("elements.truncated", { count: index.elements.length })}
         </p>
       )}
     </>
@@ -251,6 +258,7 @@ function KeepVersion({
   since: string;
   workflow: Element | undefined;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const queryClient = useQueryClient();
   const drafts = useListDrafts(project.id, { branch });
   const [sending, setSending] = useState(false);
@@ -263,7 +271,7 @@ function KeepVersion({
     setSaid(undefined);
     if (modulePath === undefined) {
       setSaid({
-        text: `Aucun module ne déclare ${fileOf(problem.path)} : déclarez-le, puis réessayez.`,
+        text: t("elements.noModule", { file: fileOf(problem.path) }),
         failed: true,
       });
       return;
@@ -287,7 +295,7 @@ function KeepVersion({
       const moduleNow = "shown" in moduleSettled ? moduleSettled.shown : null;
       if (!workflowNow || !moduleNow || started.content === null) {
         setSaid({
-          text: `${!moduleNow ? modulePath : path} ne se lit pas : rien n'est créé.`,
+          text: t("elements.cannotRead", { file: !moduleNow ? modulePath : path }),
           failed: true,
         });
         return;
@@ -300,7 +308,7 @@ function KeepVersion({
       });
       if (kept === undefined) {
         setSaid({
-          text: "Votre brouillon de ce workflow ne casse plus sa version : rien à garder.",
+          text: t("elements.nothingToKeep"),
           failed: false,
         });
         return;
@@ -320,11 +328,17 @@ function KeepVersion({
         ]),
         queryClient,
       });
-      const text = `Version ${kept.version} créée en brouillon : l'ancien code est gardé dans ${fileOf(kept.keptPath)}. Commitez-la depuis Changements.`;
+      const text = t("elements.versionKept", {
+        version: kept.version,
+        file: fileOf(kept.keptPath),
+      });
       setSaid({ text, failed: false });
       announce(text);
     } catch (error) {
-      setSaid({ text: `Rien n'est créé : ${repositoryRefusal(error)}`, failed: true });
+      setSaid({
+        text: t("elements.notCreated", { reason: repositoryRefusal(error) }),
+        failed: true,
+      });
     } finally {
       setSending(false);
     }
@@ -338,7 +352,11 @@ function KeepVersion({
         disabled={sending || !drafts.data || version === undefined}
         onClick={() => void keep()}
       >
-        {sending ? "Création…" : `Créer la version ${version ?? ""}`.trimEnd()}
+        {sending
+          ? t("common:creating")
+          : version === undefined
+            ? t("elements.createAVersion")
+            : t("elements.createVersion", { version })}
       </Button>
       {said !== undefined && (
         <span

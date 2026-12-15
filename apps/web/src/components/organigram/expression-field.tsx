@@ -290,7 +290,7 @@ export function ExpressionField({
       if (controller.signal.aborted) return;
       if (question.current === asking) question.current = undefined;
       if (answer.status !== "ready") {
-        if (explicit) announce(STATUS_TEXT[answer.status].text);
+        if (explicit) announce(STATUS_TEXT[answer.status]);
         return;
       }
       // Typed past, left, or read only meanwhile: it holds no more.

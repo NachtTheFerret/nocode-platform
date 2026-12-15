@@ -417,6 +417,82 @@ const REQUESTS: Record<string, () => void> = {
   closed: requested({ state: "closed", closedAt: TO }),
 };
 
+/** A branch with a file of each kind that has a view of its own, and its drafts. */
+const FILES: Record<string, string> = {
+  "apps/api/src/orders.ts": "export const rate = 1;\n",
+  "docs/README.md": "# Orders\n",
+  "docs/orders.csv": "id,total\n1,20\n",
+};
+const entries: Record<string, { name: string; path: string; type: string; size: number | null }[]> =
+  {
+    "": ["apps", "docs"].map((name) => ({ name, path: name, type: "folder", size: null })),
+    docs: ["README.md", "orders.csv"].map((name) => ({
+      name,
+      path: `docs/${name}`,
+      type: "file",
+      size: 12,
+    })),
+  };
+const branched = () => {
+  const at = "*/projects/:projectId/repository";
+  worker.use(
+    http.get(at, () =>
+      HttpResponse.json({
+        ...linkedRepository,
+        workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+      }),
+    ),
+    http.get(`${at}/drafts`, () =>
+      HttpResponse.json({
+        branch: "main",
+        head: HEAD,
+        drafts: (["modified", "added", "deleted"] as const).map((kind) => ({
+          path: `apps/api/src/${kind}.ts`,
+          kind,
+          base: HEAD,
+          baseSha: kind === "added" ? null : HEAD,
+          updatedAt: FROM,
+          stale: kind === "modified",
+          conflicted: false,
+        })),
+      }),
+    ),
+    http.get(`${at}/drafts/gone`, () =>
+      HttpResponse.json({ branches: [{ branch: "gone", files: 2, updatedAt: FROM }] }),
+    ),
+    http.get(`${at}/drafts/file`, () =>
+      HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+    ),
+    http.get(`${at}/index`, () =>
+      HttpResponse.json({
+        branch: "main",
+        head: HEAD,
+        truncated: true,
+        elements: [],
+        problems: [],
+      }),
+    ),
+    http.get(`${at}/jobs`, () => HttpResponse.json({ jobs: [] })),
+    http.get(`${at}/tree`, ({ request: asked }) => {
+      const path = new URL(asked.url).searchParams.get("path") ?? "";
+      return HttpResponse.json({ branch: "main", path, entries: entries[path] ?? [] });
+    }),
+    http.get(`${at}/file`, ({ request: asked }) => {
+      const path = new URL(asked.url).searchParams.get("path")!;
+      const content = FILES[path] ?? "export {};\n";
+      return HttpResponse.json({
+        branch: "main",
+        path,
+        sha: HEAD,
+        commit: HEAD,
+        size: content.length,
+        encoding: "utf-8",
+        content,
+      });
+    }),
+  );
+};
+
 const PAGES: {
   path: string;
   heading: string | RegExp;
@@ -534,6 +610,19 @@ const PAGES: {
     called: `then ${opens}`,
     opens,
   })),
+  // The home of the editor and its windows, then a file of each kind.
+  ...[undefined, "Open the changes", "Move to…", "Discard"].map((opens) => ({
+    path: `/projects/${project.slug}/editor`,
+    heading: "Editor",
+    given: branched,
+    called: opens ?? "its home",
+    ...(opens === undefined ? {} : { opens }),
+  })),
+  ...Object.keys(FILES).map((path) => ({
+    path: `/projects/${project.slug}/editor?path=${path}`,
+    heading: path.slice(path.lastIndexOf("/") + 1),
+    given: branched,
+  })),
   { path: "/settings", heading: "Settings" },
 ];
 
@@ -560,7 +649,11 @@ describe("in English", () => {
       if (opens !== undefined) {
         await getByRole("button", { name: opens, exact: true }).first().click();
         await expect
-          .element(getByRole("button", { name: /^(?:Back|Close|Cancel|Add the filter)$/ }).first())
+          .element(
+            getByRole("button", {
+              name: /^(?:Back|Close|Cancel|Add the filter|Keep the drafts)$/,
+            }).first(),
+          )
           .toBeVisible();
       }
 

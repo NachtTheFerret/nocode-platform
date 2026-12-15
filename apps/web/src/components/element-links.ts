@@ -1,5 +1,7 @@
 import { Route, Workflow, Zap } from "lucide-react";
 
+import { i18n } from "#src/i18n/i18n";
+
 // A link of a documentation to an element of the project: `workflow:create-order`,
 // `route:POST:/orders`, `event:order.paid`. The menu « Lien » of the editor writes it, the
 // Markdown of the console draws it as the element, with its icon: one format, read and written
@@ -9,10 +11,34 @@ export type ElementLinkKind = "workflow" | "route" | "event";
 
 /** How an element of each kind is drawn, said, and grouped in the menu « Lien ». */
 export const ELEMENT_LINKS = {
-  workflow: { icon: Workflow, word: "Workflow", group: "Workflows" },
-  route: { icon: Route, word: "Route", group: "Routes" },
-  event: { icon: Zap, word: "Événement", group: "Événements" },
-} as const satisfies Record<ElementLinkKind, { icon: typeof Zap; word: string; group: string }>;
+  workflow: {
+    icon: Workflow,
+    get word() {
+      return i18n.t("editor:links.workflow");
+    },
+    get group() {
+      return i18n.t("editor:links.workflows");
+    },
+  },
+  route: {
+    icon: Route,
+    get word() {
+      return i18n.t("editor:links.route");
+    },
+    get group() {
+      return i18n.t("editor:links.routes");
+    },
+  },
+  event: {
+    icon: Zap,
+    get word() {
+      return i18n.t("editor:links.event");
+    },
+    get group() {
+      return i18n.t("editor:links.events");
+    },
+  },
+} satisfies Record<ElementLinkKind, { icon: typeof Zap; word: string; group: string }>;
 
 /** The address of a link to an element, by its name as said: `POST /orders` is `route:POST:/orders`. */
 export function elementHref(kind: ElementLinkKind, name: string) {

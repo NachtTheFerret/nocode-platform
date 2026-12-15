@@ -2,6 +2,7 @@ import type { SchemaField } from "@repo/element-index";
 import { Link } from "@tanstack/react-router";
 import { FlaskConical, Unplug } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   advanceTestRun,
@@ -129,15 +130,12 @@ export interface TestSource {
  * is read by this browser, Dev through the tool; Staging and Production have none.
  */
 export function TestMode({ project, source = {} }: { project: Project; source?: TestSource }) {
+  const { t } = useTranslation("testMode");
   const environment = useTestedEnvironment(project);
   if (!environment) {
-    return (
-      <TestModeNotice heading="Mode test">
-        Ce projet n'a pas d'environnement : le mode test tourne sur Local et sur Dev.
-      </TestModeNotice>
-    );
+    return <TestModeNotice heading={t("title")}>{t("noEnvironment")}</TestModeNotice>;
   }
-  const heading = `Mode test · ${environment.name}`;
+  const heading = t("titleIn", { environment: environment.name });
   if (!testable(environment)) {
     return <TestModeNotice heading={heading}>{untestable(environment)}</TestModeNotice>;
   }
@@ -165,20 +163,20 @@ function LocalTestMode({
   local: ProjectEnvironmentsItem;
   source: TestSource;
 }) {
+  const { t } = useTranslation("testMode");
   const key = useLocalKey(project.id, local.id);
   if (key === null) {
     return (
       <TestModeNotice
-        heading={`Mode test · ${local.name}`}
+        heading={t("titleIn", { environment: local.name })}
         icon={Unplug}
         action={
           <Link {...overviewLink(placeOf(project, local))} className={buttonVariants()}>
-            Relier votre projet local
+            {t("link")}
           </Link>
         }
       >
-        Ce navigateur n'a pas encore la clé de votre projet local : reliez-le depuis son tableau de
-        bord, puis revenez ici.
+        {t("unlinked")}
       </TestModeNotice>
     );
   }
@@ -194,12 +192,13 @@ function EnvironmentTestMode({
   environment: ProjectEnvironmentsItem;
   source: TestSource;
 }) {
+  const { t } = useTranslation("testMode");
   const tested = testedOf(project, environment);
   const apis = testedApis(project, environment);
   if (apis.length === 0) {
     return (
-      <TestModeNotice heading={`Mode test · ${tested.name}`}>
-        {tested.name} ne déploie aucune API : rien à tester.
+      <TestModeNotice heading={t("titleIn", { environment: tested.name })}>
+        {t("nothingToTest", { environment: tested.name })}
       </TestModeNotice>
     );
   }
@@ -215,6 +214,7 @@ function Tested({
   apis: TestedApi[];
   source: TestSource;
 }) {
+  const { t } = useTranslation(["testMode", "common"]);
   const { projectId, environmentId } = tested;
   const plan = useReadEnvironmentPlan(projectId, environmentId, { query: { staleTime: 30_000 } });
   // A launch: read at the pace of a run for a while, the timer started again by each launch.
@@ -315,11 +315,11 @@ function Tested({
   ) {
     return (
       <TestModeNotice
-        heading={`Mode test · ${tested.name}`}
+        heading={t("titleIn", { environment: tested.name })}
         action={
           tested.local ? undefined : (
             <Link {...overviewLink(tested)} className={buttonVariants()}>
-              Ouvrir le tableau de bord de {tested.name}
+              {t("openDashboard", { environment: tested.name })}
             </Link>
           )
         }
@@ -353,18 +353,21 @@ function Tested({
   // Dev does, by the sidebar.
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] grid-rows-[minmax(0,1fr)_minmax(10rem,16rem)]">
-      <section aria-label={`Runs de ${tested.name}`} className="flex min-h-0 flex-col">
-        <nav aria-label="Derniers runs" className="max-h-36 shrink-0 overflow-auto border-b">
+      <section
+        aria-label={t("runs.of", { environment: tested.name })}
+        className="flex min-h-0 flex-col"
+      >
+        <nav aria-label={t("runs.latest")} className="max-h-36 shrink-0 overflow-auto border-b">
           <StaleNotice query={runs} className="border-b px-3 py-2">
-            Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+            {t("common:stale.runs")}
           </StaleNotice>
           {/* Loading and failed, in a margin of their own; the rows have theirs. */}
           <div className={runs.data ? undefined : "p-3"}>
-            <QueryState query={runs} loading="Chargement des runs…">
+            <QueryState query={runs} loading={t("runs.loading")}>
               {(data) =>
                 data.runs.length === 0 ? (
                   <p className={cn(PLACEHOLDER, "p-3")}>
-                    Aucun run dans {tested.name} : lancez un workflow, à droite.
+                    {t("runs.none", { environment: tested.name })}
                   </p>
                 ) : (
                   <ul className="flex flex-col">
@@ -411,26 +414,25 @@ function Tested({
             />
           ) : (
             <p className={PLACEHOLDER}>
-              Le run lancé s'affiche ici, étape par étape.
-              {inRequest &&
-                " Un workflow qui répond dans la requête n'en laisse pas : sa réponse s'affiche sous la requête, à droite."}
+              {t("runs.shownHere")}
+              {inRequest && ` ${t("runs.inRequest")}`}
             </p>
           )}
         </div>
       </section>
 
       <aside
-        aria-label="Lancer et inspecter"
+        aria-label={t("launch.panel")}
         className="row-span-2 min-h-0 overflow-auto border-l p-4"
       >
         <PageTabs
-          label="Lancer et inspecter"
+          label={t("launch.panel")}
           value={drawer}
           onChange={setDrawer}
           tabs={[
             {
               value: "launch",
-              label: "Lancer",
+              label: t("launch.title"),
               content: (
                 <LaunchTab
                   tested={tested}
@@ -448,7 +450,7 @@ function Tested({
             },
             {
               value: "step",
-              label: chosenStep ? `Étape ${chosenStep}` : "Étape",
+              label: chosenStep ? t("step.named", { step: chosenStep }) : t("common:words.step"),
               content:
                 runId && chosenStep ? (
                   <TestStep
@@ -465,9 +467,7 @@ function Tested({
                     }}
                   />
                 ) : (
-                  <p className={PLACEHOLDER}>
-                    Choisissez une étape du run pour voir ce sur quoi elle a travaillé.
-                  </p>
+                  <p className={PLACEHOLDER}>{t("step.choose")}</p>
                 ),
             },
           ]}
@@ -481,7 +481,7 @@ function Tested({
         emissionsFailure={
           emissions.isError
             ? {
-                summary: `Les émissions de ${tested.name} n'ont pas pu se lire.`,
+                summary: t("emissions.unread", { environment: tested.name }),
                 reason: testFailure(emissions.error, apis[0], tested, ""),
               }
             : undefined
@@ -507,17 +507,14 @@ function TestRun({
   onStep: (key: string) => void;
   onLaunched: () => void;
 }) {
+  const { t } = useTranslation("testMode");
   const { projectId, environmentId } = tested;
   const run = useRun(projectId, environmentId, runId);
   const now = useEngineNow(run.data?.now);
   const { absent } = useRunVersion(tested, run.data);
-  const action = useTestAction(tested, "L'action a échoué.");
+  const action = useTestAction(tested, t("actionFailed"));
   if (!run.data) {
-    return (
-      <p className={PLACEHOLDER}>
-        {run.isError ? "Ce run n'a pas pu se lire." : "Chargement du run…"}
-      </p>
-    );
+    return <p className={PLACEHOLDER}>{run.isError ? t("runs.unread") : t("runs.loadingOne")}</p>;
   }
   const data = run.data;
   const api = appOf(data.workflow);
@@ -549,7 +546,7 @@ function TestRun({
                 )
               }
             >
-              Avancer le temps
+              {t("runs.advance")}
             </Button>
           )}
           {api && (
@@ -576,14 +573,14 @@ function TestRun({
                 })
               }
             >
-              Relancer avec la même entrée
+              {t("runs.again")}
             </Button>
           )}
           <Link
             {...runLink({ ...tested, runId: data.id })}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
-            Ouvrir dans la console
+            {t("runs.open")}
           </Link>
         </div>
       </div>
@@ -612,11 +609,12 @@ interface TestStepProps {
  * it waits for an event, what emits it.
  */
 function TestStep(props: TestStepProps) {
+  const { t } = useTranslation("testMode");
   const { tested, runId, stepKey } = props;
   const run = useRun(tested.projectId, tested.environmentId, runId);
   const now = useEngineNow(run.data?.now);
   if (!run.data) {
-    return <p className={PLACEHOLDER}>Chargement du run…</p>;
+    return <p className={PLACEHOLDER}>{t("runs.loadingOne")}</p>;
   }
   return (
     <div className="flex flex-col gap-6">
@@ -649,6 +647,7 @@ function AwaitedEvent({
   kept,
   onEmitted,
 }: TestStepProps & { run: AdminRun }) {
+  const { t } = useTranslation("testMode");
   const summary = run.steps.find((candidate) => candidate.key === stepKey);
   // The step as `StepDetail` reads it: the same query, read once.
   const { step } = useStep({ ...tested, runId }, stepKey, summary, run.status);
@@ -667,28 +666,21 @@ function AwaitedEvent({
   const { event } = read;
   const fields = eventFields?.get(event) ?? [];
   return (
-    <section aria-label={`Émettre ${event}`}>
+    <section aria-label={t("emit.action", { event })}>
       <JsonLaunch
         tested={tested}
         api={api}
-        intro={
-          <>
-            Émet l'événement que ce run attend. Tout autre run qui attend le même, et tout workflow
-            qu'il déclenche, le reçoivent aussi.
-          </>
-        }
-        label={`Contenu de ${event}`}
-        description="Le schéma de l'événement le vérifie à l'envoi. Ce run ne le reçoit que s'il contient ce qui est attendu."
+        intro={<>{t("emit.awaited")}</>}
+        label={t("emit.payload", { event })}
+        description={t("emit.awaitedHint")}
         start={{
           value: matching(exampleOfFields(fields), read.match ?? undefined),
           description:
-            fields.length > 0
-              ? `Un exemple tiré du schéma de ${event}, avec ce que ce run attend : complétez-le de vos valeurs.`
-              : "Ce que ce run attend : ajoutez-y le reste du contenu.",
+            fields.length > 0 ? t("emit.awaitedExample", { event }) : t("emit.awaitedFilter"),
         }}
         kept={kept}
         keep={`${tested.environmentId}\u0000wait:${runId}:${stepKey}`}
-        action={`Émettre ${event}`}
+        action={t("emit.action", { event })}
         send={(payload) => emit(tested, api, event, payload)}
         onLaunched={onEmitted}
       />

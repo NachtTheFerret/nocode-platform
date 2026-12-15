@@ -1,0 +1,115 @@
+{
+  "title": "Mode test",
+  "noEnvironment": "Ce projet n'a pas d'environnement : le mode test tourne sur Local et sur Dev.",
+  "titleIn": "Mode test · {{environment}}",
+  "link": "Relier votre projet local",
+  "unlinked": "Ce navigateur n'a pas encore la clé de votre projet local : reliez-le depuis son tableau de bord, puis revenez ici.",
+  "runs": {
+    "of": "Runs de {{environment}}",
+    "latest": "Derniers runs",
+    "loading": "Chargement des runs…",
+    "unread": "Ce run n'a pas pu se lire.",
+    "loadingOne": "Chargement du run…",
+    "advance": "Avancer le temps",
+    "again": "Relancer avec la même entrée",
+    "open": "Ouvrir dans la console",
+    "none": "Aucun run dans {{environment}} : lancez un workflow, à droite.",
+    "shownHere": "Le run lancé s'affiche ici, étape par étape.",
+    "inRequest": "Un workflow qui répond dans la requête n'en laisse pas : sa réponse s'affiche sous la requête, à droite."
+  },
+  "launch": {
+    "panel": "Lancer et inspecter",
+    "title": "Lancer",
+    "input": "Entrée (JSON)",
+    "inputHint": "Le schéma d'entrée du workflow la vérifie au lancement.",
+    "run": "Lancer un run",
+    "failed": "Le lancement a échoué.",
+    "drafts_one": "{{count, number}} fichier est encore en brouillon : {{environment}} ne l'a pas. Commitez-le depuis « Changements » : {{environment}} se redéploie à chaque commit.",
+    "drafts_many": "{{count, number}} fichiers sont encore en brouillon : {{environment}} ne les a pas. Commitez-les depuis « Changements » : {{environment}} se redéploie à chaque commit.",
+    "drafts_other": "{{count, number}} fichiers sont encore en brouillon : {{environment}} ne les a pas. Commitez-les depuis « Changements » : {{environment}} se redéploie à chaque commit.",
+    "none": "Aucun workflow à lancer : les applications de {{environment}} n'en décrivent aucun, ou ne répondent pas.",
+    "intro": "Lance un run de <code>{{workflow}}</code> avec cette entrée."
+  },
+  "step": {
+    "named": "Étape {{step}}",
+    "choose": "Choisissez une étape du run pour voir ce sur quoi elle a travaillé."
+  },
+  "emissions": {
+    "unread": "Les émissions de {{environment}} n'ont pas pu se lire.",
+    "sentByYou": "envoyé par vous",
+    "received": "reçu",
+    "emitted": "émis",
+    "none": "Aucune émission pour l'instant.",
+    "time": "Heure",
+    "direction": "Sens",
+    "event": "Événement",
+    "payload": "Contenu",
+    "of": "Les émissions de {{environment}}.",
+    "ofLocal": "Les émissions de votre projet local.",
+    "stays": "Elles restent dans {{environment}}.",
+    "staysFrom": "Elles restent dans {{environment}} : aucune ne part vers {{others}}."
+  },
+  "actionFailed": "L'action a échoué.",
+  "emit": {
+    "action": "Émettre {{event}}",
+    "awaited": "Émet l'événement que ce run attend. Tout autre run qui attend le même, et tout workflow qu'il déclenche, le reçoivent aussi.",
+    "payload": "Contenu de {{event}}",
+    "awaitedHint": "Le schéma de l'événement le vérifie à l'envoi. Ce run ne le reçoit que s'il contient ce qui est attendu.",
+    "awaitedExample": "Un exemple tiré du schéma de {{event}}, avec ce que ce run attend : complétez-le de vos valeurs.",
+    "awaitedFilter": "Ce que ce run attend : ajoutez-y le reste du contenu.",
+    "checked": "Le schéma de l'événement le vérifie à l'envoi.",
+    "last": "Repris de la dernière émission de {{event}}.",
+    "example": "Un exemple tiré du schéma de {{event}} : donnez-lui vos valeurs.",
+    "intro": "Émet l'événement qui déclenche <code>{{workflow}}</code>, avec le contenu ci-dessous."
+  },
+  "json": {
+    "cut": "Ce n'est pas du JSON valide : il s'arrête avant la fin, une accolade, un crochet ou un guillemet manque.",
+    "at": "Ce n'est pas du JSON valide : il ne se lit plus ligne {{line}}, colonne {{column}}.",
+    "quotes": "Ce n'est pas du JSON valide : les noms et les textes vont entre guillemets droits, sans virgule après le dernier."
+  },
+  "answer": {
+    "before": "Réponse à la requête d'avant",
+    "label": "Réponse de la route",
+    "empty": "Réponse sans corps.",
+    "truncated": "coupée à 1 Mo",
+    "ofBefore": "à la requête d'avant"
+  },
+  "path": {
+    "missing": "Donnez une valeur : elle va dans le chemin à la place de :{{name}}.",
+    "hint": "Va dans le chemin à la place de :{{name}}.",
+    "hintTyped": "Va dans le chemin à la place de :{{name}} ({{type}})."
+  },
+  "request": {
+    "method": "Méthode",
+    "path": "Chemin",
+    "asIs": "Envoyé tel quel, en JSON.",
+    "example": "Un exemple tiré de la documentation OpenAPI de la route.",
+    "send": "Envoyer la requête",
+    "inRequest": "Cette requête déclenche <code>{{workflow}}</code>, qui répond dans la requête : il ne laisse pas de run, seule sa réponse s'affiche ici.",
+    "leavesRun": "Cette requête déclenche <code>{{workflow}}</code>, dont le run s'affiche à gauche.",
+    "body": "Corps (JSON)"
+  },
+  "tools": "Outils du mode test",
+  "logs": "Journaux",
+  "why": {
+    "protected": "{{name}} est protégé : le mode test, qui lance des runs et remet sa base à zéro, n'y tourne pas. Choisissez Local, ou retirez sa protection.",
+    "deployed": "{{name}} n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.",
+    "closedLocal": "Le mode test n'est pas ouvert dans Local : lancez le projet en développement (pnpm dev), sans ADMIN_TEST_MODE=off.",
+    "closed": "Le mode test de {{name}} n'est pas ouvert. Redéployez {{name}} depuis son tableau de bord : il l'ouvre en démarrant. S'il reste fermé, le code du projet est d'avant le réglage ADMIN_TEST_MODE et doit le reprendre.",
+    "notDeployed": "{{name}} n'est pas déployée dans {{environment}}.",
+    "notOpen": "{{name}} n'ouvre pas son mode test : {{reason}}",
+    "status": "{{name}} a répondu {{status}}.",
+    "statusSaying": "{{name}} a répondu {{status}} : {{reason}}",
+    "unreachableLocal": "{{name}} ne répond pas sur {{url}} : lancez votre projet avec pnpm dev.",
+    "unreachable": "{{name}} ne répond pas dans {{environment}}.",
+    "refused": "{{name}} refuse la clé de ce navigateur : reliez votre projet local de nouveau.",
+    "redirectLocal": "{{name}} répond sur {{url}} par une redirection, que le mode test ne suit pas : elle pourrait emporter la clé de ce navigateur. Donnez à Local l'adresse de l'API elle-même.",
+    "redirect": "{{name}} répond par une redirection, que le mode test ne suit pas.",
+    "outdated": "{{name}} n'a pas de mode test : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 5 de l'API d'administration.",
+    "badValues": "{{name}} refuse ces valeurs.",
+    "badValuesSaying": "{{name}} refuse : {{reason}}"
+  },
+  "nothingToTest": "{{environment}} ne déploie aucune API : rien à tester.",
+  "openDashboard": "Ouvrir le tableau de bord de {{environment}}",
+  "noApi": "{{environment}} ne déploie aucune API."
+}

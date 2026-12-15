@@ -1,0 +1,114 @@
+{
+  "title": "Test mode",
+  "noEnvironment": "This project has no environment: the test mode runs on Local and on Dev.",
+  "titleIn": "Test mode · {{environment}}",
+  "link": "Link your local project",
+  "unlinked": "This browser does not have the key of your local project yet: link it from its dashboard, then come back here.",
+  "runs": {
+    "of": "Runs of {{environment}}",
+    "latest": "Latest runs",
+    "loading": "Loading the runs…",
+    "unread": "This run could not be read.",
+    "loadingOne": "Loading the run…",
+    "advance": "Move time forward",
+    "again": "Run again with the same input",
+    "open": "Open in the console",
+    "none": "No runs in {{environment}}: launch a workflow, on the right.",
+    "shownHere": "The run you launch shows here, step by step.",
+    "inRequest": "A workflow that responds in the request leaves none: its answer shows under the request, on the right."
+  },
+  "launch": {
+    "panel": "Launch and inspect",
+    "title": "Launch",
+    "input": "Input (JSON)",
+    "inputHint": "The input schema of the workflow checks it when the run starts.",
+    "run": "Start a run",
+    "failed": "The launch failed.",
+    "drafts_one": "{{count, number}} file is still a draft: {{environment}} does not have it. Commit it from “Changes”: {{environment}} is redeployed at each commit.",
+    "drafts_other": "{{count, number}} files are still drafts: {{environment}} does not have them. Commit them from “Changes”: {{environment}} is redeployed at each commit.",
+    "none": "No workflow to launch: the applications of {{environment}} describe none, or are not responding.",
+    "intro": "Starts a run of <code>{{workflow}}</code> with this input."
+  },
+  "step": {
+    "named": "Step {{step}}",
+    "choose": "Choose a step of the run to see what it worked on."
+  },
+  "emissions": {
+    "unread": "The emissions of {{environment}} could not be read.",
+    "sentByYou": "sent by you",
+    "received": "received",
+    "emitted": "emitted",
+    "none": "No emissions for now.",
+    "time": "Time",
+    "direction": "Direction",
+    "event": "Event",
+    "payload": "Content",
+    "of": "The emissions of {{environment}}.",
+    "ofLocal": "The emissions of your local project.",
+    "stays": "They stay in {{environment}}.",
+    "staysFrom": "They stay in {{environment}}: none goes to {{others}}."
+  },
+  "actionFailed": "The action failed.",
+  "emit": {
+    "action": "Emit {{event}}",
+    "awaited": "Emits the event this run is waiting for. Any other run waiting for the same one, and any workflow it starts, receive it too.",
+    "payload": "Content of {{event}}",
+    "awaitedHint": "The schema of the event checks it when it is sent. This run receives it only if it contains what is expected.",
+    "awaitedExample": "An example taken from the schema of {{event}}, with what this run expects: complete it with your values.",
+    "awaitedFilter": "What this run expects: add the rest of the content to it.",
+    "checked": "The schema of the event checks it when it is sent.",
+    "last": "Taken from the last emission of {{event}}.",
+    "example": "An example taken from the schema of {{event}}: give it your values.",
+    "intro": "Emits the event that starts <code>{{workflow}}</code>, with the content below."
+  },
+  "json": {
+    "cut": "This is not valid JSON: it stops before the end, a brace, a bracket or a quotation mark is missing.",
+    "at": "This is not valid JSON: it can no longer be read at line {{line}}, column {{column}}.",
+    "quotes": "This is not valid JSON: names and texts go between straight quotation marks, with no comma after the last one."
+  },
+  "answer": {
+    "before": "Answer to the previous request",
+    "label": "Answer of the route",
+    "empty": "Answer without a body.",
+    "truncated": "cut at 1 MB",
+    "ofBefore": "to the previous request"
+  },
+  "path": {
+    "missing": "Give a value: it goes into the path in place of :{{name}}.",
+    "hint": "Goes into the path in place of :{{name}}.",
+    "hintTyped": "Goes into the path in place of :{{name}} ({{type}})."
+  },
+  "request": {
+    "method": "Method",
+    "path": "Path",
+    "asIs": "Sent as it is, in JSON.",
+    "example": "An example taken from the OpenAPI documentation of the route.",
+    "send": "Send the request",
+    "inRequest": "This request starts <code>{{workflow}}</code>, which responds in the request: it leaves no run, only its answer shows here.",
+    "leavesRun": "This request starts <code>{{workflow}}</code>, whose run shows on the left.",
+    "body": "Body (JSON)"
+  },
+  "tools": "Tools of the test mode",
+  "logs": "Logs",
+  "why": {
+    "protected": "{{name}} is protected: the test mode, which starts runs and resets its database, does not run there. Choose Local, or remove its protection.",
+    "deployed": "{{name}} has no test mode: the deployed application itself is tested. Choose Local or Dev.",
+    "closedLocal": "The test mode is not open in Local: start the project in development (pnpm dev), without ADMIN_TEST_MODE=off.",
+    "closed": "The test mode of {{name}} is not open. Redeploy {{name}} from its dashboard: it opens it when it starts. If it stays closed, the code of the project is older than the ADMIN_TEST_MODE setting and has to take it in.",
+    "notDeployed": "{{name}} is not deployed in {{environment}}.",
+    "notOpen": "{{name}} does not open its test mode: {{reason}}",
+    "status": "{{name}} responded {{status}}.",
+    "statusSaying": "{{name}} responded {{status}}: {{reason}}",
+    "unreachableLocal": "{{name}} is not responding at {{url}}: start your project with pnpm dev.",
+    "unreachable": "{{name}} is not responding in {{environment}}.",
+    "refused": "{{name}} refuses the key of this browser: link your local project again.",
+    "redirectLocal": "{{name}} responds at {{url}} with a redirection, which the test mode does not follow: it could carry away the key of this browser. Give Local the address of the API itself.",
+    "redirect": "{{name}} responds with a redirection, which the test mode does not follow.",
+    "outdated": "{{name}} has no test mode: update the code of the tool, in the settings of the project, to get revision 5 of the admin API.",
+    "badValues": "{{name}} refuses these values.",
+    "badValuesSaying": "{{name}} refuses: {{reason}}"
+  },
+  "nothingToTest": "{{environment}} deploys no API: nothing to test.",
+  "openDashboard": "Open the dashboard of {{environment}}",
+  "noApi": "{{environment}} deploys no API."
+}

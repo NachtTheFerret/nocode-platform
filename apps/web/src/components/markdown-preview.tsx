@@ -1,4 +1,5 @@
 import { useDeferredValue, useId } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Markdown } from "#src/components/markdown";
 import { cn } from "#src/lib/utils";
@@ -9,6 +10,7 @@ import { cn } from "#src/lib/utils";
  * keyboard, which scrolls it: what it shows holds none.
  */
 export function MarkdownPreview({ text, className }: { text: string; className?: string }) {
+  const { t } = useTranslation("editor");
   const id = useId();
   const shown = useDeferredValue(text);
   return (
@@ -26,11 +28,11 @@ export function MarkdownPreview({ text, className }: { text: string; className?:
         id={id}
         className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase"
       >
-        Aperçu
+        {t("preview.title")}
       </h2>
       <div className="px-4 py-2">
         {shown.trim() === "" ? (
-          <p className="text-sm text-muted-foreground">Ce fichier est vide.</p>
+          <p className="text-sm text-muted-foreground">{t("preview.empty")}</p>
         ) : (
           // Its headings come under « Aperçu ».
           <Markdown source={shown} level={3} />

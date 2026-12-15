@@ -23,9 +23,9 @@ export interface HostAnswer {
 }
 
 /**
- * The calls of the platform to the host of a remote (ADR 0029): GET only, to the addresses
- * ENVIRONMENT_ADDRESSES allows, as the calls to environments are. A redirect is never followed:
- * where it leads is not the host the token is for.
+ * The calls of the platform to the host of a remote (ADR 0029): what it is, and its requests, to
+ * the addresses ENVIRONMENT_ADDRESSES allows, as the calls to environments are. A redirect is
+ * never followed: where it leads is not the host the token is for.
  */
 @Injectable()
 export class HostClient implements OnApplicationShutdown {
@@ -39,9 +39,26 @@ export class HostClient implements OnApplicationShutdown {
     await this.agent.close();
   }
 
-  async get(url: URL, headers: Record<string, string>): Promise<HostAnswer> {
+  get(url: URL, headers: Record<string, string>): Promise<HostAnswer> {
+    return this.send("GET", url, headers);
+  }
+
+  /** A call with its method and JSON body; its answer read up to `maxBytes`, null beyond. */
+  async send(
+    method: string,
+    url: URL,
+    headers: Record<string, string>,
+    body?: unknown,
+    maxBytes = MAX_ANSWER_BYTES,
+  ): Promise<HostAnswer> {
     const response = await fetch(url, {
-      headers: { accept: "application/json", ...headers },
+      method,
+      headers: {
+        accept: "application/json",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       dispatcher: this.agent,
       redirect: "manual",
       signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
@@ -49,13 +66,13 @@ export class HostClient implements OnApplicationShutdown {
     return {
       status: response.status,
       headers: response.headers as unknown as Headers,
-      text: await textOf(response.body),
+      text: await textOf(response.body, maxBytes),
     };
   }
 }
 
-/** A body as text, read up to 64 KiB: null beyond, the rest never read. */
-async function textOf(body: ReadableStream<Uint8Array> | null) {
+/** A body as text, read up to `maxBytes`: null beyond, the rest never read. */
+async function textOf(body: ReadableStream<Uint8Array> | null, maxBytes: number) {
   if (body === null) return "";
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -64,7 +81,7 @@ async function textOf(body: ReadableStream<Uint8Array> | null) {
     const { done, value } = await reader.read();
     if (done) break;
     length += value.byteLength;
-    if (length > MAX_ANSWER_BYTES) {
+    if (length > maxBytes) {
       await reader.cancel();
       return null;
     }
@@ -136,7 +153,7 @@ const PROBES: {
 ];
 
 /** Why a call to a host failed, in a few words. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   const cause = (error as { cause?: unknown }).cause;
   if (cause instanceof RefusedAddress) return cause.message;
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {

@@ -460,6 +460,12 @@ export class RepositoryService {
     return hostOf(await this.recognize(row))!.kind;
   }
 
+  /** The address of the remote and its token, for the calls to its host (ADR 0029). */
+  async remoteAccess(projectId: string) {
+    const row = this.withRemote(await this.existing(projectId));
+    return { remoteUrl: row.remoteUrl, token: this.token(row) };
+  }
+
   /** Merges a branch into another (ADR 0029), and pushes the target with the token kept. */
   async mergeBranches(projectId: string, input: ExecutorMergeInput) {
     const row = await this.existing(projectId);

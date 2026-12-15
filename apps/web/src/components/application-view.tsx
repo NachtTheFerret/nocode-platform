@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AppWindow, ExternalLink, Server, Settings } from "lucide-react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   useListEnvironmentWorkflows,
@@ -20,18 +21,27 @@ import { buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
+import { i18n } from "#src/i18n/i18n";
 import { filedBy } from "#src/lib/application-groups";
 import { problemSaid, staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
-import { countOf, formatCount, ofName } from "#src/lib/format";
+import { formatCount, listOf } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import { currentVersionOf, httpTriggerOf, workflowGroups } from "#src/lib/workflow-rows";
 
-/** « la racine et orders »: what an API serves, as its description says. */
-function servesText(serves: { root: boolean; modules: string[] }) {
-  const parts = [...(serves.root ? ["la racine"] : []), ...serves.modules];
-  return parts.length === 0 ? "rien encore" : parts.join(parts.length > 2 ? ", " : " et ");
+/** « Sert la racine et orders · port 3000 »: what an API serves, as its description says. */
+function servesText({
+  serves,
+  port,
+}: {
+  serves: { root: boolean; modules: string[] };
+  port: number;
+}) {
+  const parts = [...(serves.root ? [i18n.t("application:root")] : []), ...serves.modules];
+  return parts.length === 0
+    ? i18n.t("application:servesNothing", { port: String(port) })
+    : i18n.t("application:serves", { parts: listOf(parts), port: String(port) });
 }
 
 /** A figure of the application, and where it leads when it leads somewhere. */
@@ -93,6 +103,7 @@ export function ApplicationView({
   tab?: ApplicationTab;
   onTab: (tab: ApplicationTab) => void;
 }) {
+  const { t } = useTranslation(["application", "dashboard", "common", "workflows"]);
   const health = useEnvironmentHealth(place);
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
@@ -150,19 +161,15 @@ export function ApplicationView({
             <code className="min-w-0 font-mono text-xs wrap-anywhere">{deployment.url}</code>
             <CopyButton
               value={deployment.url}
-              label={`Copier l'adresse ${ofName(application.name)}`}
+              label={t("copyAddress", { name: application.name })}
             />
           </span>
           {application.type === "api" &&
             mine?.revision !== null &&
             mine?.revision !== undefined && (
-              <span>API d'administration v1, révision {mine.revision}</span>
+              <span>{t("revision", { revision: String(mine.revision) })}</span>
             )}
-          {described && (
-            <span>
-              Sert {servesText(described.serves)} · port {described.port}
-            </span>
-          )}
+          {described && <span>{servesText(described)}</span>}
           {application.type === "api" && (
             <a
               href={`${deployment.url}/docs`}
@@ -170,8 +177,8 @@ export function ApplicationView({
               rel="noreferrer"
               className={cn("hit-area inline-flex items-center gap-1", sentenceLink)}
             >
-              Documentation <ExternalLink aria-hidden className="size-3.5" />
-              <span className="sr-only"> (nouvel onglet)</span>
+              {t("documentation")} <ExternalLink aria-hidden className="size-3.5" />
+              <span className="sr-only"> {t("newTab")}</span>
             </a>
           )}
         </div>
@@ -184,11 +191,9 @@ export function ApplicationView({
       <>
         {head}
         <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed p-4">
-          <p>
-            {application.name} n'est pas déployée dans {environment.name}.
-          </p>
+          <p>{t("notDeployedIn", { name: application.name, environment: environment.name })}</p>
           <Link {...settings} className={buttonVariants({ variant: "outline", size: "sm" })}>
-            <Settings aria-hidden /> Ajouter son adresse
+            <Settings aria-hidden /> {t("dashboard:cards.addAddress")}
           </Link>
         </div>
       </>
@@ -201,7 +206,7 @@ export function ApplicationView({
         {health.isError ? (
           <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
         ) : (
-          <Loading>Vérification de l'application…</Loading>
+          <Loading>{t("checking")}</Loading>
         )}
       </>
     );
@@ -224,8 +229,8 @@ export function ApplicationView({
             environment.deployedByTool ? undefined : (
               <Link {...settings} className={buttonVariants({ variant: "ghost" })}>
                 {mine.state === "refused"
-                  ? `Remplacer la clé ${ofName(application.name)}`
-                  : "Ouvrir les réglages"}
+                  ? t("dashboard:cards.replaceKey", { name: application.name })
+                  : t("dashboard:page.openSettings")}
               </Link>
             )
           }
@@ -242,8 +247,15 @@ export function ApplicationView({
         {head}
         {stale}
         <dl className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-3">
-          <Figure label="Réponse" value={mine?.http ? `HTTP ${mine.http.status}` : "—"} />
-          <Figure label="Vérifiée" value="" hint={<Time value={health.data.checkedAt} />} />
+          <Figure
+            label={t("dashboard:cards.response")}
+            value={mine?.http ? `HTTP ${mine.http.status}` : "—"}
+          />
+          <Figure
+            label={t("dashboard:cards.checked")}
+            value=""
+            hint={<Time value={health.data.checkedAt} />}
+          />
         </dl>
       </>
     );
@@ -274,39 +286,41 @@ export function ApplicationView({
       {figures ? (
         <dl className="grid grid-cols-2 gap-3 @2xl/page:grid-cols-4">
           <Figure
-            label={`Lancés en ${figures.recent?.hours ?? 24} h`}
+            label={t("dashboard:tiles.startedIn", { hours: figures.recent?.hours ?? 24 })}
             value={figures.recent ? formatCount(figures.recent.runs) : "—"}
             link={only ? runsLink(place, { workflow: only }) : undefined}
           />
           <Figure
-            label={`Échoués en ${figures.recent?.hours ?? 24} h`}
+            label={t("dashboard:tiles.failedIn", { hours: figures.recent?.hours ?? 24 })}
             value={figures.recent ? formatCount(figures.recent.failed) : "—"}
             tone={(figures.recent?.failed ?? 0) > 0 ? STATUS_TEXT.failed : undefined}
             hint={
               figures.lastFailedAt && (
-                <>
-                  dernier <Time value={figures.lastFailedAt} />
-                </>
+                <Trans
+                  t={t}
+                  i18nKey="dashboard:health.last"
+                  components={{ when: <Time value={figures.lastFailedAt} /> }}
+                />
               )
             }
             link={only ? runsLink(place, { workflow: only, status: "failed" }) : undefined}
           />
-          <Figure label="Runs actifs" value={formatCount(figures.active)} />
+          <Figure label={t("activeRuns")} value={formatCount(figures.active)} />
           <Figure
-            label="En retard"
+            label={t("late")}
             value={figures.overdue === null ? "—" : formatCount(figures.overdue)}
             tone={(figures.overdue ?? 0) > 0 ? "text-status-waiting" : undefined}
           />
         </dl>
       ) : (
         <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-          {mine ? uncountedOf(mine, health.data) : "Ses runs ne se comptent pas à part."}
+          {mine ? uncountedOf(mine, health.data) : t("uncounted")}
         </p>
       )}
       {failing.length > 0 && (
         <section aria-labelledby="failing" className="flex flex-col gap-2">
           <h2 id="failing" className="text-base font-semibold">
-            Échecs
+            {t("dashboard:health.failures")}
           </h2>
           <ul className="flex flex-col gap-1 text-sm">
             {failing.map((row) => (
@@ -317,11 +331,15 @@ export function ApplicationView({
                 >
                   <span className="font-mono">{row.slug}</span>
                   <span className={STATUS_TEXT.failed}>
-                    {countOf(row.recent!.failed, "échec")} en {row.recent!.hours} h
+                    {t("failuresIn", { count: row.recent!.failed, hours: row.recent!.hours })}
                   </span>
                   {row.lastFailedAt && (
                     <span className="text-xs text-muted-foreground">
-                      dernier <Time value={row.lastFailedAt} />
+                      <Trans
+                        t={t}
+                        i18nKey="dashboard:health.last"
+                        components={{ when: <Time value={row.lastFailedAt} /> }}
+                      />
                     </span>
                   )}
                 </Link>
@@ -336,29 +354,23 @@ export function ApplicationView({
     <section aria-labelledby="its-workflows" className="flex flex-col gap-2">
       {/* The tab says it: the heading is for a screen reader, which lists them. */}
       <h2 id="its-workflows" className="sr-only">
-        Workflows
+        {t("common:nav.workflows")}
       </h2>
       {workflows.isError && !workflows.data ? (
-        <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+        <LoadError onRetry={workflows.refetch}>{t("workflowsUnread")}</LoadError>
       ) : plan.isError && !plan.data ? (
-        <LoadError onRetry={plan.refetch}>
-          Les descriptions des API n'ont pas pu se lire : ses workflows ne se disent pas.
-        </LoadError>
+        <LoadError onRetry={plan.refetch}>{t("descriptionsUnread")}</LoadError>
       ) : !workflows.data && health.isError ? (
         // Not read while the check fails: the check is what to try again.
         <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : !workflows.data || !plan.data ? (
-        <Loading>Chargement des workflows…</Loading>
+        <Loading>{t("workflows:loading")}</Loading>
       ) : (
         <>
-          <StaleNotice query={workflows}>
-            Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-          </StaleNotice>
+          <StaleNotice query={workflows}>{t("workflows:stale")}</StaleNotice>
           {rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {described
-                ? "Elle ne décrit aucun workflow."
-                : "Elle ne décrit pas ses workflows : mettez à jour le code de l'outil, dans les réglages du projet, pour les voir ici."}
+              {described ? t("noWorkflow") : t("undescribed")}
             </p>
           ) : (
             <>
@@ -380,20 +392,20 @@ export function ApplicationView({
       {head}
       {stale}
       <PageTabs
-        label={`Parties ${ofName(application.name)}`}
+        label={t("parts", { name: application.name })}
         value={tab}
         onChange={onTab}
         tabs={[
-          { value: "overview", label: "Aperçu", content: overview },
+          { value: "overview", label: t("tabs.overview"), content: overview },
           {
             value: "workflows",
-            label: "Workflows",
+            label: t("common:nav.workflows"),
             count: workflows.data && plan.data ? rows.length : undefined,
             content: its,
           },
           {
             value: "routes",
-            label: "Routes",
+            label: t("tabs.routes"),
             // Those of the project: the system's are the same in every API.
             count: routes.data?.routes.filter((route) => !route.system).length,
             content: (
@@ -407,7 +419,7 @@ export function ApplicationView({
           },
           {
             value: "performance",
-            label: "Performances",
+            label: t("tabs.performance"),
             content: (
               <PerformanceTab
                 place={place}
@@ -419,7 +431,7 @@ export function ApplicationView({
           },
           {
             value: "logs",
-            label: "Journaux",
+            label: t("tabs.logs"),
             content: (
               <LogsTab
                 place={place}

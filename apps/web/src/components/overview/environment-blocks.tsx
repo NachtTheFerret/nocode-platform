@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Server } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   useListEnvironmentWorkflows,
@@ -15,9 +16,10 @@ import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { isOutboxLate } from "#src/lib/engine";
 import { problemSaid, uncountedOf } from "#src/lib/environment";
-import { countOf, formatCount, ofName } from "#src/lib/format";
+import { formatCount, listOf } from "#src/lib/format";
 import {
   applicationLink,
   databaseLink,
@@ -33,10 +35,10 @@ import { cn } from "#src/lib/utils";
 /** « a et b », « a, b et 3 autres »: the names of a few, the count of the rest. */
 export function namesOf(names: string[], shown = 2) {
   if (names.length <= shown) {
-    return names.join(" et ");
+    return listOf(names);
   }
   const rest = names.length - shown;
-  return `${names.slice(0, shown).join(", ")} et ${rest} ${rest > 1 ? "autres" : "autre"}`;
+  return listOf([...names.slice(0, shown), i18n.t("dashboard:health.others", { count: rest })]);
 }
 
 /** A cell of the band of the health: a label, a value, a line under it, and where it leads. */
@@ -71,17 +73,22 @@ function HealthCell({
  * is not there.
  */
 export function HealthBand({ ids, health }: { ids: EnvironmentPlace; health: EnvironmentHealth }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const look = overallOf(health, false);
   const environment = health.environment;
   const up = environment.state === "up" ? environment : undefined;
   return (
     <section aria-labelledby="health" className="flex flex-col gap-3">
       <h2 id="health" className="text-base font-semibold">
-        Santé
+        {t("health.title")}
       </h2>
       <dl className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-3">
-        <HealthCell label="Applications" value={look.words} tone={look.tone}>
-          dernière vérification <Time value={health.checkedAt} />
+        <HealthCell label={t("common:nav.applications")} value={look.words} tone={look.tone}>
+          <Trans
+            t={t}
+            i18nKey="health.checked"
+            components={{ when: <Time value={health.checkedAt} /> }}
+          />
         </HealthCell>
         {environment.state !== "none" && (
           <>
@@ -108,22 +115,21 @@ function FailuresCell({
   /** Whether an API of the environment answers: its runs may still not read. */
   answering: boolean;
 }) {
+  const { t } = useTranslation("dashboard");
   const workflows = useListEnvironmentWorkflows(ids.projectId, ids.environmentId, {
     query: { ...environmentQuery, enabled: up !== undefined && (up.recent?.failed ?? 0) > 0 },
   });
   if (!up) {
     return (
-      <HealthCell label="Échecs" value="—">
-        {answering
-          ? "Les runs ne se lisent pas en ce moment."
-          : "Aucune API ne répond : les runs ne se lisent pas."}
+      <HealthCell label={t("health.failures")} value="—">
+        {answering ? t("health.runsUnread") : t("health.noAnswer")}
       </HealthCell>
     );
   }
   if (!up.recent) {
     return (
-      <HealthCell label="Échecs" value={formatCount(up.runs.failed ?? 0)}>
-        depuis le début : le projet ne compte pas les dernières heures
+      <HealthCell label={t("health.failures")} value={formatCount(up.runs.failed ?? 0)}>
+        {t("health.sinceStart")}
       </HealthCell>
     );
   }
@@ -132,8 +138,11 @@ function FailuresCell({
     .map((workflow) => workflow.slug);
   return (
     <HealthCell
-      label="Échecs"
-      value={`${formatCount(up.recent.failed)} en ${up.recent.hours} h`}
+      label={t("health.failures")}
+      value={t("health.failedIn", {
+        failed: formatCount(up.recent.failed),
+        hours: up.recent.hours,
+      })}
       tone={up.recent.failed > 0 ? "text-status-failed" : undefined}
       link={
         up.recent.failed > 0 && (
@@ -143,27 +152,31 @@ function FailuresCell({
               {...workflowsLink(ids, { show: "failing" })}
               className={cn("hit-area text-xs", sentenceLink)}
             >
-              Les workflows en échec
+              {t("health.failingWorkflows")}
             </Link>
             <Link
               {...runsLink(ids, { status: "failed" })}
               className={cn("hit-area text-xs", sentenceLink)}
             >
-              Tous les échecs
+              {t("health.allFailures")}
             </Link>
           </span>
         )
       }
     >
       {up.recent.failed === 0 ? (
-        "aucun"
+        t("health.noFailure")
       ) : (
         <>
           {failing.length > 0 && <span className="font-mono">{namesOf(failing)}</span>}
           {up.lastFailedAt && (
             <>
               {failing.length > 0 && " · "}
-              dernier <Time value={up.lastFailedAt} />
+              <Trans
+                t={t}
+                i18nKey="health.last"
+                components={{ when: <Time value={up.lastFailedAt} /> }}
+              />
             </>
           )}
         </>
@@ -173,10 +186,11 @@ function FailuresCell({
 }
 
 function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined }) {
+  const { t } = useTranslation("dashboard");
   // The clock of the page: how long the oldest emission has waited, moving on with it.
   const now = useNow();
   if (!up) {
-    return <HealthCell label="À surveiller" value="—" />;
+    return <HealthCell label={t("health.watch")} value="—" />;
   }
   const overdue = up.overdue;
   const outbox = up.outbox;
@@ -184,28 +198,35 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
     const first = overdue.workflows?.[0];
     return (
       <HealthCell
-        label="À surveiller"
-        value={`${countOf(overdue.runs, "run")} en retard`}
+        label={t("health.watch")}
+        value={t("health.lateRuns", { count: overdue.runs })}
         tone="text-status-waiting"
         link={
           <Link
             {...workflowsLink(ids, { show: "late" })}
             className={cn("hit-area self-start text-xs", sentenceLink)}
           >
-            Les workflows en retard
+            {t("health.lateWorkflows")}
           </Link>
         }
       >
         {first ? (
-          <>
-            <span className="font-mono">{first.slug}</span> aurait dû reprendre{" "}
-            <Time value={first.oldest} />
-          </>
+          <Trans
+            t={t}
+            i18nKey="health.shouldResume"
+            values={{ workflow: first.slug }}
+            components={{
+              name: <span className="font-mono" />,
+              when: <Time value={first.oldest} />,
+            }}
+          />
         ) : (
           overdue.oldest && (
-            <>
-              le plus ancien aurait dû reprendre <Time value={overdue.oldest} />
-            </>
+            <Trans
+              t={t}
+              i18nKey="health.oldestShouldResume"
+              components={{ when: <Time value={overdue.oldest} /> }}
+            />
           )
         )}
       </HealthCell>
@@ -215,25 +236,29 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
   if (isOutboxLate(outbox, now)) {
     return (
       <HealthCell
-        label="À surveiller"
-        value={`${countOf(outbox.pending, "événement")} en attente`}
+        label={t("health.watch")}
+        value={t("health.pendingEvents", { count: outbox.pending })}
         tone="text-status-waiting"
         link={
           <Link
             {...databaseLink(ids, "engine")}
             className={cn("hit-area self-start text-xs", sentenceLink)}
           >
-            La base de données
+            {t("health.database")}
           </Link>
         }
       >
-        le plus ancien depuis <Time value={outbox.oldest} />
+        <Trans
+          t={t}
+          i18nKey="health.oldestSince"
+          components={{ when: <Time value={outbox.oldest} /> }}
+        />
       </HealthCell>
     );
   }
   return (
-    <HealthCell label="À surveiller" value="0">
-      rien en retard
+    <HealthCell label={t("health.watch")} value="0">
+      {t("health.nothingLate")}
     </HealthCell>
   );
 }
@@ -246,6 +271,7 @@ export function RunsByApplication({
   project: Project;
   health: EnvironmentHealth;
 }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const apis = project.applications.filter((application) => application.type === "api");
   if (apis.length < 2) {
     return null;
@@ -253,23 +279,23 @@ export function RunsByApplication({
   return (
     <details className="group rounded-xl border bg-card">
       <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium pointer-coarse:min-h-11 pointer-coarse:py-3">
-        Par application
+        {t("byApplication.title")}
       </summary>
       <div className="overflow-x-auto border-t">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
               <th scope="col" className="px-4 py-2 font-medium">
-                Application
+                {t("common:words.application")}
               </th>
               <th scope="col" className="px-4 py-2 text-right font-medium">
-                Actifs
+                {t("byApplication.active")}
               </th>
               <th scope="col" className="px-4 py-2 text-right font-medium">
-                Lancés en 24 h
+                {t("byApplication.started")}
               </th>
               <th scope="col" className="px-4 py-2 text-right font-medium">
-                Échecs en 24 h
+                {t("byApplication.failed")}
               </th>
             </tr>
           </thead>
@@ -317,6 +343,7 @@ export function ApplicationCards({
   environmentName: string;
   health: EnvironmentHealth;
 }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const environment = project.environments.find((candidate) => candidate.id === ids.environmentId);
   const dayBefore = useDayBefore(ids, health);
   // From revision 8, the runs of each API by the hour (P6 A); its tiles before (P6 B).
@@ -328,7 +355,7 @@ export function ApplicationCards({
       className="flex scroll-mt-[calc(var(--header-h)+1rem)] flex-col gap-3"
     >
       <h2 id="applications-title" className="text-base font-semibold">
-        Applications
+        {t("common:nav.applications")}
       </h2>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3">
         {project.applications.map((application) => {
@@ -365,14 +392,14 @@ export function ApplicationCards({
               {!deployment ? (
                 <>
                   <p className="text-sm text-muted-foreground">
-                    Non déployée dans {environmentName}.
+                    {t("cards.notDeployedIn", { environment: environmentName })}
                   </p>
                   <Link
                     {...environmentSettingsLink(ids)}
                     hash={application.slug}
                     className={cn("hit-area self-start text-sm", sentenceLink)}
                   >
-                    Ajouter son adresse
+                    {t("cards.addAddress")}
                   </Link>
                 </>
               ) : (
@@ -397,15 +424,15 @@ export function ApplicationCards({
                           hash={application.slug}
                           className={cn("hit-area self-start", sentenceLink)}
                         >
-                          Remplacer la clé {ofName(application.name)}
+                          {t("cards.replaceKey", { name: application.name })}
                         </Link>
                       )}
                     </div>
                   ) : application.type === "web" ? (
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                      <dt className="text-muted-foreground">Réponse</dt>
+                      <dt className="text-muted-foreground">{t("cards.response")}</dt>
                       <dd>{state?.http ? `HTTP ${state.http.status}` : "—"}</dd>
-                      <dt className="text-muted-foreground">Vérifiée</dt>
+                      <dt className="text-muted-foreground">{t("cards.checked")}</dt>
                       <dd>
                         <Time value={health.checkedAt} />
                       </dd>
@@ -489,7 +516,9 @@ function useDayBefore(ids: EnvironmentPlace, health: EnvironmentHealth) {
 
 /** The window before, as a sentence ends with it: « la veille », or « les 6 h d'avant ». */
 function beforeOf(hours: number) {
-  return hours === 24 ? "la veille" : `les ${hours} h d'avant`;
+  return hours === 24
+    ? i18n.t("dashboard:change.dayBefore")
+    : i18n.t("dashboard:change.hoursBefore", { hours });
 }
 
 /**
@@ -508,6 +537,7 @@ function Change({
   hours: number;
   worse?: boolean;
 }) {
+  const { t } = useTranslation("dashboard");
   const difference = now - before;
   const sign = difference > 0 ? "+" : "−";
   return (
@@ -518,8 +548,11 @@ function Change({
       )}
     >
       {difference === 0
-        ? `comme ${beforeOf(hours)}`
-        : `${sign}${formatCount(Math.abs(difference))} sur ${beforeOf(hours)}`}
+        ? t("change.same", { before: beforeOf(hours) })
+        : t("change.by", {
+            change: `${sign}${formatCount(Math.abs(difference))}`,
+            before: beforeOf(hours),
+          })}
     </span>
   );
 }
@@ -558,16 +591,20 @@ function ApplicationTiles({
   figures: Figures | null;
   before: { hours: number; runs: number; failed: number } | undefined;
 }) {
+  const { t } = useTranslation("dashboard");
   const recent = figures?.recent ?? null;
   const hours = recent?.hours ?? 24;
   return (
     <div className="flex flex-col gap-2">
       <dl className="grid auto-rows-fr grid-cols-3 gap-2">
-        <SmallTile label={`Lancés ${hours} h`} value={recent ? formatCount(recent.runs) : "—"}>
+        <SmallTile
+          label={t("cards.startedIn", { hours })}
+          value={recent ? formatCount(recent.runs) : "—"}
+        >
           {recent && before && <Change now={recent.runs} before={before.runs} hours={hours} />}
         </SmallTile>
         <SmallTile
-          label={`Échecs ${hours} h`}
+          label={t("cards.failedIn", { hours })}
           value={recent ? formatCount(recent.failed) : "—"}
           tone={recent !== null && recent.failed > 0 && "text-status-failed"}
         >
@@ -575,13 +612,20 @@ function ApplicationTiles({
             <Change now={recent.failed} before={before.failed} hours={hours} worse />
           )}
         </SmallTile>
-        <SmallTile label="Actifs" value={figures ? formatCount(figures.active) : "—"}>
-          en ce moment
+        <SmallTile
+          label={t("byApplication.active")}
+          value={figures ? formatCount(figures.active) : "—"}
+        >
+          {t("cards.now")}
         </SmallTile>
       </dl>
       {figures?.lastFailedAt && (
         <p className="text-xs text-muted-foreground">
-          Dernier échec <Time value={figures.lastFailedAt} />
+          <Trans
+            t={t}
+            i18nKey="cards.lastFailure"
+            components={{ when: <Time value={figures.lastFailedAt} /> }}
+          />
         </p>
       )}
     </div>

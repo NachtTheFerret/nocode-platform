@@ -1,6 +1,7 @@
 import type { EnvironmentProblem } from "@repo/schemas";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Settings } from "lucide-react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { DevDeployment } from "#src/components/dev-deployment";
 import { usePlace } from "#src/components/environment-state";
@@ -34,6 +35,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 });
 
 function EnvironmentPage() {
+  const { t } = useTranslation(["dashboard", "common"]);
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -47,11 +49,11 @@ function EnvironmentPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Tableau de bord" },
+    { label: t("common:nav.dashboard") },
   );
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Environnement";
+    const title = missing ? t("common:missing.environment") : t("common:words.environment");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
@@ -84,29 +86,33 @@ function EnvironmentPage() {
   // Where a refused key or a wrong address is mended; not Dev's, which are the tool's.
   const toSettings = environment.deployedByTool ? undefined : (
     <Link {...environmentSettingsLink(ids)} className={buttonVariants({ variant: "ghost" })}>
-      Ouvrir les réglages
+      {t("page.openSettings")}
     </Link>
   );
   return (
     <>
-      <PageTitle parts={["Tableau de bord", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.dashboard"), environment.name, project.name]} />
       <PageHeader
         crumbs={crumbs}
         environment={environment}
         actions={
           <HeaderAction
             icon={<Settings aria-hidden />}
-            label="Réglages"
+            label={t("common:nav.settings")}
             link={environmentSettingsLink(ids)}
           />
         }
       />
       <PageBody className="gap-6">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <PageHeading>Tableau de bord</PageHeading>
+          <PageHeading>{t("common:nav.dashboard")}</PageHeading>
           {data && !hidden && (
             <span className="text-xs text-muted-foreground">
-              lu <Time value={data.checkedAt} />
+              <Trans
+                t={t}
+                i18nKey="page.read"
+                components={{ when: <Time value={data.checkedAt} /> }}
+              />
             </span>
           )}
         </div>
@@ -144,17 +150,17 @@ function EnvironmentPage() {
               {!lacksKey(project, environment)
                 ? `${unverified()}.`
                 : environment.deployedByTool
-                  ? `L'outil n'a plus la clé de ${environment.name}, sans laquelle rien ne s'y lit. « Redéployer », ci-dessus, en refait une.`
-                  : `L'outil n'a pas la clé de ${environment.name}. Donnez-la dans ses réglages.`}
+                  ? t("page.keyLost", { environment: environment.name })
+                  : t("page.keyMissing", { environment: environment.name })}
             </LoadError>
           ) : (
-            <Loading>Vérification de l'environnement…</Loading>
+            <Loading>{t("common:checkingEnvironment")}</Loading>
           )
         ) : (
           <div
             className={asleep ? "flex flex-col gap-6 opacity-50 grayscale" : "contents"}
             inert={asleep}
-            aria-label={asleep ? "Dernières valeurs lues de votre projet local" : undefined}
+            aria-label={asleep ? t("page.lastLocalValues") : undefined}
             role={asleep ? "group" : undefined}
           >
             {/* Asleep, Local says already that these are its last values. */}
@@ -165,7 +171,11 @@ function EnvironmentPage() {
             )}
             {asleep && (
               <p className="text-sm text-muted-foreground">
-                Dernières valeurs lues <Time value={last!.checkedAt} />.
+                <Trans
+                  t={t}
+                  i18nKey="page.lastValues"
+                  components={{ when: <Time value={last!.checkedAt} /> }}
+                />
               </p>
             )}
             {unread !== undefined && (
@@ -177,7 +187,7 @@ function EnvironmentPage() {
                 {/* No API down: they answer, their runs do not read. */}
                 {first
                   ? problemSaid(first.state as EnvironmentProblem, environment)
-                  : "Les runs ne se lisent pas"}
+                  : t("page.runsUnread")}
               </LoadError>
             )}
             <HealthBand ids={ids} health={data} />
@@ -186,14 +196,12 @@ function EnvironmentPage() {
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <div className="flex flex-wrap items-baseline gap-x-3">
                     <h2 id="runs" className="text-base font-semibold">
-                      Runs
+                      {t("common:nav.runs")}
                     </h2>
-                    <p className="text-sm text-muted-foreground">
-                      Un run est une exécution d'un workflow.
-                    </p>
+                    <p className="text-sm text-muted-foreground">{t("page.whatIsARun")}</p>
                   </div>
                   <Link {...runsLink(ids)} className={cn("hit-area text-sm", sentenceLink)}>
-                    Tous les runs
+                    {t("page.allRuns")}
                   </Link>
                 </div>
                 <Tiles state={up} />

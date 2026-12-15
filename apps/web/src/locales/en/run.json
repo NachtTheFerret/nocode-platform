@@ -68,7 +68,7 @@
     "notDeployed": "{{app}} is not deployed in {{name}}.",
     "answered": "{{app}} responded with {{status}}.",
     "answeredWhy": "{{app}} responded with {{status}}: {{said}}",
-    "outdated": "{{app}} does not have the actions on runs: update the code of the tool, in the project settings, to have revision {{revision}} of the admin API.",
+    "outdated": "{{app}} does not have the actions on runs: update the code of the tool, in the settings of the project, to have revision {{revision}} of the admin API.",
     "key": "{{app}} refuses the key of this browser: link your local project again.",
     "localDown": "{{app}} is not responding at {{url}}: start your project with pnpm dev.",
     "down": "{{app}} is not responding in {{name}}.",
@@ -87,7 +87,7 @@
     "whenTyped": "The button becomes active once the whole name is typed."
   },
   "unavailable": {
-    "outdated": "{{name}} does not have the actions on runs yet: update the code of the tool, in the project settings, to have revision {{revision}} of its admin API.",
+    "outdated": "{{name}} does not have the actions on runs yet: update the code of the tool, in the settings of the project, to have revision {{revision}} of its admin API.",
     "noApi": "No API of {{name}} says it runs {{workflow}}: the actions have nowhere to go."
   },
   "timeline": {

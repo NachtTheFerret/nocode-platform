@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { SearchX, Settings } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { APPLICATION_TABS, ApplicationView } from "#src/components/application-view";
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 
 /** An application of the project in an environment. */
 function ApplicationPage() {
+  const { t } = useTranslation(["application", "common"]);
   const params = Route.useParams();
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -38,12 +40,14 @@ function ApplicationPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: application?.name ?? "Application" },
+    { label: application?.name ?? t("common:words.application") },
   );
 
   if (!project || !environment || !place || !application) {
     const title =
-      projects.data && (!environment || !application) ? "Application introuvable" : "Application";
+      projects.data && (!environment || !application)
+        ? t("missing")
+        : t("common:words.application");
     return (
       <>
         <PageTitle parts={[title, environment?.name, project?.name]} />
@@ -52,9 +56,9 @@ function ApplicationPage() {
           <PageState
             icon={SearchX}
             heading={<PageHeading>{title}</PageHeading>}
-            actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
+            actions={<BackLink {...homeLink()}>{t("common:actions.backToProjects")}</BackLink>}
           >
-            <p>Ce projet n'a pas cette application, ou plus.</p>
+            <p>{t("missingHint")}</p>
           </PageState>
         ) : projects.isPending ? (
           <PageBody>
@@ -63,7 +67,7 @@ function ApplicationPage() {
           </PageBody>
         ) : (
           <PageLoadError heading={<PageHeading>{title}</PageHeading>} onRetry={projects.refetch}>
-            L'application n'a pas pu se charger.
+            {t("loadFailed")}
           </PageLoadError>
         )}
       </>
@@ -79,7 +83,7 @@ function ApplicationPage() {
         actions={
           <HeaderAction
             icon={<Settings aria-hidden />}
-            label="Réglages"
+            label={t("common:nav.settings")}
             link={environmentSettingsLink(place)}
           />
         }

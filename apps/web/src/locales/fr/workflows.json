@@ -80,5 +80,18 @@
     "engineTooOld": "Le moteur de ce projet ne connaît pas encore ce réglage : mettez à jour le code de l'outil, dans les réglages du projet.",
     "inCode": "Modifiez-le dans la vue Code.",
     "open": "Ouvrir ses réglages"
+  },
+  "kinds": {
+    "workflow": "Workflow",
+    "function": "Fonction",
+    "event": "Événement",
+    "table": "Table"
+  },
+  "trigger": {
+    "event": "Lancé par l'événement {{event}}",
+    "route": "Lancé par une requête HTTP : {{route}}",
+    "http": "Lancé par une requête HTTP",
+    "manual": "Lancé à la main",
+    "manualShort": "manuel"
   }
 }

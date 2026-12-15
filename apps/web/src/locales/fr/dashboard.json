@@ -162,5 +162,68 @@
   "charts": "Graphiques",
   "period": "Période",
   "allWorkflows": "tous",
-  "allHidden": "Tous ses workflows sont masqués des statistiques."
+  "allHidden": "Tous ses workflows sont masqués des statistiques.",
+  "health": {
+    "others_one": "{{count, number}} autre",
+    "others_many": "{{count, number}} autres",
+    "others_other": "{{count, number}} autres",
+    "title": "Santé",
+    "checked": "dernière vérification <when/>",
+    "runsUnread": "Les runs ne se lisent pas en ce moment.",
+    "noAnswer": "Aucune API ne répond : les runs ne se lisent pas.",
+    "failures": "Échecs",
+    "sinceStart": "depuis le début : le projet ne compte pas les dernières heures",
+    "failedIn": "{{failed}} en {{hours}} h",
+    "failingWorkflows": "Les workflows en échec",
+    "allFailures": "Tous les échecs",
+    "noFailure": "aucun",
+    "last": "dernier <when/>",
+    "watch": "À surveiller",
+    "lateRuns_one": "{{count, number}} run en retard",
+    "lateRuns_many": "{{count, number}} runs en retard",
+    "lateRuns_other": "{{count, number}} runs en retard",
+    "lateWorkflows": "Les workflows en retard",
+    "shouldResume": "<name>{{workflow}}</name> aurait dû reprendre <when/>",
+    "oldestShouldResume": "le plus ancien aurait dû reprendre <when/>",
+    "pendingEvents_one": "{{count, number}} événement en attente",
+    "pendingEvents_many": "{{count, number}} événements en attente",
+    "pendingEvents_other": "{{count, number}} événements en attente",
+    "database": "La base de données",
+    "oldestSince": "le plus ancien depuis <when/>",
+    "nothingLate": "rien en retard"
+  },
+  "byApplication": {
+    "title": "Par application",
+    "active": "Actifs",
+    "started": "Lancés en 24 h",
+    "failed": "Échecs en 24 h"
+  },
+  "cards": {
+    "notDeployedIn": "Non déployée dans {{environment}}.",
+    "addAddress": "Ajouter son adresse",
+    "replaceKey": "Remplacer la clé {{name, of}}",
+    "response": "Réponse",
+    "checked": "Vérifiée",
+    "startedIn": "Lancés {{hours}} h",
+    "failedIn": "Échecs {{hours}} h",
+    "now": "en ce moment",
+    "lastFailure": "Dernier échec <when/>"
+  },
+  "change": {
+    "dayBefore": "la veille",
+    "hoursBefore": "les {{hours}} h d'avant",
+    "same": "comme {{before}}",
+    "by": "{{change}} sur {{before}}"
+  },
+  "page": {
+    "openSettings": "Ouvrir les réglages",
+    "read": "lu <when/>",
+    "keyLost": "L'outil n'a plus la clé de {{environment}}, sans laquelle rien ne s'y lit. « Redéployer », ci-dessus, en refait une.",
+    "keyMissing": "L'outil n'a pas la clé de {{environment}}. Donnez-la dans ses réglages.",
+    "lastLocalValues": "Dernières valeurs lues de votre projet local",
+    "lastValues": "Dernières valeurs lues <when/>.",
+    "runsUnread": "Les runs ne se lisent pas",
+    "whatIsARun": "Un run est une exécution d'un workflow.",
+    "allRuns": "Tous les runs"
+  }
 }

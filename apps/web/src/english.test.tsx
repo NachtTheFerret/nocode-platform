@@ -8,6 +8,7 @@ import {
   getListProjectsMockHandler,
   getReadApplicationLogsMockHandler,
   getReadApplicationMetricsMockHandler,
+  getReadApplicationRoutesMockHandler,
   getReadEnvironmentDurationStatsMockHandler,
   getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
@@ -24,10 +25,13 @@ import type {
   EnvironmentHealth,
   EnvironmentPlan,
 } from "#src/api/generated/api.schemas";
+import { APPLICATION_TABS } from "#src/components/application-view";
+import { WORKFLOW_TABS } from "#src/components/workflow-view";
 import { showLanguage } from "#src/i18n/i18n";
 import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
 import {
+  apiRoutes,
   healthFrom,
   linkedRepository,
   MAIN_API,
@@ -278,13 +282,33 @@ const RUNS: Record<string, Partial<AdminRun>> = {
   blocked: { ...OPEN, status: "blocked" },
 };
 
+/** The runs, the routes and the history of the versions, which the parts of a page read. */
+const reading = () => {
+  running({})();
+  worker.use(
+    getReadApplicationRoutesMockHandler(apiRoutes),
+    http.get("*/projects/:projectId/repository/version-history", () =>
+      HttpResponse.json({
+        branch: "main",
+        complete: true,
+        versions: [{ version: 1, commit: "a".repeat(40), at: FROM, reasons: null }],
+      }),
+    ),
+  );
+};
+
 /** What the project of the tests says itself, in the language of its author. */
 const DATA = [
   project.name,
   ...project.environments.map((environment) => environment.name),
   ...project.applications.map((application) => application.name),
   ...workflows.workflows.map((workflow) => workflow.name),
-];
+  // Its Markdown, in pieces once drawn.
+  ...apiRoutes.routes.flatMap((route) => [
+    route.summary ?? "",
+    ...(route.description ?? "").split("**"),
+  ]),
+].filter((said) => said !== "");
 
 const FRENCH =
   /[àâçèéêëîïôùûœ]|\s[:;?!](?:\s|$)|\b(?:[cdjlmnst]|qu)['’][a-zà-ÿ]|\b(?:aucune?|ce|cette|dans|de|des|du|et|la|le|les|leurs?|nouveau|nouvelle|ou|par|pas|pour|projets?|ses|son|sur|un|une|vers|vos|vous)\b/i;
@@ -366,13 +390,25 @@ const PAGES: {
     given: running(changes),
     called,
   })),
-  // Its charts alone: the rest of the dashboard is not moved yet.
+  { path: `/projects/${project.slug}/environments/${local.slug}`, heading: "Dashboard" },
   {
     path: `/projects/${project.slug}/environments/${local.slug}`,
-    heading: "Tableau de bord",
-    region: "Charts",
+    heading: "Dashboard",
     given: counting,
   },
+  // One in a request and one that lasts, in each of their parts; then each part of an API.
+  ...["pay-order", "fulfill-order"].flatMap((slug) =>
+    WORKFLOW_TABS.map((tab) => ({
+      path: `/projects/${project.slug}/environments/${local.slug}/workflows/${slug}?tab=${tab}`,
+      heading: slug,
+      given: reading,
+    })),
+  ),
+  ...APPLICATION_TABS.map((tab) => ({
+    path: `/projects/${project.slug}/environments/${local.slug}/apps/${project.applications[0]!.slug}?tab=${tab}`,
+    heading: project.applications[0]!.name,
+    given: reading,
+  })),
   { path: "/settings", heading: "Settings" },
 ];
 

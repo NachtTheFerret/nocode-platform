@@ -1,0 +1,31 @@
+{
+  "root": "la racine",
+  "serves": "Sert {{parts}} · port {{port}}",
+  "servesNothing": "Ne sert rien encore · port {{port}}",
+  "copyAddress": "Copier l'adresse {{name, of}}",
+  "revision": "API d'administration v1, révision {{revision}}",
+  "documentation": "Documentation",
+  "newTab": "(nouvel onglet)",
+  "notDeployedIn": "{{name}} n'est pas déployée dans {{environment}}.",
+  "checking": "Vérification de l'application…",
+  "activeRuns": "Runs actifs",
+  "late": "En retard",
+  "uncounted": "Ses runs ne se comptent pas à part.",
+  "failuresIn_one": "{{count, number}} échec en {{hours}} h",
+  "failuresIn_many": "{{count, number}} échecs en {{hours}} h",
+  "failuresIn_other": "{{count, number}} échecs en {{hours}} h",
+  "workflowsUnread": "Les workflows n'ont pas pu se lire.",
+  "descriptionsUnread": "Les descriptions des API n'ont pas pu se lire : ses workflows ne se disent pas.",
+  "noWorkflow": "Elle ne décrit aucun workflow.",
+  "undescribed": "Elle ne décrit pas ses workflows : mettez à jour le code de l'outil, dans les réglages du projet, pour les voir ici.",
+  "parts": "Parties {{name, of}}",
+  "tabs": {
+    "overview": "Aperçu",
+    "routes": "Routes",
+    "performance": "Performances",
+    "logs": "Journaux"
+  },
+  "missing": "Application introuvable",
+  "missingHint": "Ce projet n'a pas cette application, ou plus.",
+  "loadFailed": "L'application n'a pas pu se charger."
+}

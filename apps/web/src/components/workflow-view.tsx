@@ -1,7 +1,8 @@
 import { type IndexedWorkflow, type OutlineNode, readFile } from "@repo/element-index";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Ban, CodeXml, FlaskConical, Hourglass } from "lucide-react";
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useId, useMemo, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   useGetRepository,
@@ -39,10 +40,12 @@ import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
+import { Shown } from "#src/components/ui/shown";
 import { Switch } from "#src/components/ui/switch";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { lastUpOf, staleHealth, unverified, upOf } from "#src/lib/environment";
-import { countOf, formatCount, shortId } from "#src/lib/format";
+import { formatCount, listOfNodes, shortId } from "#src/lib/format";
 import { useHiddenStats, useToggleHiddenStats } from "#src/lib/hidden-stats";
 import {
   applicationLink,
@@ -81,6 +84,34 @@ export const BLOCKED_REVISION = 13;
 export const activeFilter = (revision: number) =>
   revision >= BLOCKED_REVISION ? ACTIVE : ACTIVE.filter((status) => status !== "blocked");
 
+/** Who hears an event, after its name: « , qui lance a et débloque b ». */
+function Heard({
+  event,
+  place,
+}: {
+  event: { listeners: FluxRow[]; waiters: FluxRow[] };
+  place: EnvironmentPlace;
+}) {
+  const { t } = useTranslation("workflow");
+  const starts = event.listeners.length > 0;
+  const unblocks = event.waiters.length > 0;
+  if (!starts && !unblocks) {
+    return <span className="text-muted-foreground">{t("heardBy.nothing")}</span>;
+  }
+  return (
+    <Trans
+      t={t}
+      i18nKey={
+        starts && unblocks ? "heardBy.both" : starts ? "heardBy.started" : "heardBy.unblocked"
+      }
+      components={{
+        started: rowsOf(event.listeners, place),
+        unblocked: rowsOf(event.waiters, place),
+      }}
+    />
+  );
+}
+
 /** The parts of the page of a workflow. */
 export const WORKFLOW_TABS = ["overview", "documentation", "runs", "versions"] as const;
 export type WorkflowTab = (typeof WORKFLOW_TABS)[number];
@@ -117,12 +148,17 @@ function RowLink({ row, place }: { row: FluxRow; place: EnvironmentPlace }) {
 
 /** Rows in a sentence: « a, b et c ». */
 function rowsOf(rows: FluxRow[], place: EnvironmentPlace) {
-  return rows.map((row, index) => (
-    <span key={row.key}>
-      {index > 0 && (index === rows.length - 1 ? " et " : ", ")}
-      <RowLink row={row} place={place} />
-    </span>
-  ));
+  return (
+    <Shown
+      what={listOfNodes(rows).map((part, index) =>
+        typeof part === "string" ? (
+          <Fragment key={index}>{part}</Fragment>
+        ) : (
+          <RowLink key={part.key} row={part} place={place} />
+        ),
+      )}
+    />
+  );
 }
 
 function Fact({ term, children }: { term: string; children: ReactNode }) {
@@ -139,16 +175,17 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
  * API answers there. Its activity and its last runs say it the same way.
  */
 function Unreachable({ health, environment }: { health: HealthCheck; environment: Environment }) {
+  const { t } = useTranslation(["workflow", "common"]);
   if (!health.data) {
     return health.isError ? (
       <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
-      <Loading>Vérification de l'environnement…</Loading>
+      <Loading>{t("common:checkingEnvironment")}</Loading>
     );
   }
   return (
     <p className="text-sm text-muted-foreground">
-      Aucune API ne répond dans {environment.name} : ses runs ne se lisent pas.
+      {t("noAnswer.runs", { environment: environment.name })}
     </p>
   );
 }
@@ -176,6 +213,7 @@ export function WorkflowView({
   tab?: WorkflowTab;
   onTab: (tab: WorkflowTab) => void;
 }) {
+  const { t } = useTranslation(["workflow", "application", "common", "dashboard"]);
   const health = useEnvironmentHealth(place);
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
@@ -229,46 +267,36 @@ export function WorkflowView({
   const tabs: PageTab<WorkflowTab>[] = [
     {
       value: "overview",
-      label: "Aperçu",
+      label: t("application:tabs.overview"),
       content: (
         <>
           <section aria-labelledby="what-it-does" className="flex flex-col gap-2">
             <h2 id="what-it-does" className="text-base font-semibold">
-              Ce qu'il fait
+              {t("does.title")}
             </h2>
             {plan.isError && !plan.data && (
-              <LoadError onRetry={plan.refetch}>
-                Les descriptions des API n'ont pas pu se lire : ce qu'il émet et ce qu'il attend ne
-                se disent pas.
-              </LoadError>
+              <LoadError onRetry={plan.refetch}>{t("does.unread")}</LoadError>
             )}
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-              <Fact term="Lancé par">
+              <Fact term={t("does.startedBy")}>
                 {row?.trigger ?? triggerText(currentReadTriggerOf(read))}
                 {listened && listened.emitters.length > 0 && (
-                  <>, émis par {rowsOf(listened.emitters, place)}</>
+                  <Trans
+                    t={t}
+                    i18nKey="emittedBy"
+                    components={{ rows: rowsOf(listened.emitters, place) }}
+                  />
                 )}
               </Fact>
               {row && row.emits.length > 0 && (
-                <Fact term="Émet">
+                <Fact term={t("does.emits")}>
                   <ul className="flex flex-col gap-1">
                     {row.emits.map((emitted) => {
                       const event = graph.events.find((candidate) => candidate.name === emitted);
                       return (
                         <li key={emitted}>
                           <span className="font-mono">{emitted}</span>
-                          {event && event.listeners.length > 0 && (
-                            <>, qui lance {rowsOf(event.listeners, place)}</>
-                          )}
-                          {event && event.waiters.length > 0 && (
-                            <>
-                              {event.listeners.length > 0 ? " et débloque " : ", qui débloque "}
-                              {rowsOf(event.waiters, place)}
-                            </>
-                          )}
-                          {event && event.listeners.length === 0 && event.waiters.length === 0 && (
-                            <span className="text-muted-foreground">, que rien n'écoute</span>
-                          )}
+                          {event && <Heard event={event} place={place} />}
                         </li>
                       );
                     })}
@@ -276,7 +304,7 @@ export function WorkflowView({
                 </Fact>
               )}
               {row && row.waits.length > 0 && (
-                <Fact term="Attend">
+                <Fact term={t("does.waitsFor")}>
                   <ul className="flex flex-col gap-1">
                     {row.waits.map((awaited) => {
                       const event = graph.events.find((candidate) => candidate.name === awaited);
@@ -284,11 +312,13 @@ export function WorkflowView({
                         <li key={awaited}>
                           <span className="font-mono">{awaited}</span>
                           {event && event.emitters.length > 0 ? (
-                            <>, émis par {rowsOf(event.emitters, place)}</>
+                            <Trans
+                              t={t}
+                              i18nKey="emittedBy"
+                              components={{ rows: rowsOf(event.emitters, place) }}
+                            />
                           ) : (
-                            <span className="text-muted-foreground">
-                              , qu'aucun workflow décrit n'émet
-                            </span>
+                            <span className="text-muted-foreground">{t("does.nobodyEmits")}</span>
                           )}
                         </li>
                       );
@@ -304,7 +334,7 @@ export function WorkflowView({
                   {...fluxLink(place, { sel: row.key })}
                   className={cn("hit-area", sentenceLink)}
                 >
-                  Le voir dans le flux
+                  {t("does.seeInFlow")}
                 </Link>
               </p>
             )}
@@ -312,37 +342,33 @@ export function WorkflowView({
           {durable && (
             <section aria-labelledby="activity" className="flex flex-col gap-2">
               <h2 id="activity" className="text-base font-semibold">
-                Activité
+                {t("activity.title")}
               </h2>
               {!up ? (
                 <Unreachable health={health} environment={environment} />
               ) : !workflows.data ? (
                 workflows.isError ? (
-                  <LoadError onRetry={workflows.refetch}>
-                    Ses chiffres n'ont pas pu se lire.
-                  </LoadError>
+                  <LoadError onRetry={workflows.refetch}>{t("activity.unread")}</LoadError>
                 ) : health.isError ? (
                   // Not read while the check fails: the check is what to try again.
                   <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
                 ) : (
-                  <Loading>Lecture de ses runs…</Loading>
+                  <Loading>{t("runs.loading")}</Loading>
                 )
               ) : !read ? (
                 <p className="text-sm text-muted-foreground">
-                  La base de {environment.name} ne le connaît pas : aucun run ne s'y lit.
+                  {t("activity.unknown", { environment: environment.name })}
                 </p>
               ) : (
                 <>
-                  <StaleNotice query={workflows}>
-                    Ses chiffres n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-                  </StaleNotice>
+                  <StaleNotice query={workflows}>{t("activity.stale")}</StaleNotice>
                   <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
                     {read.recent && (
                       <>
-                        <Fact term={`Lancés en ${read.recent.hours} h`}>
+                        <Fact term={t("dashboard:tiles.startedIn", { hours: read.recent.hours })}>
                           <span className="font-mono">{formatCount(read.recent.runs)}</span>
                         </Fact>
-                        <Fact term={`Échoués en ${read.recent.hours} h`}>
+                        <Fact term={t("dashboard:tiles.failedIn", { hours: read.recent.hours })}>
                           {read.recent.failed > 0 ? (
                             <Link
                               {...runsLink(place, { workflow: slug, status: "failed" })}
@@ -356,21 +382,25 @@ export function WorkflowView({
                         </Fact>
                       </>
                     )}
-                    <Fact term="Pas finis">
+                    <Fact term={t("activity.unfinished")}>
                       <span className="font-mono">{formatCount(active ?? 0)}</span>
                     </Fact>
                     {late && (
-                      <Fact term="En retard">
+                      <Fact term={t("application:late")}>
                         <span className="text-status-waiting">
-                          {countOf(late.runs, "run")}, le plus ancien devait reprendre{" "}
-                          <Time value={late.oldest} />
+                          <Trans
+                            t={t}
+                            i18nKey="activity.lateRuns"
+                            count={late.runs}
+                            components={{ when: <Time value={late.oldest} /> }}
+                          />
                         </span>
                       </Fact>
                     )}
-                    <Fact term="Dernier run">
+                    <Fact term={t("activity.lastRun")}>
                       <Time value={read.lastRunAt ?? null} />
                     </Fact>
-                    <Fact term="Dernier échec">
+                    <Fact term={t("activity.lastFailure")}>
                       <Time value={read.lastFailedAt ?? null} />
                     </Fact>
                   </dl>
@@ -384,7 +414,7 @@ export function WorkflowView({
     },
     {
       value: "documentation",
-      label: "Documentation",
+      label: t("documentation.title"),
       content: (
         <WorkflowDocumentation
           plan={plan}
@@ -399,18 +429,18 @@ export function WorkflowView({
   if (durable) {
     tabs.push({
       value: "runs",
-      label: "Derniers runs",
+      label: t("runs.title"),
       content: <LastRuns slug={slug} place={place} health={health} environment={environment} />,
     });
   }
   tabs.push({
     value: "versions",
-    label: "Versions",
+    label: t("versions.title"),
     count: numbers.length,
     content: (
       <section aria-labelledby="versions" className="flex flex-col gap-2">
         <h2 id="versions" className="sr-only">
-          Versions
+          {t("versions.title")}
         </h2>
         {(read?.versions ?? [])
           .filter((version) => version.status === "retired" && (version.unfinished ?? 0) > 0)
@@ -423,11 +453,11 @@ export function WorkflowView({
               )}
             >
               <p>
-                Le code de la v{version.version} n'est plus dans {environment.name} :{" "}
-                {version.unfinished === 1
-                  ? "un run pas fini ne peut plus avancer"
-                  : `${formatCount(version.unfinished!)} runs pas finis ne peuvent plus avancer`}
-                .
+                {t("versions.codeGone", {
+                  count: version.unfinished!,
+                  version: String(version.version),
+                  environment: environment.name,
+                })}
               </p>
               <RestoreVersion
                 project={project}
@@ -441,7 +471,7 @@ export function WorkflowView({
         <Versions numbers={numbers} described={described} read={read} history={history.data} />
         <p className="text-sm">
           <Link {...versionsHelpLink()} className={textLink}>
-            Comment marchent les versions
+            {t("versions.how")}
           </Link>
         </p>
       </section>
@@ -460,7 +490,7 @@ export function WorkflowView({
             {durable && current !== undefined && (
               // The commit that created the version (ADR 0022): its id, unique where the number
               // is not, once the history of its branch is read.
-              <span className="font-mono" title="Version courante, et le commit qui l'a créée">
+              <span className="font-mono" title={t("currentVersion")}>
                 v{current}
                 {started && (
                   <>
@@ -482,20 +512,18 @@ export function WorkflowView({
             )}
             {described?.module && (
               <span className="font-mono text-xs text-muted-foreground">
-                module {described.module}
+                {t("module", { module: described.module })}
               </span>
             )}
-            <span className="text-muted-foreground">
-              {durable ? "Durable : chaque lancement est un run" : "Dans la requête qui l'appelle"}
-            </span>
+            <span className="text-muted-foreground">{durable ? t("durable") : t("inRequest")}</span>
             {(row?.disabled || read?.enabled === false) && (
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <Ban aria-hidden className="size-3.5" /> Désactivé
+                <Ban aria-hidden className="size-3.5" /> {t("disabled")}
               </span>
             )}
             {late && (
               <span className="inline-flex items-center gap-1 text-status-waiting">
-                <Hourglass aria-hidden className="size-3.5" /> En retard
+                <Hourglass aria-hidden className="size-3.5" /> {t("application:late")}
               </span>
             )}
           </p>
@@ -510,7 +538,7 @@ export function WorkflowView({
             className={cn(buttonVariants(), "hit-area")}
           >
             <CodeXml aria-hidden data-icon="inline-start" />
-            Ouvrir dans l'éditeur
+            {t("common:actions.openInEditor")}
           </Link>
           {/* Where the environment has a test mode, Local or Dev: tried from its page, with no
               guess that « Tester » is in the editor (test of 2026-12-13, J19). */}
@@ -524,7 +552,7 @@ export function WorkflowView({
               className={cn(buttonVariants({ variant: "outline" }), "hit-area")}
             >
               <FlaskConical aria-hidden data-icon="inline-start" />
-              Essayer en mode test
+              {t("test")}
             </Link>
           )}
           {durable && read && (
@@ -537,11 +565,8 @@ export function WorkflowView({
       )}
       {operator.dialog}
       {stale}
-      <StaleNotice query={plan}>
-        Les descriptions des API n'ont pas pu être relues : elles sont montrées telles qu'elles
-        étaient.
-      </StaleNotice>
-      <PageTabs label={`Parties de ${slug}`} value={shown} onChange={onTab} tabs={tabs} />
+      <StaleNotice query={plan}>{t("descriptionsStale")}</StaleNotice>
+      <PageTabs label={t("parts", { workflow: slug })} value={shown} onChange={onTab} tabs={tabs} />
     </>
   );
 }
@@ -561,48 +586,38 @@ function NotFound({
   workflows: { data: unknown; isError: boolean; refetch: () => unknown };
   environment: Environment;
 }) {
+  const { t } = useTranslation(["workflow", "common"]);
   if (plan.isPending || (!health.data && !health.isError)) {
-    return <Loading>Lecture du workflow…</Loading>;
+    return <Loading>{t("loading")}</Loading>;
   }
   if (!health.data) {
     return <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>;
   }
   if (plan.isError && !plan.data) {
-    return (
-      <LoadError onRetry={plan.refetch}>
-        Les descriptions des API n'ont pas pu se lire : ce workflow ne s'y cherche pas.
-      </LoadError>
-    );
+    return <LoadError onRetry={plan.refetch}>{t("descriptionsUnread")}</LoadError>;
   }
   const state = health.data.environment.state;
   if (state === "none") {
-    return <p className="text-sm">Aucune API n'est déployée dans {environment.name}.</p>;
+    return <p className="text-sm">{t("common:noApiIn", { name: environment.name })}</p>;
   }
   if (state !== "up") {
     return (
       <LoadError onRetry={health.refetch}>
-        Aucune API ne répond dans {environment.name} : sa base ne se lit pas, et aucune description
-        gardée ne décrit ce workflow.
+        {t("noAnswer.workflow", { environment: environment.name })}
       </LoadError>
     );
   }
   if (!workflows.data) {
     return workflows.isError ? (
-      <LoadError onRetry={workflows.refetch}>
-        Les workflows de la base n'ont pas pu se lire.
-      </LoadError>
+      <LoadError onRetry={workflows.refetch}>{t("databaseUnread")}</LoadError>
     ) : health.isError ? (
       // Not read while the check fails: the check is what to try again.
       <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
     ) : (
-      <Loading>Lecture du workflow…</Loading>
+      <Loading>{t("loading")}</Loading>
     );
   }
-  return (
-    <p className="text-sm">
-      Aucune API de {environment.name} ne décrit ce workflow, et la base ne le connaît pas.
-    </p>
-  );
+  return <p className="text-sm">{t("unknown", { environment: environment.name })}</p>;
 }
 
 /**
@@ -622,6 +637,7 @@ function WorkflowDocumentation({
   environment: Environment;
   place: EnvironmentPlace;
 }) {
+  const { t } = useTranslation("workflow");
   // Called over HTTP: how to call its route, as the OpenAPI of its API says.
   const http = httpTriggerOf(described && currentVersionOf(described));
   const deployment = row
@@ -637,43 +653,38 @@ function WorkflowDocumentation({
   const route = http ? routeOf(routes.data?.routes, http.method, http.path) : undefined;
   const undocumented = http && (
     <p className="text-sm text-muted-foreground">
-      L'API ne documente pas la route{" "}
-      <InlineCode>
-        {http.method} {http.path}
-      </InlineCode>{" "}
-      : le mode d'emploi se lit dans son OpenAPI (<InlineCode>/docs-json</InlineCode>), que les
-      projets générés servent.
+      <Trans
+        t={t}
+        i18nKey="documentation.undocumented"
+        values={{ route: `${http.method} ${http.path}` }}
+        components={{ code: <InlineCode /> }}
+      />
     </p>
   );
   return (
     <section aria-labelledby="documentation" className="flex flex-col gap-3">
       <h2 id="documentation" className="sr-only">
-        Documentation
+        {t("documentation.title")}
       </h2>
       {!plan.data ? (
         plan.isError ? (
-          <LoadError onRetry={plan.refetch}>Sa documentation n'a pas pu se lire.</LoadError>
+          <LoadError onRetry={plan.refetch}>{t("documentation.unread")}</LoadError>
         ) : (
-          <Loading>Lecture de sa documentation…</Loading>
+          <Loading>{t("documentation.loading")}</Loading>
         )
       ) : (
         <>
           {described?.description ? (
             <Markdown source={described.description} />
           ) : (
-            <p className="text-sm text-muted-foreground">
-              Pas de documentation écrite : ajoutez une « description » à ce workflow dans la
-              définition du projet.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("documentation.none")}</p>
           )}
           {http &&
             (!reads ? (
               undocumented
             ) : routes.data ? (
               <>
-                <StaleNotice query={routes}>
-                  Sa route n'a pas pu être relue : elle est montrée telle qu'elle était.
-                </StaleNotice>
+                <StaleNotice query={routes}>{t("route.stale")}</StaleNotice>
                 {route && deployment ? (
                   <RouteDoc
                     route={route}
@@ -689,10 +700,10 @@ function WorkflowDocumentation({
               problemOf(routes.error) === "outdated" ? (
                 undocumented
               ) : (
-                <LoadError onRetry={routes.refetch}>Sa route n'a pas pu se lire.</LoadError>
+                <LoadError onRetry={routes.refetch}>{t("route.unread")}</LoadError>
               )
             ) : (
-              <Loading>Lecture de sa route…</Loading>
+              <Loading>{t("route.loading")}</Loading>
             ))}
         </>
       )}
@@ -712,6 +723,7 @@ function LastRuns({
   health: HealthCheck;
   environment: Environment;
 }) {
+  const { t } = useTranslation("workflow");
   const runs = useListEnvironmentRuns(
     place.projectId,
     place.environmentId,
@@ -725,31 +737,29 @@ function LastRuns({
     <section aria-labelledby="last-runs" className="flex flex-col gap-2">
       <div className="flex items-baseline justify-end gap-3">
         <h2 id="last-runs" className="sr-only">
-          Derniers runs
+          {t("runs.title")}
         </h2>
         <Link
           {...runsLink(place, { workflow: slug })}
           className={cn("hit-area text-sm", sentenceLink)}
         >
-          Tous ses runs
+          {t("runs.all")}
         </Link>
       </div>
       {!runs.data ? (
         runs.isError ? (
-          <LoadError onRetry={runs.refetch}>Ses runs n'ont pas pu se lire.</LoadError>
+          <LoadError onRetry={runs.refetch}>{t("runs.unread")}</LoadError>
         ) : health.isError ? (
           // Not read while the check fails: the check is what to try again.
           <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
         ) : (
-          <Loading>Lecture de ses runs…</Loading>
+          <Loading>{t("runs.loading")}</Loading>
         )
       ) : (
         <>
-          <StaleNotice query={runs}>
-            Ses runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-          </StaleNotice>
+          <StaleNotice query={runs}>{t("runs.stale")}</StaleNotice>
           {runs.data.runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Aucun run pour l'instant.</p>
+            <p className="text-sm text-muted-foreground">{t("runs.none")}</p>
           ) : (
             <ul className="flex flex-col divide-y rounded-xl border">
               {runs.data.runs.map((run) => (
@@ -790,13 +800,14 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
  * whole project, which the project itself never hears of.
  */
 function StatisticsSetting({ projectId, slug }: { projectId: string; slug: string }) {
+  const { t } = useTranslation("workflow");
   const hidden = useHiddenStats(projectId);
   const toggle = useToggleHiddenStats(projectId);
   const label = useId();
   return (
     <section aria-labelledby="its-statistics" className="flex flex-col gap-2">
       <h2 id="its-statistics" className="text-base font-semibold">
-        Statistiques
+        {t("statistics.title")}
       </h2>
       <div className="flex items-center gap-2 text-sm">
         <Switch
@@ -806,15 +817,14 @@ function StatisticsSetting({ projectId, slug }: { projectId: string; slug: strin
           disabled={hidden === undefined || toggle.pending}
           onCheckedChange={(checked) => toggle.set(slug, checked)}
         />
-        <span id={label}>Masquer des statistiques</span>
+        <span id={label}>{t("statistics.hide")}</span>
       </div>
       <p id={`${label}-help`} className="text-sm text-muted-foreground">
-        Ses runs ne comptent plus dans les graphiques du tableau de bord et du Monitoring, dans
-        chaque environnement du projet. Ils restent dans la liste des runs et sur cette page.
+        {t("statistics.hint")}
       </p>
       {toggle.failed && (
         <p role="alert" className="text-sm text-destructive">
-          Le réglage n'a pas pu s'enregistrer : réessayez.
+          {t("statistics.failed")}
         </p>
       )}
     </section>
@@ -838,6 +848,7 @@ function WorkflowSteps({
   environment: Environment;
   slug: string;
 }) {
+  const { t } = useTranslation("workflow");
   const navigate = useNavigate();
   const phone = usePhone();
   const [view, setView] = useState<"organigram" | "pile">();
@@ -887,12 +898,17 @@ function WorkflowSteps({
   if (index.isError || file.isError) {
     return (
       <p className="text-sm text-muted-foreground">
-        Ses étapes n'ont pas pu se lire sur la branche <InlineCode>{branch}</InlineCode>.
+        <Trans
+          t={t}
+          i18nKey="steps.unread"
+          values={{ branch }}
+          components={{ code: <InlineCode /> }}
+        />
       </p>
     );
   }
   if (index.isPending || (path !== undefined && file.isPending)) {
-    return <Loading>Lecture de ses étapes…</Loading>;
+    return <Loading>{t("steps.loading")}</Loading>;
   }
   if (!workflow || path === undefined) return null;
   const openAt = (node: OutlineNode) =>
@@ -901,25 +917,30 @@ function WorkflowSteps({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 className="text-sm font-medium">
-          Ses étapes{" "}
-          <span className="font-normal text-muted-foreground">
-            sur la branche <InlineCode>{branch}</InlineCode>
-          </span>
+          <Trans
+            t={t}
+            i18nKey="steps.title"
+            values={{ branch }}
+            components={{
+              aside: <span className="font-normal text-muted-foreground" />,
+              code: <InlineCode />,
+            }}
+          />
         </h3>
         <Segmented
           className="ml-auto"
-          label="Vue des étapes"
+          label={t("steps.view")}
           size="sm"
           value={shown}
           options={[
-            { value: "organigram", label: "Organigramme" },
-            { value: "pile", label: "Pile" },
+            { value: "organigram", label: t("steps.flowchart") },
+            { value: "pile", label: t("steps.stack") },
           ]}
           onChange={setView}
         />
       </div>
       {/* « Ouvrir dans l'éditeur » is the main button of the page, at its top. */}
-      <p className="text-sm text-muted-foreground">Lecture seule : code déployé.</p>
+      <p className="text-sm text-muted-foreground">{t("steps.readOnly")}</p>
       {shown === "organigram" ? (
         // As tall as a chart reads well in a page; it scrolls inside, as in the editor.
         <div className="h-[28rem] overflow-hidden rounded-lg border">
@@ -929,7 +950,7 @@ function WorkflowSteps({
         <Pile
           workflow={workflow}
           text={content}
-          label={`Étapes de ${slug}`}
+          label={t("steps.of", { workflow: slug })}
           inPage
           selected={undefined}
           onSelect={openAt}
@@ -962,8 +983,8 @@ function useVersionHistory(
 /** Why a version exists, as the history of its branch says it. */
 function reasonsText(started: VersionHistory["versions"][number] | undefined, complete: boolean) {
   if (!started) return "—";
-  if (started.reasons === null) return complete ? "Première version" : "—";
-  if (started.reasons.length === 0) return "Numéro monté sans changement cassant";
+  if (started.reasons === null) return complete ? i18n.t("workflow:versions.first") : "—";
+  if (started.reasons.length === 0) return i18n.t("workflow:versions.raised");
   const [first, ...rest] = started.reasons;
   return [`${first!.charAt(0).toUpperCase()}${first!.slice(1)}`, ...rest].join(", ");
 }
@@ -993,12 +1014,14 @@ function versionsOf(
  */
 function stateOf(number: number, current: number | undefined, status: string | undefined) {
   if (number === current) {
-    return "courante";
+    return i18n.t("workflow:versions.state.current");
   }
   if (status === undefined) {
     return "—";
   }
-  return status === "retired" ? "retirée" : "en vidage";
+  return i18n.t(
+    status === "retired" ? "workflow:versions.state.retired" : "workflow:versions.state.draining",
+  );
 }
 
 /** Its versions, the current one first: what started each, what each emitted and waited for. */
@@ -1014,6 +1037,7 @@ function Versions({
   read: ReadWorkflow | undefined;
   history: VersionHistory | undefined;
 }) {
+  const { t } = useTranslation("workflow");
   // The database decides which version new runs take: the code of one app may be behind.
   const current = read?.currentVersion ?? described?.version;
   return (
@@ -1021,22 +1045,22 @@ function Versions({
     <div
       tabIndex={0}
       role="region"
-      aria-label="Ses versions"
+      aria-label={t("versions.its")}
       className="overflow-x-auto rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-ring"
       data-scroll=""
     >
       <table className="w-full text-sm">
         <thead className="border-b text-left text-xs text-muted-foreground">
           <tr>
-            <th className="px-3 py-2 font-medium">Version</th>
-            <th className="px-3 py-2 font-medium">État</th>
-            <th className="px-3 py-2 font-medium">Runs pas finis</th>
-            <th className="px-3 py-2 font-medium">Pourquoi</th>
-            <th className="px-3 py-2 font-medium">Commit</th>
-            <th className="px-3 py-2 font-medium">Déclencheur</th>
-            <th className="px-3 py-2 font-medium">Émet</th>
-            <th className="px-3 py-2 font-medium">Attend</th>
-            <th className="px-3 py-2 font-medium">Créée</th>
+            <th className="px-3 py-2 font-medium">{t("versions.version")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.stateLabel")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.unfinished")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.why")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.commit")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.trigger")}</th>
+            <th className="px-3 py-2 font-medium">{t("does.emits")}</th>
+            <th className="px-3 py-2 font-medium">{t("does.waitsFor")}</th>
+            <th className="px-3 py-2 font-medium">{t("versions.created")}</th>
           </tr>
         </thead>
         <tbody>

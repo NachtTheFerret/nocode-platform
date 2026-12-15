@@ -106,6 +106,16 @@ function defaultOf(column: TableColumn): { said: string; code?: boolean } | unde
 }
 
 /**
+ * What a column's row is known by, as the text changes: its name, not its place, which every change
+ * above it moves (an import added by the first constraint). With its rank for a name written twice,
+ * in code being typed.
+ */
+function keyOf(columns: readonly TableColumn[], index: number) {
+  const { name } = columns[index]!;
+  return columns.findIndex((column) => column.name === name) === index ? name : `${name}:${index}`;
+}
+
+/**
  * Where the name of a column is in the text, its definition starting at `definition`: `nom: text()`,
  * `"nom": text()`. None when something else stands between them, a comment say.
  */
@@ -210,9 +220,9 @@ export function TableForm({
             </tr>
           </thead>
           <tbody>
-            {table.columns.map((column) => (
+            {table.columns.map((column, index) => (
               <ColumnLine
-                key={`${column.at.from}:${column.name}`}
+                key={keyOf(table.columns, index)}
                 column={column}
                 type={typeOf(column, tables)}
                 disabled={disabled}

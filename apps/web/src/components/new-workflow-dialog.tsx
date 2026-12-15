@@ -475,7 +475,8 @@ export function NewWorkflowDialog({
             </Select>
           </Field>
         )}
-        {modulePath && module.data && (
+        {/* Its file once it has a name: « Crée .workflow.ts » said nothing. */}
+        {modulePath && module.data && isSlug(slug) && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">

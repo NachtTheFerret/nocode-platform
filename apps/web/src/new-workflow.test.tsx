@@ -107,6 +107,8 @@ const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
   apps: [folder("apps/api")],
   "apps/api": [folder("apps/api/src")],
   "apps/api/src": [
+    folder("apps/api/src/admin"),
+    folder("apps/api/src/health"),
     folder("apps/api/src/orders"),
     folder("apps/api/src/workflows"),
     file(APP_MODULE),
@@ -446,7 +448,8 @@ describe("a new workflow", () => {
     const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
     const place = dialog.getByRole("combobox", { name: "Dossier" });
     await expect.element(place).toHaveValue("apps/api/src");
-    // The source of the application and the folders right under it, named from the application.
+    // The source of the application and the folders right under it, named from the application:
+    // not admin nor health, the code the tool provides (test of 2026-12-15, K34).
     await expect
       .poll(
         () =>
@@ -464,6 +467,9 @@ describe("a new workflow", () => {
 
     await place.selectOptions("apps/api/src/orders");
     await expect.element(dialog.getByText("Dans apps/api/src/orders/")).toBeVisible();
+    // Its file once it has a name: « Crée .workflow.ts » said nothing (K15).
+    await expect.element(dialog.getByRole("button", { name: "Créer" }), SOON).toBeEnabled();
+    expect(dialog.getByRole("note").query()).toBeNull();
     await dialog.getByRole("textbox", { name: "Nom" }).fill("Prévenir le transporteur");
     await expect
       .element(dialog.getByRole("note"), SOON)

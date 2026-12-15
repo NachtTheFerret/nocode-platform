@@ -15,6 +15,7 @@ import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
+import { Textarea } from "#src/components/ui/textarea";
 import { countOf } from "#src/lib/format";
 import { exampleOf, exampleOfFields, type JsonSchema, typeOf } from "#src/lib/json-schema";
 import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
@@ -96,7 +97,7 @@ function JsonField({
   return (
     <Field data-invalid={error !== undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <textarea
+      <Textarea
         id={id}
         value={value}
         spellCheck={false}
@@ -104,7 +105,7 @@ function JsonField({
         aria-invalid={error !== undefined}
         aria-describedby={`${id}-description`}
         onChange={(event) => onChange(event.target.value)}
-        className="min-h-32 w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/14"
+        className="min-h-32 py-2 font-mono text-xs leading-relaxed md:text-xs"
       />
       <FieldDescription id={`${id}-description`}>{description}</FieldDescription>
       {error !== undefined && <FieldError errors={[{ message: error }]} />}

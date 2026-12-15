@@ -7,6 +7,7 @@ import { MAX_BULK_ROWS, readBulkRows } from "#src/components/database/bulk-rows"
 import { RELATIONS_REVISION } from "#src/components/database/relations";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { Textarea } from "#src/components/ui/textarea";
 import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
@@ -93,7 +94,7 @@ export function BulkRowsDialog({
           <label htmlFor={id} className="sr-only">
             Lignes à ajouter
           </label>
-          <textarea
+          <Textarea
             id={id}
             value={text}
             rows={8}
@@ -106,7 +107,7 @@ export function BulkRowsDialog({
               setText(event.target.value);
               setFailure(undefined);
             }}
-            className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs outline-none hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/14"
+            className="font-mono text-xs md:text-xs"
           />
           <p
             id={`${id}-read`}

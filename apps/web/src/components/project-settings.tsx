@@ -19,6 +19,7 @@ import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { Textarea } from "#src/components/ui/textarea";
 import { useApplicationsRead } from "#src/lib/applications-read";
 import { fieldErrors } from "#src/lib/field-errors";
 import { homeLink } from "#src/lib/links";
@@ -255,7 +256,7 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
       />
       <Field data-invalid={errors.description !== undefined}>
         <FieldLabel htmlFor={`${id}-description`}>Description</FieldLabel>
-        <textarea
+        <Textarea
           id={`${id}-description`}
           value={description}
           rows={2}
@@ -264,7 +265,6 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
           aria-invalid={errors.description !== undefined}
           aria-describedby={`${id}-description-help`}
           onChange={(event) => typed(setDescription)(event.target.value)}
-          className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/14"
         />
         <FieldDescription id={`${id}-description-help`}>
           Sur la carte du projet, à l'accueil : deux lignes s'en lisent.

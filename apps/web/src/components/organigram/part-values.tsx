@@ -52,6 +52,7 @@ import {
 import { parameterValueType, type ValueType } from "#src/components/organigram/value-types";
 import { methodTone } from "#src/components/routes";
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { FieldDescription, FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
@@ -2397,12 +2398,10 @@ function KeptFields({
           {shown.map((column) => (
             <li key={column}>
               <label className="flex min-h-6 cursor-pointer items-center gap-2 font-mono text-sm has-disabled:cursor-default">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={checked.has(column)}
                   disabled={locked}
                   onChange={(event) => toggle(column, event.target.checked)}
-                  className="size-4 shrink-0 accent-primary"
                 />
                 {column}
                 {types[column] && (

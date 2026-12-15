@@ -21,6 +21,7 @@ import {
   useSelectChoice,
 } from "#src/components/organigram/part-settings";
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
@@ -298,14 +299,12 @@ function RowCheckbox({
 }) {
   return (
     <div className="flex h-7 items-center">
-      <input
-        type="checkbox"
+      <Checkbox
         aria-label={label}
         checked={checked}
         disabled={disabled}
         aria-describedby={described}
         onChange={(event) => onChange(event.target.checked)}
-        className="size-4 accent-primary"
       />
     </div>
   );

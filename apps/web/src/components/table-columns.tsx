@@ -17,6 +17,7 @@ import {
 } from "react";
 
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
@@ -208,11 +209,9 @@ export function ColumnRowFields({
         </Select>
         {/* Seen on every row: a column is required unless it is said optional (J2). */}
         <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={row.optional}
             onChange={(changed) => onChange({ optional: changed.target.checked })}
-            className="size-4 shrink-0 accent-primary"
           />
           Facultatif<span className="sr-only"> : {said}</span>
         </label>

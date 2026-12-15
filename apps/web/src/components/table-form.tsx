@@ -26,6 +26,7 @@ import {
   emptyColumnRow,
 } from "#src/components/table-columns";
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { wordsOf } from "#src/lib/type-words";
@@ -397,14 +398,12 @@ function ColumnLine({
         )}
       </td>
       <td className="px-3 py-1">
-        <input
-          type="checkbox"
+        <Checkbox
           aria-label={`Facultatif : ${column.name}`}
           title={key ? keyNote : undefined}
           checked={!column.notNull && !key}
           disabled={disabled || key}
           onChange={(changed) => void onOptional(changed.target.checked)}
-          className="size-4 accent-primary"
         />
       </td>
       <td className="px-3 py-1 text-xs text-muted-foreground">

@@ -91,6 +91,93 @@ describe("rows pasted to be added together", () => {
     });
   });
 
+  // What a spreadsheet exports in French: Postgres read 05/12/2026 as the 12th of May, and said
+  // nothing (gardening test of 2026-12-15, K17).
+  describe("the dates and the numbers of a French spreadsheet", () => {
+    const sites: AdminTablesTablesItem = {
+      ...clients,
+      name: "chantiers",
+      columns: [
+        column("client"),
+        column("debut", "date"),
+        column("prevu", "timestamp"),
+        column("recu", "timestamp with time zone"),
+        column("budget", "numeric(10, 2)"),
+        column("equipe", "integer"),
+      ],
+    };
+    const only = (name: string, value: string) => {
+      const reading = readBulkRows(`client;${name}\nA;"${value}"`, sites);
+      if (reading === undefined || "error" in reading) return reading?.error;
+      return reading.rows[0]![name];
+    };
+
+    it("sends a date written day first as the one it is, and a decimal comma as a point", () => {
+      expect(
+        readBulkRows(
+          "client;debut;budget;equipe\nClos 05/12/2026;05/12/2026;1 200,50;3\nB;2026-12-06;12.5;",
+          sites,
+        ),
+      ).toEqual({
+        rows: [
+          { client: "Clos 05/12/2026", debut: "2026-12-05", budget: "1200.50", equipe: "3" },
+          { client: "B", debut: "2026-12-06", budget: "12.5" },
+        ],
+        columns: ["client", "debut", "budget", "equipe"],
+        format: "csv",
+        converted: { count: 2, from: "05/12/2026", to: "2026-12-05" },
+      });
+      expect(only("debut", "5.12.2026")).toBe("2026-12-05");
+      expect(only("debut", "05-12-2026")).toBe("2026-12-05");
+      expect(only("debut", "05/12/2026 00:00")).toBe("2026-12-05");
+      expect(only("prevu", "05/12/2026 14:30")).toBe("2026-12-05T14:30");
+      expect(only("prevu", "05/12/2026 9:05:10")).toBe("2026-12-05T09:05:10");
+      expect(only("prevu", "05/12/2026")).toBe("2026-12-05");
+    });
+
+    it("reads a moment with no zone at the hour of this browser, as the form of a row does", () => {
+      const moment = (value: string) => {
+        const sent = only("recu", value) as string;
+        expect(sent).toMatch(/T\d{2}:\d{2}[\d:.]*[+-]\d{2}:\d{2}$/);
+        return new Date(sent).getTime();
+      };
+      expect(moment("05/12/2026 14:30")).toBe(new Date(2026, 11, 5, 14, 30).getTime());
+      expect(moment("2026-07-05 14:30:15")).toBe(new Date(2026, 6, 5, 14, 30, 15).getTime());
+      expect(moment("05/12/2026")).toBe(new Date(2026, 11, 5).getTime());
+      // With its zone, it says its moment itself.
+      expect(only("recu", "2026-12-05T14:30:00Z")).toBe("2026-12-05T14:30:00Z");
+      expect(only("recu", "2026-12-05 14:30:00.123456+01")).toBe("2026-12-05 14:30:00.123456+01");
+    });
+
+    it("reads the texts of a list in JSON the same way, its other values as they are", () => {
+      expect(
+        readBulkRows('[{"debut": "05/12/2026", "budget": 12.5, "equipe": null}]', sites),
+      ).toMatchObject({ rows: [{ debut: "2026-12-05", budget: 12.5, equipe: null }] });
+    });
+
+    it.each([
+      ["a day that is not one", "debut", "31/02/2026"],
+      ["a month first", "debut", "12/25/2026"],
+      ["a year of two digits", "debut", "05/12/26"],
+      ["an ISO date that is not one", "debut", "2026-13-05"],
+      ["a date in words", "debut", "5 décembre 2026"],
+      ["an hour that is not one", "prevu", "05/12/2026 25:00"],
+    ])("refuses %s, with its row and its column", (_, name, value) => {
+      expect(only(name, value)).toBe(
+        `Ligne 1, colonne ${name} : « ${value} » n'est pas une date. Écrivez 2026-12-05 ou 05/12/2026 (jour, mois, année)${
+          name === "prevu" ? ", et l'heure après un espace : 05/12/2026 14:30" : ""
+        }.`,
+      );
+    });
+
+    it("leaves to the project a number it does not read, and what Postgres writes itself", () => {
+      expect(only("equipe", "trois")).toBe("trois");
+      expect(only("equipe", "2,5")).toBe("2,5");
+      expect(only("budget", "1.2E+05")).toBe("1.2E+05");
+      expect(only("debut", "infinity")).toBe("infinity");
+    });
+  });
+
   it("takes 100 rows at once, and refuses more", () => {
     const rows = (count: number) =>
       `nom\n${Array.from({ length: count }, (_, index) => `n${index}`).join("\n")}`;

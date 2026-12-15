@@ -89,7 +89,8 @@ export function BulkRowsDialog({
           <Dialog.Description className="text-sm text-muted-foreground">
             Collez une liste JSON d'objets, ou des lignes copiées d'un tableur ou d'un CSV, les noms
             des colonnes en première ligne. Une colonne absente ou une cellule vide prend sa valeur
-            par défaut. {MAX_BULK_ROWS} lignes au plus, ajoutées toutes ou aucune.
+            par défaut. Une date s'écrit 2026-12-05 ou 05/12/2026 (jour, mois, année).{" "}
+            {MAX_BULK_ROWS} lignes au plus, ajoutées toutes ou aucune.
           </Dialog.Description>
           <label htmlFor={id} className="sr-only">
             Lignes à ajouter
@@ -127,6 +128,13 @@ export function BulkRowsDialog({
                     reading.format === "json" ? "JSON" : "CSV"
                   }, à ajouter telles que ci-dessous.`}
           </p>
+          {ready?.converted && (
+            <p className="text-sm text-muted-foreground">
+              {countOf(ready.converted.count, "valeur convertie", "valeurs converties")} : «{" "}
+              {ready.converted.from} » devient{" "}
+              <span className="font-mono">{ready.converted.to}</span>.
+            </p>
+          )}
           {ready && (
             <div className="overflow-x-auto rounded-lg border">
               <table aria-label="Aperçu des lignes à ajouter" className="w-full text-xs">

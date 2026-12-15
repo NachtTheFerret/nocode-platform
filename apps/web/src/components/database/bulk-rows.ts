@@ -1,4 +1,10 @@
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
+import {
+  kindOf,
+  numberKindOf,
+  numberOf,
+  pastedDateOf,
+} from "#src/components/database/column-kinds";
 import { parseCsv } from "#src/lib/csv";
 
 // Rows pasted to be added at once (gardening test of 2026-12-13, J11): a list of objects in JSON,
@@ -13,6 +19,8 @@ export interface BulkRows {
   columns: string[];
   /** Where they were read from: said under the field. */
   format: "json" | "csv";
+  /** The values sent otherwise than as pasted, and the first of them; none when all are as pasted. */
+  converted?: { count: number; from: string; to: string };
 }
 
 export type BulkReading = BulkRows | { error: string };
@@ -66,9 +74,51 @@ function fromCsv(text: string): { rows: Record<string, unknown>[] } | { error: s
 }
 
 /**
+ * The dates and the numbers of the rows as Postgres reads them: a spreadsheet in French writes
+ * `05/12/2026` and `1200,50`. The first date that is none is refused; a number that is none is
+ * left to the project, which says it with its row.
+ */
+function converted(
+  rows: Record<string, unknown>[],
+  table: AdminTablesTablesItem,
+): Pick<BulkRows, "rows" | "converted"> | { error: string } {
+  const types = new Map(table.columns.map((column) => [column.name, column.type]));
+  let count = 0;
+  let first: { from: string; to: string } | undefined;
+  const read: Record<string, unknown>[] = [];
+  for (const [index, row] of rows.entries()) {
+    const next = { ...row };
+    for (const [name, value] of Object.entries(row)) {
+      if (typeof value !== "string") continue;
+      const type = types.get(name)!;
+      const kind = kindOf(type);
+      const number = numberKindOf(type);
+      let sent: string | undefined = value;
+      if (kind === "date" || kind === "timestamp" || kind === "instant") {
+        sent = pastedDateOf(kind, value);
+        if (sent === undefined) {
+          const hour = kind === "date" ? "" : ", et l'heure après un espace : 05/12/2026 14:30";
+          return {
+            error: `Ligne ${index + 1}, colonne ${name} : « ${value} » n'est pas une date. Écrivez 2026-12-05 ou 05/12/2026 (jour, mois, année)${hour}.`,
+          };
+        }
+      } else if (number) {
+        sent = numberOf(value, number) ?? value;
+      }
+      if (sent === value) continue;
+      next[name] = sent;
+      count += 1;
+      first ??= { from: value, to: sent };
+    }
+    read.push(next);
+  }
+  return { rows: read, ...(first ? { converted: { count, ...first } } : {}) };
+}
+
+/**
  * The rows of what was pasted, for the table: JSON when it starts as a list or an object, a CSV or
  * cells of a spreadsheet otherwise. Refused, with what to change: a column the table does not
- * have, no row, more than 100. Undefined while nothing is pasted.
+ * have, no row, more than 100, a date that is none. Undefined while nothing is pasted.
  */
 export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkReading | undefined {
   const trimmed = text.trim();
@@ -96,8 +146,10 @@ export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkRe
       error: `${unknown.length === 1 ? "Colonne inconnue" : "Colonnes inconnues"} de ${table.name} : ${unknown.join(", ")}.`,
     };
   }
+  const sent = converted(rows, table);
+  if ("error" in sent) return sent;
   return {
-    rows,
+    ...sent,
     columns: table.columns.map((column) => column.name).filter((name) => used.has(name)),
     format,
   };

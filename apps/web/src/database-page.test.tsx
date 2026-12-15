@@ -1667,6 +1667,26 @@ describe("rows added together, pasted in JSON or from a spreadsheet", () => {
       ]);
   });
 
+  it("shows the dates of a French spreadsheet as they will be sent (K17)", async () => {
+    const { dialog, field } = await openBulk();
+
+    await field.fill("quantity;created_at\n2;05/12/2026 14:30\n3;06/12/2026 14:30");
+    await expect
+      .element(
+        dialog.getByText(/^2 valeurs converties : « 05\/12\/2026 14:30 » devient 2026-12-05T14:30/),
+      )
+      .toBeVisible();
+    const preview = dialog.getByRole("table", { name: "Aperçu des lignes à ajouter" });
+    await expect.element(preview.getByText(/^2026-12-05T14:30/)).toBeVisible();
+
+    await field.fill("quantity;created_at\n2;14/2026");
+    await expect
+      .element(dialog.getByText(/^Ligne 1, colonne created_at : « 14\/2026 » n'est pas une date\./))
+      .toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Ajouter les lignes" })).toBeDisabled();
+    expect(sent).toEqual([]);
+  });
+
   it("says what is wrong with what is pasted, and sends nothing", async () => {
     const { dialog, field } = await openBulk();
     const add = dialog.getByRole("button", { name: "Ajouter les lignes" });

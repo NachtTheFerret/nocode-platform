@@ -1,4 +1,4 @@
-import { snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
@@ -22,6 +22,14 @@ export const repositoriesTable = snakeCase.table("repositories", {
   tokenSetAt: timestamp({ withTimezone: true }),
   /** When the branches of the remote were last taken. */
   fetchedAt: timestamp({ withTimezone: true }),
+  /**
+   * What serves its remote (ADR 0029): `github`, `gitlab`, `gitea`, `forgejo`, whose merge
+   * requests the tool mirrors, or `git`, a git server with none, for which the tool keeps its
+   * own. Recognized from the address or the host's API; none until then, nor without a remote.
+   */
+  host: text(),
+  /** Its host was chosen by hand, which a recognition never replaces. */
+  hostChosen: boolean().notNull().default(false),
   /**
    * The convention the titles of its commits follow (ADR 0020): `conventional` (Conventional
    * Commits) or `pattern` (`commit_pattern`, a regular expression); none by default.

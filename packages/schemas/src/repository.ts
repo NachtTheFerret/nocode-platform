@@ -138,6 +138,21 @@ export function commitTitleProblem(
   return undefined;
 }
 
+/**
+ * What serves the remote of a project (ADR 0029): a host whose merge requests the tool mirrors,
+ * or `git`, a git server with none, for which the tool keeps its own.
+ */
+export const REPOSITORY_HOSTS = ["github", "gitlab", "gitea", "forgejo", "git"] as const;
+
+export const repositoryHostSchema = z.enum(REPOSITORY_HOSTS);
+
+export type RepositoryHost = z.infer<typeof repositoryHostSchema>;
+
+/** The host of a remote, chosen by hand, or `auto`: recognized again, from its address or API. */
+export const repositoryHostChoiceSchema = z.object({
+  host: z.enum([...REPOSITORY_HOSTS, "auto"]),
+});
+
 export const repositorySchema = z.object({
   /** Null: the project has no repository yet, and every other field is null. */
   createdAt: datetime.nullable(),
@@ -148,6 +163,8 @@ export const repositorySchema = z.object({
       /** The last 4 characters of the token; null without one. */
       tokenHint: z.string().nullable(),
       tokenSetAt: datetime.nullable(),
+      /** What serves it: null until it is recognized, which may fail while it cannot be reached. */
+      host: z.object({ kind: repositoryHostSchema, chosen: z.boolean() }).nullable(),
     })
     .nullable(),
   fetchedAt: datetime.nullable(),

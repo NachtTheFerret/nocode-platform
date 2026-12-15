@@ -101,6 +101,7 @@ describe("the document of the routes of the projects", () => {
       createRepository: repository("201", "409"),
       linkRemote: repository("200", "409"),
       replaceRepositoryToken: repository("200", "409"),
+      setRepositoryHost: repository("200", "409"),
       setCommitConvention: repository("200"),
       fetchRepository: repository("200", "409"),
       createRepositoryBranch: repository("201", "409"),

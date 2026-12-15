@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "55f23197-f855-465e-bc13-6703245e5910",
+  "prevIds": [
+    "47c112be-13cd-4521-ac2c-ab5e73f9bca3"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "repositories",
+        "host"
+      ],
+      "writes": [
+        "s|col|public.repositories.host",
+        "n|col|public.repositories.host",
+        "e|col|public.repositories.host"
+      ],
+      "reads": [
+        "n|tbl|public.repositories",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "repositories",
+        "host_chosen"
+      ],
+      "writes": [
+        "s|col|public.repositories.host_chosen",
+        "n|col|public.repositories.host_chosen",
+        "e|col|public.repositories.host_chosen"
+      ],
+      "reads": [
+        "n|tbl|public.repositories",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repositories",
+        "name": "host",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repositories",
+        "name": "host_chosen",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

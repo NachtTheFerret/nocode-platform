@@ -54,6 +54,7 @@ import { FakeExecutor } from "#src/projects/executor.fixture";
 import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
 import { ProjectsService } from "#src/projects/projects.service";
+import { type HostAnswer, HostClient } from "#src/projects/repository-hosts";
 import { PLATFORM_AUTHOR, STARTER_MESSAGE } from "#src/projects/repository.service";
 import { nowhere, startApp } from "#src/testing";
 
@@ -8517,5 +8518,259 @@ describe("the actions of the operator on the runs, relayed by the platform", () 
       )
       .expect(404);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the host of the remote of a project (ADR 0029)", () => {
+  const HOST_TOKEN = "a-token-of-the-tests-5678";
+
+  /** An answer of a host: JSON, with its headers. */
+  const json = (body: unknown, headers: Record<string, string> = {}): HostAnswer => ({
+    status: 200,
+    headers: new Headers({ "content-type": "application/json", ...headers }),
+    text: JSON.stringify(body),
+  });
+
+  const status = (code: number, text = ""): HostAnswer => ({
+    status: code,
+    headers: new Headers(),
+    text,
+  });
+
+  /** What a route of a host answers to the headers it gets; an error, as a host out of reach. */
+  type Route = HostAnswer | Error | ((headers: Record<string, string>) => HostAnswer);
+
+  /** A host that cannot be reached, as undici says it. */
+  const unreachable = () =>
+    new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 203.0.113.7:443") });
+
+  const executor = new FakeExecutor();
+  /** What each origin answers, by path: 404 for any other path, unreachable for another origin. */
+  const hosts = new Map<string, Record<string, Route>>();
+  const asked: { url: string; headers: Record<string, string> }[] = [];
+  const client: Pick<HostClient, "get"> = {
+    async get(url, headers) {
+      asked.push({ url: url.href, headers });
+      const routes = hosts.get(url.origin);
+      if (routes === undefined) throw unreachable();
+      const route = routes[url.pathname];
+      if (route === undefined) return status(404, "Not Found");
+      if (route instanceof Error) throw route;
+      return typeof route === "function" ? route(headers) : route;
+    },
+  };
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+
+  /** A project whose repository was made empty, then linked to a remote at `url`. */
+  async function linked(url: string, token: string | null = HOST_TOKEN) {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Boutique", applications: [{ slug: "shop", name: "Boutique", type: "api" }] })
+      .expect(201);
+    const id = body.id as string;
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", defaultBranch: "main" })
+      .expect(201);
+    executor.remotes.set(url, {
+      defaultBranch: "main",
+      branches: new Map(),
+      token: token ?? undefined,
+    });
+    const remote = await api()
+      .put(`/projects/${id}/repository/remote`)
+      .send(token === null ? { url } : { url, token })
+      .expect(200);
+    return { id, host: remote.body.remote.host };
+  }
+
+  const choose = (id: string, host: string) =>
+    api().put(`/projects/${id}/repository/host`).send({ host });
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) =>
+        builder
+          .overrideProvider(ExecutorClient)
+          .useValue(executor)
+          .overrideProvider(HostClient)
+          .useValue(client),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    hosts.clear();
+    asked.length = 0;
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("tells GitHub and GitLab by their address, without asking them", async () => {
+    expect((await linked("https://github.com/team/shop.git")).host).toEqual({
+      kind: "github",
+      chosen: false,
+    });
+    expect((await linked("https://gitlab.com/team/shop.git")).host).toEqual({
+      kind: "gitlab",
+      chosen: false,
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("asks a server of its own what serves it, with the token as its API takes it", async () => {
+    hosts.set("https://github.example.com", {
+      "/api/v3/meta": json(
+        { verifiable_password_authentication: true },
+        {
+          "x-github-enterprise-version": "3.17.0",
+        },
+      ),
+    });
+    hosts.set("https://gitlab.example.com", {
+      "/api/v4/version": (headers) =>
+        headers["private-token"] === HOST_TOKEN
+          ? json({ version: "18.6.0", revision: "a1b2c3d4" })
+          : status(401, '{"message":"401 Unauthorized"}'),
+    });
+    // Forgejo answers the version route of Gitea too.
+    hosts.set("https://forgejo.example.com", {
+      "/api/forgejo/v1/version": json({ version: "13.0.2+gitea-1.22.0" }),
+      "/api/v1/version": json({ version: "1.22.0" }),
+    });
+    hosts.set("https://gitea.example.com", { "/api/v1/version": json({ version: "1.25.1" }) });
+
+    const kinds = [];
+    for (const name of ["github", "gitlab", "forgejo", "gitea"]) {
+      kinds.push((await linked(`https://${name}.example.com/team/shop.git`)).host);
+    }
+
+    expect(kinds).toEqual(
+      ["github", "gitlab", "forgejo", "gitea"].map((kind) => ({ kind, chosen: false })),
+    );
+    // Each route got the token as its own host takes it, from the server of the remote alone.
+    for (const { url, headers } of asked) {
+      const { origin, pathname } = new URL(url);
+      expect(origin).toMatch(/^https:\/\/(github|gitlab|forgejo|gitea)\.example\.com$/);
+      expect(headers).toEqual(
+        pathname === "/api/v3/meta"
+          ? { authorization: `Bearer ${HOST_TOKEN}` }
+          : pathname === "/api/v4/version"
+            ? { "private-token": HOST_TOKEN }
+            : { authorization: `token ${HOST_TOKEN}` },
+      );
+    }
+  });
+
+  it("takes a server that answers none of them for a git server with no interface", async () => {
+    // Every route 404, a page instead of JSON, a redirect to sign in: none says what it is.
+    hosts.set("https://git.example.com", {});
+    hosts.set("https://pages.example.com", {
+      "/api/v1/version": { status: 200, headers: new Headers(), text: "<html>Bienvenue</html>" },
+      "/api/v4/version": {
+        status: 302,
+        headers: new Headers({ location: "https://pages.example.com/login" }),
+        text: "",
+      },
+      "/api/forgejo/v1/version": { status: 200, headers: new Headers(), text: null },
+    });
+
+    expect((await linked("https://git.example.com/team/shop.git")).host).toEqual({
+      kind: "git",
+      chosen: false,
+    });
+    expect((await linked("https://pages.example.com/team/shop.git")).host).toEqual({
+      kind: "git",
+      chosen: false,
+    });
+  });
+
+  it("leaves a host it cannot reach not recognized, and tells why when asked again", async () => {
+    const { id, host } = await linked("https://far.example.com/team/shop.git");
+    expect(host).toBeNull();
+
+    const refused = await choose(id, "auto").expect(502);
+    expect(refused.body.problem).toBe("remote_unreachable");
+    expect(refused.body.message).toContain("https://far.example.com");
+    expect(refused.body.message).toContain("ECONNREFUSED");
+
+    // One route out of reach and the others 404: not taken for a git server either.
+    hosts.set("https://far.example.com", { "/api/v4/version": unreachable() });
+    await choose(id, "auto").expect(502);
+    const still = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(still.body.remote.host).toBeNull();
+
+    hosts.set("https://far.example.com", { "/api/v1/version": json({ version: "1.25.1" }) });
+    const { body } = await choose(id, "auto").expect(200);
+    expect(body.remote.host).toEqual({ kind: "gitea", chosen: false });
+  });
+
+  it("keeps a host chosen by hand, which a new token does not change, until it is recognized again", async () => {
+    hosts.set("https://code.example.com", {
+      "/api/v4/version": (headers) =>
+        headers["private-token"] === undefined
+          ? status(401, '{"message":"401 Unauthorized"}')
+          : json({ version: "18.6.0", revision: "a1b2c3d4" }),
+    });
+    // GitLab tells what it is to a token only: without one, a git server.
+    const { id, host } = await linked("https://code.example.com/team/shop.git", null);
+    expect(host).toEqual({ kind: "git", chosen: false });
+    executor.remotes.get("https://code.example.com/team/shop.git")!.token = HOST_TOKEN;
+    const replaced = await api()
+      .put(`/projects/${id}/repository/token`)
+      .send({ token: HOST_TOKEN })
+      .expect(200);
+    expect(replaced.body.remote.host).toEqual({ kind: "gitlab", chosen: false });
+
+    const chosen = await choose(id, "forgejo").expect(200);
+    expect(chosen.body.remote.host).toEqual({ kind: "forgejo", chosen: true });
+    asked.length = 0;
+    const again = await api()
+      .put(`/projects/${id}/repository/token`)
+      .send({ token: HOST_TOKEN })
+      .expect(200);
+    expect(again.body.remote.host).toEqual({ kind: "forgejo", chosen: true });
+    expect(asked).toEqual([]);
+
+    // A recognition that fails leaves the choice as it was.
+    hosts.delete("https://code.example.com");
+    await choose(id, "auto").expect(502);
+    const kept = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(kept.body.remote.host).toEqual({ kind: "forgejo", chosen: true });
+
+    hosts.set("https://code.example.com", {
+      "/api/v4/version": json({ version: "18.6.0", revision: "a1b2c3d4" }),
+    });
+    const recognized = await choose(id, "auto").expect(200);
+    expect(recognized.body.remote.host).toEqual({ kind: "gitlab", chosen: false });
+  });
+
+  it("refuses a host for a project without a remote or a repository, and a host it does not know", async () => {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Boutique", applications: [{ slug: "shop", name: "Boutique", type: "api" }] })
+      .expect(201);
+    const id = body.id as string;
+    expect((await choose(id, "gitlab").expect(404)).body.problem).toBe("not_found");
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", defaultBranch: "main" })
+      .expect(201);
+    expect((await choose(id, "gitlab").expect(409)).body.problem).toBe("no_remote");
+    const local = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(local.body.remote).toBeNull();
+
+    const remote = await linked("https://github.com/team/shop.git");
+    await choose(remote.id, "bitbucket").expect(400);
+    await choose(remote.id, "").expect(400);
+    await api().put(`/projects/${remote.id}/repository/host`).send({}).expect(400);
   });
 });

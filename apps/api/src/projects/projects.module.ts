@@ -19,6 +19,7 @@ import { KeyVault } from "#src/projects/key-vault";
 import { LanguageServerRelay } from "#src/projects/language-server.relay";
 import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
+import { HostClient } from "#src/projects/repository-hosts";
 import { RepositoryController } from "#src/projects/repository.controller";
 import { RepositoryService } from "#src/projects/repository.service";
 import { RunActionsController } from "#src/projects/run-actions.controller";
@@ -52,6 +53,7 @@ import { ViewsService } from "#src/projects/views.service";
     ExecutorClient,
     Formatter,
     RepositoryService,
+    HostClient,
     DraftsService,
     DevService,
     LanguageServerRelay,

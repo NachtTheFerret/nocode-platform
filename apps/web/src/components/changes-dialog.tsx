@@ -10,7 +10,7 @@ import {
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 
 import {
   commitDrafts,
@@ -21,6 +21,7 @@ import {
   useReadElementIndex,
 } from "#src/api/generated/api";
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { DiffTable } from "#src/components/diff-table";
 import { FormError } from "#src/components/form";
 import { LoadError } from "#src/components/load-state";
 import { saveCreation, settledFile } from "#src/components/new-element";
@@ -31,16 +32,13 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { textLink } from "#src/components/ui/text-link";
 import { announce } from "#src/lib/announce";
-import { styleOf } from "#src/lib/code-tokens";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
 import { draftQueue } from "#src/lib/draft-queue";
 import { fieldErrors } from "#src/lib/field-errors";
-import { fileName, folderOf, languageOf } from "#src/lib/files";
+import { fileName, folderOf } from "#src/lib/files";
 import { countOf, sizeOf } from "#src/lib/format";
-import type { Token } from "#src/lib/highlight-code";
 import { versionsHelpLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
-import { useHighlighter } from "#src/lib/use-highlighter";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
@@ -70,79 +68,6 @@ function compare(draft: Draft, before: string, make: boolean) {
   const made: Compared = { before, after, lines, counts: lines ? countChanges(lines) : undefined };
   compared.set(draft, made);
   return made;
-}
-
-/** A line of the diff in the colours of its code, or plain while the highlighter loads. */
-function DiffText({ text, tokens }: { text: string; tokens: Token[] | undefined }) {
-  // Tokens of another text (it changed under the dialog) would show what is not there.
-  if (!tokens || tokens.map((token) => token.text).join("") !== text) return text;
-  return tokens.map((token, at) => (
-    <span key={at} style={styleOf(token.classes)}>
-      {token.text}
-    </span>
-  ));
-}
-
-/** The lines of a diff, each from the text it is in, coloured as the whole of that text. */
-function DiffTable({
-  path,
-  compared,
-  lines,
-}: {
-  path: string;
-  compared: Compared;
-  lines: DiffLine[];
-}) {
-  const highlighter = useHighlighter();
-  const colored = useMemo(() => {
-    if (!highlighter) return undefined;
-    const language = languageOf(path);
-    return {
-      before: highlighter.highlightLines(compared.before, language),
-      after: highlighter.highlightLines(compared.after, language),
-    };
-  }, [highlighter, path, compared.before, compared.after]);
-  return (
-    <table className="w-full border-collapse">
-      <caption className="sr-only">Différences de {path}</caption>
-      <tbody>
-        {lines.map((line, at) => (
-          <tr
-            key={at}
-            className={cn(
-              line.kind === "added" && "bg-status-completed/15",
-              line.kind === "removed" && "bg-destructive/15",
-            )}
-          >
-            <td className="w-10 pr-2 text-right text-muted-foreground select-none">
-              {line.before ?? ""}
-            </td>
-            <td className="w-10 pr-2 text-right text-muted-foreground select-none">
-              {line.after ?? ""}
-            </td>
-            <td className="w-4 select-none">
-              <span aria-hidden>
-                {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
-              </span>
-              <span className="sr-only">
-                {line.kind === "added" ? "ajoutée" : line.kind === "removed" ? "retirée" : ""}
-              </span>
-            </td>
-            <td className="pr-3 whitespace-pre-wrap">
-              <DiffText
-                text={line.text}
-                tokens={
-                  line.after !== null
-                    ? colored?.after[line.after - 1]
-                    : colored?.before[(line.before ?? 0) - 1]
-                }
-              />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
 }
 
 /** What the dialog shows of a draft: never « reading » for what will not come. */

@@ -629,5 +629,8 @@
     "split": "Côte à côte",
     "preview": "Aperçu",
     "parts": "Parties du workflow"
+  },
+  "rename": {
+    "newName": "Nouveau nom de {{name}}"
   }
 }

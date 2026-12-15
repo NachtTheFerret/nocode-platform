@@ -146,5 +146,12 @@
       "field": "Application name"
     }
   },
-  "breadcrumb": "Breadcrumb"
+  "breadcrumb": "Breadcrumb",
+  "help": {
+    "title": "Help",
+    "versions": {
+      "name": "Versions",
+      "title": "How versions work"
+    }
+  }
 }

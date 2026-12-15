@@ -1,6 +1,8 @@
 import { type Extension, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, showTooltip, type Tooltip } from "@codemirror/view";
 
+import { i18n } from "#src/i18n/i18n";
+
 // The field of a rename (F2, F-code-outils): over the name, with how many places it is in. Enter
 // renames, Escape or a click away gives it up, and the code takes the focus back.
 
@@ -25,7 +27,7 @@ function fieldDom(view: EditorView, request: RenameRequest) {
   input.value = request.name;
   input.spellcheck = false;
   input.autocomplete = "off";
-  input.setAttribute("aria-label", `Nouveau nom de ${request.name}`);
+  input.setAttribute("aria-label", i18n.t("editor:rename.newName", { name: request.name }));
   const note = document.createElement("p");
   note.textContent = request.note;
   note.id = `cm-rename-note-${request.from}`;

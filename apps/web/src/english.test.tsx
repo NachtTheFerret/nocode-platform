@@ -418,10 +418,112 @@ const REQUESTS: Record<string, () => void> = {
 };
 
 /** A branch with a file of each kind that has a view of its own, and its drafts. */
+const TABLE = "packages/db/src/tables/orders.table.ts";
+const EVENT = "apps/api/src/orders/events/order-paid.event.ts";
+const WORKFLOW = "apps/api/src/orders/workflows/ship-order.workflow.ts";
 const FILES: Record<string, string> = {
   "apps/api/src/orders.ts": "export const rate = 1;\n",
   "docs/README.md": "# Orders\n",
   "docs/orders.csv": "id,total\n1,20\n",
+  [TABLE]: `import { sql } from "drizzle-orm";
+import { boolean, check, numeric, pgEnum, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+
+import { clientsTable } from "./clients.table";
+
+export const ordersStatusEnum = pgEnum("orders_status", ["open", "paid"]);
+
+export const ordersTable = snakeCase.table(
+  "orders",
+  {
+    id: uuid().primaryKey().default(sql\`uuidv7()\`),
+    note: text(),
+    urgent: boolean().notNull().default(false),
+    status: ordersStatusEnum().notNull().default("open"),
+    total: numeric({ mode: "number" }).notNull(),
+    tags: text().array(),
+    client_id: uuid().references(() => clientsTable.id),
+    created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("note_max_length", sql\`char_length(\${table.note}) <= 10\`),
+    check("total_bounds", sql\`\${table.total} between 0 and 24\`),
+  ],
+);
+`,
+  [EVENT]: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPaidEvent = defineEvent(
+  "order.paid",
+  z
+    .object({
+      code: z.string().min(3).max(80).regex(/^[A-Z]+$/).describe("Its code"),
+      amount: z.number().min(0).multipleOf(5).default(5),
+      at: z.iso.datetime().optional(),
+      status: z.enum(["open", "paid"]),
+      tags: z.array(z.string()).min(1),
+      address: z.object({ city: z.string().refine((value) => value !== "") }),
+    })
+    .refine((value) => value.code !== "", "No code"),
+  { description: "Order paid" },
+);
+`,
+  [WORKFLOW]: `import { type Db, ordersTable } from "@repo/db";
+import { emit, group, rollback, sleep, Step, waitFor, Workflow, WorkflowError } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+import { eq } from "drizzle-orm";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+
+@Workflow({ slug: "ship-order", name: "Ship", trigger: { type: "manual" }, emits: ["shipping.failed"] })
+export class ShipOrderWorkflow {
+  constructor(private readonly db: Db) {}
+
+  async run(input: { order_id: string; items: string[] }) {
+    const order = await this.order(input.order_id);
+    await group("shipping", async () => {
+      try {
+        await this.label();
+        await sleep("1h", { key: "cool_down" });
+      } catch {
+        await rollback();
+        await emit("shipping.failed", { order_id: input.order_id });
+      }
+    });
+    for (const item of input.items) {
+      await this.reserve(item);
+    }
+    const paid = await waitFor(orderPaidEvent, { timeout: "1d" });
+    if (input.order_id === "") {
+      throw new WorkflowError(400, "No order");
+    }
+    await this.mark(order.id);
+    return { order_id: input.order_id, paid };
+  }
+
+  @Step()
+  async order(orderId: string) {
+    const [order] = await this.db.select().from(ordersTable).where(eq(ordersTable.id, orderId)).limit(1);
+    if (!order) throw new WorkflowError(404, "Order not found");
+    return order;
+  }
+
+  @Step({ attempts: 3, backoff: "2s" })
+  async label() {
+    return httpRequest({ method: "POST", url: "https://carrier.example/labels", body: { a: 1 } });
+  }
+
+  @Step({ onFailure: { action: "skip", value: null } })
+  async reserve(item: string) {
+    return { item };
+  }
+
+  @Step({ transactional: true })
+  async mark(orderId: string) {
+    await this.db.update(ordersTable).set({ note: "sent" }).where(eq(ordersTable.id, orderId));
+  }
+}
+`,
 };
 const entries: Record<string, { name: string; path: string; type: string; size: number | null }[]> =
   {
@@ -493,12 +595,54 @@ const branched = () => {
   );
 };
 
+type Clicks = (readonly [role: "button" | "tab" | "menuitem", name: string | RegExp])[];
+
+/** What opens in the view of a file: each part of a workflow, what is set on a column or a field. */
+const IN_FILES: Record<string, Record<string, Clicks>> = {
+  [WORKFLOW]: {
+    "its flowchart": [
+      ["button", /^order /],
+      ["button", /^label /],
+      ["button", /^cool_down /],
+      ["button", /^reserve /],
+      ["button", /^mark /],
+      ["button", /^wait:/],
+      ["button", /^Emit /],
+      ["button", /^For each /],
+    ],
+    "what is added to it": [
+      ["button", "Stack"],
+      ["button", /^label /],
+      ["button", "Add a part after label"],
+    ],
+    "its stack": [["button", "Stack"]],
+    "its settings": [["tab", "Settings"]],
+    "its documentation": [["tab", "Documentation"]],
+  },
+  [TABLE]: {
+    "a constraint": [["button", "Constraints of note"]],
+    "a default": [["button", "Default value of status"]],
+    "a new column": [["button", "Add a column"]],
+  },
+  [EVENT]: {
+    "its tabs": [
+      ["tab", /^Starts/],
+      ["tab", /^Awaited by/],
+    ],
+    "the constraints of a text": [["button", "Constraints of code"]],
+    "the constraints of a list": [["button", "Constraints of tags"]],
+    "a documentation": [["button", "Documentation of code"]],
+  },
+};
+
 const PAGES: {
   path: string;
   heading: string | RegExp;
   region?: string;
   given?: () => void;
   called?: string;
+  /** What is clicked then, one after the other: each part it opens is read too. */
+  clicks?: Clicks;
   /** The button that opens, once in English, a part the page does not show at first. */
   opens?: string | RegExp;
 }[] = [
@@ -623,11 +767,30 @@ const PAGES: {
     heading: path.slice(path.lastIndexOf("/") + 1),
     given: branched,
   })),
+  // Each part of a workflow in its drawer, its settings, its documentation; what is in a table, an
+  // event; then the windows that create one of each.
+  ...[WORKFLOW, TABLE, EVENT].flatMap((path) =>
+    Object.entries(IN_FILES[path]!).map(([called, clicks]) => ({
+      path: `/projects/${project.slug}/editor?path=${path}`,
+      heading: path.slice(path.lastIndexOf("/") + 1),
+      given: branched,
+      called,
+      clicks,
+    })),
+  ),
+  ...["workflow", "function", "event", "table"].map((kind) => ({
+    path: `/projects/${project.slug}/editor`,
+    heading: "Editor",
+    given: branched,
+    called: `a new ${kind}`,
+    clicks: [["button", `New ${kind}`]] satisfies Clicks,
+  })),
+  { path: "/help/versions", heading: "How versions work" },
   { path: "/settings", heading: "Settings" },
 ];
 
 describe("in English", () => {
-  for (const { path, heading, region, given, called, opens } of PAGES) {
+  for (const { path, heading, region, given, called, opens, clicks = [] } of PAGES) {
     it(`${path}${region ? `, ${region}` : ""}${given ? `, ${called ?? "counting its runs"}` : ""}, says nothing in French`, async () => {
       worker.use(
         http.get("*/projects/:projectId/repository", () => HttpResponse.json(linkedRepository)),
@@ -662,6 +825,13 @@ describe("in English", () => {
       if (part) await expect.element(part).toBeVisible();
       const root = part ? (part.element() as Element) : undefined;
       await expect.poll(() => frenchOnPage(root).filter((text) => text !== "Français")).toEqual([]);
+
+      for (const [role, name] of clicks) {
+        await getByRole(role, { name, exact: true }).first().click();
+        await expect
+          .poll(() => frenchOnPage(root), { message: `after ${String(name)}` })
+          .toEqual([]);
+      }
     });
   }
 });

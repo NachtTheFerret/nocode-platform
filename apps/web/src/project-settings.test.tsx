@@ -1317,6 +1317,21 @@ describe("the repository of a project", () => {
     await expect
       .element(linked.getByLabelText("Nouveau jeton"))
       .toHaveAccessibleDescription(github);
+    await linked.unmount();
+
+    worker.use(
+      repositoryOf({
+        ...linkedRepository,
+        remote: { ...linkedRepository.remote!, host: { kind: "forgejo", chosen: false } },
+      }),
+    );
+    const forgejo = await renderApp(repositoryTab);
+    await forgejo.getByRole("button", { name: "Remplacer le jeton" }).click();
+    await expect
+      .element(forgejo.getByLabelText("Nouveau jeton"))
+      .toHaveAccessibleDescription(
+        "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur Forgejo, un jeton avec la portée « repository » en lecture et écriture, rien d'autre. Il est chiffré, et ne revient jamais à la page.",
+      );
   });
 
   it("replaces the token, and says when the remote refuses the new one", async () => {
@@ -1362,7 +1377,6 @@ describe("the repository of a project", () => {
     const screen = await renderApp(repositoryTab);
     const section = screen.getByRole("region", { name: "Dépôt" });
     const host = section.getByRole("definition").filter({ hasText: /^GitHub ·/ });
-    // Mirrored since step 4 of ADR 0029, GitLab since step 5; Gitea and Forgejo are not yet.
     await expect
       .element(host)
       .toHaveTextContent(
@@ -1425,7 +1439,8 @@ describe("the repository of a project", () => {
     await choice.selectOptions("Gitea");
     await section.getByRole("button", { name: "Enregistrer l'hébergeur" }).click();
 
-    const gitea = "Gitea · choisi Ses demandes de fusion se font sur Gitea.";
+    const gitea =
+      "Gitea · choisi Ses demandes de fusion sont celles de Gitea : l'outil les lit, les ouvre et les fusionne là-bas.";
     await expect
       .element(section.getByRole("definition").filter({ hasText: /^Gitea ·/ }))
       .toHaveTextContent(gitea);
@@ -1662,10 +1677,10 @@ describe("the branches of the environments", () => {
       .toHaveTextContent("staging absente : créée à la première promotion");
     await github.unmount();
 
-    // A host with merge requests of its own: the tool promotes nothing there, until its mirror.
+    // A host not recognized yet: who makes the promotion is not known.
     repository = {
       ...linkedRepository,
-      remote: { ...linkedRepository.remote!, host: { kind: "gitea", chosen: true } },
+      remote: { ...linkedRepository.remote!, host: null },
       workspace: repository.workspace,
     };
     const linked = await renderApp(repositoryTab);

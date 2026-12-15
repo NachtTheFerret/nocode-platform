@@ -1,4 +1,5 @@
 import type { Application } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 
 import { eventKey, type FluxBox, type FluxEvent, type FluxGraph, type FluxRow } from "./graph";
 
@@ -186,7 +187,9 @@ export function fluxChains(graph: FluxGraph): FluxChains {
 /** What starts a chain, in words: `POST /orders`, « Planifié », `order.delivered de l'extérieur`. */
 export function startText(start: ChainStart): string {
   if (start.kind === "event") {
-    return start.outside ? `${start.event.name} de l'extérieur` : start.event.name;
+    return start.outside
+      ? i18n.t("flow:start.fromOutside", { event: start.event.name })
+      : start.event.name;
   }
   const origin = start.row.origin;
   return origin?.type === "http" && origin.method && origin.path

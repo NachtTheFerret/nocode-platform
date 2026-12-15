@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { createContext, type ReactNode, use, useMemo, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { MethodPill } from "#src/components/routes";
 import { STATUS_TEXT } from "#src/components/status";
@@ -20,7 +21,8 @@ import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
-import { countOf, formatCount, ofName, plural } from "#src/lib/format";
+import { Shown } from "#src/components/ui/shown";
+import { formatCount, listOfNodes } from "#src/lib/format";
 import { setFluxFolded, usePreference } from "#src/lib/preferences";
 import { PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -64,14 +66,6 @@ const EVENT_ICON = "size-3.5 shrink-0 text-amber-600 dark:text-amber-400";
 /** The key a group is folded by: its application's id, which a new slug does not change. */
 const groupKey = (group: ChainGroup) => `group:${group.application.id}`;
 
-/** « a », « a et b », « a, b et c ». */
-function listOf(items: ReactNode[]): ReactNode[] {
-  return items.flatMap((item, index) => [
-    index === 0 ? null : index === items.length - 1 ? " et " : ", ",
-    item,
-  ]);
-}
-
 /**
  * The Flux as chains (mockup R-flux-chaines): the chains grouped by the API they begin in, each
  * from its trigger to the last event, on a line that scrolls by itself; a filter by name and by
@@ -99,6 +93,7 @@ export function FluxChainsView({
   onApplication: (slug: string | undefined) => void;
   onSelect: (key: string) => void;
 }) {
+  const { t } = useTranslation(["flow", "common"]);
   const [hovered, setHovered] = useState<string | undefined>();
   const kept = usePreference((preferences) => preferences.fluxFolded[projectId]);
   const folded = useMemo(() => new Set(kept ?? []), [kept]);
@@ -158,7 +153,7 @@ export function FluxChainsView({
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative flex w-full items-center sm:w-80">
-            <span className="sr-only">Filtrer les chaînes</span>
+            <span className="sr-only">{t("filter.label")}</span>
             <Search
               aria-hidden
               className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
@@ -167,17 +162,17 @@ export function FluxChainsView({
               type="search"
               value={words}
               onChange={(event) => onWords(event.target.value)}
-              placeholder="Filtrer par workflow ou événement"
+              placeholder={t("filter.hint")}
               className="pl-8"
             />
           </label>
           <label className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Application</span>
+            <span className="text-muted-foreground">{t("common:words.application")}</span>
             <Select
               value={application ?? ""}
               onChange={(event) => onApplication(event.target.value || undefined)}
             >
-              <option value="">Toutes</option>
+              <option value="">{t("filter.allApplications")}</option>
               {model.groups.map((group) => (
                 <option key={group.application.id} value={group.application.slug}>
                   {group.application.name}
@@ -203,11 +198,11 @@ export function FluxChainsView({
             >
               {allFolded ? (
                 <>
-                  <ChevronsUpDown aria-hidden /> Tout déplier
+                  <ChevronsUpDown aria-hidden /> {t("unfoldAll")}
                 </>
               ) : (
                 <>
-                  <ChevronsDownUp aria-hidden /> Tout replier
+                  <ChevronsDownUp aria-hidden /> {t("foldAll")}
                 </>
               )}
             </Button>
@@ -217,19 +212,15 @@ export function FluxChainsView({
         {filtering && (
           <p role="status" className="text-sm text-muted-foreground">
             {shown.length === 0 ? (
-              "Aucune chaîne ne correspond."
+              t("filter.none")
             ) : (
-              <>
-                {shown.length} {plural(shown.length, "chaîne")} sur {model.chains.length}
-                {namedRow && (
-                  <>
-                    {" · "}
-                    <span className="font-mono text-foreground">{namedRow.slug}</span> est dans{" "}
-                    {shown.length > 1 ? "celles-ci" : "celle-ci"}
-                  </>
-                )}
-                .
-              </>
+              <Trans
+                t={t}
+                i18nKey={namedRow ? "filter.shownNamed" : "filter.shown"}
+                count={shown.length}
+                values={{ total: model.chains.length, workflow: namedRow?.slug }}
+                components={{ slug: <span className="font-mono text-foreground" /> }}
+              />
             )}{" "}
             <button
               type="button"
@@ -239,7 +230,7 @@ export function FluxChainsView({
                 onApplication(undefined);
               }}
             >
-              Tout afficher
+              {t("filter.clear")}
             </button>
           </p>
         )}
@@ -262,16 +253,17 @@ export function FluxChainsView({
 }
 
 function Legend() {
+  const { t } = useTranslation("flow");
   return (
     <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-1">
-        <Zap aria-hidden className={EVENT_ICON} /> un événement émis lance le workflow suivant
+        <Zap aria-hidden className={EVENT_ICON} /> {t("legend.event")}
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="w-5 border-t border-dashed border-muted-foreground" /> une
-        attente, ou un événement que personne n'écoute ni n'attend
+        <span aria-hidden className="w-5 border-t border-dashed border-muted-foreground" />{" "}
+        {t("legend.wait")}
       </span>
-      <span>Un workflow lancé par deux chaînes est dans les deux (×2).</span>
+      <span>{t("legend.twice")}</span>
     </p>
   );
 }
@@ -291,6 +283,7 @@ function GroupView({
   folded: Set<string>;
   onFold: (key: string, on: boolean) => void;
 }) {
+  const { t } = useTranslation("flow");
   const key = groupKey(group);
   const closed = folded.has(key);
   const id = `flux-group-${group.application.id}`;
@@ -315,18 +308,21 @@ function GroupView({
           <span className="text-sm font-semibold">{group.application.name}</span>{" "}
           <span className="text-xs font-normal text-muted-foreground">
             {total === 0
-              ? "aucune chaîne ne commence ici"
+              ? t("group.noChain")
               : filtering
-                ? `${chains.length} ${plural(chains.length, "chaîne")} sur ${total}`
-                : countOf(total, "chaîne")}
+                ? t("filter.ofTotal", { count: chains.length, total })
+                : t("chains", { count: total })}
           </span>
         </button>
       </h2>
       {group.box.unread && group.box.described && (
         <p className="pl-8 text-sm text-muted-foreground">
-          {PROBLEM_SHORT[group.box.unread.problem]} : le flux la montre telle qu'elle s'est décrite
-          à sa dernière lecture (<Time value={group.box.unread.readAt} />
-          ).
+          <Trans
+            t={t}
+            i18nKey="group.unread"
+            values={{ problem: PROBLEM_SHORT[group.box.unread.problem] }}
+            components={{ date: <Time value={group.box.unread.readAt} /> }}
+          />
         </p>
       )}
       {!closed &&
@@ -350,37 +346,51 @@ function GroupView({
 
 /** Where the workflows of an API that begins no chain are: in the chains of the others. */
 function Elsewhere({ group }: { group: ChainGroup }) {
+  const { t } = useTranslation("flow");
   const { box } = group;
   let text: ReactNode;
   if (!box.described) {
-    text = "Ses workflows ne se lisent pas : elle ne les décrit pas, ou ne répond pas.";
+    text = t("group.undescribed");
   } else if (box.rows.length === 0) {
-    text = box.unread
-      ? "Elle ne décrivait aucun workflow à sa dernière lecture."
-      : "Elle ne décrit aucun workflow.";
+    text = box.unread ? t("group.wereNone") : t("group.none");
   } else {
-    const slugs = listOf(
+    const slugs = listOfNodes(
       box.rows.map((row) => (
         <code key={row.key} className="font-mono text-foreground">
           {row.slug}
         </code>
       )),
     );
-    const holders = listOf(
+    const holders = listOfNodes(
       group.holders.map((chain) => (
         <span key={chain.key}>
-          <StartLabel start={chain.start} /> {ofName(chain.application.name)}
+          <Trans
+            t={t}
+            i18nKey="group.startOf"
+            values={{ name: chain.application.name }}
+            components={{ start: <StartLabel start={chain.start} /> }}
+          />
         </span>
       )),
     );
-    const many = box.rows.length > 1;
+    const inChains = (
+      <Trans
+        t={t}
+        i18nKey="inChains"
+        count={group.holders.length}
+        components={{ names: <Shown what={holders} /> }}
+      />
+    );
     text = (
-      <>
-        {many ? `Ses ${formatCount(box.rows.length)} workflows, ` : "Son workflow, "}
-        {slugs}, {many ? "sont" : "est"} dans{" "}
-        {group.holders.length > 1 ? "les chaînes " : "la chaîne "}
-        {holders}.
-      </>
+      <Trans
+        t={t}
+        i18nKey="group.elsewhere"
+        count={box.rows.length}
+        components={{
+          slugs: <Shown what={slugs} />,
+          chains: <Shown what={inChains} />,
+        }}
+      />
     );
   }
   return <p className="py-2 pl-8 text-sm text-muted-foreground">{text}</p>;
@@ -396,6 +406,7 @@ function ChainView({
   folded: boolean;
   onFold: (on: boolean) => void;
 }) {
+  const { t } = useTranslation(["flow", "common"]);
   const first = chain.nodes[0]?.row;
   const more = chain.rows.length - 1;
   return (
@@ -405,7 +416,7 @@ function ChainView({
         variant="ghost"
         size="icon-sm"
         aria-expanded={!folded}
-        aria-label={`${folded ? "Déplier" : "Replier"} la chaîne ${startText(chain.start)}`}
+        aria-label={t(folded ? "unfoldChain" : "foldChain", { chain: startText(chain.start) })}
         onClick={() => onFold(!folded)}
         className={cn("shrink-0", !folded && "mt-6")}
       >
@@ -421,8 +432,10 @@ function ChainView({
           {first && <span className="font-mono text-[0.8rem] font-semibold">{first.slug}</span>}{" "}
           {more > 0 && (
             <span className="text-muted-foreground">
-              puis {countOf(more, "workflow")}
-              {chain.emitted.length > 0 && `, ${countOf(chain.emitted.length, "événement")}`}
+              {t(chain.emitted.length > 0 ? "thenWithEvents" : "then", {
+                workflows: t("common:counts.workflow", { count: more }),
+                events: t("common:counts.event", { count: chain.emitted.length }),
+              })}
             </span>
           )}
         </p>
@@ -515,6 +528,7 @@ function LinkView({ link, chain }: { link: ChainLink; chain: Chain }) {
 }
 
 function EventPill({ link }: { link: ChainLink }) {
+  const { t } = useTranslation("flow");
   const { found } = useView();
   const waits = link.kind === "waits";
   // An event and the wait it unblocks are in two chains, each drawn apart: the pill of each says
@@ -533,26 +547,35 @@ function EventPill({ link }: { link: ChainLink }) {
       {waits ? (
         <>
           <Hourglass aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="text-muted-foreground">attend</span>
+          <span className="text-muted-foreground">{t("link.waits")}</span>
         </>
       ) : (
         <>
           <Zap aria-hidden className={EVENT_ICON} />
-          <span className="sr-only">émet</span>
+          <span className="sr-only">{t("link.emits")}</span>
         </>
       )}
       <span className="font-mono">{link.event.name}</span>
-      {unheard && <span className="sr-only">, que personne n'écoute</span>}
-      {link.next.length > 0 && <span className="sr-only">, qui lance</span>}
+      {unheard && <span className="sr-only">{t("link.unheard")}</span>}
+      {link.next.length > 0 && <span className="sr-only">{t("link.starts")}</span>}
       {across.length > 0 && (
         <span className="ml-0.5 border-l border-dashed border-muted-foreground/60 pl-1.5 text-muted-foreground">
-          {waits ? "émis par" : "débloque"}{" "}
-          {across.map((row, index) => (
-            <span key={row.key}>
-              {index > 0 && ", "}
-              <span className="font-mono">{row.slug}</span>
-            </span>
-          ))}
+          <Trans
+            t={t}
+            i18nKey={waits ? "link.emittedBy" : "link.unblocks"}
+            components={{
+              names: (
+                <Shown
+                  what={across.map((row, index) => (
+                    <span key={row.key}>
+                      {index > 0 && ", "}
+                      <span className="font-mono">{row.slug}</span>
+                    </span>
+                  ))}
+                />
+              ),
+            }}
+          />
         </span>
       )}
     </span>
@@ -570,6 +593,7 @@ function StartPill({ start }: { start: ChainStart }) {
 
 /** What starts a chain, in a sentence or in its pill. */
 function StartLabel({ start }: { start: ChainStart }) {
+  const { t } = useTranslation("flow");
   if (start.kind === "event") {
     return (
       <span className="inline-flex items-center gap-1.5">
@@ -577,7 +601,7 @@ function StartLabel({ start }: { start: ChainStart }) {
         <Zap aria-hidden className={EVENT_ICON} />
         <span className="font-mono text-foreground">{start.event.name}</span>{" "}
         <span className="text-muted-foreground">
-          {start.outside ? "de l'extérieur" : "en boucle"}
+          {t(start.outside ? "start.outside" : "start.loop")}
         </span>
       </span>
     );
@@ -612,6 +636,7 @@ function Card({
   repeat: ChainNode["repeat"];
   elsewhere: string | undefined;
 }) {
+  const { t } = useTranslation("flow");
   const view = useView();
   const count = view.counts.get(row.key) ?? 1;
   const chosen = view.selected === row.key;
@@ -621,7 +646,7 @@ function Card({
     <div className="relative shrink-0">
       {elsewhere && (
         <span className="absolute bottom-full left-0 mb-0.5 text-[0.7rem] whitespace-nowrap text-muted-foreground">
-          dans {elsewhere}
+          {t("card.inApplication", { name: elsewhere })}
         </span>
       )}
       <button
@@ -649,7 +674,7 @@ function Card({
           {count > 1 && (
             <span className="ml-auto shrink-0 rounded border px-1 font-mono text-[0.7rem] text-muted-foreground">
               ×{count}
-              <span className="sr-only">, dans {count} chaînes</span>
+              <span className="sr-only">{t("card.inChains", { count })}</span>
             </span>
           )}
         </span>
@@ -657,7 +682,7 @@ function Card({
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             {row.disabled && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded border px-1 text-[0.7rem]">
-                <Ban aria-hidden className="size-3" /> désactivé
+                <Ban aria-hidden className="size-3" /> {t("card.disabled")}
               </span>
             )}
             {named && <span className="min-w-0 truncate">{row.name}</span>}{" "}
@@ -669,20 +694,20 @@ function Card({
                 )}
               >
                 {formatCount(row.failed)}
-                <span className="sr-only"> {plural(row.failed, "échec")} en 24 h</span>
+                <span className="sr-only"> {t("card.failures", { count: row.failed })}</span>
               </span>
             )}
             {row.late && (
               <span className="ml-auto inline-flex shrink-0 items-center text-status-waiting">
                 <Hourglass aria-hidden className="size-3" />
-                <span className="sr-only">en retard</span>
+                <span className="sr-only">{t("card.late")}</span>
               </span>
             )}
           </span>
         )}
         {repeat && (
           <span className="text-[0.7rem] text-muted-foreground">
-            {repeat === "loop" ? "revient en début de boucle" : "suite déjà dessinée plus haut"}
+            {t(repeat === "loop" ? "card.loops" : "card.drawnAbove")}
           </span>
         )}
       </button>

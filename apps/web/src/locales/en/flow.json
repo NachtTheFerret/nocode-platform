@@ -1,0 +1,88 @@
+{
+  "chains_one": "{{count, number}} chain",
+  "chains_other": "{{count, number}} chains",
+  "inChains_one": "in the chain <names/>",
+  "inChains_other": "in the chains <names/>",
+  "filter": {
+    "shown_one": "{{count, number}} chain of {{total}}.",
+    "shown_other": "{{count, number}} chains of {{total}}.",
+    "shownNamed_one": "{{count, number}} chain of {{total}} · <slug>{{workflow}}</slug> is in this one.",
+    "shownNamed_other": "{{count, number}} chains of {{total}} · <slug>{{workflow}}</slug> is in these.",
+    "ofTotal_one": "{{count, number}} chain of {{total}}",
+    "ofTotal_other": "{{count, number}} chains of {{total}}",
+    "label": "Filter the chains",
+    "hint": "Filter by workflow or event",
+    "allApplications": "All",
+    "none": "No chain matches.",
+    "clear": "Show all"
+  },
+  "group": {
+    "unread": "{{problem}}: the flow shows it as it described itself when it was last read (<date/>).",
+    "startOf": "<start/> of {{name}}",
+    "elsewhere_one": "Its workflow, <slugs/>, is <chains/>.",
+    "elsewhere_other": "Its {{count, number}} workflows, <slugs/>, are <chains/>.",
+    "noChain": "no chain begins here",
+    "undescribed": "Its workflows cannot be read: it does not describe them, or is not responding.",
+    "wereNone": "It described no workflow when it was last read.",
+    "none": "It describes no workflow."
+  },
+  "unfoldChain": "Expand the chain {{chain}}",
+  "foldChain": "Collapse the chain {{chain}}",
+  "then": "then {{workflows}}",
+  "thenWithEvents": "then {{workflows}}, {{events}}",
+  "link": {
+    "waits": "waits for",
+    "emits": "emits",
+    "unheard": ", which nothing listens to",
+    "starts": ", which starts",
+    "emittedBy": "emitted by <names/>",
+    "unblocks": "unblocks <names/>"
+  },
+  "start": {
+    "fromOutside": "{{event}} from outside",
+    "outside": "from outside",
+    "loop": "in a loop"
+  },
+  "card": {
+    "inApplication": "in {{name}}",
+    "inChains_one": ", in {{count}} chain",
+    "inChains_other": ", in {{count}} chains",
+    "disabled": "disabled",
+    "failures_one": "failure in 24 h",
+    "failures_other": "failures in 24 h",
+    "loops": "back to the start of the loop",
+    "drawnAbove": "what follows is drawn above",
+    "late": "late"
+  },
+  "legend": {
+    "event": "an emitted event starts the next workflow",
+    "wait": "a wait, or an event that nothing listens to or waits for",
+    "twice": "A workflow started by two chains is in both (×2)."
+  },
+  "drawer": {
+    "runsOf": "Runs over {{hours}} h",
+    "started_one": "{{count, number}} started",
+    "started_other": "{{count, number}} started",
+    "active_one": "{{count, number}} in progress",
+    "active_other": "{{count, number}} in progress",
+    "failures_one": "{{count, number}} failure",
+    "failures_other": "{{count, number}} failures",
+    "width": "Width of the details",
+    "startedBy": "Started by",
+    "startedOutside": "from outside: no described workflow emits it",
+    "emits": "Emits",
+    "unheard": "nothing listens",
+    "unblocks": "unblocks",
+    "waits": "Waits for",
+    "comesFromOutside": "comes from outside",
+    "unread": "Not read in the database of the environment.",
+    "lastFailure": "Last failure",
+    "seeRuns": "See the runs"
+  },
+  "noApplication": "No application is deployed in {{name}}.",
+  "noApi": "No API is deployed in {{name}}: the flow follows the workflows of the APIs.",
+  "unfoldAll": "Expand all",
+  "foldAll": "Collapse all",
+  "loadFailed": "The flow could not be loaded.",
+  "stale": "The state of the environment could not be refreshed: the flow is shown as it was."
+}

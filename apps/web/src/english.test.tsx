@@ -11,14 +11,19 @@ import {
   getReadEnvironmentDurationStatsMockHandler,
   getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentPlanMockHandler,
   getReadEnvironmentRunStatsMockHandler,
   getReadEnvironmentStepStatsMockHandler,
 } from "#src/api/generated/api.msw";
-import type { Environment, EnvironmentHealth } from "#src/api/generated/api.schemas";
+import type {
+  Environment,
+  EnvironmentHealth,
+  EnvironmentPlan,
+} from "#src/api/generated/api.schemas";
 import { showLanguage } from "#src/i18n/i18n";
 import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
-import { healthFrom, linkedRepository, project, up, workflows } from "#src/test-fixtures";
+import { healthFrom, linkedRepository, MAIN_API, project, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // Each page moved to the files of texts, opened in English: nothing of it is left in French, its
@@ -41,8 +46,55 @@ const counted = healthFrom({
   revision: 9,
   runs: { running: 2, waiting: 1, blocked: 2, paused: 1, failed: 3 },
 });
+/** A route emits order.paid, which starts a workflow that waits for an event from outside. */
+const chain: EnvironmentPlan = {
+  applications: [
+    {
+      applicationId: MAIN_API,
+      source: "live",
+      readAt: FROM,
+      plan: {
+        id: "api",
+        port: 3000,
+        serves: { root: true, modules: ["orders"] },
+        workflows: [
+          {
+            slug: "pay-order",
+            name: "pay-order",
+            version: 1,
+            inRequest: true,
+            versions: [
+              {
+                version: 1,
+                trigger: { type: "http", method: "POST", path: "/orders/{id}/pay" },
+                emits: ["order.paid", "order.lost"],
+                waits: [],
+              },
+            ],
+          },
+          {
+            slug: "fulfill-order",
+            name: "fulfill-order",
+            version: 2,
+            inRequest: false,
+            versions: [
+              {
+                version: 2,
+                trigger: { type: "event", event: "order.paid" },
+                emits: [],
+                waits: ["order.delivered"],
+              },
+            ],
+          },
+        ],
+        events: [{ name: "order.refunded", label: null }],
+      },
+    },
+  ],
+};
 const counting = () =>
   worker.use(
+    getReadEnvironmentPlanMockHandler(chain),
     getReadEnvironmentHealthMockHandler({
       ...counted,
       environment: {
@@ -205,11 +257,16 @@ const PAGES: { path: string; heading: string; region?: string; given?: () => voi
     heading: "Monitoring",
     given: counting,
   },
-  ...(["workflows", "events"] as const).map((page) => ({
+  ...(["workflows", "events", "flux"] as const).map((page) => ({
     path: `/projects/${project.slug}/environments/${local.slug}/${page}`,
-    heading: { workflows: "Workflows", events: "Events" }[page],
+    heading: { workflows: "Workflows", events: "Events", flux: "Flow" }[page],
     given: counting,
   })),
+  {
+    path: `/projects/${project.slug}/environments/${local.slug}/flux?sel=${encodeURIComponent(`wf:${project.applications[0]!.slug}/fulfill-order`)}`,
+    heading: "Flow",
+    given: counting,
+  },
   // Its charts alone: the rest of the dashboard is not moved yet.
   {
     path: `/projects/${project.slug}/environments/${local.slug}`,
@@ -240,9 +297,10 @@ describe("in English", () => {
       await showLanguage("en");
       await expect.element(getByRole("heading", { level: 1, name: heading })).toBeVisible();
 
-      const root = region
-        ? (getByRole("region", { name: region, exact: true }).element() as Element)
-        : undefined;
+      const part = region && getByRole("region", { name: region, exact: true });
+      // A heading may read the same in both languages: wait for the part itself.
+      if (part) await expect.element(part).toBeVisible();
+      const root = part ? (part.element() as Element) : undefined;
       await expect.poll(() => frenchOnPage(root).filter((text) => text !== "Français")).toEqual([]);
     });
   }

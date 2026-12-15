@@ -1,8 +1,10 @@
 import { Tabs } from "@base-ui/react/tabs";
 import {
   constraintsOf,
+  declarationGaps,
   type IndexedTable,
   type IndexedWorkflow,
+  KEPT_VERSION,
   kindOfPath,
   namesAt,
   type OutlineNode,
@@ -10,7 +12,7 @@ import {
   tableReferenceOf,
 } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   CircleX,
   CloudCheck,
@@ -110,6 +112,7 @@ import { InlineCode } from "#src/components/ui/inline-code";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import { Status } from "#src/components/ui/status";
+import { textLink } from "#src/components/ui/text-link";
 import { type CodeTarget, useCodeCommands } from "#src/components/use-code-commands";
 import {
   LANGUAGE_IDS,
@@ -134,6 +137,7 @@ import { handOffFocus } from "#src/lib/focus";
 import { countOf, plural } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
+import { versionsHelpLink } from "#src/lib/links";
 import { partAtLine } from "#src/lib/part-at";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { TAB_ID } from "#src/lib/tab-id";
@@ -383,6 +387,26 @@ export function FilePane({
     [read, index.data],
   );
   const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
+  // What only the project can say of this file: before, the home of the editor alone said it, with
+  // no file open (test of 2026-12-15, K21). Read again from the text shown for what it declares;
+  // the rest as the branch has it, so not while drafts may have mended it.
+  const gaps = useMemo(
+    () =>
+      workflow?.kind === "workflow" && index.data !== undefined ? declarationGaps(workflow) : [],
+    [workflow, index.data],
+  );
+  const ofProject =
+    index.drafts?.drafts.length === 0
+      ? (index.data?.problems ?? []).filter(
+          (problem) =>
+            problem.path === path &&
+            !/^(?:un)?declared-/.test(problem.code) &&
+            !elementFile?.problems.some((own) => own.message === problem.message),
+        )
+      : [];
+  // The old code of a workflow, kept for the runs that started on it (K25).
+  const keptVersion =
+    workflow?.kind === "workflow" && KEPT_VERSION.test(path) ? workflow.version : undefined;
   // An event file with no workflow opens on its form (V3-evenement-table), or on its code.
   const event = workflow
     ? undefined
@@ -1777,6 +1801,36 @@ export function FilePane({
       {elementFile?.problems.map((problem) => (
         <Notice key={`${problem.code}:${problem.at?.from ?? 0}`}>{problem.message}</Notice>
       ))}
+      {gaps.map(({ problem, missing }) => (
+        <Notice key={problem.message}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{problem.message}</span>
+            {/* `defineWorkflow` takes no list of events to write it in. */}
+            {missing && workflow?.kind === "workflow" && workflow.form !== "define" && (
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={locked}
+                onClick={() => visual.edit({ kind: "workflow-declares", workflow: 0, ...missing })}
+              >
+                Ajouter à {missing.field}
+              </Button>
+            )}
+          </div>
+        </Notice>
+      ))}
+      {ofProject.map((problem) => (
+        <Notice key={problem.message}>{problem.message}</Notice>
+      ))}
+      {keptVersion !== undefined && (
+        <Notice info>
+          Version {keptVersion}, gardée pour les runs qui ont démarré avec elle : les nouveaux runs
+          prennent le code de la version courante.{" "}
+          <Link {...versionsHelpLink()} className={textLink}>
+            Comment marchent les versions
+          </Link>
+        </Notice>
+      )}
       {/* How « Fusionner » went: said as it comes, wherever the focus is. */}
       <Status>
         {mergeFailure !== undefined && <Notice>{`Fusion impossible : ${mergeFailure}`}</Notice>}

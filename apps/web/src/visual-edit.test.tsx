@@ -779,6 +779,25 @@ describe("the drawer writes the settings of a part in the code", () => {
   });
 });
 
+describe("an event the decorator of a workflow does not declare", () => {
+  // The page of the events and the flow drew it as nobody's, and only the home of the editor said
+  // why (test of 2026-12-15, K21).
+  it("is said above the file, and added to the list from there (K21)", async () => {
+    const screen = await renderApp(`/projects/boutique/editor?path=${SHIP_ORDER}`);
+    const said = screen.getByText(
+      "Le code de ship-order émet shipping.failed, que son décorateur ne déclare pas dans emits.",
+    );
+    await expect.element(said).toBeVisible();
+    await screen.getByRole("button", { name: "Ajouter à emits" }).click();
+    await expect.element(said).not.toBeInTheDocument();
+    await expect
+      .poll(() => saves.at(-1))
+      .toContain(
+        '@Workflow({ slug: "ship-order", trigger: { type: "manual" }, emits: ["shipping.failed"] })',
+      );
+  });
+});
+
 describe("the fields of the drawer", () => {
   it("writes a field when it is left, and a choice clicked meanwhile after it", async () => {
     const release = holdFormat();

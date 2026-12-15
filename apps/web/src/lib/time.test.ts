@@ -4,7 +4,7 @@ import { render } from "vitest-browser-react";
 
 import { Time } from "#src/components/time";
 import { DEFAULT_PREFERENCES } from "#src/lib/preferences";
-import { absolute, ago, describe as describeDate, duration, useNow } from "#src/lib/time";
+import { absolute, ago, describe as describeDate, duration, fromNow, useNow } from "#src/lib/time";
 
 const now = Date.parse("2026-11-10T12:00:00.000Z");
 const before = (ms: number) => new Date(now - ms).toISOString();
@@ -20,6 +20,24 @@ describe("ago", () => {
   it("goes to the next unit once rounded up to it", () => {
     expect(ago(before(59_600), now)).toBe("il y a 1 minute");
     expect(ago(before(59.6 * 60_000), now)).toBe("il y a 1 heure");
+  });
+});
+
+// The clock of the server two seconds ahead of the browser's: « lu dans 2 secondes » (gardening
+// test of 2026-12-15, K4).
+describe("a date ahead of the clock of the browser", () => {
+  const ahead = (ms: number) => before(-ms);
+  const relative = { ...DEFAULT_PREFERENCES, dates: "relative" } as const;
+
+  it("is now for what is past, and as it is for what may be ahead (K4)", () => {
+    expect(ago(ahead(2000), now)).toBe("maintenant");
+    expect(ago(ahead(5 * 60_000), now)).toBe("maintenant");
+    expect(describeDate(ahead(2000), relative, now).shown).toBe("maintenant");
+
+    expect(fromNow(ahead(5 * 60_000), now)).toBe("dans 5 minutes");
+    expect(fromNow(before(5 * 60_000), now)).toBe("il y a 5 minutes");
+    const wake = describeDate(ahead(5 * 60_000), relative, now, { mayBeAhead: true });
+    expect(wake.shown).toBe("dans 5 minutes");
   });
 });
 

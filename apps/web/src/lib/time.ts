@@ -132,9 +132,11 @@ export function describe(
   iso: string,
   preferences: Pick<Preferences, "dates" | "timeZone">,
   at = Date.now(),
+  { mayBeAhead = false } = {},
 ) {
+  const said = mayBeAhead ? fromNow : ago;
   const shown =
-    preferences.dates === "relative" ? ago(iso, at) : absolute(iso, preferences.timeZone);
+    preferences.dates === "relative" ? said(iso, at) : absolute(iso, preferences.timeZone);
   const local = absolute(iso, "local", { milliseconds: true });
   const utc = absolute(iso, "utc", { milliseconds: true });
   return { shown, title: `${local} · ${utc} · ${iso}` };
@@ -152,12 +154,21 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", Number.POSITIVE_INFINITY],
 ];
 
-/** « il y a 3 min » */
+/**
+ * « il y a 3 minutes »: a date that is past, « maintenant » at the latest. A server whose clock is
+ * ahead of this browser's dated what it had just read « dans 2 secondes ».
+ */
 export function ago(iso: string | null, now = Date.now()) {
-  if (iso === null) {
-    return "—";
-  }
-  let amount = (Date.parse(iso) - now) / 1000;
+  return iso === null ? "—" : said(iso, Math.min(0, Date.parse(iso) - now));
+}
+
+/** « dans 3 minutes », « il y a 3 minutes »: a date that may be ahead, a wake-up, a lease. */
+export function fromNow(iso: string, now = Date.now()) {
+  return said(iso, Date.parse(iso) - now);
+}
+
+function said(iso: string, ms: number) {
+  let amount = ms / 1000;
   for (const [unit, size] of STEPS) {
     // Rounded first: 59.6 seconds is a minute, not « 60 secondes ».
     const rounded = Math.round(amount);

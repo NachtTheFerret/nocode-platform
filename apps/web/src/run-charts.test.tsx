@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
+  getListHiddenStatsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentDurationStatsMockHandler,
   getReadEnvironmentErrorStatsMockHandler,
@@ -224,6 +225,59 @@ describe("the charts of an environment", () => {
     }
     // The steps rank over the window: they have no buckets.
     expect(of("steps").every((url) => !url.searchParams.has("bucket"))).toBe(true);
+  });
+
+  it("leaves the workflows hidden from the statistics out of « tous », says so, and reads one of them chosen (ADR 0022)", async () => {
+    asked = [];
+    worker.use(getListHiddenStatsMockHandler({ workflows: ["fulfill-order", "gone-workflow"] }));
+    const screen = await renderApp(page);
+    const charts = screen.getByRole("region", { name: "Graphiques" });
+
+    // Only those it knows are said.
+    await expect
+      .element(charts.getByText("Sans fulfill-order, masqué des statistiques."))
+      .toBeVisible();
+    for (const route of ["durations", "steps", "errors"]) {
+      await expect
+        .poll(() => of(route)[0]?.searchParams.get("workflow"), { message: route })
+        .toBe("ship-order");
+    }
+    await expect
+      .poll(() => of("runs").some((url) => url.searchParams.get("workflow") === "ship-order"))
+      .toBe(true);
+    // None of the charts read before what is hidden was known. The runs of the day, read once
+    // for the rows of each workflow, are read for every one: each row says its own.
+    expect(
+      asked.every(
+        (url) =>
+          url.searchParams.get("workflow") === "ship-order" ||
+          (url.pathname.endsWith("/stats/runs") && !url.searchParams.has("workflow")),
+      ),
+    ).toBe(true);
+
+    await charts.getByRole("combobox", { name: "Workflow" }).selectOptions("fulfill-order");
+    await expect.poll(() => of("runs").at(-1)?.searchParams.get("workflow")).toBe("fulfill-order");
+    expect(charts.getByText(/masqué des statistiques/).elements()).toEqual([]);
+    // Every chart read for it before the test ends: none lands in the next one.
+    for (const route of ["durations", "steps", "errors"]) {
+      await expect
+        .poll(() => of(route).at(-1)?.searchParams.get("workflow"), { message: route })
+        .toBe("fulfill-order");
+    }
+  });
+
+  it("draws no chart when every workflow is hidden from the statistics, and says so", async () => {
+    asked = [];
+    worker.use(getListHiddenStatsMockHandler({ workflows: ["fulfill-order", "ship-order"] }));
+    const screen = await renderApp(page);
+    const charts = screen.getByRole("region", { name: "Graphiques" });
+
+    await expect
+      .element(charts.getByText("Tous ses workflows sont masqués des statistiques."))
+      .toBeVisible();
+    expect(screen.getByRole("region", { name: "Lancements" }).elements()).toEqual([]);
+    expect([...of("durations"), ...of("steps"), ...of("errors")]).toEqual([]);
+    expect(of("runs").every((url) => !url.searchParams.has("workflow"))).toBe(true);
   });
 
   it("gives how long the runs lasted, active by default and in all on demand", async () => {

@@ -1,7 +1,7 @@
 import { type IndexedWorkflow, type OutlineNode, readFile } from "@repo/element-index";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Ban, CodeXml, FlaskConical, Hourglass } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
 import {
   useGetRepository,
@@ -38,9 +38,11 @@ import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
+import { Switch } from "#src/components/ui/switch";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, shortId } from "#src/lib/format";
+import { useHiddenStats, useToggleHiddenStats } from "#src/lib/hidden-stats";
 import {
   applicationLink,
   type EnvironmentPlace,
@@ -375,6 +377,7 @@ export function WorkflowView({
               )}
             </section>
           )}
+          <StatisticsSetting projectId={project.id} slug={slug} />
         </>
       ),
     },
@@ -753,6 +756,42 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
     }
   }
   return undefined;
+}
+
+/**
+ * « Masquer des statistiques » (ADR 0022): a filter of the display, kept by the tool for the
+ * whole project, which the project itself never hears of.
+ */
+function StatisticsSetting({ projectId, slug }: { projectId: string; slug: string }) {
+  const hidden = useHiddenStats(projectId);
+  const toggle = useToggleHiddenStats(projectId);
+  const label = useId();
+  return (
+    <section aria-labelledby="its-statistics" className="flex flex-col gap-2">
+      <h2 id="its-statistics" className="text-base font-semibold">
+        Statistiques
+      </h2>
+      <div className="flex items-center gap-2 text-sm">
+        <Switch
+          aria-labelledby={label}
+          aria-describedby={`${label}-help`}
+          checked={hidden?.has(slug) ?? false}
+          disabled={hidden === undefined || toggle.pending}
+          onCheckedChange={(checked) => toggle.set(slug, checked)}
+        />
+        <span id={label}>Masquer des statistiques</span>
+      </div>
+      <p id={`${label}-help`} className="text-sm text-muted-foreground">
+        Ses runs ne comptent plus dans les graphiques du tableau de bord et du Monitoring, dans
+        chaque environnement du projet. Ils restent dans la liste des runs et sur cette page.
+      </p>
+      {toggle.failed && (
+        <p role="alert" className="text-sm text-destructive">
+          Le réglage n'a pas pu s'enregistrer : réessayez.
+        </p>
+      )}
+    </section>
+  );
 }
 
 /**

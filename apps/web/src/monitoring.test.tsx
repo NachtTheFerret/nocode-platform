@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
 import {
+  getListHiddenStatsMockHandler,
   getListProjectsMockHandler,
   getReadApplicationLogsMockHandler,
   getReadApplicationMetricsMockHandler,
@@ -358,6 +359,19 @@ describe("the monitoring of an environment", () => {
     // One read for both panels.
     await expect.element(panelOf(screen, "Échecs par workflow, 24 h")).toBeVisible();
     expect(new Set(asked.map((url) => url.search)).size).toBe(1);
+  });
+
+  it("counts the runs of the day without the workflows hidden from the statistics, and says so (ADR 0022)", async () => {
+    worker.use(getListHiddenStatsMockHandler({ workflows: ["fulfill-order"] }));
+    const screen = await renderApp(pageOf("local"));
+    const runs = panelOf(screen, "Runs par heure, 24 h");
+
+    await expect
+      .element(runs.getByRole("img", { name: /^Lancements sur les dernières 24 h : 16 runs/ }))
+      .toBeVisible();
+    await expect
+      .element(runs.getByText("Sans fulfill-order, masqué des statistiques."))
+      .toBeVisible();
   });
 
   it("lists the workflows that ran by their failures, each leading to its failed runs", async () => {

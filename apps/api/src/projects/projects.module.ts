@@ -13,6 +13,7 @@ import { DraftsService } from "#src/projects/drafts.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
+import { HiddenStatsService } from "#src/projects/hidden-stats.service";
 import { JobsController } from "#src/projects/jobs.controller";
 import { KeyVault } from "#src/projects/key-vault";
 import { LanguageServerRelay } from "#src/projects/language-server.relay";
@@ -43,6 +44,7 @@ import { ViewsService } from "#src/projects/views.service";
   providers: [
     ProjectsService,
     ApplicationsService,
+    HiddenStatsService,
     ViewsService,
     KeyVault,
     AdminClient,

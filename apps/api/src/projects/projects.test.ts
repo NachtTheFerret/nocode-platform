@@ -1633,6 +1633,61 @@ describe("the projects of the platform and their environments", () => {
     await api().delete(`/projects/${projectId}/views/${other}`).expect(404);
   });
 
+  it("hides workflows from the statistics of a project, once each, shows them again, and forgets them with it (ADR 0022)", async () => {
+    const projectId = await project();
+    const hidden = `/projects/${projectId}/hidden-stats`;
+
+    expect((await api().get(hidden).expect(200)).body).toEqual({ workflows: [] });
+    await api().put(`${hidden}/send-reminders`).expect(200);
+    const { body: both } = await api().put(`${hidden}/fulfill-order`).expect(200);
+    // Asked again, or by two tabs at once: hidden once.
+    const again = await Promise.all(
+      [1, 2].map(async () => (await api().put(`${hidden}/fulfill-order`)).status),
+    );
+
+    expect(both).toEqual({ workflows: ["fulfill-order", "send-reminders"] });
+    expect(again).toEqual([200, 200]);
+    expect((await api().get(hidden).expect(200)).body.workflows).toEqual([
+      "fulfill-order",
+      "send-reminders",
+    ]);
+
+    const { body: shown } = await api().delete(`${hidden}/fulfill-order`).expect(200);
+    expect(shown).toEqual({ workflows: ["send-reminders"] });
+    // Shown already: nothing to do.
+    await api().delete(`${hidden}/fulfill-order`).expect(200);
+
+    await api().delete(`/projects/${projectId}`).expect(204);
+    await api().get(hidden).expect(404);
+  });
+
+  it("refuses to hide what is no slug of a workflow, or more than 200 workflows, even at once", async () => {
+    const projectId = await project();
+    const hidden = `/projects/${projectId}/hidden-stats`;
+    await api().put(`${hidden}/Fulfill_Order`).expect(400);
+    await api()
+      .put(`${hidden}/${"a".repeat(101)}`)
+      .expect(400);
+    for (let index = 0; index < 199; index++) {
+      await api().put(`${hidden}/workflow-${index}`).expect(200);
+    }
+
+    const statuses = await Promise.all(
+      ["last-a", "last-b"].map(async (slug) => (await api().put(`${hidden}/${slug}`)).status),
+    );
+
+    expect(statuses.toSorted((a, b) => a - b)).toEqual([200, 400]);
+    expect((await api().get(hidden).expect(200)).body.workflows).toHaveLength(200);
+  });
+
+  it("answers 404 for the hidden workflows of a project that does not exist", async () => {
+    const other = "0198f0b2-7f1c-7a3e-9b2d-000000000000";
+
+    await api().get(`/projects/${other}/hidden-stats`).expect(404);
+    await api().put(`/projects/${other}/hidden-stats/fulfill-order`).expect(404);
+    await api().delete(`/projects/${other}/hidden-stats/fulfill-order`).expect(404);
+  });
+
   it("removes a project with its environments", async () => {
     const projectId = await project();
     const kept = await environment(projectId);

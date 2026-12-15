@@ -65,6 +65,7 @@ import {
   filtersUseIn,
   insertRowSchema,
   insertRowsSchema,
+  hiddenStatsSchema,
   newSavedViewSchema,
   projectSchema,
   projectsSchema,
@@ -87,6 +88,7 @@ import {
   savedViewSchema,
   savedViewsSchema,
   saveViewSchema,
+  workflowSlugSchema,
   tableNameSchema,
   updateRowSchema,
 } from "@repo/schemas";
@@ -96,6 +98,7 @@ import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client"
 import { ApplicationsService } from "#src/projects/applications.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
+import { HiddenStatsService } from "#src/projects/hidden-stats.service";
 import { ProjectsService } from "#src/projects/projects.service";
 import { RepositoryService } from "#src/projects/repository.service";
 import { ViewsService } from "#src/projects/views.service";
@@ -109,6 +112,7 @@ const applicationParams = projectParams.extend({ applicationId: z.uuid() });
 const runParams = environmentParams.extend({ runId: z.uuid() });
 const deploymentParams = environmentParams.extend({ applicationId: z.uuid() });
 const viewParams = projectParams.extend({ viewId: z.uuid() });
+const hiddenParams = projectParams.extend({ workflow: workflowSlugSchema });
 const stepParams = runParams.extend({ key: z.string().min(1) });
 const tableParams = environmentParams.extend({ table: tableNameSchema });
 const runsQuery = runConditionsSchema.extend({
@@ -288,6 +292,7 @@ export class ProjectsController {
     @Inject(AdminClient) private readonly admin: AdminClient,
     @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
     @Inject(ViewsService) private readonly views: ViewsService,
+    @Inject(HiddenStatsService) private readonly hiddenStats: HiddenStatsService,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(ApplicationsService) private readonly applications: ApplicationsService,
   ) {}
@@ -816,6 +821,36 @@ export class ProjectsController {
   @ApiNoContentResponse({ description: "Removed" })
   async deleteSavedView(@Param({ schema: viewParams }) params: z.output<typeof viewParams>) {
     await this.views.remove(params.projectId, params.viewId);
+  }
+
+  /**
+   * The workflows the statistics of the console leave out (ADR 0022, « Masquer des
+   * statistiques »), in every environment of the project.
+   */
+  @Get(":projectId/hidden-stats")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: hiddenStatsSchema })
+  @ApiOkResponse({ standardSchema: hiddenStatsSchema.meta({ id: "HiddenStats" }) })
+  listHiddenStats(@Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>) {
+    return this.hiddenStats.list(projectId);
+  }
+
+  /** Leaves a workflow out of the statistics; again, nothing changes. */
+  @Put(":projectId/hidden-stats/:workflow")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: hiddenStatsSchema })
+  @ApiOkResponse({ standardSchema: hiddenStatsSchema })
+  hideStats(@Param({ schema: hiddenParams }) params: z.output<typeof hiddenParams>) {
+    return this.hiddenStats.hide(params.projectId, params.workflow);
+  }
+
+  /** Counts a workflow in the statistics again. */
+  @Delete(":projectId/hidden-stats/:workflow")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: hiddenStatsSchema })
+  @ApiOkResponse({ standardSchema: hiddenStatsSchema })
+  showStats(@Param({ schema: hiddenParams }) params: z.output<typeof hiddenParams>) {
+    return this.hiddenStats.show(params.projectId, params.workflow);
   }
 
   /** A write of the rows of a table: refused in a protected environment, then sent once. */

@@ -1155,11 +1155,59 @@ export function hasConflictMarks(text: string, source: string, target: string) {
   return text.split(/\r?\n/).some((line) => marks.has(line));
 }
 
+/** The name of the tool's side in the conflicts of an update of its code, git's marks included. */
+export const TOOL_SIDE = "outil";
+
+/**
+ * The code the tool wrote in a project, against what it writes today (ADR 0030, K2): what an update
+ * of a branch would change, what both changed and is to be settled first. `foreign`: the tool did
+ * not write the repository, there is nothing to bring up to date. `merge`: what the update merges,
+ * null when there is nothing to take; given back as it is.
+ */
+export const toolCodeSchema = z.object({
+  state: z.enum(["foreign", "up_to_date", "outdated"]),
+  branch: z.string(),
+  head: z.string(),
+  merge: z.object({ base: z.string(), update: z.string() }).nullable(),
+  files: branchComparisonSchema.shape.files,
+  conflicts: mergeConflictsSchema.shape.files,
+  /** The versions of packages change, and the branch has a lockfile: `pnpm install` is to follow. */
+  lockfile: z.boolean(),
+  /** An update of the branch that waits for its merge. */
+  request: z.int().nullable(),
+});
+
+const toolCodeMergeSchema = z.object({
+  branch: branchNameSchema,
+  head: commitSha,
+  base: commitSha,
+  update: commitSha,
+});
+
+export const toolCodeConflictQuerySchema = toolCodeMergeSchema.extend({
+  path: repositoryPathSchema,
+});
+
+/** The update of a branch, on the head the page showed, each file in conflict settled. */
+export const updateToolCodeSchema = toolCodeMergeSchema.extend({
+  author: authorSchema,
+  files: z.array(resolveConflictsSchema.shape.files.element).max(1000),
+});
+
+/** The branch of the update and its request; or, with none, why it could not be opened. */
+export const updatedToolCodeSchema = z.object({
+  branch: z.string(),
+  commit: z.string(),
+  request: z.int().nullable(),
+  refusal: repositoryErrorSchema.pick({ problem: true, said: true }).nullable(),
+});
+
 export const mergeRequestParamsSchema = z.object({
   projectId: z.uuid(),
   number: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
+export type ToolCode = z.infer<typeof toolCodeSchema>;
 export type MergeConflicts = z.infer<typeof mergeConflictsSchema>;
 export type MergeConflict = z.infer<typeof mergeConflictSchema>;
 export type MigrationCheck = z.infer<typeof migrationCheckSchema>;

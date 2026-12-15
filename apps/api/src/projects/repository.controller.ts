@@ -31,28 +31,33 @@ import {
 } from "@nestjs/swagger";
 import {
   branchDeletionSchema,
+  commitConventionSchema,
   createdBranchSchema,
+  createRepositorySchema,
   deleteBranchSchema,
   deletedBranchSchema,
   elementIndexQuerySchema,
   elementIndexSchema,
-  createRepositorySchema,
   formatFileSchema,
   formattedFileSchema,
+  mergeConflictSchema,
   newBranchSchema,
   remoteSchema,
   replaceTokenSchema,
-  commitConventionSchema,
   repositoryArchiveQuerySchema,
   repositoryErrorSchema,
-  repositoryFileSchema,
   repositoryFileQuerySchema,
+  repositoryFileSchema,
+  repositoryFilesSchema,
+  repositoryHostChoiceSchema,
   repositoryPathQuerySchema,
   repositoryRawQuerySchema,
   repositorySchema,
-  repositoryFilesSchema,
-  repositoryHostChoiceSchema,
   repositoryTreeSchema,
+  toolCodeConflictQuerySchema,
+  toolCodeSchema,
+  updatedToolCodeSchema,
+  updateToolCodeSchema,
   versionHistoryQuerySchema,
   versionHistorySchema,
   versionSourceQuerySchema,
@@ -64,6 +69,7 @@ import { BranchesService } from "#src/projects/branches.service";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
+import { ToolCodeService } from "#src/projects/tool-code.service";
 
 const projectParams = z.object({ projectId: z.uuid() });
 
@@ -129,6 +135,7 @@ export class RepositoryController {
   constructor(
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(BranchesService) private readonly branches: BranchesService,
+    @Inject(ToolCodeService) private readonly toolCode: ToolCodeService,
     @Inject(DevService) private readonly dev: DevService,
   ) {}
 
@@ -287,6 +294,59 @@ export class RepositoryController {
     @Body({ schema: deleteBranchSchema }) body: z.output<typeof deleteBranchSchema>,
   ) {
     return this.branches.delete(projectId, body);
+  }
+
+  /**
+   * The code the tool wrote on a branch, against what it writes today (ADR 0030): what an update
+   * would change, and the files both changed. Nothing is changed.
+   */
+  @Get("tool-code")
+  @OnTheRepository()
+  @SerializeOptions({ schema: toolCodeSchema })
+  @ApiOkResponse({ standardSchema: toolCodeSchema.meta({ id: "ToolCode" }) })
+  readToolCode(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
+  ) {
+    return this.toolCode.read(projectId, query.branch);
+  }
+
+  /** One of the files both changed: `source` is the project's, `target` the tool's. */
+  @Get("tool-code/conflict")
+  @OnTheRepository()
+  @SerializeOptions({ schema: mergeConflictSchema })
+  @ApiOkResponse({ standardSchema: mergeConflictSchema.meta({ id: "MergeConflict" }) })
+  readToolCodeConflict(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: toolCodeConflictQuerySchema })
+    query: z.output<typeof toolCodeConflictQuerySchema>,
+  ) {
+    return this.toolCode.conflict(projectId, query);
+  }
+
+  /**
+   * Makes a branch that has the code of the tool up to date, every conflict settled, and opens its
+   * merge request: `request` null and a `refusal` when the host of the remote does not open it.
+   */
+  @Post("tool-code")
+  @HttpCode(201)
+  @OnTheRepository()
+  @SerializeOptions({ schema: updatedToolCodeSchema })
+  @ApiCreatedResponse({ standardSchema: updatedToolCodeSchema.meta({ id: "UpdatedToolCode" }) })
+  @ApiConflictResponse({
+    description:
+      "The branch moved, a file is left in conflict (`paths`), or there is nothing to update",
+    standardSchema: error,
+  })
+  @ApiBadGatewayResponse({
+    description: "The remote refused the push or the token, or could not be reached",
+    standardSchema: error,
+  })
+  updateToolCode(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: updateToolCodeSchema }) body: z.output<typeof updateToolCodeSchema>,
+  ) {
+    return this.toolCode.update(projectId, body);
   }
 
   @Get("tree")

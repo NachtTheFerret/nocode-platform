@@ -140,6 +140,39 @@ export interface ExecutorResolution extends Omit<ExecutorMergeInput, "expected">
   files: ({ path: string; keep: "source" | "target" } | { path: string; content: string })[];
 }
 
+/** How the commits of the tool's code are known in the history of a branch (K2). */
+export interface ToolCodeMarks {
+  branch: string;
+  email: string;
+  subjects: string[];
+}
+
+/** What the tool writes today for a project, over the last commit of its code the branch has. */
+export interface ExecutorToolCode {
+  branch: string;
+  commit: string;
+  apps: string[];
+  files: { path: string; content: string }[];
+  /** An application of that commit as the tool writes it today: what one added since is worked out from. */
+  model?: { app: string; files: { path: string; content: string }[] };
+  message: string;
+  baseMessage: string;
+  author: { name: string; email: string };
+}
+
+/** The branch of an update of the tool's code, with its conflicts settled. */
+export interface ExecutorToolCodeUpdate {
+  branch: string;
+  name: string;
+  label: string;
+  head: string;
+  base: string;
+  update: string;
+  files: ExecutorResolution["files"];
+  message: string;
+  author: { name: string; email: string };
+}
+
 /** How a merge moved its target, and whether the remote has it. */
 export interface ExecutorMerge {
   target: string;
@@ -330,6 +363,48 @@ export class ExecutorClient {
       "POST",
       projectId,
       "conflict-resolutions",
+      { body: input },
+    );
+  }
+
+  /** The last commit of the tool's code a branch has, and the applications it had there (K2). */
+  toolCode(projectId: string, { branch, email, subjects }: ToolCodeMarks) {
+    return this.call<{ head: string; commit: string | null; apps: string[] }>(
+      "POST",
+      projectId,
+      "tool-code/search",
+      { body: { branch, email, subjects } },
+    );
+  }
+
+  /** What bringing it up to date would change, and the files in conflict: no branch moves. */
+  prepareToolCode(projectId: string, input: ExecutorToolCode) {
+    return this.call<{
+      head: string;
+      base: string;
+      update: string;
+      files: BranchComparison["files"];
+      conflicts: MergeConflicts["files"];
+    }>("POST", projectId, "tool-code", { body: input });
+  }
+
+  /** A file in conflict there; `source` and `target` name the two sides in git's marks. */
+  toolCodeConflict(
+    projectId: string,
+    query: Record<"head" | "base" | "update" | "path" | "source" | "target", string>,
+  ) {
+    return this.call<MergeConflict>("GET", projectId, "tool-code/conflict", { query });
+  }
+
+  /** Makes the branch that brings it up to date, pushed when the project has a remote. */
+  updateToolCode(
+    projectId: string,
+    input: ExecutorToolCodeUpdate & { token?: string | undefined },
+  ) {
+    return this.call<{ name: string; commit: string; paths: string[]; pushed: boolean }>(
+      "POST",
+      projectId,
+      "tool-code/branches",
       { body: input },
     );
   }

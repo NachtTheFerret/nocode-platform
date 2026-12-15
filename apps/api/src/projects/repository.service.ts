@@ -15,6 +15,7 @@ import {
   formatOptionsOf,
   projectName,
   starterFiles,
+  toolFiles,
 } from "@repo/generator";
 import type {
   CommitConvention,
@@ -42,6 +43,7 @@ import {
   ExecutorError,
   type ExecutorMergeInput,
   type ExecutorResolution,
+  type ExecutorToolCodeUpdate,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
@@ -256,6 +258,11 @@ export class RepositoryService {
     }
   }
 
+  /** What the tool writes today for a monorepo it named `title`, with these applications (K2). */
+  toolFiles(title: string, apps: readonly { id: string; port: number }[]) {
+    return toolFiles(title, apps, { base: this.base });
+  }
+
   /**
    * Gives a project its repository: a new monorepo, committed on `defaultBranch` and pushed to an
    * empty remote if one is given, or a remote as it is. A failure leaves no workspace behind; a
@@ -460,6 +467,12 @@ export class RepositoryService {
   async resolveConflicts(projectId: string, input: ExecutorResolution) {
     const row = await this.existing(projectId);
     return this.executor.resolveConflicts(projectId, { ...input, token: this.token(row) });
+  }
+
+  /** Makes the branch of an update of the tool's code (K2), and pushes it with the token kept. */
+  async updateToolCode(projectId: string, input: ExecutorToolCodeUpdate) {
+    const row = await this.existing(projectId);
+    return this.executor.updateToolCode(projectId, { ...input, token: this.token(row) });
   }
 
   /** The host of the remote chosen by hand, or recognized again (`auto`). */

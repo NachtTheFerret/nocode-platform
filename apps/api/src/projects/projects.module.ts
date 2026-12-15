@@ -29,6 +29,7 @@ import { RepositoryController } from "#src/projects/repository.controller";
 import { RepositoryService } from "#src/projects/repository.service";
 import { RunActionsController } from "#src/projects/run-actions.controller";
 import { TestModeController } from "#src/projects/test-mode.controller";
+import { ToolCodeService } from "#src/projects/tool-code.service";
 import { ViewsService } from "#src/projects/views.service";
 
 /**
@@ -64,6 +65,7 @@ import { ViewsService } from "#src/projects/views.service";
     BranchCommits,
     BranchesService,
     ConflictsService,
+    ToolCodeService,
     DraftsService,
     DevService,
     LanguageServerRelay,

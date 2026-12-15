@@ -136,6 +136,9 @@ const refused = (status: number, problem: string) =>
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [boutique] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/merge-requests/:number/migration-check", () =>
+    HttpResponse.json({ state: "passed" }),
+  ),
 );
 
 const LIST = "/projects/boutique/merge-requests";
@@ -695,6 +698,94 @@ describe("a merge request (ADR 0029)", () => {
       .click();
     await expect.element(again.getByText("Fermée", { exact: true })).toBeVisible();
     expect(again.getByRole("button", { name: "Fermer", exact: true }).query()).toBeNull();
+  });
+
+  it("warns of a migration that will not apply once merged, and lets it merge all the same (K29)", async () => {
+    const ours = "packages/db/migrations/20261215080000_orders/migration.sql";
+    let answer: () => Response = () =>
+      HttpResponse.json({
+        state: "failed",
+        on: "target",
+        path: ours,
+        message: 'column "note" of relation "customers" already exists',
+      });
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+      http.get("*/projects/:projectId/merge-requests/3/migration-check", () => answer()),
+    );
+    const failing = await renderApp(PAGE);
+    const text = new RegExp(
+      `^La migration ${ours} ne s'appliquera pas à la base de staging : « column "note" of relation "customers" already exists »\\.`,
+    );
+    const warning = failing.getByText(text);
+    await expect.element(warning).toBeVisible();
+    // Said again before the merge, which it does not forbid.
+    await failing.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = failing.getByRole("alertdialog");
+    await expect.element(dialog.getByText(text)).toBeVisible();
+    await dialog.getByRole("textbox", { name: /tapez le nom de l'environnement/ }).fill("Staging");
+    await expect
+      .element(dialog.getByRole("button", { name: "Fusionner", exact: true }))
+      .toBeEnabled();
+    await failing.unmount();
+
+    answer = () =>
+      HttpResponse.json({ state: "failed", on: "new", path: ours, message: "no such column" });
+    const fresh = await renderApp(PAGE);
+    await expect
+      .element(fresh.getByText(/s'applique à la base de staging, mais pas à une base neuve/))
+      .toBeVisible();
+    await fresh.unmount();
+
+    answer = () => HttpResponse.json({ state: "passed" });
+    const passing = await renderApp(`${PAGE}?tab=migrations`);
+    await expect
+      .element(
+        passing.getByText(
+          "Rejouées sur une base vide après celles de staging, elles s'appliquent toutes.",
+        ),
+      )
+      .toBeVisible();
+    await passing.unmount();
+
+    answer = () =>
+      HttpResponse.json({ state: "unknown", path: ours, message: "It could not be read" });
+    const unknown = await renderApp(`${PAGE}?tab=migrations`);
+    await expect
+      .element(unknown.getByText(/^Elles n'ont pas pu être vérifiées : le rejeu s'arrête à/))
+      .toBeVisible();
+    await unknown.unmount();
+
+    answer = () => refused(503, "dev_unavailable");
+    const unchecked = await renderApp(`${PAGE}?tab=migrations`);
+    await expect
+      .element(unchecked.getByText(/^Elles n'ont pas pu être vérifiées\. Le serveur d'exécution/))
+      .toBeVisible();
+  });
+
+  it("asks no check of migrations when the merge brings none, or cannot be made (K29)", async () => {
+    let asked = 0;
+    let compared = comparison({ migrations: [] });
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(compared),
+      ),
+      http.get("*/projects/:projectId/merge-requests/3/migration-check", () => {
+        asked += 1;
+        return HttpResponse.json({ state: "none" });
+      }),
+    );
+    const none = await renderApp(`${PAGE}?tab=migrations`);
+    await expect.element(none.getByText("Aucune migration que la cible n'ait pas.")).toBeVisible();
+    await none.unmount();
+    compared = comparison({ state: "conflicts", conflicts: ["README.md"] });
+    const conflict = await renderApp(`${PAGE}?tab=migrations`);
+    await expect.element(conflict.getByText("orders.note")).toBeVisible();
+    expect(asked).toBe(0);
   });
 
   it("says a request the project does not have", async () => {

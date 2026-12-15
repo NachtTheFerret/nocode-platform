@@ -104,6 +104,22 @@ L'exécuteur fusionne sans extraire les fichiers, dans le dépôt nu :
 - **Une cible absente est créée** au commit de la source. Une première promotion vers `staging` fait
   ainsi la branche qui manquait.
 
+### Vérifier les migrations avant de fusionner
+
+Ajouté le 15 décembre 2026 (K29 du troisième test de jardinage, choix du propriétaire). Deux branches
+qui ajoutent la même colonne se fusionnent sans conflit : chacune a sa migration, dans son dossier.
+Le premier déploiement découvrait l'échec. L'exécuteur rejoue maintenant les migrations que la fusion
+laisserait :
+
+- **Sur une base vide et temporaire** du Postgres de Dev (`DEV_DATABASE_URL`), avec un rôle fait pour
+  elle, qui n'atteint aucune autre base. Les deux sont supprimés ensuite.
+- **Dans l'ordre d'un déploiement :** les migrations de la cible, puis les nouvelles, en une seule
+  transaction comme drizzle. Puis dans l'ordre d'une base neuve, celui des noms, s'il est différent.
+- **Un avertissement, jamais un refus.** La page nomme la migration qui échoue et ce que dit
+  Postgres, et « Fusionner » le rappelle. Sans Postgres pour Dev, elle dit que rien n'est vérifié.
+- **Les tables sont vides :** ce qu'une migration ferait aux lignes déjà là reste dit par les
+  avertissements du commit.
+
 ### Supprimer une branche
 
 Ajouté le 15 décembre 2026 (K32 du troisième test de jardinage, choix du propriétaire). Une branche

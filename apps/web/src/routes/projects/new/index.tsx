@@ -24,6 +24,7 @@ import {
   repositoryRefusal,
   startBody,
   startErrors,
+  hostOfAddress,
   TokenField,
 } from "#src/components/repository-settings";
 import { Button, buttonVariants } from "#src/components/ui/button";
@@ -234,6 +235,7 @@ function NewProjectPage() {
     <TokenField
       value={repository.token}
       error={errors.token}
+      host={hostOfAddress(repository.url)}
       onChange={(token) => set({ token })}
     />
   );

@@ -46,7 +46,11 @@ import { cn } from "#src/lib/utils";
 
 /** Why the server refused an action on the repository, in the words of the page. */
 export function repositoryRefusal(error: unknown) {
-  const failed = error as Error & { status?: number; info?: { problem?: string } };
+  const failed = error as Error & {
+    status?: number;
+    info?: { problem?: string; said?: string };
+  };
+  const said = failed.info?.said;
   switch (failed.info?.problem) {
     case "executor_unavailable":
       return "Le serveur d'exécution ne répond pas : réessayez dans un instant.";
@@ -80,6 +84,15 @@ export function repositoryRefusal(error: unknown) {
       return "Le brouillon a été enregistré ailleurs entre-temps (un autre onglet, ou une autre personne) : recommencez.";
     case "dev_unavailable":
       return "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.";
+    case "host_forbidden":
+      // A token without the right, or the limit of calls reached: the host's words tell which.
+      return `L'hébergeur refuse${said ? ` : « ${said} »` : ""}. Le jeton doit pouvoir lire, ouvrir et fusionner ses demandes de fusion : remplacez-le s'il ne le peut pas.`;
+    case "host_refused":
+      return `L'hébergeur a refusé${said ? ` : « ${said} »` : ", sans dire pourquoi"}. Rien n'a changé.`;
+    case "target_absent":
+      return "La cible n'existe pas chez l'hébergeur : une demande a besoin d'une branche cible. Créez-la d'abord.";
+    case "fork_request":
+      return "Cette demande vient d'un fork, la branche d'un autre dépôt : elle se relit et se fusionne chez l'hébergeur.";
     default:
       return errorMessage(failed);
   }
@@ -94,15 +107,35 @@ export const HOST_NAMES: Record<RepositoryHost, string> = {
   git: "Serveur git sans interface",
 };
 
+/** The hosts whose merge requests the tool mirrors (ADR 0029): GitLab, Gitea and Forgejo come next. */
+const MIRRORED = new Set<RepositoryHost>(["github"]);
+
 /**
- * Whether the tool keeps the merge requests of a repository (ADR 0029): with no remote, or a git
- * server with none of its own. Null while its host is not recognized: it is at the first request.
+ * Who holds the merge requests of a repository (ADR 0029): the tool, with no remote or a git
+ * server with none of its own; its host, which the tool mirrors; or its host alone, while the tool
+ * does not mirror it yet. Null while its host is not recognized: it is at the first request.
  */
-export function keepsMergeRequests(repository: Repository): boolean | null {
+export function mergeRequestsOf(repository: Repository): "tool" | "mirror" | "host" | null {
   const remote = repository.remote;
-  if (remote === null) return true;
+  if (remote === null) return "tool";
   if (remote.host === null) return null;
-  return remote.host.kind === "git";
+  if (remote.host.kind === "git") return "tool";
+  return MIRRORED.has(remote.host.kind) ? "mirror" : "host";
+}
+
+/**
+ * The host an address names, as the API recognizes it before asking (ADR 0029); null for any other,
+ * recognized once linked.
+ */
+export function hostOfAddress(url: string): RepositoryHost | null {
+  try {
+    const name = new URL(url.trim()).hostname.toLowerCase();
+    if (name === "github.com" || name === "www.github.com") return "github";
+    if (name === "gitlab.com" || name === "www.gitlab.com") return "gitlab";
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** How a project gets its repository, as its fields hold it. */
@@ -263,21 +296,32 @@ function RemoteFields({
       <TokenField
         value={token}
         error={errors.token}
+        host={hostOfAddress(url)}
         onChange={(value) => onChange({ url, token: value })}
       />
     </div>
   );
 }
 
+/** The rights a token needs, at the host it is for (ADR 0029). */
+function tokenRights(host: RepositoryHost | null) {
+  return host === "github"
+    ? "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre."
+    : "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre.";
+}
+
 export function TokenField({
   value,
   error,
   label = "Jeton d'accès",
+  host,
   onChange,
 }: {
   value: string;
   error: string | undefined;
   label?: string;
+  /** The host of the repository, known or read from its address: it says the rights to give. */
+  host: RepositoryHost | null;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -295,8 +339,7 @@ export function TokenField({
         onChange={(event) => onChange(event.target.value)}
       />
       <FieldDescription id={`${id}-token-hint`}>
-        Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre. Il est chiffré, et ne
-        revient jamais à la page.
+        {tokenRights(host)} Il est chiffré, et ne revient jamais à la page.
       </FieldDescription>
       {error !== undefined && <FieldError errors={[{ message: error }]} />}
     </Field>
@@ -367,7 +410,7 @@ function EnvironmentBranches({
   if (project.environments.length === 0) return null;
   const branches = repository?.workspace?.branches;
   const names = branches === undefined ? null : new Set(branches.map((branch) => branch.name));
-  const keeps = repository === undefined ? null : keepsMergeRequests(repository);
+  const held = repository === undefined ? null : mergeRequestsOf(repository);
   return (
     <div className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-sm font-semibold">
@@ -401,7 +444,7 @@ function EnvironmentBranches({
                     <>
                       {" "}
                       <span className="font-sans text-xs text-muted-foreground">
-                        {keeps === true && PROMOTED.has(environment.slug)
+                        {(held === "tool" || held === "mirror") && PROMOTED.has(environment.slug)
                           ? "absente : créée à la première promotion"
                           : "absente du dépôt"}
                       </span>
@@ -703,7 +746,9 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
               <span className="mt-0.5 block text-xs text-muted-foreground">
                 {remote.host.kind === "git"
                   ? "L'outil tient ses demandes de fusion, puis pousse la branche fusionnée."
-                  : `Ses demandes de fusion se font sur ${HOST_NAMES[remote.host.kind]}.`}
+                  : MIRRORED.has(remote.host.kind)
+                    ? `Ses demandes de fusion sont celles de ${HOST_NAMES[remote.host.kind]} : l'outil les lit, les ouvre et les fusionne là-bas.`
+                    : `Ses demandes de fusion se font sur ${HOST_NAMES[remote.host.kind]}.`}
               </span>
             </>
           )}
@@ -769,6 +814,7 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
       {replacing && (
         <ReplaceToken
           project={project}
+          host={remote.host?.kind ?? hostOfAddress(remote.url)}
           onDone={(repository) => {
             if (repository) keep(repository);
             setReplacing(false);
@@ -849,9 +895,11 @@ function ChooseHost({
 
 function ReplaceToken({
   project,
+  host,
   onDone,
 }: {
   project: Project;
+  host: RepositoryHost | null;
   onDone: (repository?: Repository) => void;
 }) {
   const [token, setToken] = useState("");
@@ -881,7 +929,13 @@ function ReplaceToken({
         }
       }}
     >
-      <TokenField label="Nouveau jeton" value={token} error={error} onChange={setToken} />
+      <TokenField
+        label="Nouveau jeton"
+        value={token}
+        error={error}
+        host={host}
+        onChange={setToken}
+      />
       <p className="text-sm text-muted-foreground">
         L'outil récupère le dépôt avec ce jeton avant de le garder : un jeton refusé n'est jamais
         enregistré.

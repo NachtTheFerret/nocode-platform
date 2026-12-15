@@ -1283,6 +1283,36 @@ describe("the repository of a project", () => {
       );
   });
 
+  it("asks a token for the pull requests of GitHub too, and only the push elsewhere (ADR 0029)", async () => {
+    const push =
+      "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre. Il est chiffré, et ne revient jamais à la page.";
+    const github =
+      "Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur GitHub, un jeton à grain fin avec « Contents » et « Pull requests » en lecture et écriture, rien d'autre. Il est chiffré, et ne revient jamais à la page.";
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section
+      .getByRole("group", { name: "Point de départ" })
+      .getByRole("button", { name: "Relier un dépôt existant" })
+      .click();
+    const token = section.getByLabelText("Jeton d'accès");
+    await expect.element(token).toHaveAccessibleDescription(push);
+    const address = section.getByRole("textbox", { name: "Adresse du dépôt" });
+    await address.fill("https://github.com/equipe/boutique.git");
+    await expect.element(token).toHaveAccessibleDescription(github);
+    // Any other host is known once linked: the push alone until then.
+    await address.fill("https://git.example.com/equipe/boutique.git");
+    await expect.element(token).toHaveAccessibleDescription(push);
+    await screen.unmount();
+
+    // A new token, for the host recognized.
+    worker.use(repositoryOf(linkedRepository));
+    const linked = await renderApp(repositoryTab);
+    await linked.getByRole("button", { name: "Remplacer le jeton" }).click();
+    await expect
+      .element(linked.getByLabelText("Nouveau jeton"))
+      .toHaveAccessibleDescription(github);
+  });
+
   it("replaces the token, and says when the remote refuses the new one", async () => {
     let tries = 0;
     worker.use(
@@ -1326,9 +1356,12 @@ describe("the repository of a project", () => {
     const screen = await renderApp(repositoryTab);
     const section = screen.getByRole("region", { name: "Dépôt" });
     const host = section.getByRole("definition").filter({ hasText: /^GitHub ·/ });
+    // Mirrored since step 4 of ADR 0029; GitLab, Gitea and Forgejo are not yet.
     await expect
       .element(host)
-      .toHaveTextContent("GitHub · reconnu Ses demandes de fusion se font sur GitHub.");
+      .toHaveTextContent(
+        "GitHub · reconnu Ses demandes de fusion sont celles de GitHub : l'outil les lit, les ouvre et les fusionne là-bas.",
+      );
     await screen.unmount();
 
     repository = hostOf({ kind: "git", chosen: true });
@@ -1606,8 +1639,20 @@ describe("the branches of the environments", () => {
     expect(table.getByText(/absente/).elements()).toHaveLength(1);
     await screen.unmount();
 
-    // A host with merge requests of its own: the tool promotes nothing there, until its mirror.
+    // A host the tool mirrors: its first promotion makes the branch there.
     repository = { ...linkedRepository, workspace: repository.workspace };
+    const github = await renderApp(repositoryTab);
+    await expect
+      .element(branchOf(github, "Staging"))
+      .toHaveTextContent("staging absente : créée à la première promotion");
+    await github.unmount();
+
+    // A host with merge requests of its own: the tool promotes nothing there, until its mirror.
+    repository = {
+      ...linkedRepository,
+      remote: { ...linkedRepository.remote!, host: { kind: "gitlab", chosen: true } },
+      workspace: repository.workspace,
+    };
     const linked = await renderApp(repositoryTab);
     await expect.element(branchOf(linked, "Staging")).toHaveTextContent("staging absente du dépôt");
     await linked.unmount();

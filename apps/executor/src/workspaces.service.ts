@@ -1558,12 +1558,28 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
 
   /**
    * What merging a branch into another would do and bring (ADR 0029), each migration the target
-   * lacks with what it may do to the rows there, as said at its commit.
+   * lacks with what it may do to the rows there, as said at its commit. Given its commits, what it
+   * brought; `sourceCommit` without `targetCommit`: into a target that was absent.
    */
-  compare(projectId: string, input: { source: string; target: string }) {
+  compare(
+    projectId: string,
+    input: {
+      source: string;
+      target: string;
+      sourceCommit?: string | undefined;
+      targetCommit?: string | undefined;
+    },
+  ) {
     return this.locks.read(projectId, async () => {
       const { repository } = await this.repository(projectId);
-      const compared = await repository.compare(input.source, input.target, COMPARE_LIMITS);
+      const compared = await repository.compare(
+        input.source,
+        input.target,
+        COMPARE_LIMITS,
+        input.sourceCommit === undefined
+          ? undefined
+          : { source: input.sourceCommit, target: input.targetCommit ?? null },
+      );
       return {
         ...compared,
         migrations: compared.migrations.map(({ path, sql }) =>

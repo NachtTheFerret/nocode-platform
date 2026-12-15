@@ -1871,6 +1871,240 @@ describe("the drafts of the editor", () => {
     await expect.element(left).toBeChecked();
   });
 
+  // The warning came once Dev had dropped the column: its values were gone (test of 2026-12-15, L5).
+  describe("what a commit does to the rows already there (L5)", () => {
+    const TABLE = "packages/db/src/tables/fournisseurs.table.ts";
+    const column = (name: string, type = "text") => ({
+      name,
+      type,
+      notNull: false,
+      hasDefault: false,
+      primaryKey: false,
+    });
+    const code = (columns: string, rayons = '"frais"') =>
+      `import { pgEnum, snakeCase, text, uuid } from "drizzle-orm/pg-core";\n\nexport const rayonEnum = pgEnum("rayon", [${rayons}]);\n\nexport const fournisseursTable = snakeCase.table("fournisseurs", {\n  id: uuid().primaryKey(),\n${columns}});\n`;
+
+    /** Opens « Changements » with the table changed, on the branch Dev runs unless told otherwise. */
+    async function openChanges({
+      before,
+      after,
+      rows = {},
+      branch = "main",
+      tables = () =>
+        HttpResponse.json({
+          writes: true,
+          tables: [
+            {
+              name: "fournisseurs",
+              columns: [column("id", "uuid"), column("telephone"), column("nom"), column("rayon")],
+              primaryKey: ["id"],
+              foreignKeys: [],
+            },
+          ],
+        }),
+    }: {
+      before: string;
+      after: string | null;
+      /** How many rows of Dev each filter keeps, by its JSON; "" for no filter. */
+      rows?: Record<string, number>;
+      branch?: string;
+      tables?: () => Response;
+    }) {
+      resetDrafts();
+      serverDrafts.set(TABLE, { content: after });
+      worker.use(
+        getListProjectsMockHandler({
+          projects: [
+            {
+              ...project,
+              environments: project.environments.map((environment, index) =>
+                index === 0
+                  ? { ...environment, name: "Dev", slug: "dev", branch, deployedByTool: true }
+                  : environment,
+              ),
+            },
+          ],
+        }),
+        http.get("*/projects/:projectId/repository/file", ({ request }) =>
+          new URL(request.url).searchParams.get("path") === TABLE
+            ? HttpResponse.json({
+                branch: "main",
+                path: TABLE,
+                sha: SHA,
+                commit: HEAD,
+                size: before.length,
+                encoding: "utf-8",
+                content: before,
+              })
+            : undefined,
+        ),
+        http.get("*/projects/:projectId/environments/:environmentId/tables", () => tables()),
+        http.get(
+          "*/projects/:projectId/environments/:environmentId/tables/fournisseurs/rows",
+          ({ request }) => {
+            const filter = new URL(request.url).searchParams.get("filter") ?? "";
+            return HttpResponse.json({ rows: [], total: rows[filter] ?? 0 });
+          },
+        ),
+      );
+      const screen = await renderApp(editor);
+      await screen.getByRole("button", { name: "Changements · 1" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+      await dialog.getByRole("textbox", { name: "Message du commit" }).fill("feat: tables");
+      await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+      await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+      return dialog;
+    }
+
+    const NOT_NULL = (name: string) => JSON.stringify([{ column: name, op: "notNull" }]);
+    const inDev = "Ce que ce commit fait aux données de Dev :";
+    const agree = "J'ai compris : ces données seront effacées de Dev dès ce commit.";
+
+    it("says the values a column dropped loses in Dev, and commits once that is agreed to", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n  nom: text(),\n"),
+        after: code("  nom: text(),\n"),
+        rows: { [NOT_NULL("telephone")]: 1 },
+      });
+      const said = dialog.getByRole("list", { name: inDev });
+      await expect
+        .element(
+          said.getByText("fournisseurs.telephone est supprimée : 1 ligne de Dev y perd sa valeur."),
+        )
+        .toBeVisible();
+
+      const submit = dialog.getByRole("button", { name: "Commiter 1 fichier quand même" });
+      await submit.click();
+      await expect
+        .element(
+          dialog.getByText(
+            "Cochez cette case pour confirmer, ou abandonnez le changement de la table.",
+          ),
+        )
+        .toBeVisible();
+      expect(commits).toEqual([]);
+
+      await dialog.getByRole("checkbox", { name: agree }).click();
+      await submit.click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(commits).toEqual([expect.objectContaining({ paths: [TABLE] })]);
+    });
+
+    it("asks nothing when no row of Dev has a value there", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n"),
+        after: code(""),
+      });
+      await expect
+        .element(
+          dialog.getByText(
+            "fournisseurs.telephone est supprimée : aucune ligne de Dev n'y a de valeur.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
+      await expect
+        .element(dialog.getByRole("button", { name: "Commiter 1 fichier", exact: true }))
+        .toBeEnabled();
+    });
+
+    it("says a table dropped with its rows, and asks when Dev cannot be read", async () => {
+      const dialog = await openChanges({
+        before: code(""),
+        after: null,
+        tables: () =>
+          HttpResponse.json(
+            { statusCode: 424, problem: "environment_unreachable", message: "Down" },
+            { status: 424 },
+          ),
+      });
+      await expect
+        .element(dialog.getByText("La table fournisseurs est supprimée, avec ses lignes."))
+        .toBeVisible();
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).toBeVisible();
+    });
+
+    it("says the tool will ask whether it is a rename, and loses nothing yet", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n"),
+        after: code("  mobile: text().notNull(),\n"),
+        rows: { [NOT_NULL("telephone")]: 4, "": 4 },
+      });
+      await expect
+        .element(
+          dialog.getByText(
+            "fournisseurs.telephone disparaît, et ce commit ajoute mobile : l'outil vous demandera si c'est un renommage. Sinon, ses valeurs seront effacées.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
+    });
+
+    it("says what the migration will fail on in Dev, and only that", async () => {
+      const dialog = await openChanges({
+        before: code(
+          "  nom: text(),\n  telephone: text(),\n  rayon: rayonEnum(),\n",
+          '"frais", "boisson"',
+        ),
+        after: code(
+          "  nom: text().notNull(),\n  telephone: text().notNull(),\n  rayon: rayonEnum(),\n",
+        ),
+        rows: {
+          [JSON.stringify([{ column: "nom", op: "null" }])]: 2,
+          [JSON.stringify([{ column: "rayon", op: "eq", value: "boisson" }])]: 1,
+        },
+      });
+      const said = dialog.getByRole("list", { name: inDev });
+      await expect
+        .element(
+          said.getByText(
+            "fournisseurs.nom devient obligatoire : 2 lignes de Dev n'en ont pas, la migration échouera.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          said.getByText(
+            "fournisseurs.rayon n'accepte plus « boisson » : 1 ligne de Dev l'utilise, la migration échouera.",
+          ),
+        )
+        .toBeVisible();
+      // Every row has a phone: nothing fails there.
+      expect(said.getByRole("listitem").elements()).toHaveLength(2);
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
+    });
+
+    it("says it for later on a branch Dev does not run, where nothing is lost yet", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n"),
+        after: code(""),
+        branch: "dev",
+      });
+      await expect
+        .element(
+          dialog
+            .getByRole("list", {
+              name: "Ce que la migration de ce commit fera aux données, une fois appliquée :",
+            })
+            .getByText("fournisseurs.telephone est supprimée, avec ses valeurs."),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
+    });
+
+    it("says nothing of a table left out of the commit", async () => {
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n"),
+        after: code(""),
+        rows: { [NOT_NULL("telephone")]: 1 },
+      });
+      const said = dialog.getByRole("list", { name: inDev });
+      await expect.element(said).toBeVisible();
+      await dialog.getByRole("checkbox", { name: `Commiter ${TABLE}` }).click();
+      await expect.element(said).not.toBeInTheDocument();
+    });
+  });
+
   it("says in Changements a draft that could not be read, and reads it again", async () => {
     resetDrafts();
     serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });

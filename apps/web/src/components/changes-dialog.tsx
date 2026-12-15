@@ -2,6 +2,7 @@ import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
 import {
   importTargets,
+  kindOfPath,
   keepVersion,
   namesFile,
   readsImports,
@@ -28,6 +29,7 @@ import {
   useReadElementIndex,
 } from "#src/api/generated/api";
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { DataChanges, loses, useDataChanges } from "#src/components/data-changes";
 import { DiffTable } from "#src/components/diff-table";
 import { FormError } from "#src/components/form";
 import { useIndexWithDrafts } from "#src/components/index-with-drafts";
@@ -160,6 +162,8 @@ export function ChangesDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
+  // What the person agreed to lose, as it was said: asked again once something else goes.
+  const [agreed, setAgreed] = useState<string>();
 
   const ready = (draft: DraftsDraftsItem) => !draft.stale && !draft.conflicted;
   const checked = drafts.drafts.filter((draft) => ready(draft) && !unchecked.has(draft.path));
@@ -284,6 +288,32 @@ export function ChangesDialog({
     return left.length > 0 ? [{ ...code, left }] : [];
   });
 
+  // Dev, when it runs this branch: the commit deploys it, and its migration is applied at once.
+  const dev = project.environments.find(
+    (environment) => environment.deployedByTool && (environment.branch ?? "dev") === branch,
+  );
+  const data = useDataChanges(
+    project.id,
+    dev,
+    drafts.drafts.flatMap((draft, position) => {
+      const found = changes[position];
+      return checked.includes(draft) && found?.state === "diff"
+        ? [{ path: draft.path, before: found.before, after: found.after }]
+        : [];
+    }),
+    open,
+  );
+  // What a table not read yet would lose is not known: the commit waits for it.
+  const tablesReading = drafts.drafts.some(
+    (draft, position) =>
+      checked.includes(draft) &&
+      kindOfPath(draft.path) === "table" &&
+      changes[position]?.state === "loading",
+  );
+  // On another branch nothing is lost yet: its merge says it again, before it is made.
+  const lost = dev ? data.filter(loses) : [];
+  const lostNow = JSON.stringify(lost.map(({ table, column }) => [table, column]));
+
   /**
    * Writes, as drafts, what each raise keeps: the old code, the new number, the module. Gives the
    * paths to commit with them, or a failure that stops the commit.
@@ -374,6 +404,10 @@ export function ChangesDialog({
     const titleProblem = commitTitleProblem(parsed.data.message, convention);
     if (titleProblem !== undefined) {
       setErrors({ message: titleProblem });
+      return;
+    }
+    if (lost.length > 0 && agreed !== lostNow) {
+      setErrors({ lost: t("commit.data.agreeFirst") });
       return;
     }
     setErrors({});
@@ -731,17 +765,44 @@ export function ChangesDialog({
             <p className="text-muted-foreground">{t("commit.missingHint")}</p>
           </div>
         )}
+        {data.length > 0 && <DataChanges changes={data} inDev={dev !== undefined} />}
+        {lost.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-start gap-2 text-sm">
+              <Checkbox.Root
+                id={`${id}-lost`}
+                checked={agreed === lostNow}
+                aria-invalid={errors.lost !== undefined}
+                aria-describedby={errors.lost === undefined ? undefined : `${id}-lost-error`}
+                onCheckedChange={(next) => {
+                  setAgreed(next ? lostNow : undefined);
+                  setErrors(({ lost: _lost, ...others }) => others);
+                }}
+                className="hit-area mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-input data-[checked]:border-primary data-[checked]:bg-primary"
+              >
+                <Checkbox.Indicator className="text-primary-foreground">
+                  <Check aria-hidden className="size-3" />
+                </Checkbox.Indicator>
+              </Checkbox.Root>
+              <label htmlFor={`${id}-lost`}>{t("commit.data.agree")}</label>
+            </div>
+            {errors.lost !== undefined && (
+              <FieldError id={`${id}-lost-error`} errors={[{ message: errors.lost }]} />
+            )}
+          </div>
+        )}
         <FormError message={failure} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
             {t("common:actions.close")}
           </Dialog.Close>
-          <Button type="submit" disabled={sending || checked.length === 0}>
+          <Button type="submit" disabled={sending || checked.length === 0 || tablesReading}>
             <GitCommitHorizontal aria-hidden />
             {sending
               ? t("commit.committing")
               : t(
-                  flagged.length + missing.length + stranded.length > 0
+                  flagged.length + missing.length + stranded.length > 0 ||
+                    data.some(({ rows }) => rows !== 0)
                     ? "commit.submitAnyway"
                     : "commit.submit",
                   { count: checked.length },

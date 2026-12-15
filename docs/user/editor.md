@@ -50,7 +50,9 @@ warns you about:
 
 - a file that others need and that you did not tick;
 - TypeScript errors in the open files;
-- a [new version of a workflow](workflows.md#versions), and why it is needed.
+- a [new version of a workflow](workflows.md#versions), and why it is needed;
+- what the commit does to the data of Dev: the rows or the values it erases, and the changes of a
+  table that its rows may refuse. Check the box to confirm what is erased.
 
 If the branch changed under a draft, merge it in the editor first. After the commit, the checks run
 in the background, and Dev is deployed again.

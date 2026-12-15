@@ -163,6 +163,15 @@ absent ou vide reçoit tout, comme à la première génération ; les versions d
 pour les runs en cours. Les correctifs de la base, comme une évolution du moteur, arrivent par la
 même voie.
 
+## Mettre à jour le code de l'outil dans un projet
+
+Un projet fait dans l'outil n'a pas de définition en JSON : son dépôt est la référence (ADR 0019).
+`toolFiles(titre, applications, options)` donne tous les fichiers que l'outil écrit aujourd'hui pour
+lui, son monorepo de départ et chacune de ses applications avec son port. L'API les compare au
+dernier commit de l'outil dans le dépôt, et ouvre une demande de fusion (ADR 0030). Ce qui change
+dans `base/` arrive donc aux projets existants : un fichier déplacé ou renommé ici est un fichier
+supprimé et un autre ajouté là-bas, où ce que le développeur y avait changé devient un conflit.
+
 ## Comment une définition devient du code
 
 Le code est ordinaire (ADR 0023) : chaque étape qui a un effet est une méthode `@Step` de la classe, que

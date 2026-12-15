@@ -66,7 +66,8 @@ pour le réveil, les tables `wf`.
 
 - **Le dépôt du projet fait foi pour le code commité.** L'utilisateur donne une URL et un jeton, chez
   n'importe quel hébergeur, et l'outil fait du git ordinaire. Il n'y a ni serveur git maison, ni API
-  GitHub ou GitLab pour l'instant.
+  GitHub ou GitLab pour l'instant. _Révisé le 15 décembre 2026 : le code que l'outil a
+  écrit se met à jour par une demande de fusion (ADR 0030)._
 - **Pas d'agent sur le poste du développeur, et pas de dossier relié.** Les développeurs travaillent
   avec git, ou dans l'éditeur. Ce qu'ils n'ont pas poussé, l'outil ne le voit pas, et c'est voulu.
 - **Les brouillons** vivent dans la base de l'outil, par branche et par fichier, et s'enregistrent tout

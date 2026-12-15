@@ -618,7 +618,7 @@ export class Repository {
       if (end === -1) break;
       const header = output.subarray(offset, end).toString();
       offset = end + 1;
-      if (header.endsWith(" missing")) {
+      if (hasNoObject(header)) {
         texts.push(null);
         continue;
       }
@@ -701,7 +701,7 @@ export class Repository {
       offset = end + 1;
       const history = histories.get(entry.path) ?? [];
       histories.set(entry.path, history);
-      if (header.endsWith(" missing")) {
+      if (hasNoObject(header)) {
         if (!ended.has(entry.path))
           history.push({ commit: entry.commit, at: entry.at, text: null });
         continue;
@@ -2084,6 +2084,13 @@ function notIn(name: string) {
 const OBJECT_INFO = /^([0-9a-f]{40}) (\S+) (\d+)$/;
 
 /**
+ * Whether `git cat-file` answers that the repository has no object there: nothing has that name,
+ * or it is a submodule, whose commit is in another repository. A recent git (2.56) tells the
+ * second from the first, with `<commit> submodule`; an older one calls both missing.
+ */
+const hasNoObject = (answer: string) => / (?:missing|submodule)$/.test(answer);
+
+/**
  * Asks `git cat-file --batch-command` the id, type and size of an object; null when the repository
  * has none by that name. The name holds no line break: `repoPath` and `branchName` refuse them.
  */
@@ -2092,7 +2099,7 @@ async function objectInfo(git: Conversation, name: string) {
   const answer = await git.line();
   const match = OBJECT_INFO.exec(answer);
   if (match) return { sha: match[1]!, type: match[2]!, size: Number(match[3]) };
-  if (answer.endsWith(" missing")) return null;
+  if (hasNoObject(answer)) return null;
   throw new Error(`git cat-file answered ${JSON.stringify(answer)} for ${name}`);
 }
 

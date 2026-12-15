@@ -1,3 +1,4 @@
+import { said } from "./say";
 import type {
   DbOperation,
   IndexedElement,
@@ -104,12 +105,6 @@ export function oldVersionsUsing(
   return [...found.values()];
 }
 
-/** « la version 1 de ship-order », or several of them, as a sentence says them. */
-export function versionsSaid(versions: readonly { slug: string; version: number }[]) {
-  const said = versions.map(({ slug, version }) => `la version ${version} de ${slug}`);
-  return said.length <= 1 ? (said[0] ?? "") : `${said.slice(0, -1).join(", ")} et ${said.at(-1)}`;
-}
-
 /**
  * A column an old version of a workflow reads or writes that its table no longer has (step 9 of
  * the conception): the runs still on that version would fail at that step. An error, as a
@@ -122,18 +117,23 @@ export function columnsGoneForOldVersions(elements: readonly IndexedElement[]): 
     if (element.kind === "table" && element.name !== undefined) tables.set(element.name, element);
   }
   const problems: Problem[] = [];
-  const said = new Set<string>();
+  const seen = new Set<string>();
   for (const use of oldVersionUses(elements)) {
     const table = tables.get(use.table);
     // A table gone is said by the index already, for every workflow that names it.
     if (!table || table.columns.some((column) => column.name === use.column)) continue;
     const key = JSON.stringify([use.path, use.table, use.column]);
-    if (said.has(key)) continue;
-    said.add(key);
+    if (seen.has(key)) continue;
+    seen.add(key);
     problems.push({
       severity: "error",
       code: "column-gone-for-old-version",
-      message: `La colonne ${use.column} de ${use.table} n'existe plus, et la version ${use.version} de ${use.slug} l'utilise encore : ses runs pas finis échoueraient à cette étape. Remettez la colonne, ou retirez la version ${use.version} quand plus aucun run ne l'utilise.`,
+      ...said("problem.columnGone", {
+        column: use.column,
+        table: use.table,
+        version: use.version,
+        name: use.slug,
+      }),
       path: use.path,
       at: use.at,
     });

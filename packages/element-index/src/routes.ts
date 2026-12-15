@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { classes, decoratorSettings, kindOfPath } from "./read-file";
+import { said } from "./say";
 import { argumentsOf, type Source } from "./syntax";
 import type { Location, Problem } from "./types";
 
@@ -114,6 +115,9 @@ const sameMethod = (a: IndexedRoute, b: IndexedRoute) =>
 /** The application of a file: `apps/api/…` is `api`. */
 const applicationOf = (path: string) => /^apps\/([^/]+)\//.exec(path)?.[1];
 
+/** A route as a sentence names it: « GET /orders/:id ». */
+const nameOf = (route: IndexedRoute) => `${route.method} ${route.route}`;
+
 /**
  * A route another one takes, which never gets a request (step 9 of the conception): an error when
  * the other is declared before it in the same controller, Express taking the first that matches;
@@ -132,16 +136,16 @@ export function capturedRoutes(routes: readonly IndexedRoute[]): Problem[] {
         captures(other.route, route.route),
     );
     const before = takers.find((other) => other.path === route.path && other.order < route.order);
-    const said = `${route.method} ${route.route}`;
     if (before) {
       // In the other order, the first of two same routes would still take everything.
-      const why = sameRoute(before.route, route.route)
-        ? "est la même route, le nom d'un paramètre ne comptant pas. Donnez-lui un autre chemin."
-        : `les prend toutes. Déclarez ${said} avant elle.`;
+      const same = sameRoute(before.route, route.route);
       problems.push({
         severity: "error",
         code: "route-captured",
-        message: `La route ${said} ne reçoit jamais de requête : ${before.method} ${before.route}, déclarée avant elle dans ce contrôleur, ${why}`,
+        ...said(same ? "problem.routeTwice" : "problem.routeCaptured", {
+          route: nameOf(route),
+          other: nameOf(before),
+        }),
         path: route.path,
         at: route.at,
       });
@@ -157,7 +161,11 @@ export function capturedRoutes(routes: readonly IndexedRoute[]): Problem[] {
       problems.push({
         severity: "warning",
         code: "route-may-be-captured",
-        message: `La route ${said} peut ne jamais recevoir de requête : ${elsewhere.method} ${elsewhere.route}, dans ${elsewhere.path.slice(elsewhere.path.lastIndexOf("/") + 1)}, les prend toutes si son module est déclaré avant. Donnez-leur des chemins qui ne se recouvrent pas.`,
+        ...said("problem.routeMaybeCaptured", {
+          route: nameOf(route),
+          other: nameOf(elsewhere),
+          file: elsewhere.path.slice(elsewhere.path.lastIndexOf("/") + 1),
+        }),
         path: route.path,
         at: route.at,
       });

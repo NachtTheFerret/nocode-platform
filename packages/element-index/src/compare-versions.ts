@@ -1,13 +1,14 @@
+import { said, type Said } from "./say";
 import type { IndexedWorkflow, OutlineNode, Reference, Trigger } from "./types";
 
 /**
  * Whether the new code of a durable workflow can take over the runs under way of the old one
  * (conception, section 3, « Versioning des workflows »), and why not, in words for the commit
- * window: « étape label supprimée ».
+ * window: « step label removed ».
  */
 export interface VersionChange {
   breaking: boolean;
-  reasons: string[];
+  reasons: Said[];
 }
 
 /**
@@ -19,13 +20,13 @@ interface Entry {
   /** The same entry in both versions: the key the journal has, else its place in its block. */
   id: string;
   block: string;
-  /** How the reasons name it, and whether that name is masculine (« groupe », « Si »). */
-  name: string;
-  masculine?: true;
+  /** How the reasons name it: « step label », « an If ». */
+  kind: "step" | "sleep" | "wait" | "group" | "emit" | "if" | "for";
+  name?: string;
   /** What it does that a run already journaled: another value breaks the replay. */
   does: string;
   /** What a reason says when `does` changes. */
-  changed: string;
+  changed?: Said;
 }
 
 const eventOf = (event: string | undefined, reference: Reference | undefined) =>
@@ -50,9 +51,10 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
         out.push({
           id: node.fullKey,
           block,
-          name: `étape ${node.key}`,
+          kind: "step",
+          name: node.key,
           does: ["step", node.does, database, calls].join("|"),
-          changed: `opération de l'étape ${node.key} changée`,
+          changed: said("change.step.changed", { name: node.key }),
         });
         entriesOf(node.undo, `${block}/undo:${node.fullKey}`, out);
         break;
@@ -61,28 +63,28 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
         out.push({
           id: node.fullKey,
           block,
-          name: `pause ${node.key}`,
+          kind: "sleep",
+          name: node.key,
           does: "sleep",
-          changed: "",
         });
         break;
       case "wait":
         out.push({
           id: node.fullKey,
           block,
-          name: `attente ${node.key}`,
+          kind: "wait",
+          name: node.key,
           does: `wait|${eventOf(node.event, node.reference)}`,
-          changed: `événement attendu par ${node.key} changé`,
+          changed: said("change.wait.changed", { name: node.key }),
         });
         break;
       case "group":
         out.push({
           id: node.fullKey,
           block,
-          name: `groupe ${node.key}`,
-          masculine: true,
+          kind: "group",
+          name: node.key,
           does: "group",
-          changed: "",
         });
         entriesOf(node.body, `${block}/group:${node.fullKey}`, out);
         break;
@@ -91,9 +93,10 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
         out.push({
           id: placeOf("emit"),
           block,
-          name: `émission de ${event || "l'événement"}`,
+          kind: "emit",
+          name: event,
           does: `emit|${event}`,
-          changed: `événement émis changé (${event})`,
+          changed: said("change.emit.changed", { name: event }),
         });
         break;
       }
@@ -102,10 +105,9 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
         out.push({
           id,
           block,
-          name: "un Si",
-          masculine: true,
+          kind: "if",
           does: `if|${node.condition}`,
-          changed: `condition d'un Si changée (${node.condition})`,
+          changed: said("change.if.changed", { condition: node.condition }),
         });
         entriesOf(node.checks, `${id}/checks`, out);
         entriesOf(node.whenTrue, `${id}/then`, out);
@@ -117,12 +119,12 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
         out.push({
           id,
           block,
-          name: "une boucle",
+          kind: "for",
           does: node.while === undefined ? `for|${node.over}` : `while|${node.while}`,
           changed:
             node.while === undefined
-              ? `éléments d'une boucle changés (${node.over})`
-              : `condition d'une boucle changée (${node.while})`,
+              ? said("change.for.changed", { list: node.over })
+              : said("change.for.whileChanged", { condition: node.while }),
         });
         entriesOf(node.body, `${id}/body`, out);
         break;
@@ -142,9 +144,13 @@ function entriesOf(nodes: OutlineNode[], block: string, out: Entry[]) {
   return out;
 }
 
-/** A participle agreed with the name of an entry. */
-const agreed = (entry: Entry, participle: string) =>
-  entry.masculine ? participle : `${participle}e`;
+/** What happened to an entry, as a sentence says it. */
+function happened(entry: Entry, what: "removed" | "moved" | "addedBefore" | "addedInBlock") {
+  return said(
+    `change.${entry.kind}.${what}`,
+    entry.name === undefined ? undefined : { name: entry.name },
+  );
+}
 
 /** The trigger as a run sees it: an event named by its definition is that event. */
 function triggerText(trigger: Trigger) {
@@ -171,9 +177,9 @@ export function compareVersions(before: IndexedWorkflow, after: IndexedWorkflow)
   if (before.trigger.type === "http") {
     return { breaking: false, reasons: [] };
   }
-  const reasons: string[] = [];
+  const reasons: Said[] = [];
   if (triggerText(before.trigger) !== triggerText(after.trigger)) {
-    reasons.push("déclencheur changé");
+    reasons.push(said("change.trigger"));
   }
 
   const old = entriesOf(before.outline, "", []);
@@ -184,11 +190,11 @@ export function compareVersions(before: IndexedWorkflow, after: IndexedWorkflow)
   for (const entry of old) {
     const next = byId.get(entry.id);
     if (!next) {
-      reasons.push(`${entry.name} ${agreed(entry, "supprimé")}`);
+      reasons.push(happened(entry, "removed"));
       continue;
     }
     if (next.block !== entry.block) {
-      reasons.push(`${entry.name} ${agreed(entry, "déplacé")} dans un autre bloc`);
+      reasons.push(happened(entry, "moved"));
     } else if (next.does !== entry.does && next.changed) {
       // Said as the new code has it.
       reasons.push(next.changed);
@@ -199,7 +205,7 @@ export function compareVersions(before: IndexedWorkflow, after: IndexedWorkflow)
   const kept = now.filter((entry) => oldIds.has(entry.id));
   const oldOrder = old.filter((entry) => byId.has(entry.id)).map((entry) => entry.id);
   if (kept.some((entry, index) => entry.id !== oldOrder[index])) {
-    reasons.push("étapes réordonnées");
+    reasons.push(said("change.reordered"));
   }
 
   // What is new comes after all that was there, at the top of the workflow or in a block that is
@@ -213,11 +219,14 @@ export function compareVersions(before: IndexedWorkflow, after: IndexedWorkflow)
     added.add(entry.id);
     const inNewBlock = [...added].some((id) => entry.block.startsWith(`${id}/`));
     if (index < lastKept) {
-      reasons.push(`${entry.name} ${agreed(entry, "ajouté")} avant la fin`);
+      reasons.push(happened(entry, "addedBefore"));
     } else if (entry.block !== "" && !inNewBlock) {
-      reasons.push(`${entry.name} ${agreed(entry, "ajouté")} dans un bloc`);
+      reasons.push(happened(entry, "addedInBlock"));
     }
   });
 
-  return { breaking: reasons.length > 0, reasons: [...new Set(reasons)] };
+  return {
+    breaking: reasons.length > 0,
+    reasons: [...new Map(reasons.map((reason) => [reason.message, reason])).values()],
+  };
 }

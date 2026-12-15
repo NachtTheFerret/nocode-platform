@@ -170,7 +170,7 @@ describe("a workflow that reads a table, decides, then writes it", () => {
       {
         code: "read-then-write",
         message:
-          "book lit bookings, décide, puis y ajoute une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois ».",
+          "book reads bookings, decides, then adds a row to it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”.",
       },
     ]);
     // The place is the query that writes.
@@ -252,7 +252,7 @@ describe("a workflow that reads a table, decides, then writes it", () => {
 
     expect(saidOf(register("client(input.email)"))).toEqual([]);
     expect(saidOf(register('named("Ada")'))[0]?.message).toMatch(
-      /choisissez « Un seul à la fois », ou rendez name unique dans la table\.$/,
+      /choose “One at a time”, or make name unique in the table\.$/,
     );
   });
 
@@ -273,7 +273,7 @@ describe("a workflow whose runs go one at a time", () => {
       {
         code: "one-at-a-time-unknown-field",
         message:
-          "book fait passer ses runs un par un par equipmentId, qui n'est pas un champ de son entrée : tous attendent les uns derrière les autres. Choisissez un champ dans ses réglages.",
+          "book runs one at a time by equipmentId, which is not a field of its input: they all wait behind one another. Choose a field in its settings.",
       },
     ]);
     // An input the reader does not read says nothing.

@@ -3166,7 +3166,7 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await code.fill("{ parcel: { weight: 2.5 }");
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await expect
-      .element(body.getByText("Le corps ne se lit pas comme une expression."), SOON)
+      .element(body.getByText("Le corps : l'expression ne se lit pas."), SOON)
       .toBeVisible();
     expect(formats).toHaveLength(0);
 
@@ -5582,14 +5582,12 @@ ${shape}
     const check = rule.getByRole("textbox", { name: "Vérification" });
     await check.fill("isWorkday)");
     await userEvent.keyboard("{Enter}");
-    await expect
-      .element(rule.getByText("Cette règle ne se lit pas comme une expression."))
-      .toBeVisible();
+    await expect.element(rule.getByText("Cette règle : l'expression ne se lit pas.")).toBeVisible();
     // The first Échap puts the check back, and the popover stays.
     await userEvent.keyboard("{Escape}");
     await expect.element(check).toHaveValue("isWorkday");
     await expect
-      .element(rule.getByText("Cette règle ne se lit pas comme une expression."))
+      .element(rule.getByText("Cette règle : l'expression ne se lit pas."))
       .not.toBeInTheDocument();
     await expect.element(popover).toBeVisible();
 
@@ -5599,7 +5597,7 @@ ${shape}
     await added.fill("a; b");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(popover.getByText("Cette règle ne se lit pas comme une expression."))
+      .element(popover.getByText("Cette règle : l'expression ne se lit pas."))
       .toBeVisible();
     await expect.element(added).toHaveValue("a; b");
     expect(formatRequests).toBe(0);

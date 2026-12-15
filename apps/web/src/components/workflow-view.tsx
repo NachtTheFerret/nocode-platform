@@ -60,6 +60,7 @@ import {
 import { usePhone } from "#src/lib/media";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
+import { saidText } from "#src/lib/said";
 import { testable } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
 import {
@@ -985,7 +986,7 @@ function reasonsText(started: VersionHistory["versions"][number] | undefined, co
   if (!started) return "—";
   if (started.reasons === null) return complete ? i18n.t("workflow:versions.first") : "—";
   if (started.reasons.length === 0) return i18n.t("workflow:versions.raised");
-  const [first, ...rest] = started.reasons;
+  const [first, ...rest] = started.reasons.map(saidText);
   return [`${first!.charAt(0).toUpperCase()}${first!.slice(1)}`, ...rest].join(", ");
 }
 

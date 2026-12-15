@@ -167,7 +167,7 @@ export class PayOrder {
           ),
         ),
         edit.kind,
-      ).toEqual({ refused: "Ce réglage est écrit en code : changez-le dans la vue Code." });
+      ).toEqual({ refused: "This setting is written in code: change it in the Code view." });
     }
     // A constant after its colon is a value the writer replaces: not code only.
     const constant = spread(
@@ -183,7 +183,7 @@ export class PayOrder {
       { kind: "workflow-name", workflow: 0, name: "Payer" },
     ] as const) {
       expect(apply(PAY, edit, shorthand), edit.kind).toEqual({
-        refused: "Ce réglage est écrit en code : changez-le dans la vue Code.",
+        refused: "This setting is written in code: change it in the Code view.",
       });
     }
     expect(
@@ -192,7 +192,7 @@ export class PayOrder {
         { kind: "workflow-rollback", workflow: 0, rollbackOnFailure: true },
         `@Workflow({ slug: "pay-order", rollbackOnFailure: false, ...defaults })\nexport class PayOrder {\n  async run() {}\n}\n`,
       ),
-    ).toEqual({ refused: "Ce réglage est écrit en code : changez-le dans la vue Code." });
+    ).toEqual({ refused: "This setting is written in code: change it in the Code view." });
     // Taken off, a setting would come from a spread or a computed key written before it: yes is
     // written, and a documentation cleared is refused.
     const undoes = { kind: "workflow-rollback", workflow: 0, rollbackOnFailure: true } as const;
@@ -214,7 +214,7 @@ export class PayOrder {
       apply(PAY, { kind: "workflow-description", workflow: 0, description: " " }, documented),
     ).toEqual({
       refused:
-        "Effacé, ce réglage viendrait de ce que le code écrit avant lui : changez-le dans la vue Code.",
+        "Once cleared, this setting would come from what the code writes before it: change it in the Code view.",
     });
     // Written after the spread, a value replaces it as any.
     expect(
@@ -270,7 +270,7 @@ export class PayOrder {
       apply(LEGACY, { kind: "workflow-description", workflow: 0, description: "# A\n\nb" }),
     ).toEqual({
       refused:
-        "Un workflow écrit avec defineWorkflow ne prend pas de documentation : écrivez-le en classe @Workflow dans la vue Code.",
+        "A workflow written with defineWorkflow takes no documentation: write it as a @Workflow class in the Code view.",
     });
     // Its input is a schema of its own, not that of its event: it does not follow a new event.
     expect(
@@ -281,7 +281,7 @@ export class PayOrder {
       }),
     ).toEqual({
       refused:
-        "L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.",
+        "The input of this workflow does not come from its event: change it in the Code view.",
     });
     // Its settings must be the object it is given: what a call gives is not read.
     expect(
@@ -294,7 +294,7 @@ export class PayOrder {
       ),
     ).toEqual({
       refused:
-        "Les réglages de ce workflow ne sont pas écrits tels quels : modifiez-les dans la vue Code.",
+        "The settings of this workflow are not written as they are: change them in the Code view.",
     });
   });
 
@@ -318,7 +318,7 @@ export class PayOrder {
     expect(workflowOf(FULFILL, constant).asCode).toEqual({ oneAtATime: "BY" });
     expect(set("order_id", constant)).toContain('oneAtATime: "order_id",');
     expect(set('a"b')).toEqual({
-      refused: "Un run à la fois se règle par le nom d'un champ de l'entrée.",
+      refused: "One run at a time is set by the name of a field of the input.",
     });
     // `defineWorkflow` takes it too.
     expect(
@@ -331,13 +331,13 @@ export class PayOrder {
     expect(named).toContain('name: "Expédier",');
     expect(workflowOf(FULFILL, named as string).name).toBe("Expédier");
     expect(apply(FULFILL, { kind: "workflow-name", workflow: 0, name: "a\nb" })).toEqual({
-      refused: "Un workflow a un nom, sur une ligne.",
+      refused: "A workflow has a name, on one line.",
     });
     expect(apply(FULFILL, { kind: "workflow-name", workflow: 0, name: "   " })).toEqual({
-      refused: "Un workflow a un nom, sur une ligne.",
+      refused: "A workflow has a name, on one line.",
     });
     expect(apply(FULFILL, { kind: "workflow-name", workflow: 3, name: "x" })).toEqual({
-      refused: "Ce workflow n'est plus dans le fichier.",
+      refused: "This workflow is no longer in the file.",
     });
     // A name the code writes after its colon otherwise than as the reader reads it (a constant,
     // a template that reads one, an escape it does not read): the value typed replaces it, as
@@ -408,7 +408,7 @@ export class PayOrder {
     const shipped = apply(FULFILL, toShipped) as string;
     expect(shipped).toContain(SHIPPED_IMPORT);
     expect(apply(CHECKOUT, toShipped)).toEqual({
-      refused: "Ce workflow n'est pas lancé par un événement.",
+      refused: "This workflow is not started by an event.",
     });
   });
 
@@ -450,14 +450,13 @@ export class PayOrder {
     expect(apply(PAY, { kind: "workflow-name", workflow: 0, name: "x" }, file("SETTINGS"))).toEqual(
       {
         refused:
-          "Les réglages de ce workflow ne sont pas écrits tels quels : modifiez-les dans la vue Code.",
+          "The settings of this workflow are not written as they are: change them in the Code view.",
       },
     );
     expect(
       apply(PAY, toShipped, file('{ slug: "pay-order", trigger: { type: "event", event } }')),
     ).toEqual({
-      refused:
-        "L'événement de ce workflow n'est pas écrit tel quel : modifiez-le dans la vue Code.",
+      refused: "The event of this workflow is not written as it is: change it in the Code view.",
     });
   });
 
@@ -495,14 +494,13 @@ export class PayOrderV1Workflow {
     const two = payOrder(`${PAID_SETTINGS}\n  version: 2,`) + second(PAID_SETTINGS);
     expect(workflowsOf(PAY, two)).toHaveLength(2);
     expect(apply(PAY, toShipped, two)).toEqual({
-      refused:
-        "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
+      refused: "Another workflow of this file also reads this event: change it in the Code view.",
     });
     // It reads only what is built on the old event, or this workflow: the refusal says so, the
     // event being nowhere in it.
     const otherBuilt = {
       refused:
-        "Un autre workflow de ce fichier lit ce workflow, ou un type ou du code tirés du schéma de cet événement : changez l'événement dans la vue Code.",
+        "Another workflow of this file reads this workflow, or a type or code drawn from the schema of this event: change the event in the Code view.",
     };
     // The other reads the type of the old event's schema.
     const typed =
@@ -516,8 +514,7 @@ export class PayOrderV1Workflow {
         "async run(input: Input) {\n    return waitFor(orderPaidEvent, {});\n  }",
       );
     expect(apply(PAY, toShipped, both)).toEqual({
-      refused:
-        "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
+      refused: "Another workflow of this file also reads this event: change it in the Code view.",
     });
     // The other reads an interface built on that type, exported or not.
     for (const declared of ["interface", "export interface"]) {
@@ -621,7 +618,7 @@ export class PayOrderV1Workflow {
     );
     expect(apply(PAY, toShipped, helper)).toEqual({
       refused:
-        "Du code de ce fichier hors de ce workflow lit aussi cet événement : changez-le dans la vue Code.",
+        "Code of this file outside this workflow also reads this event: change it in the Code view.",
     });
     // A method of a constant of the file takes a parameter named like the new event: the file
     // declares the constant only, and the new event is imported.
@@ -680,7 +677,7 @@ export class PayOrderV1Workflow {
   it("refuses a run whose input is typed otherwise than on the old event's schema: tsc would not say it", () => {
     const refused = {
       refused:
-        "Le type que run donne à son entrée n'est pas tiré du schéma de son événement : changez l'événement dans la vue Code.",
+        "The type that run gives its input is not drawn from the schema of its event: change the event in the Code view.",
     };
     const ALIAS = "type Input = z.output<typeof orderPaidEvent.schema>;";
     /** PAY, its type `Input` and its run as given, its input the old event's schema. */
@@ -749,7 +746,7 @@ export const payOrder = defineWorkflow({
   it("refuses a new event whose name a variable of this workflow takes where the old one's schema is read", () => {
     const hidden = {
       refused:
-        "Ce workflow a déjà une variable orderShippedEvent : changez l'événement dans la vue Code.",
+        "This workflow already has a variable orderShippedEvent: change the event in the Code view.",
     };
     const ran = (run: string) => payOrder(PAID_SETTINGS).replace("async run(input: Input) {}", run);
     for (const run of [
@@ -787,7 +784,7 @@ export const payOrder = defineWorkflow({
   it("refuses an input that is not the old event's schema: a schema of its own stays", () => {
     const refused = {
       refused:
-        "L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.",
+        "The input of this workflow does not come from its event: change it in the Code view.",
     };
     for (const settings of [
       // A schema of its own, as legacy-sync has.
@@ -806,8 +803,7 @@ export const payOrder = defineWorkflow({
       'import * as events from "#src/orders/events/order-paid.event";',
     );
     expect(apply(PAY, toShipped, namespace)).toEqual({
-      refused:
-        "L'événement de ce workflow n'est pas écrit tel quel : modifiez-le dans la vue Code.",
+      refused: "The event of this workflow is not written as it is: change it in the Code view.",
     });
   });
 
@@ -823,8 +819,7 @@ export const payOrder = defineWorkflow({
         text,
       ),
     ).toEqual({
-      refused:
-        "Un autre événement porte déjà le nom event dans ce fichier : changez-le dans la vue Code.",
+      refused: "Another event already has the name event in this file: change it in the Code view.",
     });
     // The same event, imported by another path to its file: nothing to change.
     expect(
@@ -891,7 +886,7 @@ export class PayInTwoWorkflow {
     ]) {
       expect(apply(PAY, toShipped, twice(run)), run).toEqual({
         refused:
-          "Ce workflow lit aussi l'ancien événement et son schéma : changez-le dans la vue Code.",
+          "This workflow also reads the old event and its schema: change it in the Code view.",
       });
     }
     // Its schema alone is its input's: it follows the input.
@@ -925,12 +920,11 @@ export class PayInTwoWorkflow {
         "\nconst overrides = {} as { input?: z.ZodType };\n\n@Workflow",
       );
     const event = {
-      refused:
-        "L'événement de ce workflow n'est pas écrit tel quel : modifiez-le dans la vue Code.",
+      refused: "The event of this workflow is not written as it is: change it in the Code view.",
     };
     const input = {
       refused:
-        "L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.",
+        "The input of this workflow does not come from its event: change it in the Code view.",
     };
     for (const [settings, refused] of [
       [`${PAID_SETTINGS}\n  ...overrides,`, event],

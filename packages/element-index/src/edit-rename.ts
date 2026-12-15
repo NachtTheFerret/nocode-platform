@@ -2,6 +2,7 @@ import { checkMethodName, checkSiblings, prefixesOf, prefixOf } from "./edit-nam
 import { setOption } from "./edit-options";
 import { referencesTo } from "./edit-remove";
 import { checkKey, quoted, refuse, type Writer } from "./edit-writer";
+import { say } from "./say";
 import { argumentsOf } from "./syntax";
 import type { KeyedNode } from "./types";
 
@@ -10,19 +11,19 @@ import type { KeyedNode } from "./types";
 
 export function renamePart(writer: Writer, at: number, undo: boolean | undefined, name: string) {
   const { node, workflow } = writer.part(at, undo);
-  if (!("key" in node)) refuse("Cette partie n'a pas de nom.");
+  if (!("key" in node)) refuse(say("rename.noName"));
   if (name === node.key) return;
   if (node.kind === "step" && node.calls) {
-    refuse("Cette étape est celle d'une fonction : renommez-la dans son fichier.");
+    refuse(say("rename.inFunction"));
   }
   if (node.kind === "step" && node.method) {
     writer.classOf(workflow);
     checkMethodName(writer, workflow, name);
     const step = writer.stepAt(workflow, node.method);
     const methodName = step.node.getChild("PropertyDefinition");
-    if (!methodName) refuse("Cette méthode n'a pas de nom à changer.");
+    if (!methodName) refuse(say("rename.method"));
     if (step.settings.has("key")) {
-      refuse("Cette étape a une clé à elle (key) : changez-la dans le code.");
+      refuse(say("rename.ownKey"));
     }
     const methodAt = node.method.from;
     const calls = (other: KeyedNode) => other.kind === "step" && other.method?.from === methodAt;
@@ -44,7 +45,7 @@ export function renamePart(writer: Writer, at: number, undo: boolean | undefined
     case "group": {
       const first = argumentsOf(call)[0];
       if (!first || first.name !== "String") {
-        refuse("Cette clé n'est pas écrite telle quelle : changez-la dans le code.");
+        refuse(say("rename.keyInCode"));
       }
       writer.change(first.from, first.to, quoted(name));
       return;
@@ -53,7 +54,7 @@ export function renamePart(writer: Writer, at: number, undo: boolean | undefined
     case "wait": {
       const key = writer.source.properties(argumentsOf(call)[1]).get("key");
       if (key && key.name !== "String") {
-        refuse("Cette clé n'est pas écrite telle quelle : changez-la dans le code.");
+        refuse(say("rename.keyInCode"));
       }
       setOption(writer, call, 1, "key", quoted(name));
       return;

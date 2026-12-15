@@ -259,13 +259,13 @@ const SETTLE: NewPart = { kind: "sleep", key: "settle", duration: "5s" };
 
 /** The sleep the round trip adds, with the full key the engine gives it there. */
 /** What an HTTP workflow, which runs in the request, answers a pause or a wait. */
-const IN_THE_REQUEST = /^Un workflow HTTP s'exécute dans la requête/;
+const IN_THE_REQUEST = /^An HTTP workflow runs inside the request/;
 
 /** A pause added to an HTTP workflow: refused, for where it goes or else for being a pause. */
 function refusedInHttp(refused: string | undefined, where: string) {
   expect(refused, where).toBeDefined();
   if (
-    !/Rien ne s'exécute après|autre Si|n'a pas de bloc|est une expression|dans une autre expression/.test(
+    !/Nothing runs after|is another If|has no block|is an expression|inside another expression/.test(
       refused!,
     )
   ) {
@@ -323,18 +323,18 @@ function withFirst(
 
 /** Why the writer leaves a value that calls a step to the code view: the step would go with it. */
 const CALLS_A_STEP = [
-  "Cette condition appelle une étape : modifiez-la dans la vue Code.",
-  "Cette valeur appelle une étape : modifiez-la dans la vue Code.",
+  "This condition calls a step: change it in the Code view.",
+  "This value calls a step: change it in the Code view.",
 ];
 
 /** Why the writer may leave a value to the code view: never a failure of its own. */
 const EXPECTED_REFUSALS = [
   ...CALLS_A_STEP,
-  "Ces données ne sont pas écrites champ par champ : modifiez-les dans la vue Code.",
-  "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
-  "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les dans la vue Code.",
-  "Ce corps n'est pas écrit champ par champ : modifiez-le dans la vue Code.",
-  "Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.",
+  "This payload is not written field by field: change it in the Code view.",
+  "This match is not written field by field: change it in the Code view.",
+  "These headers are not written field by field: change them in the Code view.",
+  "This body is not written field by field: change it in the Code view.",
+  "This request is not written option by option: change it in the Code view.",
 ];
 
 /** How the drawer names a part: the step that undoes another by `undo`, at the place of that one. */
@@ -666,7 +666,7 @@ describe.each([
               // A value that calls a step, an object or options written in code: the code view
               // changes them. Never a failure of the writer.
               expect(EXPECTED_REFUSALS, where).toContain(result.refused);
-              if (result.refused.startsWith("Cette condition appelle")) {
+              if (result.refused.startsWith("This condition calls")) {
                 expect(node.kind === "if" && node.checks.length > 0, where).toBe(true);
               }
               continue;
@@ -699,7 +699,7 @@ describe.each([
           if (part.kind === "code") continue;
           const result = await apply(file, { kind: "remove", at: part.at.from });
           if (result.refused !== undefined) {
-            expect(result.refused).toMatch(/sert plus loin|dans une autre expression/);
+            expect(result.refused).toMatch(/is used further on|inside another expression/);
             continue;
           }
           const text = result.text as string;
@@ -733,7 +733,7 @@ describe.each([
           const name = `${part.key.replaceAll(/\W/g, "")}Renamed`;
           const result = await apply(file, { kind: "rename", at: part.at.from, name });
           if (result.refused !== undefined) {
-            expect(result.refused).toMatch(/fonction|écrite telle quelle|clé à elle/);
+            expect(result.refused).toMatch(/function|written as it is|key of its own/);
             continue;
           }
           const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
@@ -776,11 +776,11 @@ describe.each([
           }
           if (result.refused !== undefined) {
             expect(result.refused, where).toMatch(
-              /dans une autre expression|est une expression|Rien ne s'exécute après/,
+              /inside another expression|is an expression|Nothing runs after/,
             );
             // Nothing runs after what ends its block: only that is refused for it.
             if (part.kind === "return" || part.kind === "fail") {
-              expect(result.refused, where).toMatch(/Rien ne s'exécute après/);
+              expect(result.refused, where).toMatch(/Nothing runs after/);
             }
             continue;
           }
@@ -817,7 +817,7 @@ describe.each([
               continue;
             }
             if (result.refused !== undefined) {
-              expect(result.refused, where).toMatch(/n'a pas de bloc|est une expression|autre Si/);
+              expect(result.refused, where).toMatch(/has no block|is an expression|is another If/);
               continue;
             }
             const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
@@ -947,7 +947,7 @@ describe.each([
             continue;
           }
           if (result.refused !== undefined) {
-            expect(result.refused, where).toMatch(/dans une autre expression/);
+            expect(result.refused, where).toMatch(/inside another expression/);
             continue;
           }
           const text = result.text as string;

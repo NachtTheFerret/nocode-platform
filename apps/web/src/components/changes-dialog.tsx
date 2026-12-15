@@ -51,6 +51,7 @@ import { sizeOf, listOf } from "#src/lib/format";
 import { versionsHelpLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { runsLeftOf } from "#src/lib/retiring";
+import { saidText } from "#src/lib/said";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
@@ -630,7 +631,7 @@ export function ChangesDialog({
                     values={{
                       slug: raise.slug,
                       version: raise.version,
-                      reasons: raise.reasons.join(", "),
+                      reasons: raise.reasons.map(saidText).join(", "),
                       file: fileName(raise.keptPath),
                     }}
                     components={{

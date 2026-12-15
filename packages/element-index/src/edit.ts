@@ -14,6 +14,7 @@ import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
 import type { KnownElement } from "./resolve";
+import { say } from "./say";
 import { parseErrors, sourceOf } from "./syntax";
 import type { DbConnective, DbOperator, Reference } from "./types";
 
@@ -300,7 +301,7 @@ export type SettingEdit = Exclude<
   | WorkflowEdit
 >;
 
-const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
+const BREAKS_CODE = () => say("edit.breaks");
 
 /** The text once its changes are made. */
 export function applyChanges(text: string, changes: readonly TextChange[]) {
@@ -424,7 +425,7 @@ export function editWorkflow(
     if (error instanceof Refusal) return { refused: error.message };
     // A mistake of the writer: better no edit than a broken file, or an editor left waiting.
     console.error(error);
-    return { refused: "Cette modification ne peut pas se faire ici : faites-la dans la vue Code." };
+    return { refused: say("edit.notHere") };
   }
 }
 
@@ -527,7 +528,7 @@ export function guarded(
 ): EditResult {
   const merged = mergeAt(changes);
   if (!merged || parseErrors(sourceOf(applyChanges(text, merged))) > parseErrors(source)) {
-    return { refused: BREAKS_CODE };
+    return { refused: BREAKS_CODE() };
   }
   return { changes: merged };
 }

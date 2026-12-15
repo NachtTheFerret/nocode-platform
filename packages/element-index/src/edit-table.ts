@@ -13,6 +13,7 @@ import { rebased } from "./edit-schema";
 import { indentOf, refuse, type Writer } from "./edit-writer";
 import { relativeTo, SCRIPT } from "./move-imports";
 import { constants, readFile } from "./read-file";
+import { say } from "./say";
 import { argumentsOf, children, nextCode } from "./syntax";
 import {
   checkCode,
@@ -101,7 +102,7 @@ function columnAt(writer: Writer, at: number) {
     const column = columnsOf(writer, table).find((each) => each.definition.from === at);
     if (column) return { table, ...column };
   }
-  return refuse("Cette colonne n'est plus où l'index la lisait : relisez le fichier.");
+  return refuse(say("table.columnMoved"));
 }
 
 /**
@@ -135,11 +136,11 @@ const callsOf = (writer: Writer, definition: SyntaxNode, method: string) =>
 const isKey = (writer: Writer, definition: SyntaxNode) =>
   callsOf(writer, definition, "primaryKey").length > 0;
 
-const KEY = "La clé de la table se change dans la vue Code.";
+const KEY = () => say("table.keyInCode");
 
 function setOptional(writer: Writer, at: number, optional: boolean) {
   const { definition } = columnAt(writer, at);
-  if (isKey(writer, definition)) refuse(KEY);
+  if (isKey(writer, definition)) refuse(KEY());
   const notNull = callsOf(writer, definition, "notNull");
   if (optional) {
     // Each `.notNull()` with what is between it and what it follows: a line break, a comment.
@@ -155,7 +156,7 @@ function setOptional(writer: Writer, at: number, optional: boolean) {
 
 function removeColumn(writer: Writer, at: number) {
   const { table, property, definition } = columnAt(writer, at);
-  if (isKey(writer, definition)) refuse(KEY);
+  if (isKey(writer, definition)) refuse(KEY());
   const { text } = writer;
   // With the comma after it, and the line it leaves blank.
   const after = nextCode(property);
@@ -187,8 +188,7 @@ function removeColumn(writer: Writer, at: number) {
 function columnNamed(writer: Writer, place: number, name: string) {
   const table = tablesIn(writer)[place];
   const column = table && columnsOf(writer, table).find((each) => each.name === name);
-  if (!table || !column)
-    refuse(`La colonne ${name} n'est plus dans cette table : relisez le fichier.`);
+  if (!table || !column) refuse(say("table.columnGone", { name }));
   return { table, ...column };
 }
 
@@ -199,13 +199,11 @@ function indexedColumn(writer: Writer, place: number, name: string) {
   );
   const table = tables[place];
   const column = table?.columns.find((each) => each.name === name);
-  if (!table || !column)
-    refuse(`La colonne ${name} n'est plus dans cette table : relisez le fichier.`);
+  if (!table || !column) refuse(say("table.columnGone", { name }));
   return { table, column };
 }
 
-const OTHER_EXTRAS =
-  "Les règles de cette table ne s'écrivent pas comme le formulaire les écrit : changez-les dans la vue Code.";
+const OTHER_EXTRAS = () => say("table.rulesInCode");
 
 function setConstraints(writer: Writer, edit: Extract<TableEdit, { kind: "column-constraints" }>) {
   const { table, name } = columnNamed(writer, edit.table, edit.column);
@@ -217,9 +215,9 @@ function setConstraints(writer: Writer, edit: Extract<TableEdit, { kind: "column
   if (refused !== undefined) refuse(refused);
   const { source } = writer;
   const { shape, extras } = table;
-  if (!shape) refuse(OTHER_EXTRAS);
+  if (!shape) refuse(OTHER_EXTRAS());
   const form = extrasOf(extras, source);
-  if (extras && !form) refuse(OTHER_EXTRAS);
+  if (extras && !form) refuse(OTHER_EXTRAS());
   const parameter = form?.parameter ?? "table";
   const kind = constraintKindOf(column);
   const entries = kind
@@ -262,7 +260,7 @@ function setConstraints(writer: Writer, edit: Extract<TableEdit, { kind: "column
 
 function setUnique(writer: Writer, place: number, name: string, unique: boolean) {
   const { definition } = columnNamed(writer, place, name);
-  if (isKey(writer, definition)) refuse(KEY);
+  if (isKey(writer, definition)) refuse(KEY());
   const calls = callsOf(writer, definition, "unique");
   if (!unique) {
     for (const { call, member } of calls) writer.change(member!.firstChild!.to, call.to, "");
@@ -275,7 +273,7 @@ function setDefault(writer: Writer, edit: Extract<TableEdit, { kind: "column-def
   const { definition, name } = columnNamed(writer, edit.table, edit.column);
   const { column } = indexedColumn(writer, edit.table, edit.column);
   const now = columnDefaultOf(column);
-  if (!now) refuse(`La valeur par défaut de ${name} se change dans la vue Code.`);
+  if (!now) refuse(say("table.defaultInCode", { name }));
   const calls = ["default", "defaultNow"].flatMap((method) => callsOf(writer, definition, method));
   if (edit.default === undefined) {
     for (const { call, member } of calls) writer.change(member!.firstChild!.to, call.to, "");
@@ -299,27 +297,24 @@ function previousComma(writer: Writer, table: Table, property: SyntaxNode) {
 
 function addColumn(writer: Writer, place: number, column: NewColumn) {
   const table = tablesIn(writer)[place];
-  if (!table) refuse("Cette table n'est plus dans le fichier : relisez-le.");
+  if (!table) refuse(say("table.gone"));
   const { name: tableName, shape } = table;
   if (tableName === undefined || !shape) {
-    refuse(
-      "Cette table ne s'écrit pas comme le formulaire l'écrit : ajoutez la colonne dans la vue Code.",
-    );
+    refuse(say("table.inCode"));
   }
   const name = column.name.trim();
+  if (name === "") refuse(say("table.columnNoName"));
   if (!isSqlName(name)) {
-    refuse(
-      `Le nom de la colonne ${name || "(vide)"} s'écrit en minuscules, chiffres et _, sans chiffre au début.`,
-    );
+    refuse(say("create.columnName", { name }));
   }
   const columns = columnsOf(writer, table);
-  if (columns.some((each) => each.name === name)) refuse(`La table a déjà sa colonne ${name}.`);
+  if (columns.some((each) => each.name === name)) refuse(say("create.columnExists", { name }));
   const refused = checkNewColumn({ ...column, name });
   if (refused !== undefined) refuse(refused);
   const code = columnCode({ ...column, name }, tableName);
   const { source, text } = writer;
   if (code.enum && constants(source).some((constant) => constant.name === code.enum!.variable)) {
-    refuse(`Le fichier déclare déjà ${code.enum.variable}.`);
+    refuse(say("table.enumExists", { name: code.enum.variable }));
   }
 
   // Before its date when it has one, as « Nouvelle table » writes them, else after the last.

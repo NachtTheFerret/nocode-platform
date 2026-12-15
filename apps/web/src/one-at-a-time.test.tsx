@@ -139,7 +139,13 @@ mockApi(
       truncated: false,
       problems: [
         // The branch has it too: said once, read again from what is typed.
-        { severity: "warning", code: "read-then-write", message: "De la branche", path: PATH },
+        {
+          severity: "warning",
+          code: "read-then-write",
+          key: "problem.newer",
+          message: "De la branche",
+          path: PATH,
+        },
       ],
       elements: ELEMENTS,
     }),

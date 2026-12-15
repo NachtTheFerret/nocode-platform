@@ -1,3 +1,5 @@
+import code from "@repo/element-index/words.json";
+
 import application from "../locales/en/application.json";
 import checks from "../locales/en/checks.json";
 import common from "../locales/en/common.json";
@@ -26,10 +28,11 @@ import values from "../locales/en/values.json";
 import workflow from "../locales/en/workflow.json";
 import workflows from "../locales/en/workflows.json";
 
-/** The English texts, by part: their keys are those TypeScript accepts (i18next.d.ts). */
+/** The English texts, by part (`code` is what the index of the code says, kept with it): their keys are those TypeScript accepts (i18next.d.ts). */
 export const SOURCE_WORDS = {
   application,
   checks,
+  code,
   common,
   creating,
   dashboard,

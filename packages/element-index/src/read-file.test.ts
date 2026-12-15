@@ -359,7 +359,7 @@ export class CreateOrderWorkflow {}`,
 
     // The step label, which cancel_label undoes: allowed, said once.
     expect(warned).toMatchObject([
-      { severity: "warning", message: expect.stringContaining("pendant qu'il défait label") },
+      { severity: "warning", message: expect.stringContaining("while it undoes label") },
     ]);
     expect(http.split("\n")[warned[0]!.at!.line - 1]).toContain("label");
     expect(readFile(path, SHIP_ORDER).problems.map(({ code }) => code)).not.toContain(
@@ -645,10 +645,10 @@ export const orderDeliveredEvent = defineEvent("order.delivered", z.object({}));
     expect(
       problemsOf('["shipping.failed", orderCreatedEvent.name]', "[orderDeliveredEvent.name]"),
     ).toEqual([
-      "Le décorateur de ship-order dit qu'il émet order.created, mais son code ne le fait pas.",
+      "The decorator of ship-order says that it emits order.created, but its code does not.",
     ]);
     expect(problemsOf("[shippingFailedEvent.name]", "[]")).toEqual([
-      "Le code de ship-order attend order.delivered, que son décorateur ne déclare pas dans waits.",
+      "The code of ship-order waits for order.delivered, which its decorator does not declare in waits.",
     ]);
     // Written in code, or an event the index does not know: what it declares is not all known,
     // so nothing says that an event is missing from it.

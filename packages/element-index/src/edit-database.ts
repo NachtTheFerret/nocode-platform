@@ -32,6 +32,7 @@ import {
   type Writer,
 } from "./edit-writer";
 import { importsOf } from "./read-file";
+import { say } from "./say";
 import { scopeAt } from "./scope";
 import { argumentsOf, findAll, readsName } from "./syntax";
 import { fieldsOf } from "./values";
@@ -69,24 +70,23 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
   }
 }
 
-const KEPT_BY_A_READ =
-  "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).";
-const LIMIT_OF_A_LIST = "Un nombre de lignes est celui d'une lecture de lignes.";
-const SUMMED_BY_A_TOTAL = "Une colonne additionnée est celle d'un total.";
+const KEPT_BY_A_READ = () => say("database.keptOf");
+const LIMIT_OF_A_LIST = () => say("database.limitOf");
+const SUMMED_BY_A_TOTAL = () => say("database.summedOf");
 
 /** The column a total adds up, inside its `select`: `sum(ordersTable.quantity)`. */
 function setSummed(writer: Writer, edit: Extract<DatabaseEdit, { kind: "summed" }>) {
-  const { syntax } = databaseStep(writer, edit.at, edit.undo, SUMMED_BY_A_TOTAL);
-  if (syntax.operation !== "sum") refuse(SUMMED_BY_A_TOTAL);
+  const { syntax } = databaseStep(writer, edit.at, edit.undo, SUMMED_BY_A_TOTAL());
+  if (syntax.operation !== "sum") refuse(SUMMED_BY_A_TOTAL());
   const { column } = edit;
-  if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
+  if (!IDENTIFIER.test(column)) refuse(say("database.notColumn", { name: column }));
   // The reader read it so (aggregateOf): `{ total: sum(t.c).mapWith(Number) }`.
   const select = syntax.calls.get("select") as SyntaxNode;
   const property = argumentsOf(select)[0]?.getChild("Property");
   const value = property ? writer.source.entry(property)?.value : undefined;
   const summed = value ? calleeOf(value)?.firstChild : undefined;
   const name = summed ? argumentsOf(summed)[0]?.lastChild : undefined;
-  if (name?.name !== "PropertyName") refuse(SUMMED_BY_A_TOTAL);
+  if (name?.name !== "PropertyName") refuse(SUMMED_BY_A_TOTAL());
   writer.change(name.from, name.to, column);
 }
 
@@ -95,11 +95,11 @@ function setSummed(writer: Writer, edit: Extract<DatabaseEdit, { kind: "summed" 
  * of its chain; taken off for all of them.
  */
 function setLimit(writer: Writer, edit: Extract<DatabaseEdit, { kind: "limit" }>) {
-  const { syntax } = databaseStep(writer, edit.at, edit.undo, LIMIT_OF_A_LIST);
-  if (syntax.operation !== "list") refuse(LIMIT_OF_A_LIST);
+  const { syntax } = databaseStep(writer, edit.at, edit.undo, LIMIT_OF_A_LIST());
+  if (syntax.operation !== "list") refuse(LIMIT_OF_A_LIST());
   const { limit } = edit;
   if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1)) {
-    refuse("Le nombre de lignes est un entier, 1 au moins.");
+    refuse(say("database.limit"));
   }
   const call = syntax.calls.get("limit");
   if (limit === undefined) {
@@ -123,22 +123,20 @@ function setLimit(writer: Writer, edit: Extract<DatabaseEdit, { kind: "limit" }>
  * the formatter writes them.
  */
 function setKept(writer: Writer, edit: Extract<DatabaseEdit, { kind: "kept" }>) {
-  const { database, syntax } = databaseStep(writer, edit.at, edit.undo, KEPT_BY_A_READ);
+  const { database, syntax } = databaseStep(writer, edit.at, edit.undo, KEPT_BY_A_READ());
   const read = syntax.operation === "read" || syntax.operation === "list";
   const write = ["insert", "update", "delete"].includes(syntax.operation);
   // A read keeps them in its `select`, a write gives them back in its `returning` (ADR 0019).
   const list = syntax.calls.get(read ? "select" : "returning")?.getChild("ArgList");
-  if ((!read && !write) || !list) refuse(KEPT_BY_A_READ);
+  if ((!read && !write) || !list) refuse(KEPT_BY_A_READ());
   let written = "";
   if (edit.columns) {
     const columns = [...new Set(edit.columns)];
     if (columns.length === 0) {
-      refuse(
-        read ? "Une lecture garde au moins un champ." : "Une écriture rend au moins un champ.",
-      );
+      refuse(read ? say("database.keepsOne") : say("database.returnsOne"));
     }
     for (const column of columns) {
-      if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
+      if (!IDENTIFIER.test(column)) refuse(say("database.notColumn", { name: column }));
     }
     const table = database.table.local;
     const properties = columns.map((column) => `${column}: ${table}.${column}`);
@@ -160,14 +158,9 @@ function setKept(writer: Writer, edit: Extract<DatabaseEdit, { kind: "kept" }>) 
  * (the keys of its values) are checked against those of the new table when they are given.
  */
 function setTable(writer: Writer, edit: Extract<DatabaseEdit, { kind: "table" }>) {
-  const { database, syntax } = databaseStep(
-    writer,
-    edit.at,
-    edit.undo,
-    "Une table est celle d'une étape en base.",
-  );
+  const { database, syntax } = databaseStep(writer, edit.at, edit.undo, say("database.tableOf"));
   const { local, from } = edit.table;
-  if (!IDENTIFIER.test(local)) refuse(`« ${local} » n'est pas le nom d'une table.`);
+  if (!IDENTIFIER.test(local)) refuse(say("database.notTable", { name: local }));
   const old = database.table.local;
   if (local === old) return;
   const { source } = writer;
@@ -187,9 +180,7 @@ function setTable(writer: Writer, edit: Extract<DatabaseEdit, { kind: "table" }>
     }
     const missing = [...used].find((column) => !edit.columns?.includes(column));
     if (missing !== undefined) {
-      refuse(
-        `La table ${edit.name ?? local} n'a pas la colonne ${missing} : retirez-la d'abord de l'étape.`,
-      );
+      refuse(say("database.tableLacks", { table: edit.name ?? local, column: missing }));
     }
   }
   for (const read of reads) writer.change(read.from, read.to, local);
@@ -202,7 +193,7 @@ function databaseStep(writer: Writer, at: number, undo: boolean | undefined, ref
   if (!node.database || !node.method) refuse(refusal);
   const method = writer.stepAt(workflow, node.method);
   const syntax = dbSyntaxOf(method.body, writer.source, workflow.klass, importsOf(writer.source));
-  if (!syntax) refuse("Cette étape n'est plus une opération en base : son code a changé depuis.");
+  if (!syntax) refuse(say("database.gone"));
   return {
     database: node.database,
     syntax,
@@ -220,37 +211,33 @@ function databaseStep(writer: Writer, at: number, undo: boolean | undefined, ref
  */
 function conditionCode(condition: DbConditionInput, table: string, values: Values) {
   const { column, operator, value } = condition;
-  if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
-  if (!DB_OPERATORS.has(operator)) refuse(`${operator} n'est pas une comparaison de l'éditeur.`);
+  if (!IDENTIFIER.test(column)) refuse(say("database.notColumn", { name: column }));
+  if (!DB_OPERATORS.has(operator)) refuse(say("database.operator", { operator }));
   const compared = `${table}.${column}`;
   if (NO_VALUE.has(operator)) {
-    if (value !== undefined) refuse("« Est vide » et « n'est pas vide » n'ont pas de valeur.");
+    if (value !== undefined) refuse(say("database.emptyNoValue"));
     return `${operator}(${compared})`;
   }
-  if (value === undefined) refuse(`La condition sur ${column} attend sa valeur.`);
-  const what = `La valeur de ${column}`;
+  if (value === undefined) refuse(say("database.conditionValue", { column }));
+  const what = say("valueName.ofColumn", { column });
   if (operator === "ilike") {
     if ("fixed" in value) {
       if (typeof value.fixed !== "string") {
-        refuse("« Contient » cherche un texte : écrivez-le, ou donnez un nom qui en tient un.");
+        refuse(say("database.containsText"));
       }
       return `ilike(${compared}, ${quoted(`%${likeEscaped(value.fixed)}%`)})`;
     }
     return `ilike(${compared}, \`%\${${values.code(value, what)}}%\`)`;
   }
   if (operator === "inArray" && "fixed" in value) {
-    refuse(
-      '« Est dans » cherche parmi une liste : ["paid", "shipped"], ou un nom qui en tient une.',
-    );
+    refuse(say("database.inList"));
   }
   return `${operator}(${compared}, ${values.code(value, what)})`;
 }
 
-const LAST_OF_AN_UPDATE =
-  "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.";
-const LAST_OF_A_DELETE =
-  "Une suppression garde au moins une condition : sans elle, elle supprimerait toutes les lignes de sa table.";
-const NOT_THERE = "Cette étape n'a pas cette condition.";
+const LAST_OF_AN_UPDATE = () => say("database.updateKeepsOne");
+const LAST_OF_A_DELETE = () => say("database.deleteKeepsOne");
+const NOT_THERE = () => say("database.noCondition");
 
 /** Takes `nodes[index]` out of the arguments it is among, with the comma that joins it. */
 function removeArgument(writer: Writer, nodes: readonly SyntaxNode[], index: number) {
@@ -267,17 +254,12 @@ function removeArgument(writer: Writer, nodes: readonly SyntaxNode[], index: num
  * `and(…)` or `or(…)` among them. Refused when the reader gave them as code.
  */
 function whereOf(writer: Writer, edit: { at: number; undo?: boolean | undefined }) {
-  const step = databaseStep(
-    writer,
-    edit.at,
-    edit.undo,
-    "Une condition est celle d'une lecture, d'une mise à jour ou d'une suppression.",
-  );
+  const step = databaseStep(writer, edit.at, edit.undo, say("database.conditionOf"));
   const { database, syntax } = step;
-  if (syntax.operation === "insert") refuse("Une insertion n'a pas de condition.");
+  if (syntax.operation === "insert") refuse(say("database.insertNoCondition"));
   const { where } = database;
   if (!where || "code" in where) {
-    refuse("Ces conditions ne sont pas écrites une par une : modifiez-les dans la vue Code.");
+    refuse(say("database.conditionsInCode"));
   }
   const call = syntax.calls.get("where");
   const given = call ? argumentsOf(call)[0] : undefined;
@@ -325,10 +307,10 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
   /** The condition or group at `at` among those of the `where`, taken off. */
   const remove = (at: number) => {
     const node = items[at];
-    if (!node || !given || !call) return refuse(NOT_THERE);
+    if (!node || !given || !call) return refuse(NOT_THERE());
     if (count === 1) {
-      if (syntax.operation === "update") refuse(LAST_OF_AN_UPDATE);
-      if (syntax.operation === "delete") refuse(LAST_OF_A_DELETE);
+      if (syntax.operation === "update") refuse(LAST_OF_AN_UPDATE());
+      if (syntax.operation === "delete") refuse(LAST_OF_A_DELETE());
       // `where` goes, from the end of the call before it: its line with it, in a chain.
       const before = calleeOf(call)?.firstChild as SyntaxNode;
       writer.change(before.to, call.to, "");
@@ -345,13 +327,13 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
   };
 
   if (group === undefined) {
-    if (!valid(index, count, condition !== undefined)) refuse(NOT_THERE);
+    if (!valid(index, count, condition !== undefined)) refuse(NOT_THERE());
     if (!condition) return remove(index);
     const code = conditionCode(condition, table, values);
     const node = items[index];
     if (!node) return add(code, [condition.operator]);
     if ("connective" in (where.conditions[index] as object)) {
-      refuse("Les conditions d'un groupe se changent une par une.");
+      refuse(say("database.groupOneByOne"));
     }
     writer.change(node.from, node.to, code);
     syncImports(writer, [node], [condition.operator], DRIZZLE_MODULE);
@@ -360,8 +342,8 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
 
   if (group === count) {
     // A new group, with its first condition: the other way from those around it.
-    if (!condition || index !== 0) refuse(NOT_THERE);
-    if (count === 0) refuse("Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.");
+    if (!condition || index !== 0) refuse(NOT_THERE());
+    if (count === 0) refuse(say("database.groupAmongOthers"));
     const connective = where.connective === "and" ? "or" : "and";
     const code = `${connective}(${conditionCode(condition, table, values)})`;
     return add(code, [condition.operator, connective]);
@@ -369,10 +351,10 @@ function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where
 
   const held = valid(group, count, false) ? where.conditions[group] : undefined;
   const node = items[group];
-  if (!held || !("connective" in held) || !node) return refuse("Cette étape n'a pas ce groupe.");
+  if (!held || !("connective" in held) || !node) return refuse(say("database.noGroup"));
   const nodes = argumentsOf(node);
   const size = held.conditions.length;
-  if (!valid(index, size, condition !== undefined)) refuse(NOT_THERE);
+  if (!valid(index, size, condition !== undefined)) refuse(NOT_THERE());
   if (!condition) {
     if (size === 1) return remove(group);
     removeArgument(writer, nodes, index);
@@ -391,16 +373,16 @@ function setConnective(writer: Writer, edit: Extract<DatabaseEdit, { kind: "conn
   const { where, top, items } = whereOf(writer, edit);
   const { group, connective } = edit;
   if (connective !== "and" && connective !== "or") {
-    refuse(`${String(connective)} ne lie pas des conditions : ce sont « et » ou « ou ».`);
+    refuse(say("database.connective", { connective: String(connective) }));
   }
   let node: SyntaxNode | undefined;
   if (group === undefined) {
     node = top;
-    if (!node) refuse("Une condition seule n'est liée à rien : ajoutez-en une autre.");
+    if (!node) refuse(say("database.aloneNotJoined"));
   } else {
     const held = where.conditions[group];
     node = held && "connective" in held ? items[group] : undefined;
-    if (!node) refuse("Cette étape n'a pas ce groupe.");
+    if (!node) refuse(say("database.noGroup"));
   }
   const callee = calleeOf(node) as SyntaxNode;
   if (writer.source.of(callee) === connective) return;
@@ -410,32 +392,30 @@ function setConnective(writer: Writer, edit: Extract<DatabaseEdit, { kind: "conn
 
 /** A column an insert or an update writes: `.values({ … })`, `.set({ … })`. */
 export function setColumn(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
-  const { syntax, values } = databaseStep(
-    writer,
-    edit.at,
-    edit.undo,
-    "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
-  );
+  const { syntax, values } = databaseStep(writer, edit.at, edit.undo, say("database.writtenOf"));
   if (syntax.operation === "read" || syntax.operation === "list") {
-    refuse("Une lecture n'écrit pas de colonne.");
+    refuse(say("database.readWritesNone"));
   }
-  if (syntax.operation === "delete") refuse("Une suppression n'écrit pas de colonne.");
-  if (isAggregate(syntax.operation)) refuse("Un compte ou un total n'écrit pas de colonne.");
+  if (syntax.operation === "delete") refuse(say("database.deleteWritesNone"));
+  if (isAggregate(syntax.operation)) refuse(say("database.countWritesNone"));
   const call = syntax.calls.get(syntax.operation === "insert" ? "values" : "set") as SyntaxNode;
   const object = argumentsOf(call)[0];
   if (!object || !fieldsOf(object, writer.source)) {
-    refuse("Ces valeurs ne sont pas écrites colonne par colonne : modifiez-les dans la vue Code.");
+    refuse(say("database.valuesInCode"));
   }
   const { name } = edit;
-  if (!IDENTIFIER.test(name)) refuse(`« ${name} » n'est pas le nom d'une colonne.`);
-  const code = edit.value === undefined ? undefined : values.code(edit.value, `La colonne ${name}`);
+  if (!IDENTIFIER.test(name)) refuse(say("database.notColumn", { name }));
+  const code =
+    edit.value === undefined
+      ? undefined
+      : values.code(edit.value, say("valueName.column", { name }));
   setProperty(
     writer,
     object,
     name,
     code,
     () => {
-      if (syntax.operation === "update") refuse("Une mise à jour change au moins une colonne.");
+      if (syntax.operation === "update") refuse(say("database.updateChangesOne"));
       // An insert of none: each column takes its default.
       writer.change(object.from, object.to, "{}");
     },
@@ -480,21 +460,20 @@ function setNoRow(writer: Writer, edit: Extract<DatabaseEdit, { kind: "no-row" }
     writer,
     edit.at,
     edit.undo,
-    "Un échec faute de ligne est celui d'une lecture, d'une mise à jour ou d'une suppression.",
+    say("database.missingOf"),
   );
   if (syntax.operation === "insert") {
-    refuse("Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.");
+    refuse(say("database.insertReturnsRow"));
   }
   if (isAggregate(syntax.operation)) {
-    refuse("Un compte ou un total rend toujours un nombre : il n'échoue pas faute de ligne.");
+    refuse(say("database.countReturnsNumber"));
   }
   const { fail } = edit;
   const { guard, binding, statement } = syntax;
   if (!fail) {
     if (!guard) return;
     const lines = linesOf(writer, guard);
-    if (!lines)
-      refuse("Cet échec partage ses lignes avec d'autre code : retirez-le dans la vue Code.");
+    if (!lines) refuse(say("database.missingShared"));
     removeLines(writer, lines.from, lines.to);
     // The rows of a write nothing else reads: `const rows = await …` is `await …` again.
     const value = statement.getChild("AwaitExpression");
@@ -509,15 +488,15 @@ function setNoRow(writer: Writer, edit: Extract<DatabaseEdit, { kind: "no-row" }
   if (fail.status !== undefined) checkStatus(fail.status);
   if (guard) {
     if (fail.status === undefined && fail.message === undefined) {
-      refuse("Donnez à cet échec un code, un message ou les deux.");
+      refuse(say("fail.codeOrMessage"));
     }
     if (!syntax.thrown || database.noRow === undefined) {
-      refuse("Cet échec n'est pas écrit tel quel : modifiez-le dans la vue Code.");
+      refuse(say("fail.inCode"));
     }
     writeFailure(writer, syntax.thrown, fail.status, fail.message);
     return;
   }
-  if (fail.status === undefined) refuse("Un échec faute de ligne a un code : un statut HTTP.");
+  if (fail.status === undefined) refuse(say("database.missingCode"));
   const rows = binding ?? { name: freeName(writer, syntax, body), first: false };
   if (!binding) {
     writer.change(statement.from, statement.from, `const ${rows.name} = `);

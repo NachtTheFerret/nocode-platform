@@ -1,4 +1,5 @@
 import { quoted } from "./edit-writer";
+import { say } from "./say";
 import type { TableColumn } from "./types";
 
 // What a column takes when a row gives it nothing, as the forms write it (gardening test of
@@ -101,42 +102,40 @@ export function defaultCall(
   { name, kind, values, type = "integer", amount = false }: DefaultOf,
   value: string | boolean,
 ): { call: string } | { refused: string } {
-  const refuse = (reason: string) => ({
-    refused: `La valeur par défaut de ${name}, ${String(value)}, ${reason}.`,
-  });
+  const given = { name, value: String(value) };
   switch (kind) {
     case "boolean":
       return typeof value === "boolean"
         ? { call: `default(${value})` }
-        : { refused: `La valeur par défaut de ${name} est Oui ou Non.` };
+        : { refused: say("default.boolean", { name }) };
     case "choice":
       return typeof value === "string" && values?.includes(value)
         ? { call: `default(${quoted(value)})` }
-        : refuse("n'est pas une de ses valeurs");
+        : { refused: say("default.choice", given) };
     case "day":
     case "moment":
       return value === NOW
         ? { call: "defaultNow()" }
         : {
-            refused: `La colonne ${name} ne prend par défaut que le moment de l'écriture : écrivez une autre valeur dans le code.`,
+            refused: say("default.now", { name }),
           };
     case "text":
       return { call: `default(${quoted(String(value))})` };
   }
   const typed = numberTyped(String(value));
   if (kind === "int") {
-    if (!/^-?\d+$/.test(typed)) return refuse("n'est pas un nombre entier");
+    if (!/^-?\d+$/.test(typed)) return { refused: say("default.whole", given) };
     const integer = Number(typed);
     return Math.abs(integer) > (LARGEST[type] ?? LARGEST.integer!)
-      ? refuse("dépasse ce qu'un entier contient")
+      ? { refused: say("default.tooLarge", given) }
       : { call: `default(${integer})` };
   }
-  if (!NUMBER.test(typed)) return refuse("n'est pas un nombre");
+  if (!NUMBER.test(typed)) return { refused: say("default.number", given) };
   if (kind === "number") return { call: `default(${Number(typed)})` };
   if (amount) {
     const [whole = "", cents = ""] = typed.replace("-", "").split(".");
-    if (whole.length > 10) return refuse("a plus de dix chiffres avant la virgule");
-    if (cents.length > 2) return refuse("a plus de deux chiffres après la virgule");
+    if (whole.length > 10) return { refused: say("default.digits", given) };
+    if (cents.length > 2) return { refused: say("default.decimals", given) };
   }
   return { call: `default(${quoted(typed)})` };
 }

@@ -180,34 +180,34 @@ describe("the constraints of a column", () => {
 
   it("are refused when the column's type does not take them, or when no value could pass", () => {
     expect(refusal(heures, constrained("heures", { pattern: "/^1/" }))).toBe(
-      "Une colonne de type nombre décimal ne prend pas cette contrainte (heures).",
+      "A column of type decimal number does not take this constraint (heures).",
     );
     expect(refusal(heures, constrained("statut", { min: { value: 1 } }))).toBe(
-      "La colonne statut ne prend pas de contrainte ici : écrivez-la dans la vue Code.",
+      "The column statut takes no constraint here: write it in the Code view.",
     );
     expect(refusal(heures, constrained("heures", { min: { value: 5 }, max: { value: 2 } }))).toBe(
-      "Le minimum dépasse le maximum : aucune valeur ne passerait.",
+      "The minimum is greater than the maximum: no value would pass.",
     );
     expect(refusal(heures, constrained("code", { max: { value: 2.5 } }))).toBe(
-      "Une longueur est un nombre entier, 0 ou plus, compris.",
+      "A length is a whole number, 0 or more, included.",
     );
     expect(refusal(heures, constrained("code", { pattern: "/a/g" }))).toBe(
-      "Seul le drapeau i (sans tenir compte de la casse) passe dans la base.",
+      "Only the flag i (ignoring case) goes into the database.",
     );
     expect(refusal(heures, constrained("code", { pattern: "/(/" }))).toBe(
-      "L'expression /(/ ne se lit pas.",
+      "The expression /(/ cannot be read.",
     );
     expect(refusal(heures, constrained("jour", { after: "2026-02-30" }))).toBe(
-      "2026-02-30 n'est pas un jour (2026-01-31).",
+      "2026-02-30 is not a day (2026-01-31).",
     );
     expect(refusal(heures, constrained("jour", { after: "2026-01-01T08:00:00Z" }))).toBe(
-      "2026-01-01T08:00:00Z n'est pas un jour (2026-01-31).",
+      "2026-01-01T08:00:00Z is not a day (2026-01-31).",
     );
     expect(refusal(heures, constrained("taux", { multipleOf: 0 }))).toBe(
-      "« Multiple de » est un nombre plus grand que 0.",
+      "“Multiple of” is a number greater than 0.",
     );
     expect(refusal(heures, constrained("tags", { min: { value: 1 } }))).toBe(
-      "Une colonne qui tient une liste ne prend que son nombre d'éléments (tags).",
+      "A column that holds a list only takes its number of items (tags).",
     );
   });
 
@@ -227,7 +227,7 @@ describe("the constraints of a column", () => {
 
   it("are refused on a column the table no longer has", () => {
     expect(refusal(heures, constrained("absente", { min: { value: 0 } }))).toBe(
-      "La colonne absente n'est plus dans cette table : relisez le fichier.",
+      "The column absente is no longer in this table: read the file again.",
     );
   });
 
@@ -237,7 +237,7 @@ describe("the constraints of a column", () => {
       "\n}, (table) => ({ heuresIndex: index().on(table.heures) }));\n",
     );
     expect(refusal(object, constrained("heures", { min: { value: 0 } }))).toBe(
-      "Les règles de cette table ne s'écrivent pas comme le formulaire les écrit : changez-les dans la vue Code.",
+      "The rules of this table are not written as the form writes them: change them in the Code view.",
     );
   });
 });
@@ -259,7 +259,7 @@ describe("the unique values of a column", () => {
 
   it("stay to the code on the key of the table", () => {
     expect(refusal(heures, { kind: "column-unique", table: 0, column: "id", unique: true })).toBe(
-      "La clé de la table se change dans la vue Code.",
+      "The key of the table is changed in the Code view.",
     );
   });
 });

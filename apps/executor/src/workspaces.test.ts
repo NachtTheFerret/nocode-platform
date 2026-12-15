@@ -378,7 +378,17 @@ ${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n
       path,
       complete: true,
       versions: [
-        { version: 2, commit: second.body.commit, reasons: ["étape label supprimée"] },
+        {
+          version: 2,
+          commit: second.body.commit,
+          reasons: [
+            {
+              key: "change.step.removed",
+              values: { name: "label" },
+              message: "step label removed",
+            },
+          ],
+        },
         { version: 1, commit: first.body.commit, reasons: null },
       ],
     });
@@ -488,7 +498,7 @@ export class OrdersModule {}
       {
         severity: "error",
         code: "breaking-without-version",
-        message: `Changement cassant sans nouvelle version : étape label supprimée depuis le commit ${first.body.commit.slice(0, 7)}, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.`,
+        message: `Breaking change without a new version: step label removed since commit ${first.body.commit.slice(0, 7)}, where version 1 started. The runs started before would no longer find their steps: keep the old code in ship-order.v1.workflow.ts and move to version 2.`,
         path,
         at: expect.objectContaining({ line: 2 }),
         // The newest code of the version still compatible: runs started after « notify » was

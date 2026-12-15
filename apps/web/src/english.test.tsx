@@ -1,3 +1,5 @@
+import { said } from "@repo/element-index/say";
+
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -584,7 +586,14 @@ const branched = () => {
         head: HEAD,
         truncated: true,
         elements: [],
-        problems: [],
+        problems: [
+          {
+            severity: "warning",
+            code: "workflow-in-no-module",
+            ...said("problem.inNoModule", { class: "OrderWorkflow" }),
+            path: "apps/api/src/orders/order.workflow.ts",
+          },
+        ],
       }),
     ),
     http.get(`${at}/jobs`, () => HttpResponse.json({ jobs: [FAILED_CHECKS] })),

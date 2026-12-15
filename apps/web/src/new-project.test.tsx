@@ -1,3 +1,5 @@
+import { said } from "@repo/element-index/say";
+
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -748,7 +750,7 @@ describe("the first start of a repository that exists, once linked", () => {
       {
         severity: "warning",
         code: "workflow-in-no-module",
-        message: "1 classe @Workflow n'est dans aucun module : l'application ne la lancera pas",
+        ...said("problem.inNoModule", { class: "ReturnOrderWorkflow" }),
         path: "apps/shipping/src/orders/shipping/return-order.workflow.ts",
       },
     ],
@@ -804,7 +806,7 @@ describe("the first start of a repository that exists, once linked", () => {
     await expect
       .element(
         found.getByText(
-          "Avertissement : 1 classe @Workflow n'est dans aucun module : l'application ne la lancera pas",
+          "Avertissement : ReturnOrderWorkflow n'est dans les providers d'aucun module : son application ne le lance pas.",
         ),
       )
       .toBeVisible();

@@ -1,0 +1,504 @@
+{
+  "part": {
+    "gone": "This part is no longer in the code: it has changed since.",
+    "inExpression": "This part is inside another expression (a condition, a return): change it in the code.",
+    "notStatement": "This part is not a statement of its block.",
+    "codeExpression": "This code is an expression: add the part in the Code view.",
+    "afterUndo": "Nothing is added after a step that undoes another: add the part in the Code view.",
+    "stepNeedsClass": "A step written as a method is added to a workflow written as a class, not to defineWorkflow.",
+    "functionNeedsClass": "A function is called from a workflow written as a class, not from defineWorkflow.",
+    "httpSleep": "An HTTP workflow runs inside the request: it does not pause. Do it in a workflow started by an event.",
+    "httpWait": "An HTTP workflow runs inside the request: it does not wait for an event. Wait for it in a workflow started by an event.",
+    "notFunctionStep": "“{{function}}.{{method}}” is not a step of a function.",
+    "afterEnd": "Nothing runs after a return, a failure, a break or a continue: add the part before it.",
+    "holdsNone": "This part holds no other parts.",
+    "noBranch": "This part has no branch {{branch}}.",
+    "groupExpression": "The function of this group is an expression: change it in the code.",
+    "loopNoBlock": "This loop has no block.",
+    "tryNoBlock": "This Try has no block.",
+    "ifNoBlock": "This If has no block: change it in the code.",
+    "otherwiseIsIf": "Its Otherwise is another If: add the part to that one.",
+    "removeUndo": "This step undoes another one: remove it in the Code view.",
+    "usedLater": "{{name}} is used further on: first remove what uses it."
+  },
+  "undo": {
+    "none": "No step undoes this one.",
+    "scopeOf": "A scope is that of an Undo."
+  },
+  "workflow": {
+    "noRun": "This workflow has no run method.",
+    "noRunBody": "run has no body: change it in the code.",
+    "noClass": "This workflow is not a class: change it in the code.",
+    "gone": "This workflow is no longer in the code.",
+    "noneInFile": "This file declares no workflow.",
+    "dbField": "The class already has a field db: add the step in the Code view.",
+    "declaredInCode": "What this workflow declares in {{list}} is written in code: add {{event}} to it in the Code view.",
+    "eventAlsoRead": "Another workflow of this file also reads this event: change it in the Code view.",
+    "readElsewhere": "Another workflow of this file reads this workflow, or a type or code drawn from the schema of this event: change the event in the Code view.",
+    "eventReadOutside": "Code of this file outside this workflow also reads this event: change it in the Code view.",
+    "readsOldEvent": "This workflow also reads the old event and its schema: change it in the Code view.",
+    "inputType": "The type that run gives its input is not drawn from the schema of its event: change the event in the Code view.",
+    "settingInCode": "This setting is written in code: change it in the Code view.",
+    "settingBefore": "Once cleared, this setting would come from what the code writes before it: change it in the Code view.",
+    "goneFromFile": "This workflow is no longer in the file.",
+    "name": "A workflow has a name, on one line.",
+    "documentation": "A workflow written with defineWorkflow takes no documentation: write it as a @Workflow class in the Code view.",
+    "oneAtATime": "One run at a time is set by the name of a field of the input.",
+    "settingsInCode": "The settings of this workflow are not written as they are: change them in the Code view.",
+    "notByEvent": "This workflow is not started by an event.",
+    "eventInCode": "The event of this workflow is not written as it is: change it in the Code view.",
+    "inputNotEvent": "The input of this workflow does not come from its event: change it in the Code view.",
+    "variableExists": "This workflow already has a variable {{name}}: change the event in the Code view.",
+    "eventNameTaken": "Another event already has the name {{name}} in this file: change it in the Code view."
+  },
+  "step": {
+    "gone": "This method is no longer a step.",
+    "emptyCode": "The code of a step cannot be empty: remove the step.",
+    "leaves": "This code leaves its method (a brace closes it): write it in the Code view.",
+    "notOne": "This part is not a step.",
+    "notMethod": "This step is not written as a method: change it in the Code view.",
+    "unreadable": "This method cannot be read any more: change it in the Code view."
+  },
+  "delay": {
+    "format": "A delay is written 500ms, 5s, 10m, 2h or 7d.",
+    "max": "A delay goes up to 36500d."
+  },
+  "duration": {
+    "format": "A duration is written 500ms, 5s, 10m, 2h or 7d.",
+    "max": "A duration goes up to 36500d."
+  },
+  "name": {
+    "identifier": "“{{name}}” is not an identifier: letters, digits, _ and $.",
+    "reserved": "“{{name}}” is a reserved word of TypeScript.",
+    "inFile": "{{name}} is already a name of the file.",
+    "inRun": "run already has a variable {{name}}.",
+    "method": "The class already has a method {{name}}.",
+    "member": "The class already has a member {{name}}.",
+    "inBlock": "Another part of this block is already called {{name}}."
+  },
+  "key": {
+    "text": "A key is a text, without quotation marks or backslashes.",
+    "dots": "A key has no dot and does not end with a number (#2): the engine adds them itself."
+  },
+  "http": {
+    "method": "{{method}} is not an HTTP method.",
+    "header": "A header is written with letters, digits and hyphens, like Content-Type."
+  },
+  "fail": {
+    "status": "The code of a failure is an HTTP status, from 100 to 599.",
+    "valuesOf": "A code and a message are those of a Fail.",
+    "codeOrMessage": "Give this failure a code, a message or both.",
+    "noArguments": "This failure has no arguments.",
+    "noCode": "This failure has no code: give it one with the message.",
+    "inCode": "This failure is not written as it is: change it in the Code view."
+  },
+  "expression": {
+    "invalid": "{{field}}: the expression cannot be read."
+  },
+  "module": {
+    "engine": "The module of the engine takes no element: choose another folder of the application.",
+    "settings": "The settings of this module are not a written object: add it in the Code view.",
+    "spread": "This module is written with “...”: add it in the Code view.",
+    "none": "This file has no @Module class.",
+    "list": "The {{key}} of this module are not a list of classes: add it in the Code view.",
+    "has": "This module already has {{name}} in its {{key}}.",
+    "importsList": "The imports of this module are not a written list: add the module in the Code view.",
+    "imports": "This module already imports {{name}}.",
+    "importsFrom": "{{path}} already imports a {{name}} from {{from}}.",
+    "declaresClass": "{{path}} already declares a class {{name}}.",
+    "importsElsewhere": "This module already imports {{name}} from another file.",
+    "eventImports": "The imports of this module are not a written list: declare the event in the Code view.",
+    "eventList": "The events that this module declares are not a written list: declare the event in the Code view.",
+    "declares": "This module already declares {{name}}."
+  },
+  "field": {
+    "inCode": "This field is written in code: it is changed in the Code view.",
+    "hasDefault": "This field has a default value: it is changed in the Code view.",
+    "noName": "A field has a name.",
+    "nameSpaces": "The name of a field neither starts nor ends with a space.",
+    "proto": "“__proto__” cannot name a field.",
+    "exists": "This schema already has a field {{name}}.",
+    "notObject": "This field is not an object read field by field: its fields are added in the Code view.",
+    "optionalCall": "This field is written z.optional(…): it is changed in the Code view.",
+    "objectType": "This field is an object: its type is changed in the Code view.",
+    "coerceType": "This field is written z.coerce: its type is changed in the Code view.",
+    "rulesType": "This field has rules in code: its type is changed in the Code view.",
+    "arrayRules": "This array has rules in code: it is changed in the Code view.",
+    "defaultOptional": "This field has a default value: it stays optional as long as it is there.",
+    "documentationInCode": "Its documentation is written in code: it is changed in the Code view.",
+    "gone": "This field is no longer in the code: it has changed since."
+  },
+  "event": {
+    "gone": "This event is no longer in the code."
+  },
+  "schema": {
+    "rulesInCode": "This schema is not read field by field: its rules are added in the Code view.",
+    "fieldsInCode": "This schema is not read field by field: its fields are added in the Code view."
+  },
+  "choices": {
+    "none": "A list of values has at least one.",
+    "empty": "A value of the list is not empty.",
+    "twice": "Each value of the list is unique.",
+    "inCode": "These values are not written as they are: they are changed in the Code view."
+  },
+  "constraint": {
+    "number": "A constraint is given by a number.",
+    "format": "The tool does not write the format “{{format}}”.",
+    "length": "A length is a whole number, zero or more.",
+    "items": "A number of items is a whole number, zero or more.",
+    "minOverMax": "The minimum is greater than the maximum.",
+    "notArray": "This field is not an array: it has no number of items.",
+    "notForType": "This type of field does not have this constraint: it is written in the Code view.",
+    "lengthInclusive": "The bound of a length is always included.",
+    "pattern": "This pattern is not a regular expression: /^[A-Z]{3}$/.",
+    "multipleOf": "A multiple is given by a number greater than zero.",
+    "unique": "“No duplicates” compares texts, numbers, values or booleans: this list is checked in the Code view.",
+    "date": "A date is written 2026-01-31, or 2026-01-31T09:00:00Z.",
+    "afterOverBefore": "The “After” date is later than the “Before” date.",
+    "fieldInCode": "This field is written in code: its constraints are changed in the Code view.",
+    "optionalCall": "This field is written z.optional(…): its constraints are changed in the Code view.",
+    "typeBounds": "z.{{head}}() also bounds the number: change it in the Code view."
+  },
+  "create": {
+    "modulePlace": "A module is created in a folder under the src of an application (apps/<application>/src/…).",
+    "moduleName": "The name of the module comes from the folders under src, which are then written in lowercase letters, digits and hyphens: orders/shipping.",
+    "eventPlace": "An event is created in the src folder of an application (apps/<application>/src).",
+    "noName": "The name is empty.",
+    "eventName": "The name is written in lowercase words, digits and _, separated by dots: order.shipped.",
+    "fieldNoName": "Field {{position}} has no name.",
+    "fieldName": "The name of the field {{name}} is written in letters, digits and _, without a digit at the start.",
+    "fieldTwice": "Two fields are called {{name}}.",
+    "type": "The type {{type}} is not one of {{types}}.",
+    "choicesNone": "The list of choices {{name}} has no value.",
+    "choicesEmpty": "The list of choices {{name}} has an empty value.",
+    "choicesTwice": "The list of choices {{name}} has the value {{value}} twice.",
+    "functionPlace": "A function is created in the src folder of an application (apps/<application>/src).",
+    "functionName": "The name is written in lowercase letters, digits and hyphens, without a hyphen at either end: calculate-shipping.",
+    "tableName": "The name is written in lowercase letters, digits and _, without a digit at the start: shipments.",
+    "columnNoName": "Column {{position}} has no name.",
+    "columnName": "The name of the column {{name}} is written in lowercase letters, digits and _, without a digit at the start.",
+    "columnExists": "The table already has its column {{name}}.",
+    "columnTwice": "Two columns are called {{name}}.",
+    "choiceTooLong": "The value {{value}} of {{name}} is longer than the {{bytes}} bytes that Postgres accepts.",
+    "relationNoTable": "The relation {{name}} does not say to which table.",
+    "noDefault": "The column {{name}} takes no default value here: write it in the code.",
+    "schemaExports": "schema.ts already exports {{file}}.",
+    "workflowPlace": "A workflow is created in the src folder of an application (apps/<application>/src).",
+    "workflowName": "The name fits on one line.",
+    "slug": "The slug is written in lowercase letters, digits and hyphens, without a hyphen at either end: notify-carrier.",
+    "method": "The method {{method}} is not one of {{methods}}.",
+    "status": "The code {{status}} is not one of {{statuses}}.",
+    "pathStart": "The path starts with /: /notify-carrier.",
+    "pathParameter": "A path parameter is written :name, alone between two /: /sites/:id/finish.",
+    "pathTwice": "The parameter :{{name}} is in the path twice.",
+    "pathCharacters": "The path only takes letters without accents, digits, hyphens, dots, ~ and /.",
+    "eventElsewhere": "The event {{name}} belongs to another application.",
+    "controllerNotImported": "The controller {{name}} is not imported from a file of the project: add the route in the Code view.",
+    "noClassIn": "The file {{path}} has no class {{name}}.",
+    "controllerMethod": "The controller {{name}} already has a method {{method}}.",
+    "controllerConstructor": "The constructor of {{name}} does not receive Workflows: add the route in the Code view.",
+    "noController": "The controller that will serve the route is not given.",
+    "controllerMissing": "The controller {{name}} of the module cannot be found: {{path}}.",
+    "controllerUnlisted": "{{path}} exists without being in the controllers of the module: add the route in the Code view.",
+    "notInApplication": "{{path}} is not in an application."
+  },
+  "settings": {
+    "attempts": "The number of attempts is a whole number, 1 or more.",
+    "skipEmpty": "The value the run continues with cannot be empty.",
+    "noArguments": "This call has no arguments to change.",
+    "optionsInCode": "Its options are not written as they are: change them in the code.",
+    "otherArguments": "This call does not have the arguments expected.",
+    "optionInCode": "The option {{key}} is not written as it is.",
+    "ofStep": "This setting is that of a step.",
+    "inFunction": "This step is that of a function: its settings are in its file."
+  },
+  "valueName": {
+    "skip": "The value the run continues with",
+    "list": "The list",
+    "condition": "The condition",
+    "ofColumn": "The value of {{column}}",
+    "column": "The column {{name}}",
+    "rule": "This rule",
+    "body": "The body",
+    "input": "The input {{input}}",
+    "field": "The field {{name}}",
+    "payload": "The payload",
+    "match": "The match",
+    "headers": "The headers"
+  },
+  "sleep": {
+    "durationOf": "A duration is that of a Sleep.",
+    "noDuration": "This Sleep has no duration to change."
+  },
+  "wait": {
+    "timeoutOf": "A timeout is that of a Wait."
+  },
+  "database": {
+    "notTable": "“{{name}}” is not the name of a table.",
+    "deleteNeedsCondition": "A deletion starts with a condition on a column of its table.",
+    "notColumn": "“{{name}}” is not the name of a column.",
+    "totalNeedsColumn": "A total adds up a column of its table.",
+    "keptOf": "The fields kept are those of a read, or of a write that returns its rows (returning).",
+    "limitOf": "A number of rows is that of a read of rows.",
+    "summedOf": "A column added up is that of a total.",
+    "limit": "The number of rows is a whole number, 1 or more.",
+    "keepsOne": "A read keeps at least one field.",
+    "returnsOne": "A write returns at least one field.",
+    "tableOf": "A table is that of a database step.",
+    "tableLacks": "The table {{table}} does not have the column {{column}}: first remove it from the step.",
+    "gone": "This step is no longer a database operation: its code has changed since.",
+    "operator": "{{operator}} is not a comparison of the editor.",
+    "emptyNoValue": "“Is empty” and “is not empty” take no value.",
+    "conditionValue": "The condition on {{column}} needs its value.",
+    "containsText": "“Contains” looks for a text: write it, or give a name that holds one.",
+    "inList": "“Is in” looks in a list: [\"paid\", \"shipped\"], or a name that holds one.",
+    "updateKeepsOne": "An update keeps at least one condition: without it, it would change every row of its table.",
+    "deleteKeepsOne": "A deletion keeps at least one condition: without it, it would delete every row of its table.",
+    "noCondition": "This step does not have this condition.",
+    "conditionOf": "A condition is that of a read, an update or a deletion.",
+    "insertNoCondition": "An insertion has no condition.",
+    "conditionsInCode": "These conditions are not written one by one: change them in the Code view.",
+    "groupOneByOne": "The conditions of a group are changed one by one.",
+    "groupAmongOthers": "A group goes among other conditions: add one first.",
+    "noGroup": "This step does not have this group.",
+    "connective": "{{connective}} does not join conditions: “and” and “or” do.",
+    "aloneNotJoined": "A condition on its own is joined to nothing: add another one.",
+    "writtenOf": "Columns to write are those of an insertion or an update.",
+    "readWritesNone": "A read writes no column.",
+    "deleteWritesNone": "A deletion writes no column.",
+    "countWritesNone": "A count or a total writes no column.",
+    "valuesInCode": "These values are not written column by column: change them in the Code view.",
+    "updateChangesOne": "An update changes at least one column.",
+    "missingOf": "A failure for want of a row is that of a read, an update or a deletion.",
+    "insertReturnsRow": "An insertion always returns its row: it does not fail for want of one.",
+    "countReturnsNumber": "A count or a total always returns a number: it does not fail for want of a row.",
+    "missingShared": "This failure shares its rows with other code: remove it in the Code view.",
+    "missingCode": "A failure for want of a row has a code: an HTTP status."
+  },
+  "default": {
+    "boolean": "The default value of {{name}} is Yes or No.",
+    "now": "The column {{name}} only takes the time of writing as its default: write another value in the code.",
+    "choice": "The default value of {{name}}, {{value}}, is not one of its values.",
+    "whole": "The default value of {{name}}, {{value}}, is not a whole number.",
+    "tooLarge": "The default value of {{name}}, {{value}}, is larger than an integer can hold.",
+    "number": "The default value of {{name}}, {{value}}, is not a number.",
+    "digits": "The default value of {{name}}, {{value}}, has more than ten digits before the decimal point.",
+    "decimals": "The default value of {{name}}, {{value}}, has more than two digits after the decimal point."
+  },
+  "block": {
+    "empty": "A block of code cannot be empty: remove it.",
+    "leaves": "This code leaves its block (a brace closes it): write it in the Code view.",
+    "notOne": "This part is not a block of code.",
+    "unreadable": "This code cannot be read: fix it, or write it in the Code view.",
+    "inCodeView": "A block of code is changed in the Code view."
+  },
+  "file": {
+    "importsType": "This file already imports {{name}} as a type.",
+    "importsName": "This file already has a name {{name}}, imported from elsewhere.",
+    "declaresName": "This file already declares a name {{name}}: change it in the Code view."
+  },
+  "edit": {
+    "breaks": "This change would break the code: make it in the Code view.",
+    "notHere": "This change cannot be made here: make it in the Code view."
+  },
+  "pass": {
+    "noType": "{{field}}: {{name}} has no written type, so the step cannot receive it: pass it in the Code view.",
+    "conflict": "{{field}}: the method {{method}} already has a name {{name}}, so the step cannot receive it: pass it in the Code view.",
+    "severalCalls": "{{field}}: the method {{method}} is called in several places: pass it {{name}} in the Code view.",
+    "none": "This step cannot receive a value: change it in the Code view.",
+    "optional": "The method of the step has an optional parameter: pass it this value in the Code view."
+  },
+  "rename": {
+    "noName": "This part has no name.",
+    "inFunction": "This step is that of a function: rename it in its file.",
+    "method": "This method has no name to change.",
+    "ownKey": "This step has a key of its own (key): change it in the code.",
+    "keyInCode": "This key is not written as it is: change it in the code."
+  },
+  "rule": {
+    "gone": "This rule is no longer in the code: it has changed since.",
+    "changesValue": "This rule changes the value: it is changed in the Code view.",
+    "superRefine": "A .superRefine gives its messages in its code: it is changed in the Code view.",
+    "messageInCode": "Its message is written in code: it is changed in the Code view."
+  },
+  "table": {
+    "columnMoved": "This column is no longer where the index read it: read the file again.",
+    "keyInCode": "The key of the table is changed in the Code view.",
+    "columnGone": "The column {{name}} is no longer in this table: read the file again.",
+    "rulesInCode": "The rules of this table are not written as the form writes them: change them in the Code view.",
+    "defaultInCode": "The default value of {{name}} is changed in the Code view.",
+    "gone": "This table is no longer in the file: read it again.",
+    "inCode": "This table is not written as the form writes it: add the column in the Code view.",
+    "columnNoName": "The name of the column is empty.",
+    "enumExists": "The file already declares {{name}}."
+  },
+  "value": {
+    "callsStep": "This value calls a step: change it in the Code view.",
+    "conditionOf": "A condition is that of an If.",
+    "noCondition": "This If has no condition to change.",
+    "conditionCallsStep": "This condition calls a step: change it in the Code view.",
+    "requestOne": "Give this request a method, an address or a body.",
+    "inputOf": "An input is that of a step.",
+    "noInput": "This step takes no input.",
+    "inputsInCode": "These inputs are not written one by one: change them in the Code view.",
+    "inputMissing": "This step does not have this input.",
+    "inputsBefore": "First give the inputs before it.",
+    "fieldName": "A field has a name, on one line.",
+    "payloadOf": "This payload is that of an Emit.",
+    "emitNoEvent": "This Emit has no event.",
+    "matchOf": "A match is that of a Wait.",
+    "payloadInCode": "This payload is not written field by field: change it in the Code view.",
+    "matchInCode": "This match is not written field by field: change it in the Code view.",
+    "headersInCode": "These headers are not written field by field: change them in the Code view.",
+    "bodyInCode": "This body is not written field by field: change it in the Code view.",
+    "requestOf": "A request is that of an HTTP step.",
+    "notHttp": "This step is not an HTTP call.",
+    "requestInCode": "This request is not written option by option: change it in the Code view.",
+    "reference": "{{field}}: a reference is a name followed by its fields, like input.order_id.",
+    "unknownName": "{{field}}: {{name}} is not a name known at this place.",
+    "number": "{{field}}: this number cannot be written."
+  },
+  "type": {
+    "integer": "whole number",
+    "decimal": "decimal number",
+    "moment": "date and time",
+    "number": "number",
+    "text": "text",
+    "date": "date"
+  },
+  "check": {
+    "none": "The column {{name}} takes no constraint here: write it in the Code view.",
+    "listOnly": "A column that holds a list only takes its number of items ({{name}}).",
+    "notForType": "A column of type {{type}} does not take this constraint ({{name}}).",
+    "bound": "A bound is a number.",
+    "length": "A length is a whole number, 0 or more, included.",
+    "minOverMax": "The minimum is greater than the maximum: no value would pass.",
+    "multipleOf": "“Multiple of” is a number greater than 0.",
+    "pattern": "A regular expression is written between two /, like /^[A-Z]{3}$/.",
+    "patternFlag": "Only the flag i (ignoring case) goes into the database.",
+    "patternUnreadable": "The expression {{pattern}} cannot be read.",
+    "moment": "{{date}} is neither a day (2026-01-31) nor a time with its offset (2026-01-31T09:00:00+01:00).",
+    "day": "{{date}} is not a day (2026-01-31).",
+    "afterOverBefore": "“After” is later than “Before”: no date would pass.",
+    "items": "A number of items is a whole number, 0 or more.",
+    "itemsMinOverMax": "The minimum number of items is greater than the maximum."
+  },
+  "problem": {
+    "newDate": "In run, new Date() gives another date at each resumption: put it in a step, step(\"now\", () => new Date()).",
+    "databaseInRun": "In run, {{name}} reads or writes the database at each resumption: do it in a step.",
+    "effectInRun": "In run, {{name}} is done again at each resumption, with another result: put it in a step.",
+    "serviceInRun": "In run, {{name}}() is not a step: if it has an effect, it is done again at each resumption.",
+    "notAwaited": "{{call}} is not awaited: the engine makes one step at a time, with await.",
+    "together": "{{call}} is in {{name}}: the engine makes one step at a time.",
+    "rollback": "rollback() is used in a catch.",
+    "instanceof": "On replay, a replayed error is no longer a {{type}}: compare error.name, or the status of a WorkflowError.",
+    "undoUnknown": "The undo of {{step}} names {{undo}}, which is not a method of {{class}}.",
+    "primitiveInStep": "{{step}} calls {{name}}(): a step makes no step of its own, no sleep, no wait, no group and no rollback.",
+    "stepInStep": "{{step}} calls the step {{name}}: it becomes part of {{step}}, and its attempts and what undoes it do not apply.",
+    "notTransactional": "{{step}} writes to the database without being transactional: a crash just after does the write again. Add transactional: true.",
+    "httpInTransaction": "{{step}} makes an HTTP call in its transaction, which stays open during the call.",
+    "stepPlace": "@Step goes on a method of the class, neither static nor private with #, and not on a property.",
+    "thisWritten": "{{class}} writes to {{name}}: the class serves all its runs, and their data goes through arguments and results.",
+    "slug": "The slug of a workflow is written as it is, between quotation marks: the tool does not read it otherwise.",
+    "httpSleep": "An HTTP workflow runs inside the request: it does not pause (sleep). Do it in a workflow started by an event.",
+    "httpWait": "An HTTP workflow runs inside the request: it does not wait for an event (waitFor). Wait for it in a workflow started by an event.",
+    "httpUndo": "An HTTP workflow runs without durability: if its process stops while it undoes {{step}}, what was left to undo is lost.",
+    "noWorkflow": "This .workflow.ts file declares no workflow: no @Workflow class and no defineWorkflow.",
+    "eventName": "The name of an event is written as it is, between quotation marks: the tool does not read it otherwise.",
+    "noEvent": "This .event.ts file declares no event (defineEvent).",
+    "noTable": "This .table.ts file declares no table.",
+    "declaredUnused": {
+      "emits": "The decorator of {{name}} says that it emits {{event}}, but its code does not.",
+      "waits": "The decorator of {{name}} says that it waits for {{event}}, but its code does not."
+    },
+    "undeclared": {
+      "emits": "The code of {{name}} emits {{event}}, which its decorator does not declare in emits.",
+      "waits": "The code of {{name}} waits for {{event}}, which its decorator does not declare in waits."
+    },
+    "triggerUnknown": "The trigger of {{name}} points to {{event}}, which is not an event of the project.",
+    "twoWorkflows": "Two workflows have the slug {{slug}} in version {{version}}: {{files}}.",
+    "twoEvents": "Two events are called {{name}}: {{files}}.",
+    "twoTables": "Two tables are called {{name}}: {{files}}.",
+    "inNoModule": "{{class}} is in the providers of no module: its application does not start it.",
+    "routeTwice": "The route {{route}} never receives a request: {{other}}, declared before it in this controller, is the same route, as the name of a parameter does not count. Give it another path.",
+    "routeCaptured": "The route {{route}} never receives a request: {{other}}, declared before it in this controller, takes them all. Declare {{route}} before it.",
+    "routeMaybeCaptured": "The route {{route}} may never receive a request: {{other}}, in {{file}}, takes them all if its module is declared before. Give them paths that do not overlap.",
+    "turnField": "{{name}} runs one at a time by {{field}}, which is not a field of its input: they all wait behind one another. Choose a field in its settings.",
+    "readThenWrite": {
+      "insert": "{{name}} reads {{table}}, decides, then adds a row to it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”.",
+      "update": "{{name}} reads {{table}}, decides, then changes a row in it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”.",
+      "delete": "{{name}} reads {{table}}, decides, then deletes a row from it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”."
+    },
+    "readThenWriteUnique": {
+      "insert": "{{name}} reads {{table}}, decides, then adds a row to it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”, or make {{column}} unique in the table.",
+      "update": "{{name}} reads {{table}}, decides, then changes a row in it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”, or make {{column}} unique in the table.",
+      "delete": "{{name}} reads {{table}}, decides, then deletes a row from it: two requests at the same time read the same thing, and both do it. In its settings, choose “One at a time”, or make {{column}} unique in the table."
+    },
+    "columnGone": "The column {{column}} of {{table}} no longer exists, and version {{version}} of {{name}} still uses it: its unfinished runs would fail at that step. Put the column back, or retire version {{version}} once no run uses it.",
+    "breaking": "Breaking change without a new version: {{reasons}} since commit {{commit}}, where version {{kept}} started. The runs started before would no longer find their steps: keep the old code in {{file}} and move to version {{version}}."
+  },
+  "change": {
+    "step": {
+      "removed": "step {{name}} removed",
+      "moved": "step {{name}} moved to another block",
+      "addedBefore": "step {{name}} added before the end",
+      "addedInBlock": "step {{name}} added in a block",
+      "changed": "operation of the step {{name}} changed"
+    },
+    "sleep": {
+      "removed": "sleep {{name}} removed",
+      "moved": "sleep {{name}} moved to another block",
+      "addedBefore": "sleep {{name}} added before the end",
+      "addedInBlock": "sleep {{name}} added in a block"
+    },
+    "wait": {
+      "removed": "wait {{name}} removed",
+      "moved": "wait {{name}} moved to another block",
+      "addedBefore": "wait {{name}} added before the end",
+      "addedInBlock": "wait {{name}} added in a block",
+      "changed": "event awaited by {{name}} changed"
+    },
+    "group": {
+      "removed": "group {{name}} removed",
+      "moved": "group {{name}} moved to another block",
+      "addedBefore": "group {{name}} added before the end",
+      "addedInBlock": "group {{name}} added in a block"
+    },
+    "emit": {
+      "removed": "emission of {{name}} removed",
+      "moved": "emission of {{name}} moved to another block",
+      "addedBefore": "emission of {{name}} added before the end",
+      "addedInBlock": "emission of {{name}} added in a block",
+      "changed": "event emitted changed ({{name}})"
+    },
+    "if": {
+      "removed": "an If removed",
+      "moved": "an If moved to another block",
+      "addedBefore": "an If added before the end",
+      "addedInBlock": "an If added in a block",
+      "changed": "condition of an If changed ({{condition}})"
+    },
+    "for": {
+      "removed": "a loop removed",
+      "moved": "a loop moved to another block",
+      "addedBefore": "a loop added before the end",
+      "addedInBlock": "a loop added in a block",
+      "changed": "items of a loop changed ({{list}})",
+      "whileChanged": "condition of a loop changed ({{condition}})"
+    },
+    "trigger": "trigger changed",
+    "reordered": "steps reordered"
+  },
+  "version": {
+    "noDecorator": "The @Workflow decorator cannot be found: change the version by hand.",
+    "slugInCode": "The slug of the workflow is not written as it is: change the version by hand.",
+    "notClass": "{{path}} is not a @Workflow class: keep the old version by hand.",
+    "notDeclared": "{{path}} does not declare version {{version}} of this workflow."
+  },
+  "deleted": {
+    "export": "its export of {{file}}",
+    "item": "{{name}} from its {{key}}",
+    "event": "{{name}} from its events",
+    "route": "the route {{name}}"
+  }
+}

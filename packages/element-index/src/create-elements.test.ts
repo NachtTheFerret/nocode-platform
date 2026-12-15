@@ -121,10 +121,10 @@ export class OrdersModule {}
 
     // A list of choices has values, each once, as a column's.
     expect(checkNewEvent(shipped([{ name: "statut", type: "enum" }]))).toBe(
-      "La liste de choix statut n'a aucune valeur.",
+      "The list of choices statut has no value.",
     );
     expect(checkNewEvent(shipped([{ name: "statut", type: "enum", values: ["a", "a"] }]))).toBe(
-      "La liste de choix statut a deux fois la valeur a.",
+      "The list of choices statut has the value a twice.",
     );
   });
 
@@ -205,17 +205,15 @@ export class OrdersModule {}
       createEvent(event, { path: ORDERS, text });
 
     expect(checkNewEvent({ ...shipped(), folder: "packages/orders/src" })).toBe(
-      "Un événement se crée dans le dossier src d'une application (apps/<application>/src).",
+      "An event is created in the src folder of an application (apps/<application>/src).",
     );
-    expect(checkNewEvent({ ...shipped(), name: " " })).toBe("Le nom est vide.");
+    expect(checkNewEvent({ ...shipped(), name: " " })).toBe("The name is empty.");
     expect(checkNewEvent({ ...shipped(), name: "Order.Shipped" })).toBe(
-      "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.",
+      "The name is written in lowercase words, digits and _, separated by dots: order.shipped.",
     );
-    expect(checkNewEvent(shipped([{ name: "", type: "string" }]))).toBe(
-      "Le champ 1 n'a pas de nom.",
-    );
+    expect(checkNewEvent(shipped([{ name: "", type: "string" }]))).toBe("Field 1 has no name.");
     expect(checkNewEvent(shipped([{ name: "order-id", type: "uuid" }]))).toBe(
-      "Le nom du champ order-id s'écrit en lettres, chiffres et _, sans chiffre au début.",
+      "The name of the field order-id is written in letters, digits and _, without a digit at the start.",
     );
     expect(
       checkNewEvent(
@@ -224,9 +222,9 @@ export class OrdersModule {}
           { name: "order_id", type: "string" },
         ]),
       ),
-    ).toBe("Deux champs s'appellent order_id.");
+    ).toBe("Two fields are called order_id.");
     expect(create({ ...shipped(), name: "order.paid" })).toEqual({
-      refused: "Ce module déclare déjà orderPaidEvent.",
+      refused: "This module already declares orderPaidEvent.",
     });
     expect(
       create(
@@ -235,7 +233,7 @@ export class OrdersModule {}
       ),
     ).toEqual({
       refused:
-        "Les événements que ce module déclare ne sont pas une liste écrite : déclarez l'événement dans la vue Code.",
+        "The events that this module declares are not a written list: declare the event in the Code view.",
     });
     expect(
       create(
@@ -246,7 +244,7 @@ export class OrdersModule {}
         ),
       ),
     ).toEqual({
-      refused: "Ce module importe déjà orderShippedEvent d'un autre fichier.",
+      refused: "This module already imports orderShippedEvent from another file.",
     });
   });
 });
@@ -297,17 +295,17 @@ export class OrdersModule {}
 
   it("says what stops it, and writes nothing", () => {
     expect(checkNewFunction({ ...reminders, folder: "packages/orders/src" })).toBe(
-      "Une fonction se crée dans le dossier src d'une application (apps/<application>/src).",
+      "A function is created in the src folder of an application (apps/<application>/src).",
     );
     expect(checkNewFunction({ ...reminders, slug: "Send reminders" })).toBe(
-      "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.",
+      "The name is written in lowercase letters, digits and hyphens, without a hyphen at either end: calculate-shipping.",
     );
     expect(
       createFunction(
         { ...reminders, slug: "checkout-workflow" },
         { path: ORDERS, text: ordersModule },
       ),
-    ).toEqual({ refused: "Ce module importe déjà CheckoutWorkflow d'un autre fichier." });
+    ).toEqual({ refused: "This module already imports CheckoutWorkflow from another file." });
     expect(
       createFunction(reminders, {
         path: ORDERS,
@@ -317,8 +315,7 @@ export class OrdersModule {}
         ),
       }),
     ).toEqual({
-      refused:
-        "Les providers de ce module ne sont pas une liste de classes : ajoutez la fonction dans la vue Code.",
+      refused: "The providers of this module are not a list of classes: add it in the Code view.",
     });
   });
 });
@@ -430,27 +427,27 @@ export * from "@repo/workflow/tables";
     const refusals: [NewColumn, string][] = [
       [
         { name: "quantite", type: "int", default: "1,5" },
-        "La valeur par défaut de quantite, 1,5, n'est pas un nombre entier.",
+        "The default value of quantite, 1,5, is not a whole number.",
       ],
       [
         { name: "quantite", type: "int", default: "3000000000" },
-        "La valeur par défaut de quantite, 3000000000, dépasse ce qu'un entier contient.",
+        "The default value of quantite, 3000000000, is larger than an integer can hold.",
       ],
       [
         { name: "remise", type: "number", default: "dix" },
-        "La valeur par défaut de remise, dix, n'est pas un nombre.",
+        "The default value of remise, dix, is not a number.",
       ],
       [
         { name: "montant", type: "decimal", default: "0,125" },
-        "La valeur par défaut de montant, 0,125, a plus de deux chiffres après la virgule.",
+        "The default value of montant, 0,125, has more than two digits after the decimal point.",
       ],
       [
         { name: "montant", type: "decimal", default: "12345678901" },
-        "La valeur par défaut de montant, 12345678901, a plus de dix chiffres avant la virgule.",
+        "The default value of montant, 12345678901, has more than ten digits before the decimal point.",
       ],
       [
         { name: "jour", type: "date", default: "2026-12-15" },
-        "La colonne jour ne prend par défaut que le moment de l'écriture : écrivez une autre valeur dans le code.",
+        "The column jour only takes the time of writing as its default: write another value in the code.",
       ],
     ];
     for (const [column, refused] of refusals) {
@@ -613,63 +610,63 @@ export * from "./tables/shipments.table";
 
   it("says what stops it, and writes nothing", () => {
     const refusals: [NewTable, string][] = [
-      [{ name: " ", columns: [] }, "Le nom est vide."],
+      [{ name: " ", columns: [] }, "The name is empty."],
       [
         { name: "Shipments", columns: [] },
-        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
+        "The name is written in lowercase letters, digits and _, without a digit at the start: shipments.",
       ],
       [
         { name: "2shipments", columns: [] },
-        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
+        "The name is written in lowercase letters, digits and _, without a digit at the start: shipments.",
       ],
-      [shipments([{ name: "", type: "string" }]), "La colonne 1 n'a pas de nom."],
+      [shipments([{ name: "", type: "string" }]), "Column 1 has no name."],
       [
         shipments([{ name: "orderId", type: "uuid" }]),
-        "Le nom de la colonne orderId s'écrit en minuscules, chiffres et _, sans chiffre au début.",
+        "The name of the column orderId is written in lowercase letters, digits and _, without a digit at the start.",
       ],
-      [shipments([{ name: "id", type: "uuid" }]), "La table a déjà sa colonne id."],
+      [shipments([{ name: "id", type: "uuid" }]), "The table already has its column id."],
       [
         shipments([{ name: "created_at", type: "datetime" }]),
-        "La table a déjà sa colonne created_at.",
+        "The table already has its column created_at.",
       ],
       [
         shipments([
           { name: "carrier", type: "string" },
           { name: "carrier", type: "int" },
         ]),
-        "Deux colonnes s'appellent carrier.",
+        "Two columns are called carrier.",
       ],
       [
         shipments([{ name: "status", type: "enum", values: [] }]),
-        "La liste de choix status n'a aucune valeur.",
+        "The list of choices status has no value.",
       ],
       [
         shipments([{ name: "status", type: "enum", values: ["sent", " "] }]),
-        "La liste de choix status a une valeur vide.",
+        "The list of choices status has an empty value.",
       ],
       [
         shipments([{ name: "status", type: "enum", values: ["sent", "sent"] }]),
-        "La liste de choix status a deux fois la valeur sent.",
+        "The list of choices status has the value sent twice.",
       ],
       [
         shipments([{ name: "status", type: "enum", values: ["é".repeat(32)] }]),
-        `La valeur ${"é".repeat(32)} de status dépasse les 63 octets que Postgres accepte.`,
+        `The value ${"é".repeat(32)} of status is longer than the 63 bytes that Postgres accepts.`,
       ],
       [
         shipments([{ name: "status", type: "enum", values: ["sent"], default: "lost" }]),
-        "La valeur par défaut de status, lost, n'est pas une de ses valeurs.",
+        "The default value of status, lost, is not one of its values.",
       ],
       [
         shipments([{ name: "insured", type: "boolean", default: "yes" }]),
-        "La valeur par défaut de insured est Oui ou Non.",
+        "The default value of insured is Yes or No.",
       ],
       [
         shipments([{ name: "carrier", type: "uuid", default: "post" }]),
-        "La colonne carrier ne prend pas de valeur par défaut ici : écrivez-la dans le code.",
+        "The column carrier takes no default value here: write it in the code.",
       ],
       [
         shipments([{ name: "order_id", type: "relation" }]),
-        "La relation order_id ne dit pas vers quelle table.",
+        "The relation order_id does not say to which table.",
       ],
     ];
     for (const [table, refused] of refusals) {
@@ -678,6 +675,6 @@ export * from "./tables/shipments.table";
     }
     expect(
       createTable({ name: "orders", columns: [] }, { path: SCHEMA_PATH, text: schema }),
-    ).toEqual({ refused: "schema.ts exporte déjà ./tables/orders.table." });
+    ).toEqual({ refused: "schema.ts already exports ./tables/orders.table." });
   });
 });

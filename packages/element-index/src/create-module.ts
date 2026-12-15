@@ -3,6 +3,7 @@ import { syncImports } from "./edit-imports";
 import { aliasOf, append, APP_SOURCE, edited, moduleIn, pascal } from "./edit-module";
 import { indentOf, Refusal, refuse, type Writer } from "./edit-writer";
 import { classes, importsOf } from "./read-file";
+import { say } from "./say";
 import { children } from "./syntax";
 
 // « En faire un module » (mockup V3-explorateur, lot 6 of the big test): a folder of an
@@ -34,10 +35,10 @@ export const moduleClassOf = (folder: string) =>
 export function checkNewModule(folder: string): string | undefined {
   const place = placeOf(folder);
   if (place === undefined) {
-    return "Un module se crée dans un dossier sous le src d'une application (apps/<application>/src/…).";
+    return say("create.modulePlace");
   }
   if (!/^[a-z]/.test(place) || !place.split("/").every((segment) => SEGMENT.test(segment))) {
-    return "Le nom du module vient des dossiers sous src, qui s'écrivent alors en minuscules, chiffres et tirets : orders/shipping.";
+    return say("create.moduleName");
   }
   return undefined;
 }
@@ -54,7 +55,7 @@ const moduleSource = (className: string) =>
  * `LoggerModule.forRootAsync`), which the providers of a module never do.
  */
 function importModule(writer: Writer, className: string) {
-  const read = moduleIn(writer, "le module");
+  const read = moduleIn(writer);
   const list = read.settings.get("imports");
   if (list === undefined) {
     const properties = read.object.getChildren("Property");
@@ -74,12 +75,10 @@ function importModule(writer: Writer, className: string) {
   }
   const items = children(list);
   if (list.name !== "ArrayExpression" || items.some((item) => item.name === "Spread")) {
-    refuse(
-      "Les imports de ce module ne sont pas une liste écrite : ajoutez le module dans la vue Code.",
-    );
+    refuse(say("module.importsList"));
   }
   if (items.some((item) => writer.source.of(item) === className)) {
-    refuse(`Ce module importe déjà ${className}.`);
+    refuse(say("module.imports", { name: className }));
   }
   append(writer, list, items, className);
 }
@@ -97,14 +96,14 @@ export function createModule(folder: string, parent: { path: string; text: strin
   const alias = aliasOf(path)!;
   try {
     let [parentText] = edited(parent.path, parent.text, (writer) => {
-      moduleIn(writer, "le module");
+      moduleIn(writer);
       // A name the file has already would be declared twice.
       const from = importsOf(writer.source)[className];
       if (from !== undefined && from !== alias) {
-        refuse(`${parent.path} importe déjà un ${className} de ${from}.`);
+        refuse(say("module.importsFrom", { path: parent.path, name: className, from }));
       }
       if (classes(writer.source).some((declared) => declared.name === className)) {
-        refuse(`${parent.path} déclare déjà une classe ${className}.`);
+        refuse(say("module.declaresClass", { path: parent.path, name: className }));
       }
       syncImports(writer, [], [className], alias);
     });

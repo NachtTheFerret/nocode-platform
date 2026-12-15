@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
+import { say } from "./say";
 import { argumentsOf, children, type Source } from "./syntax";
 import type { Bound, Location, TableColumn } from "./types";
 
@@ -130,18 +131,42 @@ function isDate(text: string, type: string) {
 }
 
 const NAMES: Record<string, string> = {
-  integer: "nombre entier",
-  smallint: "nombre entier",
-  bigint: "nombre entier",
-  numeric: "nombre décimal",
-  decimal: "nombre décimal",
-  doublePrecision: "nombre",
-  real: "nombre",
-  text: "texte",
-  varchar: "texte",
-  char: "texte",
-  date: "date",
-  timestamp: "date et heure",
+  get integer() {
+    return say("type.integer");
+  },
+  get smallint() {
+    return say("type.integer");
+  },
+  get bigint() {
+    return say("type.integer");
+  },
+  get numeric() {
+    return say("type.decimal");
+  },
+  get decimal() {
+    return say("type.decimal");
+  },
+  get doublePrecision() {
+    return say("type.number");
+  },
+  get real() {
+    return say("type.number");
+  },
+  get text() {
+    return say("type.text");
+  },
+  get varchar() {
+    return say("type.text");
+  },
+  get char() {
+    return say("type.text");
+  },
+  get date() {
+    return say("type.date");
+  },
+  get timestamp() {
+    return say("type.moment");
+  },
 };
 
 /** The constraints a column takes, by its type: what the form offers it. */
@@ -177,22 +202,22 @@ export function constraintsRefusal(
   if (given.length === 0) return undefined;
   const typeName = NAMES[column.type] ?? column.type;
   if (!kind) {
-    return `La colonne ${column.name} ne prend pas de contrainte ici : écrivez-la dans la vue Code.`;
+    return say("check.none", { name: column.name });
   }
   const allowed: readonly string[] = constraintKeysOf(column);
   const stray = given.find((key) => !allowed.includes(key));
   if (stray) {
     return kind === "list"
-      ? `Une colonne qui tient une liste ne prend que son nombre d'éléments (${column.name}).`
-      : `Une colonne de type ${typeName} ne prend pas cette contrainte (${column.name}).`;
+      ? say("check.listOnly", { name: column.name })
+      : say("check.notForType", { type: typeName, name: column.name });
   }
   const { min, max, multipleOf, pattern, after, before, items } = constraints;
   const finite = (bound: Bound | undefined) => bound === undefined || Number.isFinite(bound.value);
-  if (!finite(min) || !finite(max)) return "Une borne est un nombre.";
+  if (!finite(min) || !finite(max)) return say("check.bound");
   if (kind === "text") {
     for (const bound of [min, max]) {
       if (bound && (!Number.isInteger(bound.value) || bound.value < 0 || bound.exclusive)) {
-        return "Une longueur est un nombre entier, 0 ou plus, compris.";
+        return say("check.length");
       }
     }
   }
@@ -201,41 +226,41 @@ export function constraintsRefusal(
     max &&
     (min.value > max.value || (min.value === max.value && (min.exclusive || max.exclusive)))
   ) {
-    return "Le minimum dépasse le maximum : aucune valeur ne passerait.";
+    return say("check.minOverMax");
   }
   if (multipleOf !== undefined && !(Number.isFinite(multipleOf) && multipleOf > 0)) {
-    return "« Multiple de » est un nombre plus grand que 0.";
+    return say("check.multipleOf");
   }
   if (pattern !== undefined) {
     const parts = patternParts(pattern);
-    if (!parts) return "Une expression régulière s'écrit entre deux /, comme /^[A-Z]{3}$/.";
+    if (!parts) return say("check.pattern");
     if (parts.flags !== "" && parts.flags !== "i") {
-      return "Seul le drapeau i (sans tenir compte de la casse) passe dans la base.";
+      return say("check.patternFlag");
     }
     try {
       new RegExp(parts.source, parts.flags);
     } catch {
-      return `L'expression ${pattern} ne se lit pas.`;
+      return say("check.patternUnreadable", { pattern });
     }
   }
   for (const date of [after, before]) {
     if (date !== undefined && !isDate(date, column.type)) {
       return column.type === "timestamp"
-        ? `${date} n'est ni un jour (2026-01-31) ni un moment avec son décalage (2026-01-31T09:00:00+01:00).`
-        : `${date} n'est pas un jour (2026-01-31).`;
+        ? say("check.moment", { date })
+        : say("check.day", { date });
     }
   }
   if (after !== undefined && before !== undefined && Date.parse(after) > Date.parse(before)) {
-    return "« Après » dépasse « Avant » : aucune date ne passerait.";
+    return say("check.afterOverBefore");
   }
   if (items) {
     for (const count of [items.min, items.max]) {
       if (count !== undefined && !(Number.isInteger(count) && count >= 0)) {
-        return "Un nombre d'éléments est un nombre entier, 0 ou plus.";
+        return say("check.items");
       }
     }
     if (items.min !== undefined && items.max !== undefined && items.min > items.max) {
-      return "Le minimum d'éléments dépasse le maximum.";
+      return say("check.itemsMinOverMax");
     }
   }
   return undefined;

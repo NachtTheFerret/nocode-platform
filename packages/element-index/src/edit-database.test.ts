@@ -181,32 +181,34 @@ describe("the conditions the writer writes", () => {
   it("refuses the last condition of an update, an insert's, and conditions written as code", () => {
     expect(apply("mark", where(0))).toEqual({
       refused:
-        "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
+        "An update keeps at least one condition: without it, it would change every row of its table.",
     });
     expect(
       apply("save", where(0, { column: "id", operator: "eq", value: { reference: "email" } })),
-    ).toEqual({ refused: "Une insertion n'a pas de condition." });
+    ).toEqual({ refused: "An insertion has no condition." });
     const written = STOCK.replace(
       ".where(eq(ordersTable.id, orderId))",
       ".where(sql`${ordersTable.id} = ${orderId}`)",
     );
     expect(apply("order", where(0), written)).toEqual({
-      refused: "Ces conditions ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+      refused: "These conditions are not written one by one: change them in the Code view.",
     });
     // A condition the step does not have, a name the method does not have, a column that is no name.
-    expect(apply("order", where(3))).toEqual({ refused: "Cette étape n'a pas cette condition." });
+    expect(apply("order", where(3))).toEqual({
+      refused: "This step does not have this condition.",
+    });
     expect(
       apply(
         "order",
         where(0, { column: "id", operator: "eq", value: { reference: "nowhere.order_id" } }),
       ),
-    ).toEqual({ refused: "La valeur de id : nowhere n'est pas un nom connu à cet endroit." });
+    ).toEqual({ refused: "The value of id: nowhere is not a name known at this place." });
     expect(
       apply(
         "order",
         where(0, { column: "id; drop", operator: "eq", value: { reference: "orderId" } }),
       ),
-    ).toEqual({ refused: "« id; drop » n'est pas le nom d'une colonne." });
+    ).toEqual({ refused: "“id; drop” is not the name of a column." });
     // A step that is not a database step: its body does more than one query.
     const more = STOCK.replace(
       "    await this.db.insert(ordersTable)",
@@ -214,7 +216,7 @@ describe("the conditions the writer writes", () => {
     );
     expect(databaseOf(more, "save")).toBeUndefined();
     expect(apply("save", column("total_cents", { fixed: "0" }), more)).toEqual({
-      refused: "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
+      refused: "Columns to write are those of an insertion or an update.",
     });
   });
 });
@@ -311,24 +313,23 @@ describe("the comparisons « contient », « est dans » and « est vide » the 
         "order",
         where(0, { column: "shipped_at", operator: "isNull", value: { reference: "orderId" } }),
       ),
-    ).toEqual({ refused: "« Est vide » et « n'est pas vide » n'ont pas de valeur." });
+    ).toEqual({ refused: "“Is empty” and “is not empty” take no value." });
     expect(apply("order", where(0, { column: "id", operator: "eq" }))).toEqual({
-      refused: "La condition sur id attend sa valeur.",
+      refused: "The condition on id needs its value.",
     });
     expect(
       apply("order", where(0, { column: "total_cents", operator: "ilike", value: { fixed: 5 } })),
     ).toEqual({
-      refused: "« Contient » cherche un texte : écrivez-le, ou donnez un nom qui en tient un.",
+      refused: "“Contains” looks for a text: write it, or give a name that holds one.",
     });
     expect(
       apply("order", where(0, { column: "status", operator: "inArray", value: { fixed: "paid" } })),
     ).toEqual({
-      refused:
-        '« Est dans » cherche parmi une liste : ["paid", "shipped"], ou un nom qui en tient une.',
+      refused: '“Is in” looks in a list: ["paid", "shipped"], or a name that holds one.',
     });
     expect(
       apply("order", where(0, { column: "status", operator: "like" as "eq", value: { fixed: 1 } })),
-    ).toEqual({ refused: "like n'est pas une comparaison de l'éditeur." });
+    ).toEqual({ refused: "like is not a comparison of the editor." });
   });
 });
 
@@ -410,24 +411,24 @@ describe("the groups of conditions the writer writes", () => {
   it("refuses a group alone, a group changed as one condition, and what is not there", () => {
     const bare = STOCK.replace("\n      .where(eq(ordersTable.id, orderId))", "");
     expect(apply("order", inGroup(0, 0, paid), bare)).toEqual({
-      refused: "Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.",
+      refused: "A group goes among other conditions: add one first.",
     });
     expect(apply("order", where(1, paid), GROUPED)).toEqual({
-      refused: "Les conditions d'un groupe se changent une par une.",
+      refused: "The conditions of a group are changed one by one.",
     });
     expect(apply("order", inGroup(0, 0, paid), GROUPED)).toEqual({
-      refused: "Cette étape n'a pas ce groupe.",
+      refused: "This step does not have this group.",
     });
     expect(apply("order", inGroup(1, 3, paid), GROUPED)).toEqual({
-      refused: "Cette étape n'a pas cette condition.",
+      refused: "This step does not have this condition.",
     });
     expect(apply("order", holding("or"))).toEqual({
-      refused: "Une condition seule n'est liée à rien : ajoutez-en une autre.",
+      refused: "A condition on its own is joined to nothing: add another one.",
     });
     expect(
       apply("order", (at) => ({ kind: "connective", at, connective: "xor" as "or" }), GROUPED),
     ).toEqual({
-      refused: "xor ne lie pas des conditions : ce sont « et » ou « ou ».",
+      refused: "xor does not join conditions: “and” and “or” do.",
     });
     // An update whose only condition is in a group keeps it.
     const kept = STOCK.replace(
@@ -439,7 +440,7 @@ describe("the groups of conditions the writer writes", () => {
     );
     expect(apply("mark", inGroup(0, 0), kept)).toEqual({
       refused:
-        "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
+        "An update keeps at least one condition: without it, it would change every row of its table.",
     });
   });
 });
@@ -467,21 +468,20 @@ describe("the columns the writer writes", () => {
     const none = applied("save", column("total_cents"), one);
     expect(lineWith(none, ".values(")).toContain(".values({})");
     expect(apply("mark", column("status"))).toEqual({
-      refused: "Une mise à jour change au moins une colonne.",
+      refused: "An update changes at least one column.",
     });
     expect(apply("order", column("status", { fixed: "paid" }))).toEqual({
-      refused: "Une lecture n'écrit pas de colonne.",
+      refused: "A read writes no column.",
     });
     expect(apply("save", column("total_cents", { reference: "nowhere.total" }))).toEqual({
-      refused: "La colonne total_cents : nowhere n'est pas un nom connu à cet endroit.",
+      refused: "The column total_cents: nowhere is not a name known at this place.",
     });
     const spread = STOCK.replace(
       ".values({ customer_email: email, total_cents: total })",
       ".values({ ...defaults, total_cents: total })",
     );
     expect(apply("save", column("total_cents", { fixed: "0" }), spread)).toEqual({
-      refused:
-        "Ces valeurs ne sont pas écrites colonne par colonne : modifiez-les dans la vue Code.",
+      refused: "These values are not written column by column: change them in the Code view.",
     });
   });
 });
@@ -533,17 +533,17 @@ describe("the table the writer changes", () => {
     const orders = ["id", "customer_email", "total_cents"];
     // The update writes `status`, which orders does not have.
     expect(apply("mark", table("ordersTable", orders))).toEqual({
-      refused: "La table orders n'a pas la colonne status : retirez-la d'abord de l'étape.",
+      refused: "The table orders does not have the column status: first remove it from the step.",
     });
     expect(lineWith(applied("mark", table("ordersTable", [...orders, "status"])), ".update(")).toBe(
       "await this.db.update(ordersTable).set({ status }).where(eq(ordersTable.id, orderId));",
     );
     // A column its conditions read.
     expect(apply("order", table("productsTable", ["name", "stock"]))).toEqual({
-      refused: "La table orders n'a pas la colonne id : retirez-la d'abord de l'étape.",
+      refused: "The table orders does not have the column id: first remove it from the step.",
     });
     expect(apply("order", table("orders table"))).toEqual({
-      refused: "« orders table » n'est pas le nom d'une table.",
+      refused: "“orders table” is not the name of a table.",
     });
   });
 });
@@ -603,16 +603,16 @@ describe("the failure the writer writes when no row comes back", () => {
 
   it("refuses an insert, a failure with nothing to write, and a status that is not one", () => {
     expect(apply("save", noRow({ status: 404 }))).toEqual({
-      refused: "Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.",
+      refused: "An insertion always returns its row: it does not fail for want of one.",
     });
     expect(apply("order", noRow({}))).toEqual({
-      refused: "Donnez à cet échec un code, un message ou les deux.",
+      refused: "Give this failure a code, a message or both.",
     });
     expect(apply("mark", noRow({ message: "None" }))).toEqual({
-      refused: "Un échec faute de ligne a un code : un statut HTTP.",
+      refused: "A failure for want of a row has a code: an HTTP status.",
     });
     expect(apply("order", noRow({ status: 99 }))).toEqual({
-      refused: "Le code d'un échec est un statut HTTP, de 100 à 599.",
+      refused: "The code of a failure is an HTTP status, from 100 to 599.",
     });
   });
 });
@@ -658,18 +658,19 @@ describe("the columns a read keeps (« Champs gardés »)", () => {
       ".select({ id: cartsTable.id, total_cents: cartsTable.total_cents })",
     );
     expect(apply("order", table("cartsTable", ["id", "total"]), two)).toEqual({
-      refused: "La table carts n'a pas la colonne total_cents : retirez-la d'abord de l'étape.",
+      refused:
+        "The table carts does not have the column total_cents: first remove it from the step.",
     });
   });
 
   it("refuses a read that keeps nothing, a column that is no name, and a step that is no read", () => {
-    expect(apply("order", kept([]))).toEqual({ refused: "Une lecture garde au moins un champ." });
+    expect(apply("order", kept([]))).toEqual({ refused: "A read keeps at least one field." });
     expect(apply("order", kept(["total cents"]))).toEqual({
-      refused: "« total cents » n'est pas le nom d'une colonne.",
+      refused: "“total cents” is not the name of a column.",
     });
     expect(apply("mark", kept(["id"]))).toEqual({
       refused:
-        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+        "The fields kept are those of a read, or of a write that returns its rows (returning).",
     });
   });
 });
@@ -707,10 +708,10 @@ describe("the columns a write gives back (« Champs rendus », returning)", () =
   it("refuses a write that gives nothing back, and one that would give no column", () => {
     expect(apply("mark", kept(["id"]))).toEqual({
       refused:
-        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+        "The fields kept are those of a read, or of a write that returns its rows (returning).",
     });
     expect(apply("mark", kept([]), RETURNED)).toEqual({
-      refused: "Une écriture rend au moins un champ.",
+      refused: "A write returns at least one field.",
     });
   });
 });
@@ -764,20 +765,20 @@ return orderRow;`);
 
   it("refuses empty code, code that leaves its method, and a part that is no step", () => {
     expect(apply("order", method(" \n "))).toEqual({
-      refused: "Le code d'une étape ne peut pas être vide : supprimez-la.",
+      refused: "The code of a step cannot be empty: remove the step.",
     });
     expect(apply("order", method("return 1;\n}\nfunction more() {"))).toEqual({
-      refused: "Ce code sort de sa méthode (une accolade la ferme) : écrivez-le dans la vue Code.",
+      refused: "This code leaves its method (a brace closes it): write it in the Code view.",
     });
     expect(apply("order", method("return ;;("))).toEqual({
-      refused: "Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.",
+      refused: "This code cannot be read: fix it, or write it in the Code view.",
     });
     let check = -1;
     walkOutline((readFile(PATH, STOCK).elements[0] as IndexedWorkflow).outline, (node) => {
       if (node.kind === "if") check = node.at.from;
     });
     expect(editWorkflow(PATH, STOCK, method("return 1;")(check))).toEqual({
-      refused: "Cette partie n'est pas une étape.",
+      refused: "This part is not a step.",
     });
   });
 });
@@ -901,16 +902,16 @@ export class PlainWorkflow {
   it("refuses a read whose name run has, a table that is no name, and a field db of another type", () => {
     // `input` is no method: what refuses it is run, which has it.
     expect(add(step("read", "input"), "mark")).toEqual({
-      refused: "run a déjà une variable input.",
+      refused: "run already has a variable input.",
     });
     expect(
       add(step("insert", "insertRow", { local: "orders table", from: "@repo/db" }), "mark"),
     ).toEqual({
-      refused: "« orders table » n'est pas le nom d'une table.",
+      refused: "“orders table” is not the name of a table.",
     });
     const other = STOCK.replace("private readonly db: Db", "private readonly db: Other");
     expect(add(step("insert", "insertRow"), "order", other)).toEqual({
-      refused: "La classe a déjà un champ db : ajoutez l'étape dans la vue Code.",
+      refused: "The class already has a field db: add the step in the Code view.",
     });
   });
 });
@@ -1043,7 +1044,7 @@ export class SaisirDesHeuresWorkflow implements WorkflowRun<Input> {
     );
     expect(edit("heures", column("heures", { reference: "total" }), untyped)).toEqual({
       refused:
-        "La colonne heures : total n'a pas de type écrit, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+        "The column heures: total has no written type, so the step cannot receive it: pass it in the Code view.",
     });
     // The read's own row has the name of the step before: the method cannot take both.
     const named = HOURS.replace(
@@ -1061,7 +1062,7 @@ export class SaisirDesHeuresWorkflow implements WorkflowRun<Input> {
       ),
     ).toEqual({
       refused:
-        "La valeur de id : la méthode other a déjà un nom row, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+        "The value of id: the method other already has a name row, so the step cannot receive it: pass it in the Code view.",
     });
     const twice = HOURS.replace(
       "    await this.heures();",
@@ -1069,7 +1070,7 @@ export class SaisirDesHeuresWorkflow implements WorkflowRun<Input> {
     );
     expect(edit("heures", column("jardinier_id", { reference: "jardinier.id" }), twice)).toEqual({
       refused:
-        "La colonne jardinier_id : la méthode heures est appelée à plusieurs endroits : passez-lui jardinier dans la vue Code.",
+        "The column jardinier_id: the method heures is called in several places: pass it jardinier in the Code view.",
     });
   });
 });
@@ -1142,21 +1143,21 @@ describe("rows read together, and rows deleted, as the writer writes them (test 
 
   it("refuses a delete with no column to start on, or one that is no name, its last condition, and a column written", () => {
     expect(add({ kind: "step", name: "removeOrders", does: "delete", table: orders })).toEqual({
-      refused: "Une suppression commence par une condition sur une colonne de sa table.",
+      refused: "A deletion starts with a condition on a column of its table.",
     });
     expect(
       add({ kind: "step", name: "removeOrders", does: "delete", table: orders, key: "order id" }),
-    ).toEqual({ refused: "« order id » n'est pas le nom d'une colonne." });
+    ).toEqual({ refused: "“order id” is not the name of a column." });
     expect(apply("removeOrders", where(0), DELETING)).toEqual({
       refused:
-        "Une suppression garde au moins une condition : sans elle, elle supprimerait toutes les lignes de sa table.",
+        "A deletion keeps at least one condition: without it, it would delete every row of its table.",
     });
     // Neither writes a column.
     expect(apply("hours", column("status", { fixed: "paid" }), LISTED)).toEqual({
-      refused: "Une lecture n'écrit pas de colonne.",
+      refused: "A read writes no column.",
     });
     expect(apply("removeOrders", column("status", { fixed: "paid" }), DELETING)).toEqual({
-      refused: "Une suppression n'écrit pas de colonne.",
+      refused: "A deletion writes no column.",
     });
   });
 
@@ -1188,11 +1189,11 @@ describe("rows read together, and rows deleted, as the writer writes them (test 
   it("refuses a limit that is no whole number above 0, and one of a step that reads no rows", () => {
     for (const count of [0, -3, 1.5, Number.NaN]) {
       expect(apply("hours", limit(count), LISTED)).toEqual({
-        refused: "Le nombre de lignes est un entier, 1 au moins.",
+        refused: "The number of rows is a whole number, 1 or more.",
       });
     }
     expect(apply("order", limit(10))).toEqual({
-      refused: "Un nombre de lignes est celui d'une lecture de lignes.",
+      refused: "A number of rows is that of a read of rows.",
     });
   });
 
@@ -1313,28 +1314,28 @@ describe("rows counted, and a column totalled, as the writer writes them (test o
 
   it("refuses a total with no column or one that is no name, a column to total of a count, and what a count does not do", () => {
     expect(add({ kind: "step", name: "total", does: "sum", table: orders, column: "" })).toEqual({
-      refused: "Un total additionne une colonne de sa table.",
+      refused: "A total adds up a column of its table.",
     });
     expect(
       add({ kind: "step", name: "total", does: "sum", table: orders, column: "total cents" }),
-    ).toEqual({ refused: "« total cents » n'est pas le nom d'une colonne." });
+    ).toEqual({ refused: "“total cents” is not the name of a column." });
     expect(apply("total", summed("total cents"), TOTALLED)).toEqual({
-      refused: "« total cents » n'est pas le nom d'une colonne.",
+      refused: "“total cents” is not the name of a column.",
     });
     expect(apply("countRows", summed("total_cents"), COUNTED)).toEqual({
-      refused: "Une colonne additionnée est celle d'un total.",
+      refused: "A column added up is that of a total.",
     });
     // A count or a total always gives a number: no failure for want of a row, no column written,
     // no columns kept, no limit.
     expect(apply("countRows", noRow({ status: 404 }), COUNTED)).toEqual({
-      refused: "Un compte ou un total rend toujours un nombre : il n'échoue pas faute de ligne.",
+      refused: "A count or a total always returns a number: it does not fail for want of a row.",
     });
     expect(apply("total", column("status", { fixed: "paid" }), TOTALLED)).toEqual({
-      refused: "Un compte ou un total n'écrit pas de colonne.",
+      refused: "A count or a total writes no column.",
     });
     expect(apply("total", (at) => ({ kind: "kept", at, columns: ["id"] }), TOTALLED)).toEqual({
       refused:
-        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+        "The fields kept are those of a read, or of a write that returns its rows (returning).",
     });
   });
 });

@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { applyChanges } from "./edit";
 import { indentOf, refuse, Writer } from "./edit-writer";
 import { classes, decoratorSettings, importsOf } from "./read-file";
+import { say } from "./say";
 import { children } from "./syntax";
 
 // What a new element writes in the NestJS module that provides or declares it, and the names it
@@ -43,30 +44,25 @@ export function aliasOf(path: string) {
 }
 
 /**
- * The class decorated with `@Module` in a file, and the object it is given. `what` is the element
- * a refusal tells to add by hand: « le workflow ».
+ * The class decorated with `@Module` in a file, and the object it is given.
  */
-export function moduleIn(writer: Writer, what = "le workflow") {
+export function moduleIn(writer: Writer) {
   if (isEngineModule(writer.path)) {
-    refuse(
-      `Le module du moteur ne fournit pas ${what} : choisissez un autre dossier de l'application.`,
-    );
+    refuse(say("module.engine"));
   }
   for (const declared of classes(writer.source)) {
     const decorator = decoratorSettings(declared.decorators, "Module", writer.source);
     if (!decorator) continue;
     const { object } = decorator;
     if (object?.name !== "ObjectExpression") {
-      refuse(
-        `Les réglages de ce module ne sont pas un objet écrit : ajoutez ${what} dans la vue Code.`,
-      );
+      refuse(say("module.settings"));
     }
     if (object.getChildren("Property").some((property) => property.firstChild?.name === "Spread")) {
-      refuse(`Ce module est écrit avec « ... » : ajoutez ${what} dans la vue Code.`);
+      refuse(say("module.spread"));
     }
     return { className: declared.name, object, settings: decorator.settings };
   }
-  return refuse("Ce fichier n'a pas de classe @Module.");
+  return refuse(say("module.none"));
 }
 
 /**
@@ -74,20 +70,13 @@ export function moduleIn(writer: Writer, what = "le workflow") {
  * Providers may also be objects (`{ provide: APP_PIPE, useValue: … }`, as the generator writes
  * those of `app.module.ts`): a class goes after them all the same.
  */
-export function listOf(
-  writer: Writer,
-  list: SyntaxNode | undefined,
-  key: string,
-  what = "le workflow",
-) {
+export function listOf(writer: Writer, list: SyntaxNode | undefined, key: string) {
   if (list === undefined) return [];
   const items = children(list);
   const written = (item: SyntaxNode) =>
     item.name === "VariableName" || (key === "providers" && item.name === "ObjectExpression");
   if (list.name !== "ArrayExpression" || !items.every(written)) {
-    refuse(
-      `Les ${key} de ce module ne sont pas une liste de classes : ajoutez ${what} dans la vue Code.`,
-    );
+    refuse(say("module.list", { key }));
   }
   return items.flatMap((item) => (item.name === "VariableName" ? [writer.source.of(item)] : []));
 }
@@ -126,12 +115,10 @@ export function addToModule(
   read: ReturnType<typeof moduleIn>,
   key: string,
   name: string,
-  what = "le workflow",
 ) {
   const list = read.settings.get(key);
   if (list !== undefined) {
-    if (listOf(writer, list, key, what).includes(name))
-      refuse(`Ce module a déjà ${name} dans ses ${key}.`);
+    if (listOf(writer, list, key).includes(name)) refuse(say("module.has", { name, key }));
     append(writer, list, children(list), name);
     return;
   }

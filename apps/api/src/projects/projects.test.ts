@@ -3850,7 +3850,13 @@ describe("the repository of a project", () => {
           version: 2,
           commit: "b".repeat(40),
           at: "2026-12-14T10:00:00.000Z",
-          reasons: ["étape label supprimée"],
+          reasons: [
+            {
+              key: "change.step.removed",
+              values: { name: "label" },
+              message: "step label removed",
+            },
+          ],
         },
         { version: 1, commit: "c".repeat(40), at: "2026-12-10T10:00:00.000Z", reasons: null },
       ],

@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
+import { said, type Said } from "./say";
 import { argumentsOf, children, findAll, type Source } from "./syntax";
 import type { Problem } from "./types";
 import {
@@ -27,13 +28,13 @@ function report(
   checked: Checked,
   severity: Problem["severity"],
   code: string,
-  message: string,
+  words: Said,
   node: SyntaxNode,
 ) {
   checked.problems.push({
     severity,
     code,
-    message,
+    ...words,
     path: checked.path,
     at: checked.source.at(node),
   });
@@ -112,13 +113,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
       const type = node.getChild("VariableName");
       const args = node.getChild("ArgList");
       if (type && source.of(type) === "Date" && (!args || argumentsOf(node).length === 0)) {
-        report(
-          checked,
-          "error",
-          "effect-outside-step",
-          'Dans run, new Date() donne une autre date à chaque reprise : mettez-le dans une étape, step("now", () => new Date()).',
-          node,
-        );
+        report(checked, "error", "effect-outside-step", said("problem.newDate"), node);
       }
       continue;
     }
@@ -130,7 +125,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
           checked,
           "error",
           "effect-outside-step",
-          `Dans run, ${path.join(".")} lit ou écrit la base à chaque reprise : faites-le dans une étape.`,
+          said("problem.databaseInRun", { name: path.join(".") }),
           node,
         );
       }
@@ -144,7 +139,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
         checked,
         "error",
         "effect-outside-step",
-        `Dans run, ${effect} se refait à chaque reprise, avec un autre résultat : mettez-le dans une étape.`,
+        said("problem.effectInRun", { name: effect }),
         node,
       );
       continue;
@@ -160,7 +155,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
         checked,
         "warning",
         "service-outside-step",
-        `Dans run, ${name}() n'est pas une étape : s'il a un effet, il se refait à chaque reprise.`,
+        said("problem.serviceInRun", { name: name ?? "" }),
         node,
       );
     }
@@ -176,7 +171,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
         checked,
         "error",
         "step-not-awaited",
-        `${text} n'est pas attendu : le moteur fait une étape à la fois, avec await.`,
+        said("problem.notAwaited", { call: text }),
         call,
       );
     }
@@ -190,7 +185,10 @@ function checkRun(run: SyntaxNode, checked: Checked) {
         checked,
         "error",
         "step-not-awaited",
-        `${text} est dans ${pathOf(calleeOf(together), source)?.join(".")} : le moteur fait une étape à la fois.`,
+        said("problem.together", {
+          call: text,
+          name: pathOf(calleeOf(together), source)?.join(".") ?? "",
+        }),
         call,
       );
     }
@@ -198,13 +196,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
       primitiveCall(call, source, checked.imports) === "rollback" &&
       !ancestors(call, body).some((parent) => parent.name === "CatchClause")
     ) {
-      report(
-        checked,
-        "error",
-        "rollback-outside-catch",
-        "rollback() s'utilise dans un catch.",
-        call,
-      );
+      report(checked, "error", "rollback-outside-catch", said("problem.rollback"), call);
     }
   }
 
@@ -216,7 +208,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
         checked,
         "warning",
         "instanceof-around-step",
-        `Au rejeu, une erreur rejouée n'est plus une ${source.of(type)} : comparez error.name, ou le statut d'une WorkflowError.`,
+        said("problem.instanceof", { type: source.of(type) }),
         test,
       );
     }
@@ -233,7 +225,7 @@ function checkSteps(className: string, checked: Checked) {
         checked,
         "error",
         "undo-unknown",
-        `L'undo de ${step.name} nomme ${undo}, qui n'est pas une méthode de ${className}.`,
+        said("problem.undoUnknown", { step: step.name, undo, class: className }),
         step.settings.get("undo") as SyntaxNode,
       );
     }
@@ -246,7 +238,7 @@ function checkSteps(className: string, checked: Checked) {
           checked,
           "error",
           "primitive-in-step",
-          `${step.name} appelle ${primitive}() : une étape ne fait ni étape sur place, ni pause, ni attente, ni group, ni rollback.`,
+          said("problem.primitiveInStep", { step: step.name, name: primitive }),
           call,
         );
         continue;
@@ -258,7 +250,7 @@ function checkSteps(className: string, checked: Checked) {
           checked,
           "warning",
           "step-in-step",
-          `${step.name} appelle l'étape ${name} : elle fait partie de ${step.name}, ses essais et ce qui la défait ne jouent pas.`,
+          said("problem.stepInStep", { step: step.name, name }),
           call,
         );
         continue;
@@ -272,7 +264,7 @@ function checkSteps(className: string, checked: Checked) {
           checked,
           "warning",
           "db-write-not-transactional",
-          `${step.name} écrit en base sans être transactionnelle : un crash juste après refait l'écriture. Ajoutez transactional: true.`,
+          said("problem.notTransactional", { step: step.name }),
           call,
         );
       }
@@ -285,7 +277,7 @@ function checkSteps(className: string, checked: Checked) {
           checked,
           "warning",
           "http-in-transaction",
-          `${step.name} fait un appel HTTP dans sa transaction, qui reste ouverte pendant l'appel.`,
+          said("problem.httpInTransaction", { step: step.name }),
           call,
         );
       }
@@ -309,13 +301,7 @@ function checkPlacements(body: SyntaxNode, checked: Checked) {
         (member.getChild("static") !== null ||
           member.getChild("PrivatePropertyDefinition") !== null));
     if (misplaced) {
-      report(
-        checked,
-        "error",
-        "step-not-method",
-        "@Step se pose sur une méthode de la classe, ni statique, ni privée en #, ni sur une propriété.",
-        member,
-      );
+      report(checked, "error", "step-not-method", said("problem.stepPlace"), member);
     }
   }
 }
@@ -339,7 +325,10 @@ function checkState(className: string, body: SyntaxNode, checked: Checked) {
         checked,
         "error",
         "this-written",
-        `${className} écrit dans ${path.slice(0, 2).join(".")} : la classe sert à tous ses runs, ses données passent par les arguments et les résultats.`,
+        said("problem.thisWritten", {
+          class: className,
+          name: path.slice(0, 2).join("."),
+        }),
         node,
       );
     }

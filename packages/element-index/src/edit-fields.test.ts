@@ -113,17 +113,16 @@ export const syncWorkflow = defineWorkflow({
 
   it("refuses a name the schema has, no name, and a schema it does not read field by field", () => {
     expect(add("z.object({ sku: z.string() })", "sku")).toEqual({
-      refused: "Ce schéma a déjà un champ sku.",
+      refused: "This schema already has a field sku.",
     });
-    expect(add("z.object({})", " ")).toEqual({ refused: "Un champ a un nom." });
+    expect(add("z.object({})", " ")).toEqual({ refused: "A field has a name." });
     expect(add("z.object({})", "sku ")).toEqual({
-      refused: "Un nom de champ ne commence ni ne finit par une espace.",
+      refused: "The name of a field neither starts nor ends with a space.",
     });
     expect(add("z.object({})", "__proto__")).toEqual({
-      refused: "« __proto__ » ne nomme pas un champ.",
+      refused: "“__proto__” cannot name a field.",
     });
-    const unread =
-      "Ce schéma ne se lit pas champ par champ : ses champs s'ajoutent dans la vue Code.";
+    const unread = "This schema is not read field by field: its fields are added in the Code view.";
     expect(add("z.object({ ...base })", "sku")).toEqual({ refused: unread });
     expect(add("placedSchema", "sku")).toEqual({ refused: unread });
     expect(add("z.object({}).extend({ id: z.uuid() })", "sku")).toEqual({ refused: unread });
@@ -175,18 +174,18 @@ describe("the fields of an object in the schema", () => {
   it("refuses a field that is no object read field by field, and a name its object has", () => {
     const NOT_READ = {
       refused:
-        "Ce champ n'est pas un objet lu champ par champ : ses champs s'ajoutent dans la vue Code.",
+        "This field is not an object read field by field: its fields are added in the Code view.",
     };
     expect(into("z.object({ n: z.string() })", "n", "a")).toEqual(NOT_READ);
     // Read as code: the table shows its zod.
     expect(into("z.object({ n: z.object({ ...base }) })", "n", "a")).toEqual({
-      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+      refused: "This field is written in code: it is changed in the Code view.",
     });
     expect(into("z.object({ n: z.record(z.string(), z.int()) })", "n", "a")).toEqual({
-      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+      refused: "This field is written in code: it is changed in the Code view.",
     });
     expect(into("z.object({ n: z.object({ a: z.int() }) })", "n", "a")).toEqual({
-      refused: "Ce schéma a déjà un champ a.",
+      refused: "This schema already has a field a.",
     });
   });
 
@@ -274,14 +273,14 @@ describe("the documentation of a field", () => {
 
   it("refuses documentation the code gives otherwise than as a text, and a field in code", () => {
     const IN_CODE = {
-      refused: "Sa documentation est écrite en code : elle se change dans la vue Code.",
+      refused: "Its documentation is written in code: it is changed in the Code view.",
     };
     expect(documented("z.object({ n: z.string().describe(DOC) })", "n", "Nom")).toEqual(IN_CODE);
     expect(
       documented('z.object({ n: z.string().meta({ description: "Nom" }) })', "n", "Autre"),
     ).toEqual(IN_CODE);
     expect(documented("z.object({ n: z.union([z.string(), z.int()]) })", "n", "Nom")).toEqual({
-      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+      refused: "This field is written in code: it is changed in the Code view.",
     });
   });
 });
@@ -323,7 +322,7 @@ describe("renaming a field", () => {
   it("refuses a name another field has; its own changes nothing", () => {
     expect(
       edit("z.object({ a: z.string(), b: z.string() })", "a", { kind: "field-name", name: "b" }),
-    ).toEqual({ refused: "Ce schéma a déjà un champ b." });
+    ).toEqual({ refused: "This schema already has a field b." });
     expect(
       edit("z.object({ a: z.string() })", "a", { kind: "field-name", name: "a" }),
     ).toMatchObject({ schema: "z.object({ a: z.string() })" });
@@ -512,31 +511,31 @@ describe("giving a field another type", () => {
         ...(values ? { values } : {}),
       });
     expect(retype("z.string().trim()")).toEqual({
-      refused: "Ce champ a des règles en code : son type se change dans la vue Code.",
+      refused: "This field has rules in code: its type is changed in the Code view.",
     });
     expect(retype("z.string().array().refine((all) => all.length > 0)")).toEqual({
-      refused: "Ce champ a des règles en code : son type se change dans la vue Code.",
+      refused: "This field has rules in code: its type is changed in the Code view.",
     });
     expect(retype('z.string().default("a")')).toEqual({
-      refused: "Ce champ a une valeur par défaut : il se change dans la vue Code.",
+      refused: "This field has a default value: it is changed in the Code view.",
     });
     expect(retype("z.coerce.string()")).toEqual({
-      refused: "Ce champ est écrit z.coerce : son type se change dans la vue Code.",
+      refused: "This field is written z.coerce: its type is changed in the Code view.",
     });
     expect(retype("z.object({ a: z.string() })")).toEqual({
-      refused: "Ce champ est un objet : son type se change dans la vue Code.",
+      refused: "This field is an object: its type is changed in the Code view.",
     });
     expect(retype("z.optional(z.string())")).toEqual({
-      refused: "Ce champ est écrit z.optional(…) : il se change dans la vue Code.",
+      refused: "This field is written z.optional(…): it is changed in the Code view.",
     });
     expect(retype("z.union([z.string(), z.int()])")).toEqual({
-      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+      refused: "This field is written in code: it is changed in the Code view.",
     });
     expect(retype("z.string()", "enum")).toEqual({
-      refused: "Une liste de valeurs en a au moins une.",
+      refused: "A list of values has at least one.",
     });
     expect(retype("z.string()", "enum", ["a", "a"])).toEqual({
-      refused: "Chaque valeur de la liste est unique.",
+      refused: "Each value of the list is unique.",
     });
   });
 });
@@ -592,13 +591,13 @@ describe("making a field a list", () => {
   it("refuses a default, and a list with rules in code", () => {
     expect(
       edit('z.object({ n: z.string().default("a") })', "n", { kind: "field-array", array: true }),
-    ).toEqual({ refused: "Ce champ a une valeur par défaut : il se change dans la vue Code." });
+    ).toEqual({ refused: "This field has a default value: it is changed in the Code view." });
     expect(
       edit("z.object({ n: z.string().array().refine((all) => all.length > 0) })", "n", {
         kind: "field-array",
         array: false,
       }),
-    ).toEqual({ refused: "Ce tableau a des règles en code : il se change dans la vue Code." });
+    ).toEqual({ refused: "This array has rules in code: it is changed in the Code view." });
   });
 });
 
@@ -640,7 +639,7 @@ describe("making a field one that may be left out", () => {
     expect(
       edit("z.object({ n: z.int().default(1) })", "n", { kind: "field-optional", optional: false }),
     ).toEqual({
-      refused: "Ce champ a une valeur par défaut : il reste facultatif tant qu'elle est là.",
+      refused: "This field has a default value: it stays optional as long as it is there.",
     });
   });
 });
@@ -669,5 +668,5 @@ it("refuses a field whose code changed since it was read", () => {
   if (!field) throw new Error("No field");
   expect(
     edited(text, { kind: "field-name", at: field.at.from, code: "z.int()", name: "b" }),
-  ).toEqual({ refused: "Ce champ n'est plus dans le code : il a changé depuis." });
+  ).toEqual({ refused: "This field is no longer in the code: it has changed since." });
 });

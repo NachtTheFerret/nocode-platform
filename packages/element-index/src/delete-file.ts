@@ -7,6 +7,7 @@ import { Writer } from "./edit-writer";
 import { namesFile, readsImports } from "./move-imports";
 import { resolveImport } from "./places";
 import { classes, decoratorSettings } from "./read-file";
+import { say } from "./say";
 import {
   argumentsOf,
   children,
@@ -44,7 +45,7 @@ export interface DeletedFile {
 export interface FileAfterDeletion {
   /** Its text, with what the creation of the file deleted wrote there taken out. */
   text: string;
-  /** What is taken out, in words: « NotifyCarrier de ses providers ». */
+  /** What is taken out, in words: « NotifyCarrier from its providers ». */
   undone: string[];
   /** The lines that still name the file deleted, from 1, each with its text trimmed. */
   mentions: { line: number; text: string }[];
@@ -58,6 +59,9 @@ export interface FileAfterDeletion {
 
 /** The package the code imports the tables from. */
 const DATABASE_PACKAGE = "@repo/db";
+
+/** The words of a list that goes with the last of its names, said already: none. */
+const WITH_ITS_LAST = "";
 
 /** The lists of a module that name classes or modules a creation adds. */
 const MODULE_LISTS = new Set(["imports", "providers", "controllers", "exports"]);
@@ -186,7 +190,7 @@ function undoOne(
     if (naming(path, source, node, deleted) !== "file") continue;
     const lines = ownLines(writer.text, node.from, node.to);
     writer.change(lines?.from ?? node.from, lines?.to ?? node.to, "");
-    return `son export de ${source.string(node.getChild("String"))}`;
+    return say("deleted.export", { file: source.string(node.getChild("String")) ?? "" });
   }
   const locals = new Set(importsOfDeleted(path, source, deleted).flatMap(({ locals }) => locals));
   for (const declared of classes(source)) {
@@ -223,13 +227,13 @@ function undoInModule(
       // A list this deletion emptied: it goes, as a creation made it when there was none.
       if (!emptied.has(own)) continue;
       removeAmong(writer, property, properties);
-      return `sa liste ${key}, vide`;
+      return WITH_ITS_LAST;
     }
     for (const item of items) {
       if (item.name === "VariableName" && locals.has(source.of(item))) {
         if (items.length === 1) emptied.add(own);
         removeAmong(writer, item, items);
-        return `${source.of(item)} de ses ${key}`;
+        return say("deleted.item", { name: source.of(item), key });
       }
       if (key !== "imports" || item.name !== "CallExpression") continue;
       const done = undoInFeature(writer, item, items, locals, emptied, `${className}:events`);
@@ -265,7 +269,7 @@ function undoInFeature(
   if (declared.length === 0) {
     if (!emptied.has(own)) return undefined;
     removeAmong(writer, call, items);
-    return { words: "sa déclaration d'événements, vide", callGone: true };
+    return { words: WITH_ITS_LAST, callGone: true };
   }
   const event = declared.find(
     (item) => item.name === "VariableName" && locals.has(source.of(item)),
@@ -273,7 +277,7 @@ function undoInFeature(
   if (!event) return undefined;
   if (declared.length === 1) emptied.add(own);
   removeAmong(writer, event, declared);
-  return { words: `${source.of(event)} de ses événements`, callGone: false };
+  return { words: say("deleted.event", { name: source.of(event) }), callGone: false };
 }
 
 /**
@@ -292,7 +296,7 @@ function undoRoute(writer: Writer, body: SyntaxNode, locals: ReadonlySet<string>
     if (workflow?.name !== "VariableName" || !locals.has(source.of(workflow))) continue;
     const name = member.getChild("PropertyDefinition");
     removeMember(writer, member);
-    return `la route ${name ? source.of(name) : source.of(workflow)}`;
+    return say("deleted.route", { name: name ? source.of(name) : source.of(workflow) });
   }
   return undefined;
 }
@@ -352,8 +356,7 @@ export function afterDeletion(path: string, text: string, deleted: DeletedFile):
     const words = undoOne(writer, path, deleted, emptied);
     if (words === undefined) break;
     next = applyChanges(next, writer.changes);
-    // What only says a list went with the last of its names says nothing more.
-    if (!words.endsWith(", vide")) undone.push(words);
+    if (words !== WITH_ITS_LAST) undone.push(words);
   }
   if (next !== text) {
     // The names the code no longer reads, read before: their imports go.

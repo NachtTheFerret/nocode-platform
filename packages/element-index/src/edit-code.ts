@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { indentOf, refuse, type Writer } from "./edit-writer";
+import { say } from "./say";
 import { children, parseErrors, Source } from "./syntax";
 import type { Location } from "./types";
 
@@ -60,8 +61,12 @@ interface CodeWords {
 }
 
 const BLOCK_WORDS: CodeWords = {
-  empty: "Un bloc de code ne peut pas être vide : supprimez-le.",
-  out: "Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.",
+  get empty() {
+    return say("block.empty");
+  },
+  get out() {
+    return say("block.leaves");
+  },
 };
 
 /**
@@ -69,12 +74,7 @@ const BLOCK_WORDS: CodeWords = {
  * `indented` says; empty, the block is removed, not emptied.
  */
 export function replaceCode(writer: Writer, at: number, typed: string) {
-  const { node } = writer.partOfKind(
-    at,
-    undefined,
-    "code",
-    "Cette partie n'est pas un bloc de code.",
-  );
+  const { node } = writer.partOfKind(at, undefined, "code", say("block.notOne"));
   const indent = indentOf(writer.lineAt(node.at.from).text);
   writer.change(node.at.from, node.at.to, indented(typed, indent, BLOCK_WORDS));
 }
@@ -84,8 +84,12 @@ export function replaceCode(writer: Writer, at: number, typed: string) {
 // itself, its decorator and its parameters stay: what calls it gives them.
 
 const METHOD_WORDS: CodeWords = {
-  empty: "Le code d'une étape ne peut pas être vide : supprimez-la.",
-  out: "Ce code sort de sa méthode (une accolade la ferme) : écrivez-le dans la vue Code.",
+  get empty() {
+    return say("step.emptyCode");
+  },
+  get out() {
+    return say("step.leaves");
+  },
 };
 
 /** The body of the method that starts at `from`, its two braces read; none else. */
@@ -127,11 +131,10 @@ export function replaceMethod(
   undo: boolean | undefined,
   typed: string,
 ) {
-  const { node } = writer.partOfKind(at, undo, "step", "Cette partie n'est pas une étape.");
-  if (!node.method)
-    refuse("Cette étape n'est pas écrite en méthode : modifiez-la dans la vue Code.");
+  const { node } = writer.partOfKind(at, undo, "step", say("step.notOne"));
+  if (!node.method) refuse(say("step.notMethod"));
   const body = methodBody(writer.source.top, node.method.from);
-  if (!body) refuse("Cette méthode ne se lit plus : modifiez-la dans la vue Code.");
+  if (!body) refuse(say("step.unreadable"));
   const inside = insideOf(writer.text, body);
   const outer = indentOf(writer.lineAt(node.method.from).text);
   if (inside) {
@@ -158,7 +161,7 @@ function indented(typed: string, indent: string, words: CodeWords): string {
   const code = lines.join("\n");
   const wrapped = new Source(BEFORE + code + AFTER);
   if (parseErrors(wrapped) > 0) {
-    refuse("Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.");
+    refuse(say("block.unreadable"));
   }
   const top = children(wrapped.top);
   if (top.length !== 1 || top[0]!.to !== wrapped.text.length) refuse(words.out);

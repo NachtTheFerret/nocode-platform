@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 
 import { createEngine } from "../engine";
 import { FaultPlan, type FaultPoint } from "../faults";
-import { childWorkflows, TIMINGS } from "./fixtures";
+import { childWorkflows, TEST_CLOCK, TIMINGS } from "./fixtures";
 
 // A launch that is killed never kills its workers: they would take the runs of the next one.
 process.once("disconnect", () => process.exit(1));
@@ -36,7 +36,9 @@ if (config.hang) {
 
 const engine = createEngine({
   ...TIMINGS,
-  db: drizzle({ connection: process.env.DATABASE_URL ?? "" }),
+  db: drizzle({
+    connection: { connectionString: process.env.DATABASE_URL ?? "", options: TEST_CLOCK },
+  }),
   connection: createConnection(process.env.VALKEY_URL ?? ""),
   workflows: childWorkflows,
   workerId: config.workerId,

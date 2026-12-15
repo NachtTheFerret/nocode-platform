@@ -7,7 +7,7 @@ import { FaultPlan, SimulatedCrash } from "../faults";
 import { testEvent, testWorkflow } from "../testing/fixtures";
 import { type TestEngineOptions, useHarness, waitUntil } from "../testing/harness";
 
-const t = useHarness({ clockGoesBack: true });
+const t = useHarness();
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -293,8 +293,11 @@ describe("the clock of Postgres, when it goes back", () => {
     await engine.emit("order.paid", { orderId: 5 });
     expect(await engine.dispatchOnce()).toBe(1);
     const runId = await engine.trigger(awaitPayment.slug, {});
-    // As a migration leaves the runs that were there: without their place in the order.
-    await t.db.execute(sql`update wf.runs set emissions_after = null where id = ${runId}`);
+    // As a migration leaves the runs that were there: without their place in the order. Its
+    // `created_at` on the clock of the tests, as that of the emissions it is compared with.
+    await t.db.execute(
+      sql`update wf.runs set emissions_after = null, created_at = clock_timestamp() where id = ${runId}`,
+    );
 
     // The emission before the run is not for it; the one after is.
     expect(await engine.execute(runId)).toBe("suspended");
@@ -303,5 +306,32 @@ describe("the clock of Postgres, when it goes back", () => {
 
     expect(await engine.execute(runId)).toBe("completed");
     expect((await t.runOf(runId)).output).toEqual({ orderId: 6 });
+  });
+});
+
+// Unlike that of Postgres, which its machine may set right at any time (see `TEST_CLOCK`).
+describe("the clock of the tests", () => {
+  it("always moves on, at the pace of a counter that nobody sets right", async () => {
+    const read = async () => {
+      const { rows } = await t.db.execute<{ at: string }>(
+        sql`select (extract(epoch from clock_timestamp()) * 1000000)::bigint::text as at`,
+      );
+      return BigInt(rows[0]!.at);
+    };
+    const start = performance.now();
+    const first = await read();
+    const startedBy = performance.now();
+
+    let last = first;
+    while (performance.now() < startedBy + 1000) {
+      const next = await read();
+      expect(next).toBeGreaterThan(last);
+      last = next;
+    }
+
+    // A tick may be late on a busy machine, never early.
+    const elapsed = Number(last - first) / 1000;
+    expect(elapsed).toBeGreaterThan(500);
+    expect(elapsed).toBeLessThan(performance.now() - start + 500);
   });
 });

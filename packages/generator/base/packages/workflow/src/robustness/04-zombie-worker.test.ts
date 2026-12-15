@@ -241,20 +241,24 @@ describe("a zombie worker, whose lease expires during a long step", () => {
     const workflow = testWorkflow("long", (ctx) =>
       ctx.step("long", async () => {
         calls += 1;
-        await gate.hold();
+        // Only the first one: a worker that took the run over ends it, and the test says so.
+        if (calls === 1) {
+          await gate.hold();
+        }
         return "done";
       }),
     );
-    const timings = { leaseMs: 600, heartbeatMs: 100, roles: false } as const;
+    // Long beside the heartbeat: a busy machine may hold up several in a row.
+    const leaseMs = 1500;
+    const timings = { leaseMs, heartbeatMs: 100, roles: false } as const;
     const worker = await t.engine({ workflows: [workflow], ...timings });
     const other = await t.engine({ workflows: [workflow], ...timings });
     const runId = await worker.trigger(workflow.slug, {});
 
     const running = worker.execute(runId);
-    await gate.reached;
+    expect(await Promise.race([gate.reached.then(() => "at work"), running])).toBe("at work");
 
-    // Three times the lease.
-    const end = performance.now() + 1800;
+    const end = performance.now() + 2 * leaseMs;
     while (performance.now() < end) {
       expect(await other.execute(runId)).toBe("not-claimed");
       await delay(50);

@@ -131,6 +131,7 @@
     "hintCapitals_other": "Tapez {{name}}, avec ses majuscules.",
     "failed": "La suppression a échoué : {{reason}}",
     "step": "Étape {{step}}",
+    "deletes": "Supprimé pour de bon :",
     "forgets": "L'outil oubliera :",
     "want": "Je veux supprimer {{name}}",
     "delete": "Supprimer {{name}}",

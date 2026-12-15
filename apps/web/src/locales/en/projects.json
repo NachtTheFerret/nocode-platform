@@ -119,7 +119,7 @@
   },
   "settings": {
     "danger": "Danger zone",
-    "deleteHint": "Delete project {{name}}: the tool forgets its environments, their addresses and keys, and its applications. Nothing is deleted in the running applications.",
+    "deleteHint": "Delete project {{name}}: the tool erases its repository, its uncommitted changes and its Dev environment with its database, then forgets its other environments, their addresses and keys.",
     "delete": "Delete the project…",
     "forgets": {
       "read": "what the tool read from each application (workflows, events)",
@@ -130,7 +130,17 @@
       "applications_one": "its declared application ({{names}})",
       "applications_other": "its {{count, number}} declared applications ({{names}})"
     },
+    "deleteHintNoRepository": "Delete project {{name}}: the tool forgets its environments, their addresses and keys, and its applications. Nothing is deleted in the running applications.",
+    "deletes": {
+      "onlyRepository": "its repository, with all its branches and their commits: it only exists in the tool",
+      "copy": "the tool's copy of its repository; the remote repository ({{url}}) stays",
+      "repository": "its repository in the tool, with all its branches and their commits",
+      "drafts": "the changes not committed yet",
+      "dev": "the {{name}} environment: its applications stop, their database and its data are erased"
+    },
     "keeps": "Nothing is deleted in the running applications: their code, databases and runs stay where they are.",
+    "keepsOthers": "The applications of the other environments keep running: their code, databases and runs stay where they are.",
+    "downloadFirst": "To keep its code, download it first from the Repository tab of these settings.",
     "again": "To create it again, you will need to enter the keys again.",
     "tabs": {
       "general": "General",

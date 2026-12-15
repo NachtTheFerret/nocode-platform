@@ -129,6 +129,7 @@
     "hintCapitals_other": "Type {{name}}, including its capital letters.",
     "failed": "Deletion failed: {{reason}}",
     "step": "Step {{step}}",
+    "deletes": "Deleted for good:",
     "forgets": "The tool will forget:",
     "want": "I want to delete {{name}}",
     "delete": "Delete {{name}}",

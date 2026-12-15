@@ -31,6 +31,7 @@ const onDialog = "dark:bg-destructive/15 dark:hover:bg-destructive/25";
 export function ConfirmDeletion({
   kind,
   name,
+  deletes = [],
   forgets,
   keeps,
   again,
@@ -43,6 +44,8 @@ export function ConfirmDeletion({
   /** What is deleted: each kind has its sentences, « Supprimer le projet X ? ». */
   kind: "project" | "application";
   name: string;
+  /** What is gone for good, one item each, said first: none when nothing is. */
+  deletes?: ReactNode[];
   /** What the tool forgets, one item each. */
   forgets: ReactNode[];
   /** What stays where it is. */
@@ -120,11 +123,12 @@ export function ConfirmDeletion({
             close(next);
           }
         }}
-        className="max-w-[27.5rem] p-5"
+        // Its buttons stay on a low screen, such as a phone on its side: what it says scrolls.
+        className="flex max-h-[calc(100dvh-2rem)] max-w-[27.5rem] flex-col p-5"
         // Done, the page that follows gives the focus to its heading.
         finalFocus={() => !deleted.current}
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex min-h-0 flex-col gap-4">
           <div className="flex flex-col gap-1">
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               {t("confirmDeletion.step", { step })}
@@ -133,7 +137,20 @@ export function ConfirmDeletion({
           </div>
           {step === 1 ? (
             <>
-              <Dialog.Description render={<div />} className="flex flex-col gap-3 text-sm">
+              <Dialog.Description
+                render={<div />}
+                className="flex min-h-0 flex-col gap-3 overflow-y-auto text-sm"
+              >
+                {deletes.length > 0 && (
+                  <div>
+                    <p className="font-medium text-destructive">{t("confirmDeletion.deletes")}</p>
+                    <ul className="mt-1 list-disc pl-5">
+                      {deletes.map((item, index) => (
+                        <li key={index}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div>
                   <p>{t("confirmDeletion.forgets")}</p>
                   <ul className="mt-1 list-disc pl-5">

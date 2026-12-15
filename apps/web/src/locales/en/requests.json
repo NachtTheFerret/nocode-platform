@@ -1,0 +1,165 @@
+{
+  "createRepository": "Create the repository",
+  "noRepository": "This project has no repository yet: its merge requests will come with it.",
+  "new": {
+    "open": "New request",
+    "title": "New merge request",
+    "name": "Title",
+    "source": "Source",
+    "target": "Target",
+    "createsTarget": "The merge creates this branch.",
+    "hint": "The request shows the commits, the files and the migrations the merge would bring, read again each time it is opened. Nothing is merged before “Merge”.",
+    "opening": "Opening…",
+    "submit": "Open the request",
+    "exists": "An open request already brings {{source}} into {{target}}: <to>#{{number}}</to>.",
+    "toCreate": "{{name}} (to be created)"
+  },
+  "executorDown": "The execution server is not responding: the branches cannot be read, and no request can be opened for now.",
+  "loading": "Loading the requests…",
+  "failed": "The requests could not be read: the tool's server did not respond.",
+  "none": "No merge requests for now.",
+  "author": "Author",
+  "email": "Author's email",
+  "one": {
+    "missing": "This merge request does not exist in this project.",
+    "title": "Merge request",
+    "loading": "Loading the request…",
+    "failed": "The request could not be read: the tool's server did not respond.",
+    "titled": "Merge request #{{number}}",
+    "page": "Request #{{number}}"
+  },
+  "host": "the host",
+  "brought": {
+    "loading": "Reading what the merge brought…",
+    "failed": "What the merge brought could not be read: the execution server did not respond.",
+    "notKept": "This request was merged before the tool kept what a merge brings.",
+    "rewritten": "The commits of this merge are no longer in the repository: its history was rewritten.",
+    "label": "What the merge brought"
+  },
+  "merge": {
+    "action": "Merge",
+    "warnings": "The migrations it brings may affect the rows:",
+    "merging": "Merging…",
+    "typeAll": "The button becomes active once the name is typed in full.",
+    "type": "Type {{name}}.",
+    "typeCapitals_one": "Type {{name}}, with its capital letter.",
+    "typeCapitals_other": "Type {{name}}, with its capital letters.",
+    "title": "Merge {{source}} into {{target}}?",
+    "commits_one": "{{count, number}} commit goes into {{target}}.",
+    "commits_other": "{{count, number}} commits go into {{target}}.",
+    "checksFail": "The checks of {{source}} fail on this commit: see the Checks tab.",
+    "unread": "<code>{{path}}</code> could not be read: open it before you merge.",
+    "confirm": "{{target}} is the branch of {{environment}}. To confirm, type the name of the environment: <b>{{environment}}</b>"
+  },
+  "compare": {
+    "loading": "Reading the two branches…",
+    "failed": "The two branches could not be compared: the execution server did not respond.",
+    "sourceGone": "The branch {{branch}} no longer exists: the request can only be closed.",
+    "fork": "This request comes from a fork: {{branch}} is the branch of another repository, which the tool does not have. Review it and merge it on {{host}}.",
+    "conflicts": "Files in conflict",
+    "label": "What the merge brings"
+  },
+  "checks": {
+    "title": "Checks",
+    "failed": "The checks could not be read: the execution server did not respond.",
+    "log": "See the log",
+    "hint": "The same checks as in the editor's bar (types, lint, build), on the commit alone: drafts do not go into a merge. Their results are lost when the execution server restarts.",
+    "of": "Checks of {{branch}}",
+    "unchecked": "The last commit of {{branch}} (<code>{{commit}}</code>) has not been checked yet.",
+    "running": "Checking <code>{{commit}}</code>: {{step}}.",
+    "passed": "The checks pass on <code>{{commit}}</code>.",
+    "failedAt": "The checks fail on <code>{{commit}}</code>: {{step}}.",
+    "stopped": "The checks fail on <code>{{commit}}</code>: the execution server stopped."
+  },
+  "files": {
+    "hide": "Hide",
+    "changes": "Changes",
+    "reading": "Reading the changes…",
+    "tooMany": "Too many changes to show here.",
+    "title": "Files",
+    "none": "No files changed.",
+    "from": "from <code>{{path}}</code>",
+    "of": "of {{path}}",
+    "unread": "The changes of this file could not be read. {{reason}}",
+    "binary": "Binary file ({{size}}): its changes are not shown here.",
+    "status": {
+      "added": "Added",
+      "modified": "Changed",
+      "deleted": "Deleted",
+      "renamed": "Renamed"
+    }
+  },
+  "commits": {
+    "title": "Commits",
+    "none": "No commits to bring."
+  },
+  "migrations": {
+    "title": "Migrations",
+    "none": "No migration the target does not have.",
+    "tooLarge": "Too large to be read: open it before you merge.",
+    "readingSql": "Reading the SQL…",
+    "sqlOf": "SQL of {{path}}",
+    "replaying": "Replaying them on an empty database…",
+    "unread": "The SQL of this migration could not be read. {{reason}}",
+    "failsOnNew": "The migration <code>{{path}}</code> applies to the database of {{target}}, but not to a new one, where their dates put them in another order: “{{message}}”. Fix it on the source before you merge.",
+    "fails": "The migration <code>{{path}}</code> will not apply to the database of {{target}}: “{{message}}”. Fix it on the source before you merge: the deployment would fail.",
+    "unchecked": "They could not be checked. {{reason}}",
+    "apply": "Replayed on an empty database after those of {{target}}, they all apply.",
+    "stopped": "They could not be checked: the replay stops at <code>{{path}}</code>, “{{message}}”."
+  },
+  "refused": {
+    "branchMoved": "One of the branches has changed since it was read: the page has read them again, check before you merge again.",
+    "remoteMoved": "The branch changed on the remote repository: the tool has fetched it, and the page has read it again. Check before you merge again.",
+    "remoteRefused": "The remote repository refused the merged branch: nothing is merged. Its rules (a hook, a protection) say why.",
+    "conflict": "Some files change on both sides: the merge wrote nothing.",
+    "closed": "This request is already merged or closed: the page has read it again.",
+    "host": "The host refused the merge. Nothing is merged: its rules (protection of the branch, ways to merge allowed) are changed in the settings of the repository there, or the request is merged there.",
+    "hostSaying": "The host refused the merge: “{{said}}”. Nothing is merged: its rules (protection of the branch, ways to merge allowed) are changed in the settings of the repository there, or the request is merged there."
+  },
+  "back": "Back",
+  "close": {
+    "action": "Close the request",
+    "hint": "It stays in the list, closed, and cannot be reopened: open another one if needed. The branches do not change.",
+    "closing": "Closing…",
+    "submit": "Close the request",
+    "title": "Close request #{{number}}?"
+  },
+  "promotion": {
+    "title": "Promotion",
+    "see": "See promotion #{{number}}",
+    "noSource": "The branch {{source}} does not exist yet.",
+    "promoteFirst": "The branch {{source}} does not exist yet: promote {{before}} to {{environment}} first.",
+    "open": "Promote {{source}} to {{environment}}",
+    "hint": "{{environment}} follows the branch <code>{{target}}</code>. A promotion brings <code>{{source}}</code> into it, the branch of {{origin}}, through a merge request. It deploys nothing.",
+    "hintAbsent": "{{environment}} follows the branch <code>{{target}}</code>, which does not exist yet: the first promotion creates it. A promotion brings <code>{{source}}</code> into it, the branch of {{origin}}, through a merge request. It deploys nothing.",
+    "nothing": "Nothing to promote for now: {{target}} is at the same commit as {{source}}.",
+    "create": "Create {{target}} at the commit of {{source}}"
+  },
+  "states": {
+    "open": "Open",
+    "merged": "Merged",
+    "closed": "Closed"
+  },
+  "hint": "A request brings a branch into another, after showing what it brings.",
+  "mirrored": "These are the ones of {{host}}, read again each time they are opened: reviews and comments are made there.",
+  "openOn": "Open on {{host}}",
+  "openedBy": "opened by {{name}} <when/>",
+  "itsHost": "its host",
+  "mergedBy": {
+    "fast_forward": "Merged by {{name}} <when/>: {{target}} moved forward to the source · <code>{{commit}}</code>",
+    "merge_commit": "Merged by {{name}} <when/>: a merge commit · <code>{{commit}}</code>",
+    "created": "Merged by {{name}} <when/>: the branch {{target}} was created at its commit · <code>{{commit}}</code>",
+    "host": "Merged by {{name}} <when/>: on {{host}} · <code>{{commit}}</code>"
+  },
+  "closedAt": "Closed <when/>, without being merged.",
+  "effect": {
+    "fast_forward": "The target moves forward to the last commit of the source, with no new commit: it has nothing the source does not have.",
+    "merge": "A merge commit joins the two branches: the target has commits the source does not have.",
+    "absent": "The target does not exist yet: the merge creates it at the last commit of the source.",
+    "conflicts": "Some files change on both sides: resolve their conflicts here, or fix them on the source. Nothing can be merged while they are in conflict.",
+    "up_to_date": "The target already has everything the source brings: nothing to merge.",
+    "unrelated": "The two branches have no commit in common: they cannot be merged."
+  },
+  "more_one": "And {{count, number}} more, which the list does not show.",
+  "more_other": "And {{count, number}} more, which the list does not show."
+}

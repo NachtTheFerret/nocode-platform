@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import { useProjectOf } from "#src/components/environment-state";
 import { MissingProject } from "#src/components/load-state";
@@ -13,24 +14,25 @@ export const Route = createFileRoute("/projects/$project/merge-requests/")({
 
 /** The merge requests of a project (ADR 0029): the open ones first, then the others. */
 function MergeRequestsPage() {
+  const { t } = useTranslation("common");
   const params = Route.useParams();
   const { projects, project, missing } = useProjectOf(params.project);
   return (
     <>
-      <PageTitle parts={["Demandes de fusion", project?.name]} />
+      <PageTitle parts={[t("nav.mergeRequests"), project?.name]} />
       <PageHeader
         crumbs={[
           projectCrumb(params.project, { project, missing }),
-          { label: "Demandes de fusion" },
+          { label: t("nav.mergeRequests") },
         ]}
       />
       {project ? (
         <PageBody width="narrow" className="gap-4">
-          <PageHeading>Demandes de fusion</PageHeading>
+          <PageHeading>{t("nav.mergeRequests")}</PageHeading>
           <MergeRequests key={project.id} project={project} />
         </PageBody>
       ) : (
-        <MissingProject query={projects} heading="Demandes de fusion" width="narrow" />
+        <MissingProject query={projects} heading={t("nav.mergeRequests")} width="narrow" />
       )}
     </>
   );

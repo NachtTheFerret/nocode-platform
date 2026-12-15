@@ -201,5 +201,10 @@
     "chosen_other": "{{count, number}} choisis",
     "failed": "La liste n'a pas pu se charger.",
     "remove": "Retirer le filtre {{label}}"
+  },
+  "diff": {
+    "of": "Différences de {{path}}",
+    "added": "ajoutée",
+    "removed": "retirée"
   }
 }

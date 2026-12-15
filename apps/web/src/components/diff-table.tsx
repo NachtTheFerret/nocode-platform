@@ -1,6 +1,7 @@
 // The lines of a diff, each coloured as the editor colours the text it comes from.
 
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import { styleOf } from "#src/lib/code-tokens";
 import type { DiffLine } from "#src/lib/diff";
@@ -40,9 +41,10 @@ export function DiffTable({
       after: highlighter.highlightLines(compared.after, language),
     };
   }, [highlighter, path, compared.before, compared.after]);
+  const { t } = useTranslation("common");
   return (
     <table className="w-full border-collapse">
-      <caption className="sr-only">Différences de {path}</caption>
+      <caption className="sr-only">{t("diff.of", { path })}</caption>
       <tbody>
         {lines.map((line, at) => (
           <tr
@@ -63,7 +65,11 @@ export function DiffTable({
                 {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
               </span>
               <span className="sr-only">
-                {line.kind === "added" ? "ajoutée" : line.kind === "removed" ? "retirée" : ""}
+                {line.kind === "added"
+                  ? t("diff.added")
+                  : line.kind === "removed"
+                    ? t("diff.removed")
+                    : ""}
               </span>
             </td>
             <td className="pr-3 whitespace-pre-wrap">

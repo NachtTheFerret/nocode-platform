@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useProjectOf } from "#src/components/environment-state";
@@ -23,6 +24,7 @@ function numberOf(param: string) {
 
 /** A merge request (ADR 0029): what merging it would do, and what it brings, in tabs. */
 function MergeRequestRoute() {
+  const { t } = useTranslation(["requests", "common"]);
   const params = Route.useParams();
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -30,11 +32,11 @@ function MergeRequestRoute() {
   const number = numberOf(params.number);
   return (
     <>
-      <PageTitle parts={[`Demande #${params.number}`, project?.name]} />
+      <PageTitle parts={[t("one.page", { number: params.number }), project?.name]} />
       <PageHeader
         crumbs={[
           projectCrumb(params.project, { project, missing }),
-          { label: "Demandes de fusion", link: mergeRequestsLink(params.project) },
+          { label: t("common:nav.mergeRequests"), link: mergeRequestsLink(params.project) },
           { label: `#${params.number}` },
         ]}
       />
@@ -57,7 +59,7 @@ function MergeRequestRoute() {
           />
         </PageBody>
       ) : (
-        <MissingProject query={projects} heading="Demande de fusion" width="narrow" />
+        <MissingProject query={projects} heading={t("one.title")} width="narrow" />
       )}
     </>
   );

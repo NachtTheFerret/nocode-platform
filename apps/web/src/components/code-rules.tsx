@@ -3,7 +3,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useCallback, useId, useRef, useState } from "react";
 
 import { ExpressionField } from "#src/components/organigram/expression-field";
-import { SettingField, useCommit, WRITE_FAILED } from "#src/components/organigram/part-settings";
+import { SettingField, useCommit, writeFailed } from "#src/components/organigram/part-settings";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -121,7 +121,7 @@ function Rule({
       setRemoveError(await onRule({ kind: "rule-remove", ...where }));
     } catch (failure) {
       console.error(failure);
-      setRemoveError(WRITE_FAILED);
+      setRemoveError(writeFailed());
     } finally {
       setRemoving(false);
     }
@@ -226,7 +226,7 @@ function NewRule({
       why = await onAdd(check);
     } catch (failure) {
       console.error(failure);
-      why = WRITE_FAILED;
+      why = writeFailed();
     }
     flying.current = false;
     setBusy(false);

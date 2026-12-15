@@ -367,5 +367,302 @@
   "stackOf": "Pile de {{name}}",
   "stackOfThis": "Pile de ce workflow",
   "fold": "Replier {{part}}",
-  "unfold": "Déplier {{part}}"
+  "unfold": "Déplier {{part}}",
+  "value": {
+    "hints": {
+      "listName": "Un nom qui tient une liste.",
+      "list": "Une liste, comme [\"a\", \"b\"].",
+      "texts": "Une valeur par ligne.",
+      "numbers": "Un nombre par ligne."
+    },
+    "kindOf": "{{name}} : sa sorte",
+    "choose": "Choisir une valeur",
+    "confirm": "Valider",
+    "typeOf": "{{name}} : son type",
+    "yesOrNo": "{{name}} : oui ou non",
+    "label": "Valeur",
+    "emptyChoices": "Cochez au moins une valeur.",
+    "emptyList": "Donnez au moins une valeur.",
+    "notANumber": "Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5.",
+    "tooBig": "Ce nombre est trop grand : écrivez-le en expression.",
+    "types": {
+      "enum": "Liste",
+      "date": "Date",
+      "utc": "Date UTC",
+      "text": "Texte",
+      "number": "Nombre",
+      "boolean": "Oui ou non",
+      "null": "Rien (null)"
+    },
+    "modes": {
+      "reference": "Référence",
+      "fixed": "Valeur fixe",
+      "expression": "Expression"
+    },
+    "yes": "Oui",
+    "no": "Non"
+  },
+  "inCode": {
+    "it": "Modifiez-le dans la vue Code.",
+    "method": "Modifiez-la dans la vue Code.",
+    "them": "Modifiez-les dans la vue Code.",
+    "replaces": "Une valeur ici le remplace.",
+    "written": "Écrit en code : <code>{{code}}</code>. {{next}}"
+  },
+  "insert": {
+    "filled": "Remplies par la base",
+    "required": "obligatoire",
+    "missing_one": "Obligatoire, sans valeur : <fields>{{fields}}</fields>.",
+    "missing_many": "Obligatoires, sans valeur : <fields>{{fields}}</fields>.",
+    "missing_other": "Obligatoires, sans valeur : <fields>{{fields}}</fields>.",
+    "others": "Les autres colonnes prennent leur valeur par défaut, ou null."
+  },
+  "request": {
+    "method": "Méthode",
+    "address": "Adresse",
+    "headers": "En-têtes",
+    "body": "Corps",
+    "inCode": "Ses options sont écrites en code : <code>{{code}}</code>. Modifiez-les dans la vue Code."
+  },
+  "whole": {
+    "asJson": "{{name}} en JSON",
+    "fields": "Champs",
+    "hint": "{{takes}} Entrée commence une ligne ; Ctrl Entrée l'écrit, comme quitter le champ ; vide, {{empty}}.",
+    "body": {
+      "sides": "Édition du corps",
+      "notFields": "Le corps n'est pas écrit champ par champ : modifiez-le en JSON.",
+      "takes": "Un objet, une liste ou une valeur, avec des références.",
+      "empty": "la requête n'envoie pas de corps"
+    },
+    "headers": {
+      "sides": "Édition des en-têtes",
+      "notFields": "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les en JSON.",
+      "takes": "Un objet des en-têtes et de leurs valeurs, avec des références.",
+      "empty": "la requête n'en envoie pas"
+    },
+    "payload": {
+      "sides": "Édition des données envoyées",
+      "notFields": "Ces données ne sont pas écrites champ par champ : modifiez-les en JSON.",
+      "takes": "Un objet des champs de l'événement, avec des références.",
+      "empty": "l'Émettre envoie un objet vide"
+    },
+    "match": {
+      "sides": "Édition de la correspondance",
+      "notFields": "Cette correspondance n'est pas écrite champ par champ : modifiez-la en JSON.",
+      "takes": "Un objet des champs de l'événement attendu, avec des références.",
+      "empty": "le run reprend avec le premier événement qui vient"
+    }
+  },
+  "inputs": {
+    "numbered": "Entrée {{number}}",
+    "title": "Entrées",
+    "byPlace": "Par leur place : les noms des paramètres sont dans le fichier de la fonction.",
+    "parameter": "Paramètre <code>{{written}}</code>",
+    "type": "Type <code>{{type}}</code>"
+  },
+  "filter": {
+    "linkHint": "Et : les deux conditions ; ou : l'une ou l'autre. Les liens d'un même niveau changent ensemble.",
+    "remove": "Retirer la condition sur {{column}}",
+    "addThis": "Ajouter la condition",
+    "title": "Où",
+    "list": "Les lignes qui remplissent ces conditions ; sans condition, toutes.",
+    "count": "Les lignes comptées remplissent ces conditions ; sans condition, toutes.",
+    "sum": "Les lignes additionnées remplissent ces conditions ; sans condition, toutes.",
+    "read": "La première ligne qui remplit ces conditions ; sans condition, la première venue.",
+    "deletesAll": "Sans condition, elle supprime toutes les lignes de sa table : ajoutez-en une.",
+    "updatesAll": "Sans condition, elle change toutes les lignes de sa table : ajoutez-en une.",
+    "holdsNoRow": "Elle ne supprime encore aucune ligne : aucune n'a {{column}} dans une liste vide. Changez cette condition.",
+    "link": "Lien entre les conditions {{first}} et {{second}}",
+    "group": "Groupe {{number}}",
+    "linkInGroup": "Lien entre les conditions {{first}} et {{second}} du groupe {{group}}",
+    "addToGroup": "Ajouter une condition au groupe",
+    "add": "Ajouter une condition",
+    "groupHint": "Un groupe de conditions, comme des parenthèses : (… {{word}} …)",
+    "addGroup": "Ajouter un groupe",
+    "newGroup": "Un groupe, comme des parenthèses : sa première condition, puis celles qui s'y lient par « {{word}} ».",
+    "updates": "Les lignes qui remplissent ces conditions. Postgres les vérifie dans la requête : il départage deux écritures simultanées.",
+    "deletes": "Les lignes qui remplissent ces conditions, supprimées. Postgres les vérifie dans la requête : il départage deux écritures simultanées.",
+    "levels": "Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."
+  },
+  "column": "Colonne",
+  "comparison": "Comparaison",
+  "chooseColumn": "Choisissez d'abord une colonne.",
+  "noRow": {
+    "update": "Si aucune ligne n'est changée",
+    "goOn": "Continuer",
+    "updateMessage": "Aucune ligne de {{table}} n'a été changée.",
+    "delete": "Si aucune ligne n'est supprimée",
+    "deleteMessage": "Aucune ligne de {{table}} n'a été supprimée.",
+    "read": "Si aucune ligne ne correspond",
+    "goOnEmpty": "Continuer avec une liste vide",
+    "goOnWithout": "Continuer sans ligne",
+    "readMessage": "Aucune ligne de {{table}} ne correspond."
+  },
+  "fail": {
+    "code": "Code",
+    "statusHint": "Un statut HTTP, de 100 à 599 : celui de la réponse d'un workflow HTTP.",
+    "message": "Message"
+  },
+  "kept": {
+    "returned": "Champs rendus",
+    "kept": "Champs gardés",
+    "all": "Tout",
+    "none": "Aucun",
+    "unknown": "Toutes les colonnes : le projet ne dit pas celles de sa table.",
+    "noneReturned": "Aucun champ coché : cochez ceux à rendre. L'écriture ne change pas avant.",
+    "noneKept": "Aucun champ coché : cochez ceux à garder. La lecture ne change pas avant.",
+    "eachRow": "Chaque ligne : <code>{{shape}}</code>",
+    "oneRow": "Une ligne : <code>{{shape}}</code>"
+  },
+  "table": "Table",
+  "transactionHint": "En transaction : ses écritures et ses émissions partent ensemble.",
+  "summed": "Colonne additionnée",
+  "columnValues": "Valeurs",
+  "noColumn": "La table {{table}} n'a pas la colonne {{column}}.",
+  "limit": {
+    "label": "Lignes au plus",
+    "all": "Toutes",
+    "hint": "Le journal du run garde les lignes que l'étape rend. Vide : toutes."
+  },
+  "givesCount": "Elle rend leur nombre : 0 quand aucune ligne ne remplit ses conditions.",
+  "givesTotal": "Elle rend le total de la colonne : 0 quand aucune ligne ne remplit ses conditions.",
+  "payload": "Données envoyées",
+  "match": {
+    "label": "Correspondance",
+    "hint": "Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient."
+  },
+  "origins": {
+    "input": "Entrée",
+    "parameter": "Paramètres",
+    "step": "Étapes",
+    "wait": "Événements reçus",
+    "loop": "Boucle",
+    "variable": "Variables",
+    "module": "Ce fichier"
+  },
+  "fields": {
+    "add": "Ajouter un champ",
+    "name": "Nom du champ",
+    "remove": "Retirer le champ {{name}}",
+    "unnamed": "Donnez d'abord un nom au champ.",
+    "exists": "Ce champ existe déjà."
+  },
+  "columns": {
+    "add": "Ajouter une valeur",
+    "remove": "Retirer la valeur de {{name}}",
+    "exists": "Cette colonne a déjà une valeur."
+  },
+  "comparisonHints": {
+    "ilike": "Sans tenir compte des majuscules."
+  },
+  "conditionHint": "Vraie : Alors ; fausse : Sinon.",
+  "settings": {
+    "unit": "{{name}} : unité",
+    "identifier": "Identifiant",
+    "identifierHint": "Son nom dans le journal ; une étape en méthode change de nom avec ses appels.",
+    "ofFunction": "Les réglages de cette étape sont ceux de sa fonction, dans son fichier.",
+    "attempts": "Essais",
+    "fewer": "Un essai de moins",
+    "more": "Un essai de plus",
+    "attemptsHint": "Combien de fois l'étape est tentée avant d'échouer pour de bon.",
+    "backoff": "Délai entre les essais",
+    "backoffHint": "Doublé à chaque essai.",
+    "onFailure": "Si l'étape échoue encore",
+    "stop": "Arrêter le run",
+    "goOn": "Continuer avec une valeur",
+    "skipWith": "Valeur avec laquelle le run continue",
+    "skipWithHint": "Du code : null, une valeur, une expression.",
+    "duration": "Durée",
+    "timeout": "Délai",
+    "scope": "Portée",
+    "block": "Ce bloc",
+    "run": "Tout le run",
+    "days": "j",
+    "noTimeout": "aucun",
+    "timeoutHint": "Passé ce délai, la valeur est vide (null).",
+    "timeoutHintAbsent": "Passé ce délai, la valeur est vide (null). Vide : il attend sans fin."
+  },
+  "workflow": {
+    "readOnly": "Lecture seule",
+    "rollback": "Défaire ce qui a été fait si le run échoue",
+    "rollbackHint": "Chaque étape terminée lance son « Pour défaire », de la dernière à la première.",
+    "eventInCode": "Cet événement se change dans la vue Code, avec l'entrée du workflow : l'outil ne la lit pas comme tirée de lui.",
+    "unknownEvent": "Cet événement n'est pas dans l'application.",
+    "startedBy": "Lancé par",
+    "otherKinds": "(planifié, une table…, ou écrit en code : il se lit dans la vue Code)",
+    "otherStart": "(une autre sorte de départ s'écrit dans la vue Code)",
+    "input": "Entrée",
+    "inputFields": "Champs de l'entrée",
+    "inputInCode": "Son entrée se modifie dans la vue Code pour l'instant.",
+    "ifFails": "Si le run échoue",
+    "identity": "Identité",
+    "route": "Route",
+    "routePartly": "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. ",
+    "routeHint": "La route se change dans la vue Code, dans ce workflow et dans le contrôleur de son module, qui la sert : changée d'un seul côté, celle que dit la console répondrait 404.",
+    "eventNotIndexed": "L'événement qui le lance n'est pas dans l'index de la branche.",
+    "field": "Champ",
+    "noField": "Aucun champ lu dans son schéma : ouvrez son fichier pour le voir.",
+    "slug": "Slug",
+    "slugHint": "Les runs en cours et le journal connaissent le workflow par lui.",
+    "slugInCode": "Écrit en code : il se lit dans la vue Code.",
+    "name": "Nom",
+    "triggers": {
+      "event": "Un événement",
+      "http": "Une requête HTTP",
+      "manual": "À la main",
+      "unknown": "Une autre sorte de départ"
+    },
+    "lostFields_one": "<event>{{event}}</event> n'a pas le champ <fields>{{fields}}</fields> de <from>{{from}}</from> : le code de ce workflow qui le lit ne se compilera plus. Corrigez-le dans la vue Code.",
+    "lostFields_many": "<event>{{event}}</event> n'a pas les champs <fields>{{fields}}</fields> de <from>{{from}}</from> : le code de ce workflow qui les lit ne se compilera plus. Corrigez-le dans la vue Code.",
+    "lostFields_other": "<event>{{event}}</event> n'a pas les champs <fields>{{fields}}</fields> de <from>{{from}}</from> : le code de ce workflow qui les lit ne se compilera plus. Corrigez-le dans la vue Code.",
+    "form": "Ces réglages s'écrivent dans <form>{{form}}</form>, la forme que suit <file>{{file}}</file>.",
+    "change": "Modifier <event>{{name}}</event>",
+    "inputFromEvent": "L'entrée vient de l'événement <event>{{name}}</event> : ses champs se changent dans son fichier."
+  },
+  "documentation": {
+    "lost": "La documentation tapée pendant la fusion de {{file}} n'a pas pu s'écrire : tapez-la de nouveau.",
+    "formatting": "Mise en forme",
+    "heading": "Titre",
+    "bold": "Gras",
+    "italic": "Italique",
+    "code": "Code",
+    "list": "Liste",
+    "numberedList": "Liste numérotée",
+    "codeBlock": "Bloc de code",
+    "writing": "Écriture…",
+    "source": "Source",
+    "example": "# Ce que fait ce workflow",
+    "preview": "Aperçu",
+    "none": "Pas encore de documentation.",
+    "notInDefine": "Un workflow écrit avec <code>defineWorkflow(…)</code> ne prend pas de documentation : son type n'a pas de <code>description</code>. Pour le documenter, écrivez-le en classe <code>@Workflow(…)</code> dans la vue Code.",
+    "inCode": "Écrite en code : <code>{{code}}</code>. L'aperçu ne la montre pas : modifiez-la dans la vue Code.",
+    "boldText": "gras",
+    "italicText": "italique"
+  },
+  "edits": {
+    "saved": "Modification enregistrée dans le brouillon de {{file}}.",
+    "unformatted": "Écrit sans mise en forme. {{reason}}",
+    "merging": "une fusion est en cours",
+    "failed": "Une modification de {{file}} n'a pas pu s'écrire : {{reason}}",
+    "notRead": "Le fichier se lit encore : réessayez dans un instant.",
+    "stillChanging": "Le code change encore : réessayez dans un instant.",
+    "changedMeanwhile": "Le code a changé pendant la modification : réessayez.",
+    "gone": "Cette partie n'est plus dans le code : il a changé depuis."
+  },
+  "links": {
+    "link": "Lien",
+    "toElement": "Vers un élément du projet",
+    "search": "Chercher un élément du projet",
+    "searchHint": "Chercher un élément",
+    "none": "Aucun élément ne correspond.",
+    "web": "Adresse web…",
+    "text": "texte"
+  },
+  "codeHint": "Entrée commence une ligne ; Ctrl Entrée l'écrit, comme quitter le champ ; Échap remet le code.",
+  "expression": {
+    "none": "Aucune proposition ici.",
+    "openAtValue": "Ouvrir la vue Code à cette valeur",
+    "open": "Ouvrir dans le code"
+  },
+  "writeFailed": "Cette modification n'a pas pu s'écrire : faites-la dans la vue Code."
 }

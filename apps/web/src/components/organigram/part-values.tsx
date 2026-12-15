@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   ANY_FIELD,
@@ -47,7 +48,7 @@ import {
   SettingField,
   useCommit,
   useSelectChoice,
-  WRITE_FAILED,
+  writeFailed,
 } from "#src/components/organigram/part-settings";
 import { parameterValueType, type ValueType } from "#src/components/organigram/value-types";
 import { methodTone } from "#src/components/routes";
@@ -60,6 +61,8 @@ import { menuItem } from "#src/components/ui/menu";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { Textarea } from "#src/components/ui/textarea";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { cn } from "#src/lib/utils";
 
 // The values of a part in its drawer (V3-valeur): the condition of an if, what an emission sends,
@@ -195,15 +198,12 @@ const listInput = (items: readonly (string | number)[]): ValueInput => ({
   expression: `[${items.map((item) => JSON.stringify(item)).join(", ")}]`,
 });
 
-const EMPTY_CHOICES = "Cochez au moins une valeur.";
-const EMPTY_LIST = "Donnez au moins une valeur.";
-
 /** What each way of giving a list asks, under its field. */
 function listHint(mode: Mode, list: ListOf): string | undefined {
-  if (mode === "reference") return "Un nom qui tient une liste.";
-  if (mode === "expression") return 'Une liste, comme ["a", "b"].';
-  if (list === "texts") return "Une valeur par ligne.";
-  return list === "numbers" ? "Un nombre par ligne." : undefined;
+  if (mode === "reference") return i18n.t("parts:value.hints.listName");
+  if (mode === "expression") return i18n.t("parts:value.hints.list");
+  if (list === "texts") return i18n.t("parts:value.hints.texts");
+  return list === "numbers" ? i18n.t("parts:value.hints.numbers") : undefined;
 }
 
 /**
@@ -238,18 +238,18 @@ const startOf = (expected: ValueType | undefined): FixedType | undefined =>
 function fixedTypes(typed: Typed | undefined): { value: FixedType; label: string }[] {
   const own =
     typed === "enum"
-      ? [{ value: "enum" as const, label: "Liste" }]
+      ? [{ value: "enum" as const, label: i18n.t("parts:value.types.enum") }]
       : typed === "date"
-        ? [{ value: "date" as const, label: "Date" }]
+        ? [{ value: "date" as const, label: i18n.t("parts:value.types.date") }]
         : typed === "datetime" || typed === "moment"
-          ? [{ value: typed, label: "Date UTC" }]
+          ? [{ value: typed, label: i18n.t("parts:value.types.utc") }]
           : [];
   return [
     ...own,
-    { value: "text", label: "Texte" },
-    { value: "number", label: "Nombre" },
-    { value: "boolean", label: "Oui ou non" },
-    { value: "null", label: "Rien (null)" },
+    { value: "text", label: i18n.t("parts:value.types.text") },
+    { value: "number", label: i18n.t("parts:value.types.number") },
+    { value: "boolean", label: i18n.t("parts:value.types.boolean") },
+    { value: "null", label: i18n.t("parts:value.types.null") },
   ];
 }
 
@@ -278,27 +278,13 @@ const DATE_OF = /^new Date\(\s*(["'])(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)
 /** What the field of a moment shows of a Date written so; nothing for another expression. */
 const dateField = (code: string) => momentField(DATE_OF.exec(code.trim())?.[2] ?? "");
 
-const MODES: { value: Mode; label: string }[] = [
-  { value: "reference", label: "Référence" },
-  { value: "fixed", label: "Valeur fixe" },
-  { value: "expression", label: "Expression" },
-];
-
-const YES_NO: { value: string; label: string }[] = [
-  { value: "true", label: "Oui" },
-  { value: "false", label: "Non" },
-];
+const MODES: readonly Mode[] = ["reference", "fixed", "expression"];
 
 /** Where a name comes from, as its group in the list of references. */
-const ORIGINS: Record<ScopeName["origin"], string> = {
-  input: "Entrée",
-  parameter: "Paramètres",
-  step: "Étapes",
-  wait: "Événements reçus",
-  loop: "Boucle",
-  variable: "Variables",
-  module: "Ce fichier",
-};
+const ORIGINS: Record<ScopeName["origin"], string> = wordsOf(
+  ["input", "parameter", "step", "wait", "loop", "variable", "module"],
+  (origin) => i18n.t(`parts:origins.${origin}`),
+);
 
 /**
  * The headers an HTTP step often sends. Not Idempotency-Key nor Content-Type: the engine sends
@@ -307,9 +293,6 @@ const ORIGINS: Record<ScopeName["origin"], string> = {
 const HEADERS = ["Accept", "Authorization"];
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-
-const NOT_A_NUMBER = "Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5.";
-const TOO_BIG = "Ce nombre est trop grand : écrivez-le en expression.";
 
 interface Suggestion {
   value: string;
@@ -460,9 +443,11 @@ type Drafts = ReturnType<typeof draftsOf>;
  */
 function numberFrom(typed: string): ValueInput | string {
   const decimal = typed.replace(",", ".");
-  if (!/^-?\d+(?:\.\d+)?$/.test(decimal)) return NOT_A_NUMBER;
+  if (!/^-?\d+(?:\.\d+)?$/.test(decimal)) return i18n.t("parts:value.notANumber");
   const number = Number(decimal);
-  return Math.abs(number) > Number.MAX_SAFE_INTEGER ? TOO_BIG : { fixed: number };
+  return Math.abs(number) > Number.MAX_SAFE_INTEGER
+    ? i18n.t("parts:value.tooBig")
+    : { fixed: number };
 }
 
 /** A list typed one value per line, or why one of them is none. */
@@ -471,7 +456,7 @@ function inputFromLines(type: "texts" | "numbers", lines: string): ValueInput | 
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  if (items.length === 0) return EMPTY_LIST;
+  if (items.length === 0) return i18n.t("parts:value.emptyList");
   if (type === "texts") return listInput(items);
   const numbers: number[] = [];
   for (const item of items) {
@@ -502,7 +487,9 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | string | undefined 
         case "enum":
           return drafts.choice === "" ? undefined : { fixed: drafts.choice };
         case "choices":
-          return drafts.choices.length === 0 ? EMPTY_CHOICES : listInput(drafts.choices);
+          return drafts.choices.length === 0
+            ? i18n.t("parts:value.emptyChoices")
+            : listInput(drafts.choices);
         case "texts":
         case "numbers":
           return inputFromLines(drafts.type, drafts.lines);
@@ -710,6 +697,7 @@ export function ValueEditor({
   onShowCode?: (() => void) | undefined;
   onCommit: (value: ValueInput) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const group = useRef<HTMLDivElement>(null);
   // Written from inside it: when the code reads the value back as another kind, the input it was
@@ -856,10 +844,13 @@ export function ValueEditor({
           {label}
         </label>
         <Segmented
-          label={`${label} : sa sorte`}
+          label={t("value.kindOf", { name: label })}
           size="sm"
           value={mode}
-          options={list === "none" ? MODES.filter((one) => one.value !== "fixed") : MODES}
+          options={MODES.filter((one) => list !== "none" || one !== "fixed").map((value) => ({
+            value,
+            label: t(`value.modes.${value}`),
+          }))}
           disabled={disabled}
           onChange={(next) => {
             setMode(next);
@@ -873,7 +864,7 @@ export function ValueEditor({
           {...field}
           groups={groups}
           value={drafts.reference}
-          placeholder="Choisir une valeur"
+          placeholder={t("value.choose")}
           className="font-mono"
           openOnClick
           onChange={(next) => draft({ reference: next })}
@@ -913,7 +904,7 @@ export function ValueEditor({
               disabled={disabled || busy}
               onClick={() => write(inputFrom("fixed", drafts))}
             >
-              Valider
+              {t("value.confirm")}
             </Button>
           )}
         </div>
@@ -935,7 +926,7 @@ export function ValueEditor({
       {mode === "fixed" && list === undefined && (
         <div className="flex gap-2">
           <Select
-            aria-label={`${label} : son type`}
+            aria-label={t("value.typeOf", { name: label })}
             value={drafts.type}
             disabled={disabled}
             // As wide as the browser makes a list: its longest type, whole, in either font size.
@@ -960,7 +951,7 @@ export function ValueEditor({
               {/* Until one is picked: the list writes nothing of its own. */}
               {drafts.choice === "" && (
                 <option value="" disabled>
-                  Choisir une valeur
+                  {t("value.choose")}
                 </option>
               )}
               {expected?.values?.map((choice) => (
@@ -1013,10 +1004,13 @@ export function ValueEditor({
           )}
           {drafts.type === "boolean" && (
             <Segmented
-              label={`${label} : oui ou non`}
+              label={t("value.yesOrNo", { name: label })}
               size="sm"
               value={drafts.boolean}
-              options={YES_NO}
+              options={[
+                { value: "true", label: t("value.yes") },
+                { value: "false", label: t("value.no") },
+              ]}
               disabled={disabled}
               aria-describedby={field["aria-describedby"]}
               className="self-center"
@@ -1065,19 +1059,35 @@ interface FieldWords {
 }
 
 const FIELD_WORDS: FieldWords = {
-  add: "Ajouter un champ",
-  name: "Nom du champ",
-  takeOff: (name) => `Retirer le champ ${name}`,
-  unnamed: "Donnez d'abord un nom au champ.",
-  exists: "Ce champ existe déjà.",
+  get add() {
+    return i18n.t("parts:fields.add");
+  },
+  get name() {
+    return i18n.t("parts:fields.name");
+  },
+  takeOff: (name) => i18n.t("parts:fields.remove", { name }),
+  get unnamed() {
+    return i18n.t("parts:fields.unnamed");
+  },
+  get exists() {
+    return i18n.t("parts:fields.exists");
+  },
 };
 
 const COLUMN_WORDS: FieldWords = {
-  add: "Ajouter une valeur",
-  name: "Colonne",
-  takeOff: (name) => `Retirer la valeur de ${name}`,
-  unnamed: "Choisissez d'abord une colonne.",
-  exists: "Cette colonne a déjà une valeur.",
+  get add() {
+    return i18n.t("parts:columns.add");
+  },
+  get name() {
+    return i18n.t("parts:column");
+  },
+  takeOff: (name) => i18n.t("parts:columns.remove", { name }),
+  get unnamed() {
+    return i18n.t("parts:chooseColumn");
+  },
+  get exists() {
+    return i18n.t("parts:columns.exists");
+  },
 };
 
 /** Where the focus of a list of fields goes once what it waits for is drawn. */
@@ -1152,6 +1162,7 @@ export function FieldsEditor({
   /** Sets a field, or takes it off (`value` undefined). */
   onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation(["parts", "common"]);
   const id = useId();
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -1228,7 +1239,7 @@ export function FieldsEditor({
       else setRemoving(undefined);
     } catch (failure) {
       console.error(failure);
-      setError(WRITE_FAILED);
+      setError(writeFailed());
       setRemoving(undefined);
     }
   };
@@ -1247,7 +1258,7 @@ export function FieldsEditor({
       </div>
       {hint !== undefined && <p className="-mt-1 text-xs text-muted-foreground">{hint}</p>}
       {fields && "code" in fields ? (
-        <InCode code={fields.code} then="Modifiez-le dans la vue Code." />
+        <InCode code={fields.code} then={t("inCode.it")} />
       ) : (
         <>
           {list.map((field, index) => (
@@ -1309,7 +1320,7 @@ export function FieldsEditor({
                 // Its control follows the field named: it opens again on that of a boolean, a list
                 // of values or a date once the name is one, whatever was typed for another.
                 key={startOf(fieldOf?.(adding.trim())) ?? ""}
-                label={adding.trim() || "Valeur"}
+                label={adding.trim() || t("value.label")}
                 value={undefined}
                 expected={fieldOf?.(adding.trim())}
                 names={names}
@@ -1342,7 +1353,7 @@ export function FieldsEditor({
                 disabled={addBusy || added !== undefined}
                 onClick={cancel}
               >
-                Annuler
+                {t("common:actions.cancel")}
               </Button>
             </div>
           ) : (
@@ -1389,11 +1400,11 @@ const insertSuggestions =
       {
         value: "",
         items: [
-          ...required.map((name) => ({ value: name, hint: "obligatoire" })),
+          ...required.map((name) => ({ value: name, hint: i18n.t("parts:insert.required") })),
           ...others.map((name) => ({ value: name })),
         ],
       },
-      { value: "Remplies par la base", items: filled.map((name) => ({ value: name })) },
+      { value: i18n.t("parts:insert.filled"), items: filled.map((name) => ({ value: name })) },
     ];
   };
 
@@ -1402,15 +1413,21 @@ const insertSuggestions =
  * take. The database refuses a row without them; only TypeScript said so, in the Code view.
  */
 function InsertHint({ missing }: { missing: readonly string[] }) {
+  const { t } = useTranslation("parts");
   return (
     <>
       {missing.length > 0 && (
         <span className="block font-medium text-amber-800 dark:text-amber-400">
-          {missing.length === 1 ? "Obligatoire, sans valeur : " : "Obligatoires, sans valeur : "}
-          <span className="font-mono">{missing.join(", ")}</span>.
+          <Trans
+            t={t}
+            count={missing.length}
+            i18nKey="insert.missing"
+            values={{ fields: missing.join(", ") }}
+            components={{ fields: <span className="font-mono" /> }}
+          />
         </span>
       )}
-      Les autres colonnes prennent leur valeur par défaut, ou null.
+      {t("insert.others")}
     </>
   );
 }
@@ -1454,11 +1471,16 @@ function RequestValues({
   places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   if (request.code !== undefined) {
     return (
       <p className="text-xs text-muted-foreground">
-        Ses options sont écrites en code :{" "}
-        <code className="font-mono break-all">{request.code}</code>. Modifiez-les dans la vue Code.
+        <Trans
+          t={t}
+          i18nKey="request.inCode"
+          values={{ code: request.code }}
+          components={{ code: <code className="font-mono break-all" /> }}
+        />
       </p>
     );
   }
@@ -1468,13 +1490,13 @@ function RequestValues({
     <div className="flex flex-col gap-4">
       {request.methodCode !== undefined ? (
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Méthode</span>
-          <InCode code={request.methodCode} then="Modifiez-la dans la vue Code." />
+          <span className="text-xs font-medium text-muted-foreground">{t("request.method")}</span>
+          <InCode code={request.methodCode} then={t("inCode.method")} />
         </div>
       ) : (
         // Picked in the list, written at once; a method written outside it shows as it is.
         <ChoiceSelect
-          label="Méthode"
+          label={t("request.method")}
           value={request.method}
           options={METHODS}
           disabled={disabled}
@@ -1484,7 +1506,7 @@ function RequestValues({
         />
       )}
       <ValueEditor
-        label="Adresse"
+        label={t("request.address")}
         value={request.url}
         names={names}
         inputFields={inputFields}
@@ -1493,7 +1515,7 @@ function RequestValues({
         onCommit={(url) => onEdit({ kind: "request", ...part, url })}
       />
       <FieldsOrJson
-        label="En-têtes"
+        label={t("request.headers")}
         written={request.headers}
         words={WHOLE_WORDS.headers}
         editor={{
@@ -1515,7 +1537,7 @@ function RequestValues({
         onWrite={(value) => onEdit({ kind: "whole", ...part, in: "headers", value })}
       />
       <FieldsOrJson
-        label="Corps"
+        label={t("request.body")}
         written={request.body}
         words={WHOLE_WORDS.body}
         editor={{
@@ -1536,7 +1558,13 @@ function RequestValues({
 
 type Side = "fields" | "json";
 const SIDES: { value: Side; label: string; icon: ReactNode }[] = [
-  { value: "fields", label: "Champs", icon: <List aria-hidden /> },
+  {
+    value: "fields",
+    get label() {
+      return i18n.t("parts:whole.fields");
+    },
+    icon: <List aria-hidden />,
+  },
   { value: "json", label: "JSON", icon: <Braces aria-hidden /> },
 ];
 
@@ -1553,30 +1581,18 @@ interface WholeWords {
 }
 
 const WHOLE_WORDS = {
-  body: {
-    sides: "Édition du corps",
-    notFields: "Le corps n'est pas écrit champ par champ : modifiez-le en JSON.",
-    takes: "Un objet, une liste ou une valeur, avec des références.",
-    empty: "la requête n'envoie pas de corps",
-  },
-  headers: {
-    sides: "Édition des en-têtes",
-    notFields: "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les en JSON.",
-    takes: "Un objet des en-têtes et de leurs valeurs, avec des références.",
-    empty: "la requête n'en envoie pas",
-  },
-  payload: {
-    sides: "Édition des données envoyées",
-    notFields: "Ces données ne sont pas écrites champ par champ : modifiez-les en JSON.",
-    takes: "Un objet des champs de l'événement, avec des références.",
-    empty: "l'Émettre envoie un objet vide",
-  },
-  match: {
-    sides: "Édition de la correspondance",
-    notFields: "Cette correspondance n'est pas écrite champ par champ : modifiez-la en JSON.",
-    takes: "Un objet des champs de l'événement attendu, avec des références.",
-    empty: "le run reprend avec le premier événement qui vient",
-  },
+  body: wordsOf(["sides", "notFields", "takes", "empty"], (word) =>
+    i18n.t(`parts:whole.body.${word}`),
+  ),
+  headers: wordsOf(["sides", "notFields", "takes", "empty"], (word) =>
+    i18n.t(`parts:whole.headers.${word}`),
+  ),
+  payload: wordsOf(["sides", "notFields", "takes", "empty"], (word) =>
+    i18n.t(`parts:whole.payload.${word}`),
+  ),
+  match: wordsOf(["sides", "notFields", "takes", "empty"], (word) =>
+    i18n.t(`parts:whole.match.${word}`),
+  ),
 } satisfies Record<string, WholeWords>;
 
 /** A group of fields as the reader gives it: field by field, in code, or as one value. */
@@ -1633,6 +1649,7 @@ function FieldsOrJson({
   /** Writes the whole group, or takes it off (`null`). */
   onWrite: (value: ValueInput | null) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const [side, setSide] = useState<Side>(() =>
     written === undefined || "fields" in written ? "fields" : "json",
@@ -1655,7 +1672,7 @@ function FieldsOrJson({
         <p className="text-xs text-muted-foreground">{words.notFields}</p>
       ) : (
         <WholeCode
-          label={`${label} en JSON`}
+          label={t("whole.asJson", { name: label })}
           written={written}
           words={words}
           disabled={editor.disabled}
@@ -1688,6 +1705,7 @@ function WholeCode({
   complete: Complete | undefined;
   onWrite: (value: ValueInput | null) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const current = wholeText(written);
   const [draft, setDraft] = useState(current);
@@ -1729,8 +1747,7 @@ function WholeCode({
       />
       {!disabled && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          {words.takes} Entrée commence une ligne ; Ctrl Entrée l'écrit, comme quitter le champ ;
-          vide, {words.empty}.
+          {t("whole.hint", { takes: words.takes, empty: words.empty })}
         </FieldDescription>
       )}
       <FieldError id={`${id}-error`} className="text-xs">
@@ -1747,7 +1764,7 @@ const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
 function inputLabel(input: StepInput, index: number) {
   return input.name !== undefined && PLAIN_NAME.test(input.name)
     ? input.name
-    : `Entrée ${index + 1}`;
+    : i18n.t("parts:inputs.numbered", { number: index + 1 });
 }
 
 /** The parameter as the method writes it, when its label does not say it: its type, its pattern. */
@@ -1755,15 +1772,21 @@ function inputHint(input: StepInput): ReactNode {
   if (input.name !== undefined && !PLAIN_NAME.test(input.name)) {
     const written = input.type === undefined ? input.name : `${input.name}: ${input.type}`;
     return (
-      <>
-        Paramètre <code className="font-mono">{written}</code>
-      </>
+      <Trans
+        ns="parts"
+        i18nKey="inputs.parameter"
+        values={{ written }}
+        components={{ code: <code className="font-mono" /> }}
+      />
     );
   }
   return input.type === undefined ? undefined : (
-    <>
-      Type <code className="font-mono">{input.type}</code>
-    </>
+    <Trans
+      ns="parts"
+      i18nKey="inputs.type"
+      values={{ type: input.type }}
+      components={{ code: <code className="font-mono" /> }}
+    />
   );
 }
 
@@ -1792,20 +1815,19 @@ function CallInputs({
   places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
-        Entrées
+        {t("inputs.title")}
       </h3>
       {"code" in inputs ? (
-        <InCode code={inputs.code} then="Modifiez-les dans la vue Code." />
+        <InCode code={inputs.code} then={t("inCode.them")} />
       ) : (
         <>
           {ofFunction && inputs.values.every((input) => input.name === undefined) && (
-            <p className="-mt-1 text-xs text-muted-foreground">
-              Par leur place : les noms des paramètres sont dans le fichier de la fonction.
-            </p>
+            <p className="-mt-1 text-xs text-muted-foreground">{t("inputs.byPlace")}</p>
           )}
           {inputs.values.map((input, index) => (
             <div key={index} data-input={index} className="rounded-md border p-2">
@@ -1841,13 +1863,11 @@ const inputOfValue = (value: Value): ValueInput =>
       ? { fixed: value.fixed }
       : { expression: value.code };
 
-const SYMBOLS = Object.values(DB_SYMBOLS);
-const OPERATOR_OF = new Map(
-  (Object.entries(DB_SYMBOLS) as [DbOperator, string][]).map(([operator, symbol]) => [
-    symbol,
-    operator,
-  ]),
-);
+const OPERATORS = Object.keys(DB_SYMBOLS) as DbOperator[];
+/** Each comparison as it reads, and the comparison of what is read, in the language shown. */
+const symbols = () => OPERATORS.map((operator) => DB_SYMBOLS[operator]);
+const operatorOf = (symbol: string) =>
+  OPERATORS.find((operator) => DB_SYMBOLS[operator] === symbol);
 /** « Est vide », « n'est pas vide »: no value to give. */
 const NO_VALUE = new Set<DbOperator>(["isNull", "isNotNull"]);
 /**
@@ -1857,7 +1877,9 @@ const NO_VALUE = new Set<DbOperator>(["isNull", "isNotNull"]);
 const OF_THE_COLUMN = new Set<DbOperator>(["eq", "ne", "gt", "gte", "lt", "lte"]);
 /** What a comparison asks of its value, under its field. */
 const VALUE_HINTS: Partial<Record<DbOperator, string>> = {
-  ilike: "Sans tenir compte des majuscules.",
+  get ilike() {
+    return i18n.t("parts:comparisonHints.ilike");
+  },
 };
 /** The control of a value: another one starts afresh. */
 const keyOfControl = (expected: ValueType | undefined, list: ListOf | undefined) =>
@@ -1879,13 +1901,9 @@ function valueAcross(from: DbOperator, to: DbOperator, value: Value): ValueInput
 }
 
 /** « et », « ou »: how the conditions of a level hold together, as the drawer offers it. */
-const JOINERS = Object.values(DB_CONNECTIVES);
-const CONNECTIVE_OF = new Map(
-  (Object.entries(DB_CONNECTIVES) as [DbConnective, string][]).map(([connective, word]) => [
-    word,
-    connective,
-  ]),
-);
+const CONNECTIVES = ["and", "or"] as const satisfies DbConnective[];
+const connectiveOf = (word: string) =>
+  CONNECTIVES.find((connective) => DB_CONNECTIVES[connective] === word);
 const OTHER: Record<DbConnective, DbConnective> = { and: "or", or: "and" };
 
 /** A condition on its way: its column and its comparison, then its value, written with it. */
@@ -1931,6 +1949,7 @@ function WhereEditor({
   places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation(["parts", "common"]);
   const id = useId();
   const addButton = useRef<HTMLButtonElement>(null);
   // Once a condition is written or taken off, the focus goes back to the button, not to the page.
@@ -2009,7 +2028,7 @@ function WhereEditor({
       if (why === undefined) refocus.current = true;
     } catch (failure) {
       console.error(failure);
-      setError(WRITE_FAILED);
+      setError(writeFailed());
     } finally {
       setWriting(false);
     }
@@ -2028,11 +2047,11 @@ function WhereEditor({
       label={label}
       hideLabel
       value={DB_CONNECTIVES[held]}
-      options={JOINERS}
+      options={CONNECTIVES.map((connective) => DB_CONNECTIVES[connective])}
       disabled={disabled || busy}
       className="w-20"
-      title="Et : les deux conditions ; ou : l'une ou l'autre. Les liens d'un même niveau changent ensemble."
-      onChoose={(word) => link(CONNECTIVE_OF.get(word) ?? held, group)}
+      title={t("filter.linkHint")}
+      onChoose={(word) => link(connectiveOf(word) ?? held, group)}
     />
   );
   const conditionRow = (
@@ -2065,7 +2084,7 @@ function WhereEditor({
       <div data-condition={index} className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex items-start gap-2">
           <ChoiceSelect
-            label="Colonne"
+            label={t("column")}
             value={column}
             options={columns}
             disabled={disabled || busy}
@@ -2075,16 +2094,16 @@ function WhereEditor({
             }
           />
           <ChoiceSelect
-            label="Comparaison"
+            label={t("comparison")}
             value={symbol}
-            options={SYMBOLS}
+            options={symbols()}
             disabled={disabled || busy}
             className="w-36"
-            onChoose={(next) => compare(OPERATOR_OF.get(next) ?? condition.operator)}
+            onChoose={(next) => compare(operatorOf(next) ?? condition.operator)}
           />
           {!readOnly && removable && (
             <IconButton
-              label={`Retirer la condition sur ${column}`}
+              label={t("filter.remove", { column })}
               className="mt-5"
               disabled={disabled || busy}
               onClick={() => void takeOff(index, group)}
@@ -2127,7 +2146,7 @@ function WhereEditor({
             disabled={busy}
             onClick={() => setChoosing(undefined)}
           >
-            Annuler
+            {t("common:actions.cancel")}
           </Button>
         )}
       </div>
@@ -2147,7 +2166,7 @@ function WhereEditor({
     });
     /** Writes the condition, with its value or none; says why it could not be. */
     const write = async (typed?: ValueInput) => {
-      if (state.column.trim() === "") return "Choisissez d'abord une colonne.";
+      if (state.column.trim() === "") return t("chooseColumn");
       setWriting(true);
       try {
         const why = await onEdit({ kind: "where", ...part, ...place, condition: condition(typed) });
@@ -2164,14 +2183,13 @@ function WhereEditor({
       <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
         {state.into === "new" && (
           <p className="text-xs text-muted-foreground">
-            Un groupe, comme des parenthèses : sa première condition, puis celles qui s'y lient par
-            « {DB_CONNECTIVES[OTHER[connective]]} ».
+            {t("filter.newGroup", { word: DB_CONNECTIVES[OTHER[connective]] })}
           </p>
         )}
         <div className="flex items-center gap-2">
           {columns.length > 0 ? (
             <Select
-              aria-label="Colonne"
+              aria-label={t("column")}
               value={state.column}
               disabled={busy}
               wrapperClassName="w-full"
@@ -2183,8 +2201,8 @@ function WhereEditor({
             </Select>
           ) : (
             <Input
-              aria-label="Colonne"
-              placeholder="Colonne"
+              aria-label={t("column")}
+              placeholder={t("column")}
               value={state.column}
               readOnly={busy}
               className="font-mono"
@@ -2192,18 +2210,18 @@ function WhereEditor({
             />
           )}
           <Select
-            aria-label="Comparaison"
+            aria-label={t("comparison")}
             value={DB_SYMBOLS[state.operator]}
             disabled={busy}
             wrapperClassName="w-36"
             onChange={(event) =>
               setAdding({
                 ...state,
-                operator: OPERATOR_OF.get(event.target.value) ?? state.operator,
+                operator: operatorOf(event.target.value) ?? state.operator,
               })
             }
           >
-            {SYMBOLS.map((symbol) => (
+            {symbols().map((symbol) => (
               <option key={symbol}>{symbol}</option>
             ))}
           </Select>
@@ -2220,17 +2238,17 @@ function WhereEditor({
                 setError(await write());
               } catch (failure) {
                 console.error(failure);
-                setError(WRITE_FAILED);
+                setError(writeFailed());
               }
             }}
           >
-            Ajouter la condition
+            {t("filter.addThis")}
           </Button>
         ) : (
           <ValueEditor
             // It opens on the control of the column chosen, whatever was typed for another.
             key={keyOfControl(expected, list)}
-            label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
+            label={`${state.column.trim() || t("column")} ${DB_SYMBOLS[state.operator]}`}
             value={undefined}
             expected={expected}
             list={list}
@@ -2257,7 +2275,7 @@ function WhereEditor({
             refocus.current = true;
           }}
         >
-          Annuler
+          {t("common:actions.cancel")}
         </Button>
       </div>
     );
@@ -2267,57 +2285,57 @@ function WhereEditor({
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
-        Où
+        {t("filter.title")}
       </h3>
       <p className="-mt-1 text-xs text-muted-foreground">
         {writes
-          ? `Les lignes qui remplissent ces conditions${operation === "delete" ? ", supprimées" : ""}. Postgres les vérifie dans la requête : il départage deux écritures simultanées.`
+          ? t(operation === "delete" ? "filter.deletes" : "filter.updates")
           : operation === "list"
-            ? "Les lignes qui remplissent ces conditions ; sans condition, toutes."
+            ? t("filter.list")
             : operation === "count"
-              ? "Les lignes comptées remplissent ces conditions ; sans condition, toutes."
+              ? t("filter.count")
               : operation === "sum"
-                ? "Les lignes additionnées remplissent ces conditions ; sans condition, toutes."
-                : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
-        {items.length > 1 &&
-          " Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."}
+                ? t("filter.sum")
+                : t("filter.read")}
+        {items.length > 1 && ` ${t("filter.levels")}`}
       </p>
       {/* An update added from the menu starts so: it changes no row before a column is given. */}
       {writes && items.length === 0 && "conditions" in where && (
         <p className="flex items-start gap-1.5 text-xs text-status-waiting">
           <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-          {operation === "delete"
-            ? "Sans condition, elle supprime toutes les lignes de sa table : ajoutez-en une."
-            : "Sans condition, elle change toutes les lignes de sa table : ajoutez-en une."}
+          {operation === "delete" ? t("filter.deletesAll") : t("filter.updatesAll")}
         </p>
       )}
       {holdsNoRow && first && !("connective" in first) && (
         <p className="text-xs text-muted-foreground">
-          Elle ne supprime encore aucune ligne : aucune n'a {first.column} dans une liste vide.
-          Changez cette condition.
+          {t("filter.holdsNoRow", { column: first.column })}
         </p>
       )}
       {"code" in where ? (
-        <InCode code={where.code} then="Modifiez-les dans la vue Code." />
+        <InCode code={where.code} then={t("inCode.them")} />
       ) : (
         <>
           {items.map((item, at) => (
             <Fragment key={at}>
-              {at > 0 && joiner(`Lien entre les conditions ${at} et ${at + 1}`, connective)}
+              {at > 0 && joiner(t("filter.link", { first: at, second: at + 1 }), connective)}
               {"connective" in item ? (
                 <div
                   role="group"
-                  aria-label={`Groupe ${groupNumbers[at]}`}
+                  aria-label={t("filter.group", { number: groupNumbers[at] })}
                   className="flex flex-col gap-2 rounded-md border border-l-4 border-l-primary/40 p-2"
                 >
                   <span aria-hidden className="text-xs font-medium text-muted-foreground">
-                    Groupe {groupNumbers[at]}
+                    {t("filter.group", { number: groupNumbers[at] })}
                   </span>
                   {item.conditions.map((condition, index) => (
                     <Fragment key={index}>
                       {index > 0 &&
                         joiner(
-                          `Lien entre les conditions ${index} et ${index + 1} du groupe ${groupNumbers[at]}`,
+                          t("filter.linkInGroup", {
+                            first: index,
+                            second: index + 1,
+                            group: groupNumbers[at],
+                          }),
                           item.connective,
                           at,
                         )}
@@ -2339,7 +2357,7 @@ function WhereEditor({
                           disabled={disabled || busy}
                           onClick={() => start(at)}
                         >
-                          <Plus aria-hidden /> Ajouter une condition au groupe
+                          <Plus aria-hidden /> {t("filter.addToGroup")}
                         </Button>
                       )}
                 </div>
@@ -2359,17 +2377,17 @@ function WhereEditor({
                     disabled={disabled || busy}
                     onClick={() => start()}
                   >
-                    <Plus aria-hidden /> Ajouter une condition
+                    <Plus aria-hidden /> {t("filter.add")}
                   </Button>
                   {items.length > 0 && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      title={`Un groupe de conditions, comme des parenthèses : (… ${DB_CONNECTIVES[OTHER[connective]]} …)`}
+                      title={t("filter.groupHint", { word: DB_CONNECTIVES[OTHER[connective]] })}
                       disabled={disabled || busy}
                       onClick={() => start("new")}
                     >
-                      <Plus aria-hidden /> Ajouter un groupe
+                      <Plus aria-hidden /> {t("filter.addGroup")}
                     </Button>
                   )}
                 </div>
@@ -2397,6 +2415,7 @@ function NoRowSettings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const { noRow, operation } = database;
   // What the client of a route reads: the engine's own message is in English and says nothing of
   // the row (test of 2026-12-13, J20). Changed in « Message » below.
@@ -2404,23 +2423,23 @@ function NoRowSettings({
   const { label, go, status, message } =
     operation === "update"
       ? {
-          label: "Si aucune ligne n'est changée",
-          go: "Continuer",
+          label: t("noRow.update"),
+          go: t("noRow.goOn"),
           status: 409,
-          message: `Aucune ligne de ${table} n'a été changée.`,
+          message: t("noRow.updateMessage", { table }),
         }
       : operation === "delete"
         ? {
-            label: "Si aucune ligne n'est supprimée",
-            go: "Continuer",
+            label: t("noRow.delete"),
+            go: t("noRow.goOn"),
             status: 404,
-            message: `Aucune ligne de ${table} n'a été supprimée.`,
+            message: t("noRow.deleteMessage", { table }),
           }
         : {
-            label: "Si aucune ligne ne correspond",
-            go: operation === "list" ? "Continuer avec une liste vide" : "Continuer sans ligne",
+            label: t("noRow.read"),
+            go: operation === "list" ? t("noRow.goOnEmpty") : t("noRow.goOnWithout"),
             status: 404,
-            message: `Aucune ligne de ${table} ne correspond.`,
+            message: t("noRow.readMessage", { table }),
           };
   return (
     <div className="flex flex-col gap-4">
@@ -2429,7 +2448,7 @@ function NoRowSettings({
         value={noRow ? "fail" : "go"}
         options={[
           { value: "go", label: go },
-          { value: "fail", label: "Échouer" },
+          { value: "fail", label: t("kinds.fail") },
         ]}
         disabled={disabled}
         onChange={(next) =>
@@ -2443,18 +2462,18 @@ function NoRowSettings({
       {noRow && (
         <>
           <SettingField
-            label="Code"
+            label={t("fail.code")}
             value={noRow.status === undefined ? undefined : String(noRow.status)}
             asCode={noRow.asCode?.status}
             inputMode="numeric"
-            hint="Un statut HTTP, de 100 à 599 : celui de la réponse d'un workflow HTTP."
+            hint={t("fail.statusHint")}
             disabled={disabled}
             onCommit={(next) =>
               onEdit({ kind: "no-row", ...part, fail: { status: integer(next) } })
             }
           />
           <SettingField
-            label="Message"
+            label={t("fail.message")}
             value={noRow.message}
             asCode={noRow.asCode?.message}
             disabled={disabled}
@@ -2499,6 +2518,7 @@ function KeptFields({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const [error, setError] = useState<string>();
   // « Aucun »: nothing checked, nothing written yet.
@@ -2516,9 +2536,9 @@ function KeptFields({
     return (
       <div className="flex flex-col gap-1">
         <span className="text-xs font-medium text-muted-foreground">
-          {writes ? "Champs rendus" : "Champs gardés"}
+          {writes ? t("kept.returned") : t("kept.kept")}
         </span>
-        <InCode code={kept.code} then="Modifiez-les dans la vue Code." />
+        <InCode code={kept.code} then={t("inCode.them")} />
       </div>
     );
   }
@@ -2568,7 +2588,7 @@ function KeptFields({
     >
       <div className="flex items-center gap-2">
         <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-          {writes ? "Champs rendus" : "Champs gardés"}
+          {writes ? t("kept.returned") : t("kept.kept")}
         </span>
         {!readOnly && shown.length > 0 && (
           <span className="ml-auto flex items-center gap-1">
@@ -2578,7 +2598,7 @@ function KeptFields({
               disabled={locked || (kept === undefined && !none)}
               onClick={() => void write(columns)}
             >
-              Tout
+              {t("kept.all")}
             </Button>
             <Button
               variant="link"
@@ -2586,7 +2606,7 @@ function KeptFields({
               disabled={locked || none}
               onClick={() => setNone(true)}
             >
-              Aucun
+              {t("kept.none")}
             </Button>
           </span>
         )}
@@ -2610,20 +2630,22 @@ function KeptFields({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Toutes les colonnes : le projet ne dit pas celles de sa table.
-        </p>
+        <p className="text-xs text-muted-foreground">{t("kept.unknown")}</p>
       )}
       <p id={`${id}-shape`} className="text-xs text-muted-foreground">
         {shape.length > 0 ? (
           <>
-            {many ? "Chaque ligne" : "Une ligne"} :{" "}
-            <code className="font-mono text-foreground">{`{ ${shape.join(", ")} }`}</code>
+            <Trans
+              t={t}
+              i18nKey={many ? "kept.eachRow" : "kept.oneRow"}
+              values={{ shape: `{ ${shape.join(", ")} }` }}
+              components={{ code: <code className="font-mono text-foreground" /> }}
+            />
           </>
         ) : writes ? (
-          "Aucun champ coché : cochez ceux à rendre. L'écriture ne change pas avant."
+          t("kept.noneReturned")
         ) : (
-          "Aucun champ coché : cochez ceux à garder. La lecture ne change pas avant."
+          t("kept.noneKept")
         )}
       </p>
       {error && <FieldError>{error}</FieldError>}
@@ -2672,6 +2694,7 @@ function DatabaseValues({
   places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const insert = database.operation === "insert";
   const writes = insert || database.operation === "update" || database.operation === "delete";
   // A count or a total gives a number, whatever the rows: no row to keep, no failure for want of one.
@@ -2696,7 +2719,7 @@ function DatabaseValues({
           // Picked in the list, written at once: its query names it, the old one is no longer
           // imported when nothing reads it.
           <ChoiceSelect
-            label="Table"
+            label={t("table")}
             value={table}
             options={choices.map((choice) => choice.name)}
             disabled={disabled}
@@ -2716,20 +2739,18 @@ function DatabaseValues({
           />
         ) : (
           <>
-            <span className="text-xs font-medium text-muted-foreground">Table</span>
+            <span className="text-xs font-medium text-muted-foreground">{t("table")}</span>
             <span className="font-mono text-sm">{table}</span>
           </>
         )}
         {transaction && writes && (
-          <p className="text-xs text-muted-foreground">
-            En transaction : ses écritures et ses émissions partent ensemble.
-          </p>
+          <p className="text-xs text-muted-foreground">{t("transactionHint")}</p>
         )}
       </div>
       {database.operation === "sum" && (
         // The columns of numbers of its table; one written otherwise shows as the code names it.
         <ChoiceSelect
-          label="Colonne additionnée"
+          label={t("summed")}
           value={database.summed}
           options={tables?.find((known) => known.local === database.table.local)?.numbers ?? []}
           disabled={disabled || readOnly}
@@ -2755,7 +2776,7 @@ function DatabaseValues({
       )}
       {database.values && (
         <FieldsEditor
-          label="Valeurs"
+          label={t("columnValues")}
           fields={database.values}
           known={columns}
           startEmpty
@@ -2765,9 +2786,7 @@ function DatabaseValues({
             columns.length === 0
               ? undefined
               : (name) =>
-                  columns.includes(name)
-                    ? undefined
-                    : `La table ${table} n'a pas la colonne ${name}.`
+                  columns.includes(name) ? undefined : t("noColumn", { table, column: name })
           }
           fieldOf={columnType}
           words={COLUMN_WORDS}
@@ -2782,11 +2801,11 @@ function DatabaseValues({
       )}
       {database.operation === "list" && (
         <SettingField
-          label="Lignes au plus"
+          label={t("limit.label")}
           value={database.limit === undefined ? undefined : String(database.limit)}
-          placeholder="Toutes"
+          placeholder={t("limit.all")}
           inputMode="numeric"
-          hint="Le journal du run garde les lignes que l'étape rend. Vide : toutes."
+          hint={t("limit.hint")}
           disabled={disabled || readOnly}
           onCommit={(next) =>
             onEdit({ kind: "limit", ...part, limit: next === "" ? undefined : integer(next) })
@@ -2798,9 +2817,7 @@ function DatabaseValues({
       )}
       {aggregate && (
         <p className="text-xs text-muted-foreground">
-          {database.operation === "count"
-            ? "Elle rend leur nombre : 0 quand aucune ligne ne remplit ses conditions."
-            : "Elle rend le total de la colonne : 0 quand aucune ligne ne remplit ses conditions."}
+          {database.operation === "count" ? t("givesCount") : t("givesTotal")}
         </p>
       )}
       {database.returned !== undefined && (
@@ -2880,6 +2897,7 @@ export function PartValues({
   /** The code of a database step's method, shown in place of the form of its query. */
   queryCode?: ReactNode;
 }) {
+  const { t } = useTranslation("parts");
   const offset = placeOfValues(node);
   // The inputs of a step are given where it is called; an HTTP step's request and a database
   // step's query read the names of its method, its parameters among them, and what run has at
@@ -2898,11 +2916,11 @@ export function PartValues({
     case "if":
       return node.test ? (
         <ValueEditor
-          label="Condition"
+          label={t("drawer.condition")}
           value={node.test}
           names={names}
           inputFields={inputFields}
-          hint="Vraie : Alors ; fausse : Sinon."
+          hint={t("conditionHint")}
           disabled={disabled}
           {...placed(context, (value) => ({ kind: "condition", ...part, value }))}
           onCommit={(value) => onEdit({ kind: "condition", ...part, value })}
@@ -2911,7 +2929,7 @@ export function PartValues({
     case "emit":
       return (
         <FieldsOrJson
-          label="Données envoyées"
+          label={t("payload")}
           written={node.payload}
           words={WHOLE_WORDS.payload}
           editor={{
@@ -2936,7 +2954,7 @@ export function PartValues({
     case "wait":
       return (
         <FieldsOrJson
-          label="Correspondance"
+          label={t("match.label")}
           written={node.match}
           words={WHOLE_WORDS.match}
           editor={{
@@ -2944,7 +2962,7 @@ export function PartValues({
             fieldOf: (name) => context.eventField?.(node, name),
             names,
             inputFields,
-            hint: "Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient.",
+            hint: t("match.hint"),
             readOnly,
             disabled,
             ...fieldsPlaced(context, part, "match"),

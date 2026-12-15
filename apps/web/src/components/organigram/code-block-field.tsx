@@ -1,5 +1,6 @@
 import type { Edit } from "@repo/element-index";
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ExpressionField } from "#src/components/organigram/expression-field";
 import { type MakeEdit, useCommit } from "#src/components/organigram/part-settings";
@@ -26,6 +27,7 @@ export function CodeBlockField({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const [draft, setDraft] = useState(current);
   const { error, setError, commit, putBack, fieldProps } = useCommit<string>({
@@ -38,12 +40,12 @@ export function CodeBlockField({
   return (
     <Field data-invalid={error ? true : undefined} className="gap-1">
       <FieldLabel htmlFor={id} className="text-xs text-muted-foreground">
-        Code
+        {t("kinds.block")}
       </FieldLabel>
       <ExpressionField
         {...field}
         id={id}
-        label="Code"
+        label={t("kinds.block")}
         value={draft}
         statements
         complete={undefined}
@@ -68,8 +70,7 @@ export function CodeBlockField({
       />
       {!disabled && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          Entrée commence une ligne ; Ctrl Entrée l'écrit, comme quitter le champ ; Échap remet le
-          code.
+          {t("codeHint")}
         </FieldDescription>
       )}
       <FieldError id={`${id}-error`} className="text-xs">

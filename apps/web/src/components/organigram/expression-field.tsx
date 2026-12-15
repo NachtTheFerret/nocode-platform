@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 
 import { CodeTokens } from "#src/components/code-text";
 import {
@@ -204,6 +205,7 @@ export function ExpressionField({
   /** Statements, not an expression: read as such to be coloured. */
   statements?: boolean;
 }) {
+  const { t } = useTranslation("parts");
   const own = useId();
   const id = fieldId ?? own;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -302,7 +304,7 @@ export function ExpressionField({
       ) {
         return;
       }
-      if (explicit && answer.items.length === 0) announce("Aucune proposition ici.");
+      if (explicit && answer.items.length === 0) announce(t("expression.none"));
       setOffer({
         typed,
         caret: at,
@@ -609,7 +611,7 @@ export function ExpressionField({
         {onShowCode && (
           <button
             type="button"
-            title="Ouvrir la vue Code à cette valeur"
+            title={t("expression.openAtValue")}
             className={cn(
               textLink,
               "inline-flex h-[18px] items-center gap-1 self-end rounded-sm text-[11.5px] whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
@@ -617,7 +619,7 @@ export function ExpressionField({
             onClick={onShowCode}
           >
             <Code aria-hidden className="size-3.5" />
-            Ouvrir dans le code
+            {t("expression.open")}
           </button>
         )}
       </div>

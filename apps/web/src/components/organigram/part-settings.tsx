@@ -1,6 +1,7 @@
 import type { Edit, OutlineNode } from "@repo/element-index";
 import { Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { renamable } from "#src/components/organigram/outline-words";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -8,6 +9,7 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
 import { cn } from "#src/lib/utils";
 
 // The settings of a part in its drawer (F-tiroirs-controle): what the drawer changes, written in
@@ -31,7 +33,12 @@ const UNITS = [
   { value: "s", label: "s" },
   { value: "m", label: "min" },
   { value: "h", label: "h" },
-  { value: "d", label: "j" },
+  {
+    value: "d",
+    get label() {
+      return i18n.t("parts:settings.days");
+    },
+  },
 ];
 
 /**
@@ -53,9 +60,12 @@ function durationOf(number: string, unit: string) {
  * says what changes it.
  */
 const writtenInCode = (code: string, then: string) => (
-  <>
-    Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
-  </>
+  <Trans
+    ns="parts"
+    i18nKey="inCode.written"
+    values={{ code, next: then }}
+    components={{ code: <code className="font-mono break-all" /> }}
+  />
 );
 
 /** Said of a setting written in code, which the drawer or the tab leaves to the Code view. */
@@ -64,7 +74,7 @@ export function InCode({ code, then }: { code: string; then: string }) {
 }
 
 /** Said when an edit failed without a word from the writer: an error of the console. */
-export const WRITE_FAILED = "Cette modification n'a pas pu s'écrire : faites-la dans la vue Code.";
+export const writeFailed = () => i18n.t("parts:writeFailed");
 
 /** A write on its way, or the one given while it is: what is written, and how. */
 interface Write<T> {
@@ -123,7 +133,7 @@ export function useCommit<T>({
           }
         } catch (failure) {
           console.error(failure);
-          setError(WRITE_FAILED);
+          setError(writeFailed());
         }
         const after: Write<T> | undefined = queued.current;
         queued.current = undefined;
@@ -206,7 +216,7 @@ export function usePendingChoice<Value extends string | boolean>(
         why = await onChange(now);
       } catch (failure) {
         console.error(failure);
-        why = WRITE_FAILED;
+        why = writeFailed();
       }
       now = queued.current;
       queued.current = undefined;
@@ -427,6 +437,7 @@ export function SettingField({
   disabled: boolean;
   onCommit: (next: string) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const written = value === undefined ? asCode : undefined;
   // A setting written as code starts empty: what is typed is a value of its own.
@@ -511,7 +522,7 @@ export function SettingField({
       )}
       {hasHint && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          {written !== undefined && writtenInCode(written, "Une valeur ici le remplace.")}
+          {written !== undefined && writtenInCode(written, t("inCode.replaces"))}
           {written !== undefined && hint !== undefined && " "}
           {hint}
         </FieldDescription>
@@ -546,6 +557,7 @@ function NumberAndUnit({
   disabled,
   onCommit,
 }: DurationProps) {
+  const { t } = useTranslation("parts");
   const id = useId();
   const written = value === undefined ? asCode : undefined;
   const current = value?.trim() ?? "";
@@ -618,7 +630,7 @@ function NumberAndUnit({
           }}
         />
         <Select
-          aria-label={`${label} : unité`}
+          aria-label={t("settings.unit", { name: label })}
           value={drafts.unit}
           disabled={disabled}
           wrapperClassName="w-24 shrink-0"
@@ -638,7 +650,7 @@ function NumberAndUnit({
       </div>
       {hasHint && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          {written !== undefined && writtenInCode(written, "Une valeur ici le remplace.")}
+          {written !== undefined && writtenInCode(written, t("inCode.replaces"))}
           {written !== undefined && hint !== undefined && " "}
           {hint}
         </FieldDescription>
@@ -711,16 +723,17 @@ export function PartSettings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   const named = renamable(node);
   return (
     <>
       <Settings node={node} part={part} disabled={disabled} onEdit={onEdit} />
       {named && (
         <SettingField
-          label="Identifiant"
+          label={t("settings.identifier")}
           value={node.key}
           mono
-          hint="Son nom dans le journal ; une étape en méthode change de nom avec ses appels."
+          hint={t("settings.identifierHint")}
           disabled={disabled}
           onCommit={(name) => onEdit({ kind: "rename", ...part, name })}
         />
@@ -741,26 +754,23 @@ function Settings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const { t } = useTranslation("parts");
   switch (node.kind) {
     case "step": {
       if (node.calls) {
-        return (
-          <p className="text-sm text-muted-foreground">
-            Les réglages de cette étape sont ceux de sa fonction, dans son fichier.
-          </p>
-        );
+        return <p className="text-sm text-muted-foreground">{t("settings.ofFunction")}</p>;
       }
       const skips = node.skipWith !== undefined;
       return (
         <div className="flex flex-col gap-4">
           <SettingField
-            label="Essais"
+            label={t("settings.attempts")}
             value={node.attempts === undefined ? undefined : String(node.attempts)}
             asCode={node.asCode?.attempts}
             placeholder="1"
             inputMode="numeric"
-            stepper={{ min: 1, less: "Un essai de moins", more: "Un essai de plus" }}
-            hint="Combien de fois l'étape est tentée avant d'échouer pour de bon."
+            stepper={{ min: 1, less: t("settings.fewer"), more: t("settings.more") }}
+            hint={t("settings.attemptsHint")}
             disabled={disabled}
             onCommit={(next) =>
               onEdit({
@@ -771,22 +781,22 @@ function Settings({
             }
           />
           <DurationField
-            label="Délai entre les essais"
+            label={t("settings.backoff")}
             value={node.backoff}
             asCode={node.asCode?.backoff}
             placeholder="1s"
-            hint="Doublé à chaque essai."
+            hint={t("settings.backoffHint")}
             disabled={disabled}
             onCommit={(next) =>
               onEdit({ kind: "backoff", ...part, backoff: next === "" ? undefined : next })
             }
           />
           <SettingChoice
-            label="Si l'étape échoue encore"
+            label={t("settings.onFailure")}
             value={skips ? "skip" : "stop"}
             options={[
-              { value: "stop", label: "Arrêter le run" },
-              { value: "skip", label: "Continuer avec une valeur" },
+              { value: "stop", label: t("settings.stop") },
+              { value: "skip", label: t("settings.goOn") },
             ]}
             disabled={disabled}
             onChange={(next) =>
@@ -799,10 +809,10 @@ function Settings({
           />
           {skips && (
             <SettingField
-              label="Valeur avec laquelle le run continue"
+              label={t("settings.skipWith")}
               value={node.skipWith}
               mono
-              hint="Du code : null, une valeur, une expression."
+              hint={t("settings.skipWithHint")}
               disabled={disabled}
               onCommit={(next) => onEdit({ kind: "on-failure", ...part, skipWith: next })}
             />
@@ -813,7 +823,7 @@ function Settings({
     case "sleep":
       return (
         <DurationField
-          label="Durée"
+          label={t("settings.duration")}
           value={node.duration}
           asCode={node.asCode?.duration}
           disabled={disabled}
@@ -824,11 +834,11 @@ function Settings({
       const absent = node.timeout === undefined && node.asCode?.timeout === undefined;
       return (
         <DurationField
-          label="Délai"
+          label={t("settings.timeout")}
           value={node.timeout}
           asCode={node.asCode?.timeout}
-          placeholder="aucun"
-          hint={`Passé ce délai, la valeur est vide (null).${absent ? " Vide : il attend sans fin." : ""}`}
+          placeholder={t("settings.noTimeout")}
+          hint={t(absent ? "settings.timeoutHintAbsent" : "settings.timeoutHint")}
           disabled={disabled}
           onCommit={(next) =>
             onEdit({ kind: "timeout", ...part, timeout: next === "" ? undefined : next })
@@ -840,17 +850,17 @@ function Settings({
       return (
         <div className="flex flex-col gap-4">
           <SettingField
-            label="Code"
+            label={t("fail.code")}
             value={node.status === undefined ? undefined : String(node.status)}
             asCode={node.asCode?.status}
             inputMode="numeric"
-            hint="Un statut HTTP, de 100 à 599 : celui de la réponse d'un workflow HTTP."
+            hint={t("fail.statusHint")}
             disabled={disabled}
             // Only the status: the message stays as the code writes it.
             onCommit={(next) => onEdit({ kind: "failure", ...part, status: integer(next) })}
           />
           <SettingField
-            label="Message"
+            label={t("fail.message")}
             value={node.message}
             asCode={node.asCode?.message}
             disabled={disabled}
@@ -861,11 +871,11 @@ function Settings({
     case "rollback":
       return (
         <SettingChoice
-          label="Portée"
+          label={t("settings.scope")}
           value={node.scope}
           options={[
-            { value: "block", label: "Ce bloc" },
-            { value: "run", label: "Tout le run" },
+            { value: "block", label: t("settings.block") },
+            { value: "run", label: t("settings.run") },
           ]}
           disabled={disabled}
           onChange={(scope) => onEdit({ kind: "scope", ...part, scope })}

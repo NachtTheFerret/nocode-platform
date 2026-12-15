@@ -190,5 +190,6 @@
   "loadFailed": "Les runs n'ont pas pu se charger.",
   "stale": "La relecture a échoué : la liste est montrée telle qu'elle était.",
   "liveFirstPage": "Le direct ne relit que la première page.",
-  "paneWidth": "Largeur du panneau du run"
+  "paneWidth": "Largeur du panneau du run",
+  "copiedId": "Identifiant copié"
 }

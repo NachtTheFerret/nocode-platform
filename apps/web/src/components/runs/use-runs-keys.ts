@@ -1,3 +1,4 @@
+import { i18n } from "#src/i18n/i18n";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 
@@ -26,7 +27,7 @@ export function useRunsKeys({
   useShortcut(KEYMAP.close, onClose, selected !== undefined);
   useShortcut(
     KEYMAP.copy,
-    async () => selected && copyAndAnnounce(selected, "Identifiant copié"),
+    async () => selected && copyAndAnnounce(selected, i18n.t("runs:copiedId")),
     selected !== undefined,
   );
   useShortcut(KEYMAP.newer, onNewer ?? nothing, onNewer !== undefined);

@@ -185,5 +185,6 @@
   "loadFailed": "The runs could not be loaded.",
   "stale": "The runs could not be refreshed: the list is shown as it was.",
   "liveFirstPage": "Live only refreshes the first page.",
-  "paneWidth": "Width of the pane of the run"
+  "paneWidth": "Width of the pane of the run",
+  "copiedId": "Identifier copied"
 }

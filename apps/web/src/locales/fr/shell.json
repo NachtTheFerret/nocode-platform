@@ -148,5 +148,12 @@
       "field": "Nom de l'application"
     }
   },
-  "breadcrumb": "Fil d'Ariane"
+  "breadcrumb": "Fil d'Ariane",
+  "help": {
+    "title": "Aide",
+    "versions": {
+      "name": "Versions",
+      "title": "Comment marchent les versions"
+    }
+  }
 }

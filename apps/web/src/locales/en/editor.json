@@ -595,5 +595,8 @@
     "split": "Side by side",
     "preview": "Preview",
     "parts": "Parts of the workflow"
+  },
+  "rename": {
+    "newName": "New name of {{name}}"
   }
 }

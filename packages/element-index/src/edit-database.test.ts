@@ -668,7 +668,49 @@ describe("the columns a read keeps (« Champs gardés »)", () => {
       refused: "« total cents » n'est pas le nom d'une colonne.",
     });
     expect(apply("mark", kept(["id"]))).toEqual({
-      refused: "Les champs gardés sont ceux d'une lecture.",
+      refused:
+        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+    });
+  });
+});
+
+describe("the columns a write gives back (« Champs rendus », returning)", () => {
+  const kept = (columns: readonly string[] | undefined) => (at: number) =>
+    ({ kind: "kept", at, columns }) as const;
+  const RETURNED = STOCK.split(
+    "await this.db.update(productsTable).set({ status }).where(eq(productsTable.id, orderId));",
+  ).join(
+    "const [markRow] = await this.db.update(productsTable).set({ status }).where(eq(productsTable.id, orderId)).returning();\n    return markRow;",
+  );
+
+  it("reads all of them, those named, or its code, and nothing for a write that gives none back", () => {
+    expect(databaseOf(RETURNED, "mark")).toMatchObject({ operation: "update", returned: "all" });
+    expect(databaseOf(STOCK, "mark")).not.toHaveProperty("returned");
+    const named = RETURNED.split(".returning()").join(".returning({ id: productsTable.id })");
+    expect(databaseOf(named, "mark")?.returned).toEqual(["id"]);
+    const renamed = RETURNED.split(".returning()").join(".returning({ key: productsTable.id })");
+    expect(databaseOf(renamed, "mark")?.returned).toEqual({ code: "{ key: productsTable.id }" });
+  });
+
+  it("gives back the columns chosen in its returning, and all of them again", () => {
+    const two = applied("mark", kept(["status", "id"]), RETURNED);
+    // Longer than its line, a column a line, as the formatter writes them.
+    expect(two).toMatch(
+      /\.returning\(\{\s+status: productsTable\.status,\s+id: productsTable\.id,\s+\}\)/,
+    );
+    expect(databaseOf(two, "mark")?.returned).toEqual(["status", "id"]);
+    const all = applied("mark", kept(undefined), two);
+    expect(all).toContain(".returning()");
+    expect(databaseOf(all, "mark")?.returned).toBe("all");
+  });
+
+  it("refuses a write that gives nothing back, and one that would give no column", () => {
+    expect(apply("mark", kept(["id"]))).toEqual({
+      refused:
+        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+    });
+    expect(apply("mark", kept([]), RETURNED)).toEqual({
+      refused: "Une écriture rend au moins un champ.",
     });
   });
 });
@@ -1291,7 +1333,8 @@ describe("rows counted, and a column totalled, as the writer writes them (test o
       refused: "Un compte ou un total n'écrit pas de colonne.",
     });
     expect(apply("total", (at) => ({ kind: "kept", at, columns: ["id"] }), TOTALLED)).toEqual({
-      refused: "Les champs gardés sont ceux d'une lecture.",
+      refused:
+        "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
     });
   });
 });

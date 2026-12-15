@@ -186,6 +186,12 @@ export interface DbOperation {
    * (a column under another name, `sql`): the code view changes it.
    */
   kept?: string[] | { code: string };
+  /**
+   * A write with `returning`: the columns of each row it gives back, each under its own name
+   * (`returning({ id: t.id })`); `all` for all of them (`returning()`); its code when written
+   * otherwise. Absent when the write gives nothing back.
+   */
+  returned?: "all" | string[] | { code: string };
   /** A read of rows: how many it gives at most (`limit(100)`); none for all of them. */
   limit?: number;
   /** A read of rows: the order of its rows, as code (`desc(t.created_at)`); none for any. */

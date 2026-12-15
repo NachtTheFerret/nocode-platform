@@ -568,6 +568,8 @@ export function dbOperationOf(
   const values = written ? argumentsOf(written)[0] : undefined;
   const select = calls.get("select");
   const selected = select ? argumentsOf(select)[0] : undefined;
+  const returning = calls.get("returning");
+  const back = returning ? argumentsOf(returning)[0] : undefined;
   const limit = calls.get("limit");
   const count = operation === "list" && limit ? source.literal(argumentsOf(limit)[0]) : undefined;
   const order = calls.get("orderBy");
@@ -586,6 +588,13 @@ export function dbOperationOf(
     ...(values ? { values: fieldsOrCode(values, source) } : {}),
     ...(selected && !isAggregate(operation)
       ? { kept: keptOf(selected, local, source) ?? { code: source.of(selected).trim() } }
+      : {}),
+    ...(returning
+      ? {
+          returned: back
+            ? (keptOf(back, local, source) ?? { code: source.of(back).trim() })
+            : "all",
+        }
       : {}),
     ...(aggregate?.operation === "sum" ? { summed: aggregate.column } : {}),
     ...(isCount(count) ? { limit: count } : {}),

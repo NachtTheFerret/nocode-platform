@@ -34,6 +34,7 @@ export function columnsOf(database: DbOperation): string[] {
     for (const field of database.values.fields) named.add(field.name);
   }
   if (Array.isArray(database.kept)) for (const column of database.kept) named.add(column);
+  if (Array.isArray(database.returned)) for (const column of database.returned) named.add(column);
   if (database.summed !== undefined) named.add(database.summed);
   return [...named];
 }

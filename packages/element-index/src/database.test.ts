@@ -154,6 +154,8 @@ describe("the database steps the reader reads", () => {
           { name: "total_cents", value: { kind: "reference", code: "total" } },
         ],
       },
+      // `.returning()`: every column of the row it wrote.
+      returned: "all",
     });
     expect(databaseOf(GENERATED, "reserve")).toEqual({
       operation: "update",
@@ -174,6 +176,7 @@ describe("the database steps the reader reads", () => {
           },
         ],
       },
+      returned: ["id"],
       noRow: { status: 409, message: "Not enough stock" },
     });
   });

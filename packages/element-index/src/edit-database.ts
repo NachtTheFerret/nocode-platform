@@ -69,7 +69,8 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
   }
 }
 
-const KEPT_BY_A_READ = "Les champs gardés sont ceux d'une lecture.";
+const KEPT_BY_A_READ =
+  "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).";
 const LIMIT_OF_A_LIST = "Un nombre de lignes est celui d'une lecture de lignes.";
 const SUMMED_BY_A_TOTAL = "Une colonne additionnée est celle d'un total.";
 
@@ -123,14 +124,19 @@ function setLimit(writer: Writer, edit: Extract<DatabaseEdit, { kind: "limit" }>
  */
 function setKept(writer: Writer, edit: Extract<DatabaseEdit, { kind: "kept" }>) {
   const { database, syntax } = databaseStep(writer, edit.at, edit.undo, KEPT_BY_A_READ);
-  const list = syntax.calls.get("select")?.getChild("ArgList");
-  if ((syntax.operation !== "read" && syntax.operation !== "list") || !list) {
-    refuse(KEPT_BY_A_READ);
-  }
+  const read = syntax.operation === "read" || syntax.operation === "list";
+  const write = ["insert", "update", "delete"].includes(syntax.operation);
+  // A read keeps them in its `select`, a write gives them back in its `returning` (ADR 0019).
+  const list = syntax.calls.get(read ? "select" : "returning")?.getChild("ArgList");
+  if ((!read && !write) || !list) refuse(KEPT_BY_A_READ);
   let written = "";
   if (edit.columns) {
     const columns = [...new Set(edit.columns)];
-    if (columns.length === 0) refuse("Une lecture garde au moins un champ.");
+    if (columns.length === 0) {
+      refuse(
+        read ? "Une lecture garde au moins un champ." : "Une écriture rend au moins un champ.",
+      );
+    }
     for (const column of columns) {
       if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
     }

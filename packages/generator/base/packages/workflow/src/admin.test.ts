@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type SQL, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -966,5 +967,62 @@ describe("the statistics of the admin API (revision 8)", () => {
       { message: head, runs: 2 },
       { message: messages[2], runs: 1 },
     ]);
+  });
+});
+
+describe("the list of the runs of every workflow", () => {
+  /** The SQL `runs` sends to Postgres for `filter`, with its parameters. */
+  async function queryOf(filter: Parameters<ReturnType<typeof createAdmin>["runs"]>[0]) {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const watched = drizzle({
+      client: t.db.$client,
+      logger: { logQuery: (query, params) => sent.push({ query, params }) },
+    });
+    await createAdmin(watched as unknown as typeof t.db).runs(filter);
+    const query = sent.find((entry) => / from "wf"\."runs"/.test(entry.query));
+    if (!query) throw new Error("runs sent no query on wf.runs");
+    return query;
+  }
+
+  interface PlanNode {
+    "Node Type": string;
+    "Relation Name"?: string;
+    "Index Name"?: string;
+    Plans?: PlanNode[];
+  }
+  const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
+
+  /** The plan of a query, the sequential scans set aside: the table is nearly empty here. */
+  async function planOf({ query, params }: { query: string; params: unknown[] }) {
+    const client = await t.db.$client.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local enable_seqscan = off");
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+        `explain (format json) ${query}`,
+        params,
+      );
+      return (rows[0]!["QUERY PLAN"] as { Plan: PlanNode }[])[0]!.Plan;
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
+  }
+
+  // The index on (created_at desc, id desc) gives the order and the next page: without it,
+  // Postgres sorts every run of the app at each page.
+  it("reads its order off an index, a page and the next one, with no sort", async () => {
+    const runs = await (await engine()).trigger("other", {});
+    const first = await planOf(await queryOf({ limit: 20 }));
+    const next = await planOf(await queryOf({ limit: 20, after: runs }));
+    for (const plan of [first, next]) {
+      const nodes = nodesOf(plan);
+      // The next page finds where the last one ended by its id, through the primary key.
+      const scan = nodes.find(
+        (node) => node["Relation Name"] === "runs" && /created_at/.test(node["Index Name"] ?? ""),
+      );
+      expect(scan?.["Node Type"]).toMatch(/^Index (Only )?Scan$/);
+      expect(nodes.map((node) => node["Node Type"])).not.toContain("Sort");
+    }
   });
 });

@@ -9,6 +9,7 @@ import errors from "../locales/en/errors.json";
 import events from "../locales/en/events.json";
 import flow from "../locales/en/flow.json";
 import monitoring from "../locales/en/monitoring.json";
+import parts from "../locales/en/parts.json";
 import projects from "../locales/en/projects.json";
 import repository from "../locales/en/repository.json";
 import requests from "../locales/en/requests.json";
@@ -36,6 +37,7 @@ export const SOURCE_WORDS = {
   events,
   flow,
   monitoring,
+  parts,
   projects,
   repository,
   requests,

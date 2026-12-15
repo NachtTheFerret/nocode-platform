@@ -1,4 +1,4 @@
-export { conditionInWords, type Words } from "./condition";
+export { conditionInWords, type ConditionWords, type Words } from "./condition";
 export { type Constant, constantsOf, type ImportedName, importedNames } from "./constants";
 export {
   checkNewEvent,

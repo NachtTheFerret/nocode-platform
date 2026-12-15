@@ -31,6 +31,8 @@ import {
 } from "lucide-react";
 
 import { CodeChip } from "#src/components/code-text";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { cn } from "#src/lib/utils";
 
 // What the views of a workflow say of each part of its outline (ADR 0019): the organigramme, the
@@ -150,15 +152,10 @@ export function undoesStep(outline: OutlineNode[], target: OutlineNode): boolean
 }
 
 /** What a database step does, in the editor's words (F-tiroirs-donnees). */
-export const DB_OPERATIONS: Record<DbOperation["operation"], string> = {
-  read: "Lire une ligne",
-  list: "Lire des lignes",
-  count: "Compter des lignes",
-  sum: "Additionner une colonne",
-  insert: "Insérer une ligne",
-  update: "Mettre à jour",
-  delete: "Supprimer des lignes",
-};
+export const DB_OPERATIONS = wordsOf(
+  ["read", "list", "count", "sum", "insert", "update", "delete"],
+  (operation) => i18n.t(`parts:database.${operation}`),
+);
 
 /** A comparison of a `where` as it reads: `gte` is `≥`, `ilike` « contient ». */
 export const DB_SYMBOLS: Record<DbOperator, string> = {
@@ -168,14 +165,34 @@ export const DB_SYMBOLS: Record<DbOperator, string> = {
   gte: "≥",
   lt: "<",
   lte: "≤",
-  ilike: "contient",
-  inArray: "est dans",
-  isNull: "est vide",
-  isNotNull: "n'est pas vide",
+  get ilike() {
+    return i18n.t("parts:operators.ilike");
+  },
+  get inArray() {
+    return i18n.t("parts:operators.inArray");
+  },
+  get isNull() {
+    return i18n.t("parts:operators.isNull");
+  },
+  get isNotNull() {
+    return i18n.t("parts:operators.isNotNull");
+  },
 };
 
 /** How the conditions of a `where` hold together, as they read: `or` is « ou ». */
-export const DB_CONNECTIVES: Record<DbConnective, string> = { and: "et", or: "ou" };
+export const DB_CONNECTIVES: Record<DbConnective, string> = wordsOf(["and", "or"], (connective) =>
+  i18n.t(`parts:connectives.${connective}`),
+);
+
+/** A condition of the code in words, in the language shown. */
+export const conditionSaid = (condition: string) =>
+  conditionInWords(
+    condition,
+    wordsOf(
+      ["and", "or", "not", "contains", "containsNot", "empty", "notEmpty", "true", "false"],
+      (word) => i18n.t(`parts:condition.${word}`),
+    ),
+  );
 
 /** The table a database step names: its name in the database, or its variable. */
 export const tableOfStep = (database: DbOperation) => database.tableName ?? database.table.local;
@@ -192,22 +209,24 @@ export function databaseDetail(database: DbOperation) {
   const { where, values } = database;
   const conditions =
     where && "conditions" in where && where.conditions.length > 0
-      ? `où ${where.conditions
-          .map((item) =>
-            "connective" in item
-              ? `(${item.conditions.map(conditionWords).join(` ${DB_CONNECTIVES[item.connective]} `)})`
-              : conditionWords(item),
-          )
-          .join(` ${DB_CONNECTIVES[where.connective]} `)}`
+      ? i18n.t("parts:where", {
+          conditions: where.conditions
+            .map((item) =>
+              "connective" in item
+                ? `(${item.conditions.map(conditionWords).join(` ${DB_CONNECTIVES[item.connective]} `)})`
+                : conditionWords(item),
+            )
+            .join(` ${DB_CONNECTIVES[where.connective]} `),
+        })
       : undefined;
   const count = values && "fields" in values ? values.fields.length : undefined;
   const written =
     database.operation === "insert" && count !== undefined
-      ? `${count} ${count === 1 ? "valeur" : "valeurs"}`
+      ? i18n.t("parts:values", { count })
       : undefined;
   const most =
     database.operation === "list" && database.limit !== undefined
-      ? `${database.limit} au plus`
+      ? i18n.t("parts:atMost", { value: database.limit })
       : undefined;
   // A total names the column it adds up: `chantier_hours.hours`.
   const read =
@@ -223,16 +242,14 @@ export function actionCount(actions: readonly StepAction[]) {
     (total, action) => total + (action.kind === "database" && action.database.noRow ? 2 : 1),
     0,
   );
-  return `${count} action${count > 1 ? "s" : ""}`;
+  return i18n.t("parts:actions.count", { count });
 }
 
 /** « ligne 12 », « lignes 12–18 ». */
 export const lines = (at: Location) =>
-  at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;
-
-/** « de label », « d'Essayer »: « de » before a name, elided before a vowel. */
-export const ofName = (name: string) =>
-  /^[aeiouyàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`;
+  at.line === at.endLine
+    ? i18n.t("parts:line", { line: at.line })
+    : i18n.t("parts:lines", { from: at.line, to: at.endLine });
 
 /**
  * A part with a name of its own to change: a key, or the method of a step (V3: « Identifiant »);
@@ -262,17 +279,19 @@ export function describe(node: OutlineNode): {
       if (node.actions?.length) {
         // It does more than one thing (P11): an HTTP call among them makes it no « Appel HTTP ».
         const [icon, type] =
-          node.does === "transaction" ? [Layers, "Transaction"] : [Code, "Étape de code"];
+          node.does === "transaction"
+            ? [Layers, i18n.t("parts:kinds.transaction")]
+            : [Code, i18n.t("parts:kinds.code")];
         return { icon, type, title: node.key, detail: actionCount(node.actions) };
       }
       const [icon, type] =
         node.does === "http"
-          ? [Globe, "Appel HTTP"]
+          ? [Globe, i18n.t("parts:kinds.http")]
           : node.does === "function"
-            ? [SquareFunction, "Fonction"]
+            ? [SquareFunction, i18n.t("parts:kinds.function")]
             : node.does === "transaction"
-              ? [Layers, "Transaction"]
-              : [Code, "Étape de code"];
+              ? [Layers, i18n.t("parts:kinds.transaction")]
+              : [Code, i18n.t("parts:kinds.code")];
       return { icon, type, title: node.key, ...(node.detail ? { detail: node.detail } : {}) };
     }
     case "sleep": {
@@ -280,7 +299,7 @@ export function describe(node: OutlineNode): {
       const named = node.key !== "sleep";
       return {
         icon: Moon,
-        type: "Dormir",
+        type: i18n.t("parts:kinds.sleep"),
         title: named ? node.key : (node.duration ?? node.key),
         ...(named && node.duration ? { detail: node.duration } : {}),
       };
@@ -290,11 +309,11 @@ export function describe(node: OutlineNode): {
       const named = !node.key.startsWith("wait:");
       return {
         icon: Hourglass,
-        type: "Attendre",
+        type: i18n.t("parts:kinds.wait"),
         title: named ? node.key : (node.event ?? node.key),
         detail: [
           named ? node.event : undefined,
-          node.timeout ? `au plus ${node.timeout}` : undefined,
+          node.timeout ? i18n.t("parts:atMost", { value: node.timeout }) : undefined,
         ]
           .filter(Boolean)
           .join(" · "),
@@ -302,55 +321,68 @@ export function describe(node: OutlineNode): {
     }
     case "try":
       // An ordinary `try` has no key: a group around it names its steps (ADR 0023).
-      return { icon: Shield, type: "Essayer", title: "Essayer" };
+      return { icon: Shield, type: i18n.t("parts:kinds.try"), title: i18n.t("parts:kinds.try") };
     case "group":
-      return { icon: Group, type: "Groupe", title: node.key };
+      return { icon: Group, type: i18n.t("parts:kinds.group"), title: node.key };
     case "emit":
       return {
         icon: Send,
-        type: "Émettre",
-        title: "Émettre",
+        type: i18n.t("parts:kinds.emit"),
+        title: i18n.t("parts:kinds.emit"),
         ...(node.event ? { detail: node.event } : {}),
       };
     case "rollback":
       return {
         icon: Undo2,
-        type: "Défaire",
-        title: node.scope === "run" ? "Défaire tout le run" : "Défaire ce bloc",
+        type: i18n.t("parts:kinds.undo"),
+        title:
+          node.scope === "run" ? i18n.t("parts:kinds.undoRun") : i18n.t("parts:kinds.undoBlock"),
       };
     case "if": {
       // A condition a step reads has that step's key; any other is its sentence (FINAL-RULES 27).
       const key = keyOfCondition(node);
-      const sentence = plain(conditionInWords(node.condition));
+      const sentence = plain(conditionSaid(node.condition));
       return key === undefined
-        ? { icon: Split, type: "Si", title: sentence }
-        : { icon: Split, type: "Si", title: key, detail: `Si ${sentence}` };
+        ? { icon: Split, type: i18n.t("parts:kinds.if"), title: sentence }
+        : {
+            icon: Split,
+            type: i18n.t("parts:kinds.if"),
+            title: key,
+            detail: i18n.t("parts:ifSentence", { sentence }),
+          };
     }
     case "for":
       return node.while === undefined
-        ? { icon: Repeat, type: "Pour chaque", title: "Pour chaque", detail: node.over }
+        ? {
+            icon: Repeat,
+            type: i18n.t("parts:kinds.for"),
+            title: i18n.t("parts:kinds.for"),
+            detail: node.over,
+          }
         : {
             icon: Repeat,
-            type: "Répéter",
-            title: "Répéter",
-            detail: `tant que ${plain(conditionInWords(node.while))}`,
+            type: i18n.t("parts:kinds.repeat"),
+            title: i18n.t("parts:kinds.repeat"),
+            detail: i18n.t("parts:whileSentence", { sentence: plain(conditionSaid(node.while)) }),
           };
     case "fail":
       return {
         icon: OctagonX,
-        type: "Échouer",
-        title: node.status === undefined ? "Échouer" : String(node.status),
-        ...(node.message ? { detail: `« ${node.message} »` } : {}),
+        type: i18n.t("parts:kinds.fail"),
+        title: node.status === undefined ? i18n.t("parts:kinds.fail") : String(node.status),
+        ...(node.message ? { detail: i18n.t("parts:quoted", { text: node.message }) } : {}),
       };
     case "return":
       return {
         icon: CornerDownLeft,
-        type: node.leaves === undefined ? "Rendre" : "Sortir du groupe",
-        title: node.leaves === undefined ? "Rendre" : "Sortir du groupe",
-        detail: node.value || "rien",
+        type:
+          node.leaves === undefined ? i18n.t("parts:kinds.return") : i18n.t("parts:kinds.leave"),
+        title:
+          node.leaves === undefined ? i18n.t("parts:kinds.return") : i18n.t("parts:kinds.leave"),
+        detail: node.value || i18n.t("parts:nothing"),
       };
     case "code":
-      return { icon: Code, type: "Code", title: "Code" };
+      return { icon: Code, type: i18n.t("parts:kinds.block"), title: i18n.t("parts:kinds.block") };
   }
 }
 
@@ -359,23 +391,23 @@ export function endOf(trigger: Trigger): { text: string; title: string } {
   switch (trigger.type) {
     case "http":
       return {
-        text: "Fin · la réponse part",
-        title: "Lancé par HTTP : la réponse est ce que le workflow rend.",
+        text: i18n.t("parts:end.http"),
+        title: i18n.t("parts:end.httpHint"),
       };
     case "event":
       return {
-        text: "Fin · pas de réponse (lancé par un événement)",
-        title: "Lancé par un événement : personne n'attend de réponse.",
+        text: i18n.t("parts:end.event"),
+        title: i18n.t("parts:end.eventHint"),
       };
     case "manual":
       return {
-        text: "Fin · pas de réponse (lancé à la main)",
-        title: "Lancé à la main : ce qu'il rend se lit dans son run.",
+        text: i18n.t("parts:end.manual"),
+        title: i18n.t("parts:end.manualHint"),
       };
     default:
       return {
-        text: "Fin",
-        title: "Son déclencheur n'est pas lu : rien ne dit qui attend sa fin.",
+        text: i18n.t("parts:end.unknown"),
+        title: i18n.t("parts:end.unknownHint"),
       };
   }
 }
@@ -428,7 +460,9 @@ export function stepsIn(nodes: OutlineNode[]): number {
 export function attemptsOf(node: Extract<KeyedNode, { kind: "step" }>) {
   if (node.attempts === undefined || node.attempts <= 1) return undefined;
   const delay = node.backoff?.replace(/^(\d+)(ms|s|m|h|d)$/, "$1 $2");
-  return `${node.attempts} essais${delay ? `, ${delay} puis doublé` : ""}`;
+  return delay
+    ? i18n.t("parts:attemptsDoubled", { count: node.attempts, delay })
+    : i18n.t("parts:attempts", { count: node.attempts });
 }
 
 /** The first line of code a block holds, as it is written. */

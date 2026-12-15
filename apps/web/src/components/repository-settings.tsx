@@ -3,7 +3,9 @@ import {
   commitConventionSchema,
   createRepositorySchema,
   newBranchSchema,
+  REPOSITORY_HOSTS,
   remoteSchema,
+  type RepositoryHost,
   repositoryTokenSchema,
 } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,9 +23,14 @@ import {
   linkRemote,
   replaceRepositoryToken,
   setCommitConvention,
+  setRepositoryHost,
   useGetRepository,
 } from "#src/api/generated/api";
-import type { Project, Repository } from "#src/api/generated/api.schemas";
+import type {
+  Project,
+  Repository,
+  SetRepositoryHostBodyHost,
+} from "#src/api/generated/api.schemas";
 import { errorMessage, FormError } from "#src/components/form";
 import { QueryState } from "#src/components/load-state";
 import { Time } from "#src/components/time";
@@ -76,6 +83,26 @@ export function repositoryRefusal(error: unknown) {
     default:
       return errorMessage(failed);
   }
+}
+
+/** The name of each host, as the page says it. */
+export const HOST_NAMES: Record<RepositoryHost, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  gitea: "Gitea",
+  forgejo: "Forgejo",
+  git: "Serveur git sans interface",
+};
+
+/**
+ * Whether the tool keeps the merge requests of a repository (ADR 0029): with no remote, or a git
+ * server with none of its own. Null while its host is not recognized: it is at the first request.
+ */
+export function keepsMergeRequests(repository: Repository): boolean | null {
+  const remote = repository.remote;
+  if (remote === null) return true;
+  if (remote.host === null) return null;
+  return remote.host.kind === "git";
 }
 
 /** How a project gets its repository, as its fields hold it. */
@@ -316,18 +343,31 @@ export function RepositorySection({ project }: { project: Project }) {
           )
         }
       </QueryState>
-      <EnvironmentBranches project={project} />
+      <EnvironmentBranches project={project} repository={query.data} />
     </section>
   );
 }
 
+/** The environments a promotion moves the branch of (ADR 0029): `dev` to Staging, then to Production. */
+const PROMOTED = new Set(["staging", "production"]);
+
 /**
  * The branch of each environment, and whether it is protected: read here, set in the form of the
- * environment (ADR 0020).
+ * environment (ADR 0020). A branch the repository does not have is said, once its branches are
+ * read: with the executor down, nothing is known of them.
  */
-function EnvironmentBranches({ project }: { project: Project }) {
+function EnvironmentBranches({
+  project,
+  repository,
+}: {
+  project: Project;
+  repository: Repository | undefined;
+}) {
   const id = useId();
   if (project.environments.length === 0) return null;
+  const branches = repository?.workspace?.branches;
+  const names = branches === undefined ? null : new Set(branches.map((branch) => branch.name));
+  const keeps = repository === undefined ? null : keepsMergeRequests(repository);
   return (
     <div className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-sm font-semibold">
@@ -350,7 +390,23 @@ function EnvironmentBranches({ project }: { project: Project }) {
             <tr key={environment.id}>
               <td className="py-1.5 pr-2">{environment.name}</td>
               <td className="py-1.5 pr-2 font-mono">
-                {environment.branch ?? <span className="text-muted-foreground">—</span>}
+                {environment.branch === null ? (
+                  <span className="text-muted-foreground">—</span>
+                ) : (
+                  <span>{environment.branch}</span>
+                )}
+                {environment.branch !== null &&
+                  names !== null &&
+                  !names.has(environment.branch) && (
+                    <>
+                      {" "}
+                      <span className="font-sans text-xs text-muted-foreground">
+                        {keeps === true && PROMOTED.has(environment.slug)
+                          ? "absente : créée à la première promotion"
+                          : "absente du dépôt"}
+                      </span>
+                    </>
+                  )}
               </td>
               <td className="py-1.5 pr-2">{environment.protected ? "oui" : "non"}</td>
               <td className="py-1.5 text-right">
@@ -631,11 +687,27 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
   const [fetching, setFetching] = useState(false);
   const [fetchFailure, setFetchFailure] = useState<string>();
   const [replacing, setReplacing] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid gap-x-4 gap-y-2 text-sm @lg/page:grid-cols-[auto_1fr]">
         <dt className="text-muted-foreground">Adresse</dt>
         <dd className="min-w-0 font-mono break-all">{remote.url}</dd>
+        <dt className="text-muted-foreground">Hébergeur</dt>
+        <dd>
+          {remote.host === null ? (
+            "Pas encore reconnu : il le sera à sa première demande de fusion."
+          ) : (
+            <>
+              {HOST_NAMES[remote.host.kind]} · {remote.host.chosen ? "choisi" : "reconnu"}{" "}
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {remote.host.kind === "git"
+                  ? "L'outil tient ses demandes de fusion, puis pousse la branche fusionnée."
+                  : `Ses demandes de fusion se font sur ${HOST_NAMES[remote.host.kind]}.`}
+              </span>
+            </>
+          )}
+        </dd>
         <dt className="text-muted-foreground">Jeton</dt>
         <dd>
           {remote.tokenHint === null ? (
@@ -677,8 +749,23 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
             {remote.tokenHint === null ? "Donner un jeton" : "Remplacer le jeton"}
           </Button>
         )}
+        {!choosing && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setChoosing(true)}>
+            Corriger l'hébergeur
+          </Button>
+        )}
       </div>
       <FormError message={fetchFailure} />
+      {choosing && (
+        <ChooseHost
+          project={project}
+          current={remote.host?.kind ?? null}
+          onDone={(repository) => {
+            if (repository) keep(repository);
+            setChoosing(false);
+          }}
+        />
+      )}
       {replacing && (
         <ReplaceToken
           project={project}
@@ -689,6 +776,74 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The host of the remote, chosen by hand when the tool got it wrong, or recognized again from its
+ * address and its token (ADR 0029). A refusal keeps the host as it was.
+ */
+function ChooseHost({
+  project,
+  current,
+  onDone,
+}: {
+  project: Project;
+  current: RepositoryHost | null;
+  onDone: (repository?: Repository) => void;
+}) {
+  const id = useId();
+  const [choice, setChoice] = useState<SetRepositoryHostBodyHost>(current ?? "auto");
+  const [failure, setFailure] = useState<string>();
+  const [sending, setSending] = useState(false);
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-3 rounded-lg border p-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setFailure(undefined);
+        setSending(true);
+        try {
+          onDone(await setRepositoryHost(project.id, { host: choice }));
+        } catch (failed) {
+          setFailure(repositoryRefusal(failed));
+        } finally {
+          setSending(false);
+        }
+      }}
+    >
+      <Field>
+        <FieldLabel htmlFor={`${id}-host`}>Hébergeur</FieldLabel>
+        <Select
+          id={`${id}-host`}
+          value={choice}
+          aria-describedby={`${id}-host-hint`}
+          onChange={(event) => setChoice(event.target.value as SetRepositoryHostBodyHost)}
+        >
+          {REPOSITORY_HOSTS.map((kind) => (
+            <option key={kind} value={kind}>
+              {HOST_NAMES[kind]}
+            </option>
+          ))}
+          <option value="auto">Le reconnaître depuis l'adresse</option>
+        </Select>
+        <FieldDescription id={`${id}-host-hint`}>
+          Le reconnaître interroge l'adresse du dépôt, avec son jeton. Un hébergeur inconnu se
+          choisit comme un serveur git sans interface.
+        </FieldDescription>
+      </Field>
+      <FormError message={failure} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={() => onDone()}>
+          Annuler
+        </Button>
+        <Button type="submit" disabled={sending}>
+          {sending ? "Enregistrement…" : "Enregistrer"}
+          <span className="sr-only"> l'hébergeur</span>
+        </Button>
+      </div>
+    </form>
   );
 }
 

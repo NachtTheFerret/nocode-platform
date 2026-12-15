@@ -123,7 +123,14 @@ export {
   oldVersionsUsing,
   versionsSaid,
 } from "./old-versions";
-export { combine, indexProject, resolveImport, withDrafts } from "./project";
+export {
+  combine,
+  type DeclarationGap,
+  declarationGaps,
+  indexProject,
+  resolveImport,
+  withDrafts,
+} from "./project";
 export {
   type FileMove,
   importPattern,

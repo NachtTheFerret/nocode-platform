@@ -500,6 +500,92 @@ describe("the form of a table", () => {
   });
 });
 
+// « Par défaut » was read only: « quantite » at 1, « actif » at Oui had to be written in the code
+// (gardening test of 2026-12-15, K9).
+describe("the default of a column", () => {
+  const fillOf = (table: Element, name: string) =>
+    rowsOf(table)
+      .find(([column]) => column === name)
+      ?.at(-1);
+
+  it("is typed or picked in its popover, changed and taken off (K9)", async () => {
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("button", { name: "Valeur par défaut de nom" }).click(SOON);
+    const nom = screen.getByRole("dialog", { name: "Valeur par défaut · nom" });
+    await nom.getByRole("textbox", { name: "Valeur" }).fill("Sans nom");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('  nom: text().notNull().default("Sans nom"),\n');
+    await expect.poll(() => fillOf(columns.element(), "nom"), SOON).toBe("Sans nom");
+    await nom.getByRole("textbox", { name: "Valeur" }).fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("  nom: text().notNull(),\n");
+    // Read back: until then, Échap undoes what is typed before it closes the popover.
+    await expect.poll(() => fillOf(columns.element(), "nom"), SOON).toBe("");
+    await userEvent.keyboard("{Escape}");
+
+    await columns.getByRole("button", { name: "Valeur par défaut de urgent" }).click();
+    const urgent = screen.getByRole("dialog", { name: "Valeur par défaut · urgent" });
+    await urgent.getByRole("combobox", { name: "Valeur" }).selectOptions("Oui");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("  urgent: boolean().notNull().default(true),\n");
+    await expect.poll(() => fillOf(columns.element(), "urgent"), SOON).toBe("Oui");
+    await userEvent.keyboard("{Escape}");
+
+    await columns.getByRole("button", { name: "Valeur par défaut de created_at" }).click();
+    const date = screen.getByRole("dialog", { name: "Valeur par défaut · created_at" });
+    await expect
+      .element(date.getByRole("combobox", { name: "Valeur" }))
+      .toHaveDisplayValue("L'heure de l'écriture");
+  });
+
+  it("is typed with a column added, and goes when its type changes (K9)", async () => {
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Ajouter une colonne" }).click(SOON);
+    const added = screen.getByRole("form", { name: "Nouvelle colonne" });
+    await added.getByRole("textbox", { name: "Nom de la colonne 8" }).fill("quantite");
+    const fallback = added.getByRole("textbox", { name: "Par défaut pour quantite" });
+    await fallback.fill("une");
+    const type = added.getByRole("combobox", { name: "Type de la colonne quantite" });
+    await type.selectOptions("entier");
+    await expect.element(fallback).toHaveValue("");
+    await fallback.fill("1,5");
+    await added.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("La valeur par défaut de quantite, 1,5, n'est pas un nombre entier.");
+    expect(formats).toEqual([]);
+
+    await fallback.fill("1");
+    await added.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("  quantite: integer().notNull().default(1),\n  created_at:");
+  });
+
+  it("says under its field what the column would not hold, and leaves code to the code (K9)", async () => {
+    const screen = await renderApp(`/projects/boutique/editor?path=${encodeURIComponent(HEURES)}`);
+    const columns = screen.getByRole("table", { name: "Colonnes de heures" });
+    await columns.getByRole("button", { name: "Valeur par défaut de heures" }).click(SOON);
+    const popover = screen.getByRole("dialog", { name: "Valeur par défaut · heures" });
+    await popover.getByRole("textbox", { name: "Valeur" }).fill("beaucoup");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(popover.getByText("La valeur par défaut de heures, beaucoup, n'est pas un nombre."))
+      .toBeVisible();
+    expect(formats).toEqual([]);
+    // The key is made by the database, the list is code: neither has a button.
+    for (const name of ["id", "tags"]) {
+      expect(
+        columns.getByRole("button", { name: `Valeur par défaut de ${name}` }).query(),
+      ).toBeNull();
+    }
+  });
+});
+
 // At 1440 px the form kept to 48rem: to reach the constraints of a column one scrolled its name out
 // of sight (test of 2026-12-15, K7).
 describe("the width of the form", () => {

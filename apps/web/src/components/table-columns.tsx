@@ -1,7 +1,10 @@
 import {
+  type DefaultKind,
   NEW_COLUMN_TYPES,
+  NEW_DEFAULTS,
   type NewColumn,
   type NewColumnType,
+  NOW,
   type TableReference,
 } from "@repo/element-index";
 import { Plus, X } from "lucide-react";
@@ -40,7 +43,10 @@ export interface ColumnRow {
   name: string;
   type: NewColumnType;
   optional: boolean;
-  /** Its default: none, `true` or `false` for a boolean, a value for a list of choices. */
+  /**
+   * Its default: none, `true` or `false` for a boolean, a value for a list of choices, `now` for a
+   * day or a moment, else as typed.
+   */
   default: string;
   /** The values of a list of choices. */
   values: string[];
@@ -63,10 +69,9 @@ export const emptyColumnRow = (id: number): ColumnRow => ({
 export function columnOfRow(row: ColumnRow, tables: readonly TableReference[]): NewColumn {
   const column: NewColumn = { name: row.name.trim(), type: row.type };
   if (row.optional) column.optional = true;
-  if (row.type === "boolean" && row.default !== "") column.default = row.default === "true";
-  if (row.type === "enum") {
-    column.values = row.values;
-    if (row.default !== "") column.default = row.default;
+  if (row.type === "enum") column.values = row.values;
+  if (NEW_DEFAULTS[row.type] !== undefined && row.default.trim() !== "") {
+    column.default = row.type === "boolean" ? row.default === "true" : row.default.trim();
   }
   if (row.type === "relation") {
     const target = tables.find((table) => table.name === row.references);
@@ -182,7 +187,9 @@ export function ColumnRowFields({
   onRemove: () => void;
 }) {
   const note = TYPE_NOTES[row.type];
-  const hasOptions = note !== undefined || ["boolean", "enum", "relation"].includes(row.type);
+  const kind = NEW_DEFAULTS[row.type];
+  const hasOptions = note !== undefined || kind !== undefined || row.type === "relation";
+  const choices = kind && defaultChoicesOf(kind, row.values);
   return (
     <div className="flex flex-col gap-1.5">
       <div className={COLUMN_GRID}>
@@ -199,7 +206,10 @@ export function ColumnRowFields({
         <Select
           value={row.type}
           aria-label={`Type de la colonne ${said}`}
-          onChange={(changed) => onChange({ type: changed.target.value as NewColumnType })}
+          onChange={(changed) =>
+            // A default is of its type: « 1 » typed for a number is no boolean.
+            onChange({ type: changed.target.value as NewColumnType, default: "" })
+          }
         >
           {NEW_COLUMN_TYPES.map((type) => (
             <option key={type} value={type}>
@@ -222,39 +232,26 @@ export function ColumnRowFields({
       {hasOptions && (
         <div className="flex flex-col gap-1.5 border-l-2 pl-3 text-xs text-muted-foreground">
           {note && <p>{note}</p>}
-          {row.type === "boolean" && (
-            <DefaultChoice
+          {row.type === "enum" && (
+            <ChoiceValues
               said={said}
-              value={row.default}
-              choices={[
-                ["true", "Oui"],
-                ["false", "Non"],
-              ]}
-              onChange={(value) => onChange({ default: value })}
+              values={row.values}
+              onChange={(values) =>
+                onChange({
+                  values,
+                  // A default no longer among the values goes with it.
+                  ...(values.includes(row.default) ? {} : { default: "" }),
+                })
+              }
             />
           )}
-          {row.type === "enum" && (
-            <>
-              <ChoiceValues
-                said={said}
-                values={row.values}
-                onChange={(values) =>
-                  onChange({
-                    values,
-                    // A default no longer among the values goes with it.
-                    ...(values.includes(row.default) ? {} : { default: "" }),
-                  })
-                }
-              />
-              {row.values.length > 0 && (
-                <DefaultChoice
-                  said={said}
-                  value={row.default}
-                  choices={row.values.map((value) => [value, value])}
-                  onChange={(value) => onChange({ default: value })}
-                />
-              )}
-            </>
+          {kind !== undefined && (choices === undefined || choices.length > 0) && (
+            <DefaultField
+              said={said}
+              value={row.default}
+              choices={choices}
+              onChange={(value) => onChange({ default: value })}
+            />
           )}
           {row.type === "relation" &&
             (tables.length === 0 ? (
@@ -273,8 +270,30 @@ export function ColumnRowFields({
   );
 }
 
-/** What a row takes when it gives no value: none, or one of the choices. */
-function DefaultChoice({
+/** The defaults a kind is picked among, with their words; none for one that is typed. */
+export function defaultChoicesOf(
+  kind: DefaultKind,
+  values: readonly string[],
+): (readonly [string, string])[] | undefined {
+  switch (kind) {
+    case "boolean":
+      return [
+        ["true", "Oui"],
+        ["false", "Non"],
+      ];
+    case "choice":
+      return values.map((value) => [value, value]);
+    case "day":
+      return [[NOW, "Le jour de l'écriture"]];
+    case "moment":
+      return [[NOW, "L'heure de l'écriture"]];
+    default:
+      return undefined;
+  }
+}
+
+/** What a row takes when it gives no value: none, one of the choices, or what is typed. */
+function DefaultField({
   said,
   value,
   choices,
@@ -282,7 +301,7 @@ function DefaultChoice({
 }: {
   said: string;
   value: string;
-  choices: readonly (readonly [string, string])[];
+  choices: readonly (readonly [string, string])[] | undefined;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -291,20 +310,31 @@ function DefaultChoice({
       <label htmlFor={id}>
         Par défaut<span className="sr-only"> pour {said}</span>
       </label>
-      <Select
-        id={id}
-        value={value}
-        wrapperClassName="w-48"
-        className="text-foreground"
-        onChange={(changed) => onChange(changed.target.value)}
-      >
-        <option value="">Aucune valeur</option>
-        {choices.map(([choice, words]) => (
-          <option key={choice} value={choice}>
-            {words}
-          </option>
-        ))}
-      </Select>
+      {choices ? (
+        <Select
+          id={id}
+          value={value}
+          wrapperClassName="w-48"
+          className="text-foreground"
+          onChange={(changed) => onChange(changed.target.value)}
+        >
+          <option value="">Aucune valeur</option>
+          {choices.map(([choice, words]) => (
+            <option key={choice} value={choice}>
+              {words}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <Input
+          id={id}
+          value={value}
+          autoComplete="off"
+          placeholder="Aucune valeur"
+          className="w-48 text-foreground"
+          onChange={(changed) => onChange(changed.target.value)}
+        />
+      )}
     </div>
   );
 }

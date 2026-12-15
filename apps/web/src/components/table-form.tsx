@@ -17,6 +17,7 @@ import {
   columnChipsOf,
   columnConstrainable,
 } from "#src/components/column-constraints";
+import { ColumnDefaultButton, type SetDefault } from "#src/components/column-default";
 import { Chips } from "#src/components/field-table";
 import { FormError } from "#src/components/form";
 import {
@@ -248,6 +249,16 @@ export function TableForm({
                     return edits!.edit({ kind: "column-remove", at: column.at.from });
                   })
                 }
+                onDefault={(value) =>
+                  edits!.edit({
+                    kind: "column-default",
+                    table: place,
+                    column: column.name,
+                    ...(value === undefined ? {} : { default: value }),
+                  })
+                }
+                // Read by what the form cannot write now: its button stays, its field does not.
+                defaultDisabled={!edits || locked}
                 constraints={
                   columnConstrainable(column) && (
                     // Its fields say their own refusal, as a drawer's settings do.
@@ -348,6 +359,8 @@ function ColumnLine({
   onRename,
   onOptional,
   onRemove,
+  onDefault,
+  defaultDisabled,
   constraints,
 }: {
   column: TableColumn;
@@ -356,6 +369,9 @@ function ColumnLine({
   onRename: (name: string) => Promise<string | undefined>;
   onOptional: (optional: boolean) => Promise<string | undefined>;
   onRemove: () => Promise<string | undefined>;
+  onDefault: SetDefault;
+  /** Its default is not written now. Not while another change is sent: its field says its own. */
+  defaultDisabled: boolean;
   /** The button of its constraints; none for the key. */
   constraints: ReactNode;
 }) {
@@ -422,7 +438,10 @@ function ColumnLine({
         />
       </td>
       <td className="px-3 py-1 text-xs text-muted-foreground">
-        {fill && <span className={fill.code ? "font-mono" : undefined}>{fill.said}</span>}
+        <div className="flex items-center justify-between gap-1">
+          <span className={fill?.code ? "font-mono" : undefined}>{fill?.said}</span>
+          <ColumnDefaultButton column={column} disabled={defaultDisabled} onDefault={onDefault} />
+        </div>
       </td>
       <td className="px-3 py-1">
         <div className="flex min-w-48 items-center gap-1">

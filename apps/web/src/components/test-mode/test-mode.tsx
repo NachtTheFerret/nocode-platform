@@ -9,6 +9,7 @@ import {
   startTestRun,
   useListDrafts,
   useListEnvironmentRuns,
+  useListEnvironmentWorkflows,
   useListTestEmissions,
   useReadEnvironmentPlan,
 } from "#src/api/generated/api";
@@ -265,6 +266,15 @@ function Tested({
     },
   );
 
+  // Which of its workflows are cut: one that is takes no run, of an event or of a launch, and an
+  // emission said nothing of it (test of 2026-12-15, L11). Not read: nothing is said.
+  const states = useListEnvironmentWorkflows(projectId, environmentId, {
+    query: { refetchInterval: POLL_MS.environment, retry: false },
+  });
+  const cut = new Set(
+    states.data?.workflows.filter((state) => !state.enabled).map((state) => state.slug),
+  );
+
   const workflows: TestWorkflow[] = (plan.data?.applications ?? []).flatMap((application) => {
     const api = apis.find((candidate) => candidate.applicationId === application.applicationId);
     return api && application.plan
@@ -277,6 +287,7 @@ function Tested({
             name: workflow.name,
             api,
             inRequest: workflow.inRequest,
+            cut: !workflow.inRequest && cut.has(workflow.slug),
             trigger: version?.trigger ?? { type: "manual" },
           };
         })
@@ -430,6 +441,7 @@ function Tested({
                   eventFields={source.eventFields}
                   lastPayloadOf={lastPayloadOf}
                   onLaunched={showNewest}
+                  onEnabled={() => void states.refetch()}
                   pending={drafts.data?.drafts.length ?? 0}
                 />
               ),

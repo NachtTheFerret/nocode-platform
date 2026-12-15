@@ -1,9 +1,11 @@
 import { pathParametersOf, type SchemaField } from "@repo/element-index";
+import { Ban } from "lucide-react";
 import { type ReactNode, type SetStateAction, useId, useState } from "react";
 
 import {
   emitTestEvent,
   sendTestRequest,
+  setWorkflowEnabled,
   startTestRun,
   useReadApplicationRoutes,
 } from "#src/api/generated/api";
@@ -27,6 +29,8 @@ export interface TestWorkflow {
   name: string;
   api: TestedApi;
   inRequest: boolean;
+  /** Cut in the environment: it takes no new run. */
+  cut: boolean;
   trigger: {
     type: string;
     method?: string | undefined;
@@ -473,6 +477,55 @@ function RequestLaunch({
 }
 
 /**
+ * That the workflow chosen is cut, and the way to let it go on: an emission shows among the events
+ * and starts no run, which nothing explained (test of 2026-12-15, L11).
+ */
+function CutWorkflow({
+  tested,
+  workflow,
+  onEnabled,
+}: {
+  tested: TestedEnvironment;
+  workflow: TestWorkflow;
+  onEnabled: () => void;
+}) {
+  const enable = useTestAction(tested, "La réactivation a échoué.");
+  return (
+    <div className="flex flex-col gap-2 rounded-md border px-3 py-2 text-sm">
+      <p role="status" className="flex items-start gap-2">
+        <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
+        <span>
+          <code className="font-mono">{workflow.slug}</code> est coupé dans {tested.name} : aucun
+          run ne partira, même si son événement est émis.
+        </span>
+      </p>
+      <div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={enable.busy}
+          onClick={() =>
+            void enable.run(workflow.api, async () => {
+              await setWorkflowEnabled(
+                tested.projectId,
+                tested.environmentId,
+                workflow.api.applicationId,
+                encodeURIComponent(workflow.slug),
+                { enabled: true },
+              );
+              onEnabled();
+            })
+          }
+        >
+          Réactiver
+        </Button>
+      </div>
+      <FormError message={enable.failure} />
+    </div>
+  );
+}
+
+/**
  * « Lancer »: a workflow of the environment tested, started as it is in real use: by its event, emitted with the
  * JSON typed; by a request to its route; or, for another trigger, by a run with its input.
  */
@@ -483,6 +536,7 @@ export function LaunchTab({
   onChoose,
   lastPayloadOf,
   onLaunched,
+  onEnabled,
   pending = 0,
   kept,
   eventFields,
@@ -501,6 +555,8 @@ export function LaunchTab({
   /** The payload of the last emission of an event, to start from. */
   lastPayloadOf: (event: string) => unknown;
   onLaunched: () => void;
+  /** A workflow that was cut was let go on from here. */
+  onEnabled: () => void;
 }) {
   const id = useId();
   const workflow = workflows.find((candidate) => candidate.slug === chosen) ?? workflows[0];
@@ -547,6 +603,14 @@ export function LaunchTab({
           ))}
         </Select>
       </Field>
+      {workflow.cut && (
+        <CutWorkflow
+          key={workflow.slug}
+          tested={tested}
+          workflow={workflow}
+          onEnabled={onEnabled}
+        />
+      )}
       {event !== undefined ? (
         <JsonLaunch
           // Keyed by its kind too: a workflow whose trigger changes keeps nothing typed for the other.

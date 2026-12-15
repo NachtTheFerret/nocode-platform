@@ -11,7 +11,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Download, GitBranch, RefreshCw, TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import {
@@ -32,8 +32,10 @@ import type {
   Repository,
   SetRepositoryHostBodyHost,
 } from "#src/api/generated/api.schemas";
-import { errorMessage, FormError } from "#src/components/form";
+import { DeleteBranch } from "#src/components/branch-deletion";
+import { FormError } from "#src/components/form";
 import { QueryState } from "#src/components/load-state";
+import { repositoryRefusal } from "#src/components/repository-refusal";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -47,63 +49,8 @@ import { fieldErrors } from "#src/lib/field-errors";
 import { environmentSettingsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
-/** Why the server refused an action on the repository, in the words of the page. */
-export function repositoryRefusal(error: unknown) {
-  const failed = error as Error & {
-    status?: number;
-    info?: { problem?: string; said?: string };
-  };
-  const said = failed.info?.said;
-  switch (failed.info?.problem) {
-    case "executor_unavailable":
-      return i18n.t("repository:refusal.executorUnavailable");
-    case "remote_auth":
-      return i18n.t("repository:refusal.remoteAuth");
-    case "remote_unreachable":
-      return i18n.t("repository:refusal.remoteUnavailable");
-    case "remote_failed":
-      return i18n.t("repository:refusal.remoteRejected");
-    case "remote_moved":
-      return i18n.t("repository:refusal.remoteMoved");
-    case "remote_not_empty":
-      return i18n.t("repository:refusal.notEmpty");
-    case "has_remote":
-      return i18n.t("repository:refusal.remoteLinked");
-    case "no_remote":
-      return i18n.t("repository:refusal.noRemote");
-    case "workspace_exists":
-      return i18n.t("repository:refusal.repositoryExists");
-    case "branch_exists":
-      return i18n.t("repository:refusal.branchExists");
-    case "branch_moved":
-      return i18n.t("repository:refusal.branchMoved");
-    case "not_found":
-      return i18n.t("repository:refusal.notFound");
-    case "branch_protected":
-      return i18n.t("repository:refusal.protected");
-    case "file_exists":
-      return i18n.t("repository:refusal.fileExists");
-    case "draft_changed":
-      return i18n.t("repository:refusal.draftMoved");
-    case "dev_unavailable":
-      return i18n.t("repository:refusal.devUnavailable");
-    case "host_forbidden":
-      // A token without the right, or the limit of calls reached: the host's words tell which.
-      return said
-        ? i18n.t("repository:refusal.forbiddenSaying", { said })
-        : i18n.t("repository:refusal.forbidden");
-    case "host_refused":
-      return said
-        ? i18n.t("repository:refusal.refusedSaying", { said })
-        : i18n.t("repository:refusal.refused");
-    case "target_absent":
-      return i18n.t("repository:refusal.targetAbsent");
-    case "fork_request":
-      return i18n.t("repository:refusal.forkRequest");
-    default:
-      return errorMessage(failed);
-  }
-}
+// Where the pages that act on a repository read it from.
+export { repositoryRefusal };
 
 /** The name of each host, as the page says it. */
 export const HOST_NAMES: Record<RepositoryHost, string> = wordsOf(
@@ -560,11 +507,7 @@ function RepositoryDetails({
           </Button>
         </div>
       ) : (
-        <Branches
-          project={project}
-          workspace={repository.workspace}
-          downloadable={repository.remote === null}
-        />
+        <Branches project={project} repository={repository} workspace={repository.workspace} />
       )}
       <CommitConventionSetting
         project={project}
@@ -978,13 +921,12 @@ function ReplaceToken({
 
 function Branches({
   project,
+  repository,
   workspace,
-  downloadable,
 }: {
   project: Project;
+  repository: Repository;
   workspace: NonNullable<Repository["workspace"]>;
-  /** No remote: no clone gets the code of a branch, which is downloaded here instead. */
-  downloadable: boolean;
 }) {
   const { t } = useTranslation(["repository", "common"]);
   const id = useId();
@@ -997,9 +939,17 @@ function Branches({
   const source = workspace.branches.some((branch) => branch.name === from)
     ? from
     : workspace.branches[0]?.name;
+  // No remote: no clone gets the code of a branch, which is downloaded here instead.
+  const downloadable = repository.remote === null;
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="flex flex-col gap-3">
-      <h3 id={`${id}-branches`} className="text-sm font-semibold">
+      <h3
+        ref={heading}
+        id={`${id}-branches`}
+        tabIndex={-1}
+        className="text-sm font-semibold outline-none"
+      >
         {t("branches.title")}
       </h3>
       {workspace.branches.length === 0 ? (
@@ -1032,6 +982,13 @@ function Branches({
                     <Download aria-hidden />
                   </a>
                 )}
+                <DeleteBranch
+                  project={project}
+                  repository={repository}
+                  branch={branch.name}
+                  compact
+                  focusAfter={heading}
+                />
               </span>
             </li>
           ))}

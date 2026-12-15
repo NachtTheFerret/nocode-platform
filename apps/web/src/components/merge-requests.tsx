@@ -39,6 +39,7 @@ import type {
   Project,
   Repository,
 } from "#src/api/generated/api.schemas";
+import { DeleteBranch } from "#src/components/branch-deletion";
 import { JobDialog, running, STEP_NAMES, WARNING_TEXT } from "#src/components/checks-status";
 import { DiffTable } from "#src/components/diff-table";
 import { LoadError, QueryState, StateBlock } from "#src/components/load-state";
@@ -669,9 +670,10 @@ function MergeRequestDetails({
 }) {
   const repository = useGetRepository(project.id);
   const hostName = mirrorOf(repository.data)?.name;
+  const top = useRef<HTMLDivElement>(null);
   return (
     <>
-      <div className="flex flex-col gap-2">
+      <div ref={top} tabIndex={-1} className="flex flex-col gap-2 outline-none">
         <PageHeading>
           {request.title}{" "}
           <span className="font-normal text-muted-foreground">#{request.number}</span>
@@ -718,6 +720,16 @@ function MergeRequestDetails({
           onTab={onTab}
           hostName={hostName}
         />
+      )}
+      {request.state === "merged" && repository.data !== undefined && (
+        <div className="flex empty:hidden">
+          <DeleteBranch
+            project={project}
+            repository={repository.data}
+            branch={request.source}
+            focusAfter={top}
+          />
+        </div>
       )}
       {/* One of a host says it there: its own merge may have made other commits. */}
       {request.state === "merged" && request.url === undefined && (

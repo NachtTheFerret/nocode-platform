@@ -28,7 +28,12 @@
     "draftMoved": "The draft was saved elsewhere in the meantime (another tab, or another person): start again.",
     "devUnavailable": "The execution server has no database for Dev: set DEV_DATABASE_URL and DEV_VALKEY_URL.",
     "targetAbsent": "The target does not exist at the host: a request needs a target branch. Create it first.",
-    "forkRequest": "This request comes from a fork, the branch of another repository: it is reviewed and merged at the host."
+    "forkRequest": "This request comes from a fork, the branch of another repository: it is reviewed and merged at the host.",
+    "defaultBranch": "The default branch cannot be deleted: the repository starts from it.",
+    "environmentBranch": "An environment follows this branch: change the branch of the environment first.",
+    "requestBranch": "A merge request is open on this branch: merge it or close it first.",
+    "notMerged": "The branch got a commit no other branch has: read what it holds again before deleting it.",
+    "remoteRefused": "The remote repository refused: its rules (a protection, a hook) say why. Nothing changed."
   },
   "remote": {
     "urlOptional": "Repository address<optional> (optional)</optional>",
@@ -84,7 +89,26 @@
     "downloadHint": "Download the code of {{name}} (.zip), without the changes not committed yet",
     "new": "New branch",
     "from": "Start from",
-    "create": "Create the branch"
+    "create": "Create the branch",
+    "delete": "Delete the branch",
+    "deleteNamed": "Delete the branch {{name}}",
+    "deletion": {
+      "title": "Delete the branch {{name}}?",
+      "reading": "Reading what it holds…",
+      "unreadable": "What it holds could not be read. {{reason}}",
+      "nothingLost": "Nothing is lost: all its commits are on another branch.",
+      "commitsLost_one": "{{count, number}} commit is on no other branch: it will be lost.",
+      "commitsLost_other": "{{count, number}} commits are on no other branch: they will be lost.",
+      "more_one": "And {{count, number}} more.",
+      "more_other": "And {{count, number}} more.",
+      "drafts_one": "{{count, number}} draft is kept on it: the editor then offers to move it to another branch, or to discard it.",
+      "drafts_other": "{{count, number}} drafts are kept on it: the editor then offers to move them to another branch, or to discard them.",
+      "remote": "It is deleted from the remote repository too.",
+      "inRequest_one": "Merge request {{requests}} is open on this branch: merge it or close it first.",
+      "inRequest_other": "Merge requests {{requests}} are open on this branch: merge them or close them first.",
+      "type": "To confirm, type the name of the branch: <b>{{name}}</b>",
+      "deleting": "Deleting…"
+    }
   },
   "convention": {
     "kinds": {

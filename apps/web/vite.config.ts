@@ -6,7 +6,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { msw } from "msw/vite";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Same paths as behind Caddy in production. /api goes to the API of dev, or to the one
 // API_PROXY_TARGET names (the e2e starts its own). An IP: the API listens on 127.0.0.1, which
@@ -28,6 +28,12 @@ const proxy = {
     ws: true,
   },
 };
+
+/**
+ * The tests that emulate a touch screen. On Linux, a headless Chromium that stops emulating one has
+ * no mouse left: in the same page, `:hover` would do nothing in the files that come next.
+ */
+const EMULATE_TOUCH = ["src/shell.test.tsx"];
 
 export default defineConfig({
   plugins: [
@@ -63,7 +69,11 @@ export default defineConfig({
       enabled: true,
       headless: true,
       provider: playwright(),
-      instances: [{ browser: "chromium" }],
+      instances: [
+        { browser: "chromium", exclude: [...configDefaults.exclude, ...EMULATE_TOUCH] },
+        // Their own browser: files share its pages, one after the other.
+        { browser: "chromium", name: "chromium-touch", include: EMULATE_TOUCH },
+      ],
       // A laptop, not the default 414 px: the phone layout is tested where a test asks for it.
       viewport: { width: 1280, height: 800 },
     },

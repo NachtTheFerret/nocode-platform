@@ -6,6 +6,8 @@ import {
   CONFLICT_MARKER,
   type Job,
   MAX_DRAFT_LENGTH,
+  type MergeConflict,
+  type MergeConflicts,
   type MigrationCheck,
   type MigrationHint,
   type RepositorySearch,
@@ -20,6 +22,7 @@ import {
   type ExecutorDev,
   ExecutorError,
   type ExecutorMergeInput,
+  type ExecutorResolution,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 
@@ -558,6 +561,112 @@ export class FakeExecutor implements Public<ExecutorClient> {
       files: { total: files.length, items: files },
       migrations,
     };
+  }
+
+  /** The files in conflict between two branches, as the fake merges them, and their heads. */
+  private conflictsOf(projectId: string, source: string, target: string) {
+    const workspace = this.workspace(projectId);
+    const heads = [source, target].map((name) => {
+      const head = workspace.branches.get(name);
+      if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${name}`);
+      return head;
+    });
+    const [sourceHead, targetHead] = heads as [string, string];
+    const { base, conflicts } = this.mergeOf(workspace, sourceHead, targetHead);
+    const of = (commit: string | null) => workspace.trees.get(commit ?? "") ?? new Map();
+    const files = conflicts.map((path) => ({
+      path,
+      base: of(base).get(path) as FakeFile | undefined,
+      source: of(sourceHead).get(path) as FakeFile | undefined,
+      target: of(targetHead).get(path) as FakeFile | undefined,
+    }));
+    return { workspace, sourceHead, targetHead, files };
+  }
+
+  async conflicts(projectId: string, source: string, target: string): Promise<MergeConflicts> {
+    this.record("conflicts", projectId);
+    const { sourceHead, targetHead, files } = this.conflictsOf(projectId, source, target);
+    const side = (file: FakeFile | undefined) =>
+      file === undefined ? "absent" : typeof file === "string" ? "text" : "binary";
+    return {
+      source: { name: source, head: sourceHead },
+      target: { name: target, head: targetHead },
+      files: files.map((file) => ({
+        path: file.path,
+        base: side(file.base),
+        source: side(file.source),
+        target: side(file.target),
+        settles: true,
+        revision: createHash("sha1")
+          .update(JSON.stringify([file.base, file.source, file.target]))
+          .digest("hex"),
+      })),
+    };
+  }
+
+  async conflict(
+    projectId: string,
+    source: string,
+    target: string,
+    path: string,
+  ): Promise<MergeConflict> {
+    this.record("conflict", projectId);
+    const { files } = this.conflictsOf(projectId, source, target);
+    const file = files.find((one) => one.path === path);
+    if (!file) throw new ExecutorError(404, "not_found", `No conflict in ${path}`);
+    const text = (side: FakeFile | undefined) => (typeof side === "string" ? side : null);
+    const [ours, theirs] = [text(file.source), text(file.target)];
+    return {
+      path,
+      base: text(file.base),
+      source: ours,
+      target: theirs,
+      merged:
+        ours === null || theirs === null
+          ? null
+          : `<<<<<<< ${source}\n${ours}=======\n${theirs}>>>>>>> ${target}\n`,
+    };
+  }
+
+  async resolveConflicts(
+    projectId: string,
+    input: ExecutorResolution & { token?: string | undefined },
+  ) {
+    this.record("resolveConflicts", projectId, input.token);
+    const { workspace, sourceHead, targetHead, files } = this.conflictsOf(
+      projectId,
+      input.source,
+      input.target,
+    );
+    if (input.expected.source !== sourceHead || input.expected.target !== targetHead) {
+      throw new ExecutorError(409, "branch_moved", "A branch moved since it was read");
+    }
+    if (files.length === 0) throw new ExecutorError(409, "up_to_date", "Nothing conflicts");
+    const chosen = new Map(input.files.map((file) => [file.path, file]));
+    const left = files.filter((file) => !chosen.has(file.path)).map((file) => file.path);
+    if (left.length > 0) throw new ExecutorError(409, "merge_conflict", "Files are left", left);
+    const tree = new Map(this.mergeOf(workspace, sourceHead, targetHead).tree);
+    for (const file of files) {
+      const choice = chosen.get(file.path)!;
+      const content = "content" in choice ? choice.content : file[choice.keep];
+      if (content === undefined) tree.delete(file.path);
+      else tree.set(file.path, content);
+    }
+    const remote = workspace.remote === null ? null : this.remote(workspace.remote, input.token);
+    if (remote && remote.branches.get(input.source) !== sourceHead) {
+      throw new ExecutorError(409, "remote_moved", `The remote's ${input.source} moved`);
+    }
+    const commit = sha();
+    workspace.trees.set(commit, tree);
+    this.history.set(commit, {
+      parents: [sourceHead, targetHead],
+      subject: input.message.split("\n")[0]!,
+      author: input.author,
+      date: new Date().toISOString(),
+    });
+    workspace.branches.set(input.source, commit);
+    remote?.branches.set(input.source, commit);
+    return { branch: input.source, commit, previous: sourceHead, pushed: remote !== null };
   }
 
   /** What its replay of migrations answers, and the branches it was asked for. */

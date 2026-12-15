@@ -10,6 +10,8 @@ import type {
   BranchDeletion,
   ElementIndex,
   Job,
+  MergeConflict,
+  MergeConflicts,
   MigrationCheck,
   MigrationHint,
   RepositoryFile,
@@ -130,6 +132,12 @@ export interface ExecutorMergeInput {
   expected: { source: string; target: string | null };
   message: string;
   author: { name: string; email: string };
+}
+
+/** The conflicts of a merge settled, each as a branch has the file or as a text (K27). */
+export interface ExecutorResolution extends Omit<ExecutorMergeInput, "expected"> {
+  expected: { source: string; target: string };
+  files: ({ path: string; keep: "source" | "target" } | { path: string; content: string })[];
 }
 
 /** How a merge moved its target, and whether the remote has it. */
@@ -302,6 +310,28 @@ export class ExecutorClient {
     return this.call<MigrationCheck>("GET", projectId, "migration-check", {
       query: { source, target },
     });
+  }
+
+  /** The files that conflict when a branch is merged into another (K27). */
+  conflicts(projectId: string, source: string, target: string) {
+    return this.call<MergeConflicts>("GET", projectId, "conflicts", { query: { source, target } });
+  }
+
+  /** One of them, with the texts of both branches. */
+  conflict(projectId: string, source: string, target: string, path: string) {
+    return this.call<MergeConflict>("GET", projectId, "conflicts/file", {
+      query: { source, target, path },
+    });
+  }
+
+  /** Settles them by a commit on the source, then pushed when the project has a remote. */
+  resolveConflicts(projectId: string, input: ExecutorResolution & { token?: string | undefined }) {
+    return this.call<{ branch: string; commit: string; previous: string; pushed: boolean }>(
+      "POST",
+      projectId,
+      "conflict-resolutions",
+      { body: input },
+    );
   }
 
   /** Merges a branch into another, then pushes the target when the project has a remote. */

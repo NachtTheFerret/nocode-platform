@@ -7,6 +7,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   SerializeOptions,
   UseFilters,
 } from "@nestjs/common";
@@ -18,11 +19,14 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
+  ApiQuery,
   ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
 import {
   branchComparisonSchema,
+  mergeConflictSchema,
+  mergeConflictsSchema,
   mergeMergeRequestSchema,
   mergeRequestParamsSchema,
   mergeRequestSchema,
@@ -30,11 +34,17 @@ import {
   migrationCheckSchema,
   newMergeRequestSchema,
   repositoryErrorSchema,
+  repositoryPathSchema,
+  resolveConflictsSchema,
+  resolvedConflictsSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
+import { ConflictsService } from "#src/projects/conflicts.service";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { MergeRequestsService } from "#src/projects/merge-requests.service";
+
+const repositoryPathQuery = z.object({ path: repositoryPathSchema });
 
 const projectParams = z.object({ projectId: z.uuid() });
 
@@ -82,7 +92,10 @@ const OnTheRequests = (withNumber = false) =>
 @UseFilters(ExecutorErrorFilter)
 @Controller("projects/:projectId/merge-requests")
 export class MergeRequestsController {
-  constructor(@Inject(MergeRequestsService) private readonly requests: MergeRequestsService) {}
+  constructor(
+    @Inject(MergeRequestsService) private readonly requests: MergeRequestsService,
+    @Inject(ConflictsService) private readonly conflicts: ConflictsService,
+  ) {}
 
   /** The open ones first, then the merged and the closed, each the newest first. */
   @Get()
@@ -157,6 +170,67 @@ export class MergeRequestsController {
     { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
   ) {
     return this.requests.checkMigrations(projectId, number);
+  }
+
+  /** The files its branches both changed, which git does not merge: none when they merge. */
+  @Get(":number/conflicts")
+  @OnTheRequests(true)
+  @SerializeOptions({ schema: mergeConflictsSchema })
+  @ApiOkResponse({ standardSchema: mergeConflictsSchema.meta({ id: "MergeConflicts" }) })
+  @ApiConflictResponse({
+    description:
+      "The request is not open or comes from a fork, its branches have no commit in common, or the host refuses",
+    standardSchema: error,
+  })
+  listMergeConflicts(
+    @Param({ schema: mergeRequestParamsSchema })
+    { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
+  ) {
+    return this.conflicts.list(projectId, number);
+  }
+
+  /** One of them: its text in both branches, and the two put together with git's marks. */
+  @Get(":number/conflicts/file")
+  @OnTheRequests(true)
+  @ApiQuery({ name: "path", required: true, schema: { type: "string" } })
+  @SerializeOptions({ schema: mergeConflictSchema })
+  @ApiOkResponse({ standardSchema: mergeConflictSchema.meta({ id: "MergeConflict" }) })
+  @ApiConflictResponse({
+    description: "The request is not open or comes from a fork, or the host refuses",
+    standardSchema: error,
+  })
+  getMergeConflict(
+    @Param({ schema: mergeRequestParamsSchema })
+    { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
+    @Query({ schema: repositoryPathQuery }) { path }: z.output<typeof repositoryPathQuery>,
+  ) {
+    return this.conflicts.get(projectId, number, path);
+  }
+
+  /**
+   * Settles them all by a merge commit of the target on the source, pushed when there is a remote:
+   * the request is then a fast-forward. Its checks and Dev run as after a commit.
+   */
+  @Post(":number/conflicts")
+  @HttpCode(201)
+  @OnTheRequests(true)
+  @SerializeOptions({ schema: resolvedConflictsSchema })
+  @ApiCreatedResponse({ standardSchema: resolvedConflictsSchema.meta({ id: "ResolvedConflicts" }) })
+  @ApiConflictResponse({
+    description:
+      "The request is not open, a branch moved, a file is left in conflict (`paths`), nothing is in conflict, or the source is the branch of a protected environment",
+    standardSchema: error,
+  })
+  @ApiBadGatewayResponse({
+    description: "The remote refused the push or the token, or could not be reached",
+    standardSchema: error,
+  })
+  resolveMergeConflicts(
+    @Param({ schema: mergeRequestParamsSchema })
+    { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
+    @Body({ schema: resolveConflictsSchema }) body: z.output<typeof resolveConflictsSchema>,
+  ) {
+    return this.conflicts.resolve(projectId, number, body);
   }
 
   /** A fast-forward, else a merge commit; then the target pushed when there is a remote. */

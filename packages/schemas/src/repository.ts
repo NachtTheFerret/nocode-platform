@@ -1091,11 +1091,77 @@ export const mergeMergeRequestSchema = z.object({
   author: authorSchema,
 });
 
+/** What a branch made of a file in conflict: `binary` is not text, or too large to show. */
+export const conflictSideSchema = z.enum(["text", "binary", "absent"]);
+
+/**
+ * The files two branches both changed, which git does not merge (K27): each settled on the source,
+ * as one of the branches has it or as a text. `settles: false`: not the matter of one file (a folder
+ * in place of a file, a file renamed twice), which is settled on a developer's machine.
+ */
+export const mergeConflictsSchema = z.object({
+  source: z.object({ name: z.string(), head: z.string() }),
+  target: z.object({ name: z.string(), head: z.string() }),
+  files: z.array(
+    z.object({
+      path: z.string(),
+      /** In the commit both branches come from. */
+      base: conflictSideSchema,
+      source: conflictSideSchema,
+      target: conflictSideSchema,
+      settles: z.boolean(),
+      /** The same while its three texts are: what was chosen for it holds while a branch moves. */
+      revision: z.string(),
+    }),
+  ),
+});
+
+/**
+ * One of them, with its texts: null where it is absent, or not text. `merged`: both put together,
+ * with git's marks around what differs; null when one has no text.
+ */
+export const mergeConflictSchema = z.object({
+  path: z.string(),
+  base: z.string().nullable(),
+  source: z.string().nullable(),
+  target: z.string().nullable(),
+  merged: z.string().nullable(),
+});
+
+/** The conflicts of a request settled, every one, on the heads the page showed. */
+export const resolveConflictsSchema = z.object({
+  expected: z.object({ source: commitSha, target: commitSha }),
+  author: authorSchema,
+  files: z
+    .array(
+      z.union([
+        z.strictObject({ path: repositoryPathSchema, keep: z.enum(["source", "target"]) }),
+        z.strictObject({
+          path: repositoryPathSchema,
+          content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(1000),
+});
+
+/** The merge commit of the target on the source that settles them. */
+export const resolvedConflictsSchema = z.object({ branch: z.string(), commit: z.string() });
+
+/** Whether a text still has the marks git put around what two branches changed. */
+export function hasConflictMarks(text: string, source: string, target: string) {
+  const marks = new Set([`<<<<<<< ${source}`, `>>>>>>> ${target}`]);
+  return text.split(/\r?\n/).some((line) => marks.has(line));
+}
+
 export const mergeRequestParamsSchema = z.object({
   projectId: z.uuid(),
   number: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
+export type MergeConflicts = z.infer<typeof mergeConflictsSchema>;
+export type MergeConflict = z.infer<typeof mergeConflictSchema>;
 export type MigrationCheck = z.infer<typeof migrationCheckSchema>;
 export type BranchDeletion = z.infer<typeof branchDeletionSchema>;
 export type BranchComparison = z.infer<typeof branchComparisonSchema>;

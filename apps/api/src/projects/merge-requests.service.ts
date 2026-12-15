@@ -242,22 +242,28 @@ export class MergeRequestsService {
     });
   }
 
-  /**
-   * Whether its migrations apply once merged (K29), replayed by the executor on the branches as it
-   * has them: those of a host were taken by the comparison. An open request only: 409 otherwise.
-   */
-  async checkMigrations(projectId: string, number: number) {
+  /** The branches of an open request, both of the repository: 409 for any other. */
+  async openBranches(projectId: string, number: number) {
     await this.repositories.existing(projectId);
     const mirror = await this.mirror(projectId);
     if (mirror) {
       const { source, target } = await this.openRequest(mirror, number);
-      return this.executor.checkMigrations(projectId, source, target);
+      return { source, target };
     }
     const row = await this.row(projectId, number);
     if (row.state !== "open") {
       throw new ExecutorError(409, "merge_request_closed", `#${number} is ${row.state}`);
     }
-    return this.executor.checkMigrations(projectId, row.source, row.target);
+    return { source: row.source, target: row.target };
+  }
+
+  /**
+   * Whether its migrations apply once merged (K29), replayed by the executor on the branches as it
+   * has them: those of a host were taken by the comparison. An open request only: 409 otherwise.
+   */
+  async checkMigrations(projectId: string, number: number) {
+    const { source, target } = await this.openBranches(projectId, number);
+    return this.executor.checkMigrations(projectId, source, target);
   }
 
   /**

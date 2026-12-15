@@ -9338,6 +9338,133 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     await api().get(`/projects/${id}/merge-requests/2/migration-check`).expect(404);
   });
 
+  describe("settling the conflicts of a request (K27)", () => {
+    const conflicts = (id: string) => `/projects/${id}/merge-requests/1/conflicts`;
+
+    /** `dev` and `main`, which changed `a.ts` and a table each on its side, and their request. */
+    async function apart() {
+      const id = await project();
+      await change(id, "dev", { "a.ts": "a on dev\n", [TABLE]: "dev\n" }, "feat: a");
+      await change(id, "main", { "a.ts": "a on main\n", [TABLE]: "main\n" }, "fix: a");
+      await open(id, "dev", "main").expect(201);
+      return id;
+    }
+    const TABLE = "packages/db/src/tables/orders.ts";
+    const heads = (id: string) => ({ source: head(id, "dev"), target: head(id, "main") });
+
+    it("gives the files and both texts, then commits the choices on the source, checked as any commit", async () => {
+      const id = await apart();
+      const { body } = await api().get(conflicts(id)).expect(200);
+      expect(body).toEqual({
+        source: { name: "dev", head: head(id, "dev") },
+        target: { name: "main", head: head(id, "main") },
+        files: ["a.ts", TABLE].map((path) => ({
+          path,
+          base: "absent",
+          source: "text",
+          target: "text",
+          settles: true,
+          revision: expect.any(String),
+        })),
+      });
+      const file = await api()
+        .get(`${conflicts(id)}/file`)
+        .query({ path: "a.ts" })
+        .expect(200);
+      expect(file.body).toMatchObject({ source: "a on dev\n", target: "a on main\n", base: null });
+      await api()
+        .get(`${conflicts(id)}/file`)
+        .query({ path: "b.ts" })
+        .expect(404);
+      await api()
+        .get(`${conflicts(id)}/file`)
+        .expect(400);
+
+      const before = heads(id);
+      const files = [
+        { path: "a.ts", content: "a on both\n" },
+        { path: TABLE, keep: "target" },
+      ];
+      const resolved = await api()
+        .post(conflicts(id))
+        .send({ expected: before, author: grace, files })
+        .expect(201);
+      expect(resolved.body).toEqual({ branch: "dev", commit: head(id, "dev") });
+      expect(head(id, "main")).toBe(before.target);
+      expect((await executor.file(id, "dev", "a.ts")).content).toBe("a on both\n");
+
+      const compared = await api().get(`/projects/${id}/merge-requests/1/comparison`).expect(200);
+      expect(compared.body).toMatchObject({ state: "fast_forward", conflicts: [] });
+      expect(compared.body.commits.items[0]).toMatchObject({
+        subject: "Merge branch 'main' into dev",
+        author: grace,
+      });
+      // A table among them: its migration, then the checks of the commit.
+      const written = executor.migrations.filter((migration) => migration.branch === "dev");
+      expect(written).toMatchObject([{ projectId: id, branch: "dev" }]);
+      await vi.waitFor(() => {
+        expect(executor.checks).toContainEqual({ projectId: id, branch: "dev" });
+      });
+      answered(await merge(id, 1), 200);
+      expect(head(id, "main")).toBe(resolved.body.commit);
+      await api().get(conflicts(id)).expect(409);
+    });
+
+    it("refuses a file left out, git's marks left in a text, a branch that moved, and a body that says both", async () => {
+      const id = await apart();
+      const send = (files: unknown[], expected = heads(id)) =>
+        api().post(conflicts(id)).send({ expected, author: grace, files });
+      const table = { path: TABLE, keep: "source" };
+      const left = await send([table]).expect(409);
+      expect(left.body).toMatchObject({ problem: "merge_conflict", paths: ["a.ts"] });
+      const { body } = await api()
+        .get(`${conflicts(id)}/file`)
+        .query({ path: "a.ts" })
+        .expect(200);
+      const marked = await send([table, { path: "a.ts", content: body.merged }]).expect(409);
+      expect(marked.body).toMatchObject({ problem: "merge_conflict", paths: ["a.ts"] });
+      await send([]).expect(400);
+      await send([table, { path: "a.ts", keep: "source", content: "a\n" }]).expect(400);
+      await send([table, { path: "../a.ts", keep: "source" }]).expect(400);
+
+      const before = heads(id);
+      const revisions = async () =>
+        (await api().get(conflicts(id)).expect(200)).body.files.map(
+          (one: { revision: string }) => one.revision,
+        );
+      const read = await revisions();
+      const dev = await change(id, "dev", { "b.ts": "b\n" }, "feat: b");
+      // Another file: what is in conflict is as it was read.
+      expect(await revisions()).toEqual(read);
+      const all = [table, { path: "a.ts", keep: "source" }];
+      expect((await send(all, before).expect(409)).body.problem).toBe("branch_moved");
+      expect(head(id, "dev")).toBe(dev.commit);
+      expect(executor.migrations.filter((migration) => migration.branch === "dev")).toEqual([]);
+    });
+
+    it("refuses the branch of a protected environment, which takes a request only", async () => {
+      const id = await apart();
+      await db
+        .update(environmentsTable)
+        .set({ protected: true })
+        .where(and(eq(environmentsTable.projectId, id), eq(environmentsTable.branch, "dev")));
+      // Read all the same: what is in conflict, and why it is settled elsewhere.
+      await api().get(conflicts(id)).expect(200);
+      const { body } = await api()
+        .post(conflicts(id))
+        .send({
+          expected: heads(id),
+          author: grace,
+          files: [
+            { path: "a.ts", keep: "source" },
+            { path: TABLE, keep: "source" },
+          ],
+        })
+        .expect(409);
+      expect(body.problem).toBe("branch_protected");
+    });
+  });
+
   describe("deleting a branch (K32)", () => {
     const preview = (id: string, branch: string) =>
       api().get(`/projects/${id}/repository/branches/deletion`).query({ branch });
@@ -9823,6 +9950,27 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
   afterAll(async () => {
     await db.delete(projectsTable);
     await app.close();
+  });
+
+  it("settles the conflicts of a pull request on its branch, pushed, so that the host merges it (K27)", async () => {
+    await project();
+    await change("dev", { "a.ts": "a on dev\n" }, "feat: a");
+    await change("main", { "a.ts": "a on main\n" }, "fix: a");
+    const { body: pull } = await open("dev", "main").expect(201);
+    const url = `/projects/${projectId}/merge-requests/${pull.number}/conflicts`;
+    const { body } = await api().get(url).expect(200);
+    expect(body.files).toMatchObject([{ path: "a.ts" }]);
+    const resolved = await api()
+      .post(url)
+      .send({
+        expected: { source: body.source.head, target: body.target.head },
+        author: grace,
+        files: [{ path: "a.ts", keep: "source" }],
+      })
+      .expect(201);
+    expect(remote().branches.get("dev")).toBe(resolved.body.commit);
+    expect(answered(await merge(pull.number), 200).merge.method).toBe("fast_forward");
+    expect(remote().branches.get("main")).toBe(resolved.body.commit);
   });
 
   it("lists the pull requests of GitHub as its merge requests, the open ones first, and keeps none", async () => {

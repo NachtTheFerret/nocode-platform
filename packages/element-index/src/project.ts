@@ -32,6 +32,58 @@ export function indexProject(files: { path: string; text: string }[]): ProjectIn
   return combine(files.map((file) => readFile(file.path, file.text)));
 }
 
+/** What the decorator of a workflow says it does, against what its code does. */
+export interface DeclarationGap {
+  problem: Problem;
+  /** The event its decorator lacks, and the list it goes in. */
+  missing?: { field: "emits" | "waits"; event: string };
+}
+
+/**
+ * The gaps between what a workflow's decorator declares and what its code emits and waits for:
+ * the console draws its events from the decorator. The workflow is one resolved in its project,
+ * its events named.
+ */
+export function declarationGaps(workflow: IndexedWorkflow): DeclarationGap[] {
+  const name = workflow.slug ?? nameOfFile(workflow.path);
+  const problemOf = (code: string, message: string): Problem => ({
+    severity: "warning",
+    code,
+    message,
+    path: workflow.path,
+    at: workflow.at,
+  });
+  return (
+    [
+      ["emits", "émet"],
+      ["waits", "attend"],
+    ] as const
+  ).flatMap(([field, word]): DeclarationGap[] => {
+    const said = workflow.declared[field];
+    const done = workflow[field];
+    return [
+      ...said
+        .filter((event) => !done.includes(event))
+        .map((event) => ({
+          problem: problemOf(
+            `declared-${field}-unused`,
+            `Le décorateur de ${name} dit qu'il ${word} ${event}, mais son code ne le fait pas.`,
+          ),
+        })),
+      // A list written in part in code may declare it there.
+      ...(workflow.declared.inCode?.includes(field) ? [] : done)
+        .filter((event) => !said.includes(event))
+        .map((event) => ({
+          problem: problemOf(
+            `undeclared-${field}`,
+            `Le code de ${name} ${word} ${event}, que son décorateur ne déclare pas dans ${field}.`,
+          ),
+          missing: { field, event },
+        })),
+    ];
+  });
+}
+
 /** Puts files read one by one together (the branch's, with the drafts read again over them). */
 export function combine(read: IndexedFile[]): ProjectIndex {
   // Copies: a trigger gets the name of its event here, and the files read stay as they were.
@@ -145,36 +197,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
     }
   }
 
-  // What the decorator says against what the code does.
-  for (const workflow of workflows) {
-    const name = workflow.slug ?? nameOfFile(workflow.path);
-    for (const [said, done, word] of [
-      [workflow.declared.emits, workflow.emits, "émet"],
-      [workflow.declared.waits, workflow.waits, "attend"],
-    ] as const) {
-      const field = word === "émet" ? "emits" : "waits";
-      for (const event of said.filter((item) => !done.includes(item))) {
-        problems.push({
-          severity: "warning",
-          code: `declared-${field}-unused`,
-          message: `Le décorateur de ${name} dit qu'il ${word} ${event}, mais son code ne le fait pas.`,
-          path: workflow.path,
-          at: workflow.at,
-        });
-      }
-      // A list written in part in code may declare it there.
-      if (workflow.declared.inCode?.includes(field)) continue;
-      for (const event of done.filter((item) => !said.includes(item))) {
-        problems.push({
-          severity: "warning",
-          code: `undeclared-${field}`,
-          message: `Le code de ${name} ${word} ${event}, que son décorateur ne déclare pas dans ${field}.`,
-          path: workflow.path,
-          at: workflow.at,
-        });
-      }
-    }
-  }
+  problems.push(...workflows.flatMap(declarationGaps).map((gap) => gap.problem));
 
   problems.push(...columnsGoneForOldVersions(elements));
   problems.push(...capturedRoutes(read.flatMap((file) => file.routes ?? [])));

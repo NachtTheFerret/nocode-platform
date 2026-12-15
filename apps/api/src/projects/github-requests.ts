@@ -148,11 +148,15 @@ export class GitHubRequests {
       throw new ExecutorError(502, "remote_auth", "GitHub refused the token of the repository");
     }
     if (answer.status === 403) {
-      // A token that may push but not open requests, or the limit of calls reached.
+      // A token that may push but not open requests, or the limit of calls reached: its words
+      // tell them apart.
+      const said = messageOf(answer).message;
       throw new ExecutorError(
         502,
         "host_forbidden",
-        `GitHub refused the request: ${messageOf(answer).message}`,
+        `GitHub refused the request: ${said}`,
+        undefined,
+        said || undefined,
       );
     }
     if (answer.status >= 500 || answer.text === null) {
@@ -274,6 +278,13 @@ export class GitHubRequests {
 
   /** A refusal GitHub gave, said as it gave it. */
   private refusal(answer: HostAnswer) {
-    return new ExecutorError(409, "host_refused", `GitHub refused: ${messageOf(answer).message}`);
+    const said = messageOf(answer).message;
+    return new ExecutorError(
+      409,
+      "host_refused",
+      `GitHub refused: ${said}`,
+      undefined,
+      said || undefined,
+    );
   }
 }

@@ -111,6 +111,8 @@ describe("the document of the routes of the projects", () => {
       setCommitConvention: repository("200"),
       fetchRepository: repository("200", "409"),
       createRepositoryBranch: repository("201", "409"),
+      previewBranchDeletion: repository("200", "409"),
+      deleteRepositoryBranch: repository("200", "409"),
       readRepositoryTree: repository("200"),
       readRepositoryFile: repository("200"),
       readRepositoryRaw: repository("200", "304", "413"),

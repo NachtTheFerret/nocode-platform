@@ -188,6 +188,56 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return { name: input.name, head, pushed: workspace.remote !== null };
   }
 
+  /** The commits a branch has and no other does, the newest first. */
+  private own(workspace: FakeWorkspace, name: string) {
+    const others = new Set(
+      [...workspace.branches]
+        .filter(([other]) => other !== name)
+        .flatMap(([, head]) => this.ancestors(head)),
+    );
+    return this.ancestors(workspace.branches.get(name)!).filter((commit) => !others.has(commit));
+  }
+
+  async ownCommits(projectId: string, branch: string) {
+    this.record("ownCommits", projectId);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    const items = this.own(workspace, branch).map((commit) => this.described(commit));
+    return { branch, head, total: items.length, items };
+  }
+
+  async deleteBranch(
+    projectId: string,
+    input: { name: string; expected: string; unmerged: boolean; token?: string | undefined },
+  ) {
+    this.record("deleteBranch", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(input.name);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${input.name}`);
+    if (input.name === workspace.defaultBranch) {
+      throw new ExecutorError(409, "default_branch", `${input.name} is the default branch`);
+    }
+    if (head !== input.expected) {
+      throw new ExecutorError(409, "branch_moved", `The branch ${input.name} moved`);
+    }
+    if (!input.unmerged && this.own(workspace, input.name).length > 0) {
+      throw new ExecutorError(409, "branch_not_merged", `${input.name} has commits of its own`);
+    }
+    if (workspace.remote !== null) {
+      const remote = this.remote(workspace.remote, input.token);
+      if (remote.refuses?.includes(input.name)) {
+        throw new ExecutorError(502, "remote_refused", "The remote repository refused the push");
+      }
+      if (remote.branches.get(input.name) !== head) {
+        throw new ExecutorError(409, "remote_moved", `The remote's ${input.name} moved`);
+      }
+      remote.branches.delete(input.name);
+    }
+    workspace.branches.delete(input.name);
+    return { name: input.name, head, pushed: workspace.remote !== null };
+  }
+
   async tree(projectId: string, branch: string, path: string) {
     this.record("tree", projectId);
     const files = this.files(projectId, branch);
@@ -441,6 +491,18 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
+  /** A commit as the lists of the executor show it. */
+  private described(commit: string) {
+    const known = this.history.get(commit);
+    return {
+      sha: commit,
+      parents: known?.parents ?? [],
+      author: known?.author ?? { name: "?", email: "?" },
+      date: known?.date ?? new Date(0).toISOString(),
+      subject: known?.subject ?? "",
+    };
+  }
+
   async compare(
     projectId: string,
     source: string,
@@ -459,16 +521,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const inTarget = new Set(targetHead === null ? [] : this.ancestors(targetHead));
     const commits = this.ancestors(sourceHead)
       .filter((commit) => !inTarget.has(commit))
-      .map((commit) => {
-        const known = this.history.get(commit);
-        return {
-          sha: commit,
-          parents: known?.parents ?? [],
-          author: known?.author ?? { name: "?", email: "?" },
-          date: known?.date ?? new Date(0).toISOString(),
-          subject: known?.subject ?? "",
-        };
-      });
+      .map((commit) => this.described(commit));
     const before =
       workspace.trees.get(merge.base ?? targetHead ?? "") ?? new Map<string, FakeFile>();
     const after = workspace.trees.get(sourceHead) ?? new Map<string, FakeFile>();

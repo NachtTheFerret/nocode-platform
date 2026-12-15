@@ -9313,6 +9313,131 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     await api().get(`/projects/${randomUUID()}/merge-requests`).expect(404);
   });
 
+  describe("deleting a branch (K32)", () => {
+    const preview = (id: string, branch: string) =>
+      api().get(`/projects/${id}/repository/branches/deletion`).query({ branch });
+
+    const remove = (id: string, name: string, more: object = {}) =>
+      api()
+        .post(`/projects/${id}/repository/branches/delete`)
+        .send({ name, expected: head(id, name), ...more });
+
+    it("deletes a merged branch, after saying it loses nothing", async () => {
+      const id = await project();
+      await executor.createBranch(id, { name: "panier", from: "dev" });
+      await change(id, "panier", { "a.ts": "a\n" }, "feat: panier");
+      await open(id, "panier", "dev").expect(201);
+      answered(await merge(id, 1), 200);
+      const at = head(id, "panier");
+
+      expect((await preview(id, "panier").expect(200)).body).toEqual({
+        branch: "panier",
+        head: at,
+        commits: { total: 0, items: [] },
+        drafts: 0,
+        requests: [],
+      });
+      expect((await remove(id, "panier").expect(200)).body).toEqual({
+        name: "panier",
+        head: at,
+        pushed: false,
+      });
+      expect(head(id, "panier")).toBeNull();
+      // What the request brought is still read, at the commits it kept.
+      await api().get(`/projects/${id}/merge-requests/1/comparison`).expect(200);
+    });
+
+    it("says the commits and the drafts a branch alone has, and deletes it only when told so", async () => {
+      const id = await project();
+      await executor.createBranch(id, { name: "essai", from: "dev" });
+      await change(id, "essai", { "a.ts": "a\n" }, "feat: essai");
+      await api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({
+          branch: "essai",
+          path: "notes.md",
+          content: "notes\n",
+          base: head(id, "essai"),
+          baseSha: null,
+        })
+        .expect(200);
+
+      expect((await preview(id, "essai").expect(200)).body).toMatchObject({
+        commits: { total: 1, items: [{ subject: "feat: essai", author: ada }] },
+        drafts: 1,
+      });
+      expect((await remove(id, "essai").expect(409)).body.problem).toBe("branch_not_merged");
+      expect(head(id, "essai")).not.toBeNull();
+      await remove(id, "essai", { unmerged: true }).expect(200);
+      // Its drafts wait for another branch, as those of any branch that is gone.
+      const gone = await api().get(`/projects/${id}/repository/drafts/gone`).expect(200);
+      expect(gone.body.branches).toMatchObject([{ branch: "essai", files: 1 }]);
+    });
+
+    it("keeps the branch of an environment, the default one, and one an open request uses", async () => {
+      const id = await project();
+      // Dev follows `dev`, protected or not.
+      expect((await remove(id, "dev").expect(409)).body).toMatchObject({
+        problem: "branch_of_environment",
+      });
+      await saveFixed(api, id, { name: "Production", branch: null, protected: false });
+      expect((await remove(id, "main").expect(409)).body.problem).toBe("default_branch");
+      await executor.createBranch(id, { name: "panier", from: "dev" });
+      await change(id, "panier", { "a.ts": "a\n" }, "feat: panier");
+      await executor.createBranch(id, { name: "lot", from: "dev" });
+      await open(id, "panier", "lot").expect(201);
+
+      expect((await preview(id, "panier").expect(200)).body.requests).toEqual([1]);
+      expect((await preview(id, "lot").expect(200)).body.requests).toEqual([1]);
+      for (const name of ["panier", "lot"]) {
+        const { body } = await remove(id, name, { unmerged: true }).expect(409);
+        expect(body.problem).toBe("branch_in_request");
+        expect(body.message).toContain("#1");
+      }
+      await api().post(`/projects/${id}/merge-requests/1/close`).expect(200);
+      await remove(id, "panier", { unmerged: true }).expect(200);
+      expect([...executor.workspaces.get(id)!.branches.keys()]).not.toContain("panier");
+    });
+
+    it("refuses a branch that moved or is not there, and a name git would read otherwise", async () => {
+      const id = await project();
+      await executor.createBranch(id, { name: "essai", from: "dev" });
+      const before = head(id, "essai");
+      await change(id, "essai", { "a.ts": "a\n" }, "feat: essai");
+
+      const stale = await remove(id, "essai", { expected: before, unmerged: true }).expect(409);
+      expect(stale.body.problem).toBe("branch_moved");
+      await remove(id, "absente", { expected: before }).expect(404);
+      await preview(id, "absente").expect(404);
+      await remove(id, "-x", { expected: before }).expect(400);
+      await preview(id, "-x").expect(400);
+      await api()
+        .post(`/projects/${id}/repository/branches/delete`)
+        .send({ name: "essai" })
+        .expect(400);
+    });
+
+    it("deletes it on the remote too, and takes the remote's branches when it refuses", async () => {
+      const url = "https://git.example.com/team/branches.git";
+      const id = await project(url);
+      const remote = executor.remotes.get(url)!;
+      for (const name of ["fini", "bouge"]) {
+        await api()
+          .post(`/projects/${id}/repository/branches`)
+          .send({ name, from: "dev" })
+          .expect(201);
+      }
+
+      expect((await remove(id, "fini").expect(200)).body.pushed).toBe(true);
+      expect(remote.branches.has("fini")).toBe(false);
+
+      // Deleted there meanwhile, by someone else.
+      remote.branches.delete("bouge");
+      expect((await remove(id, "bouge").expect(409)).body.problem).toBe("remote_moved");
+      expect(head(id, "bouge")).toBeNull();
+    });
+  });
+
   it("lets one of two merges at once through, and numbers requests opened at once apart", async () => {
     const id = await project();
     await change(id, "dev", { "a.ts": "a\n" }, "feat: a");

@@ -30,7 +30,10 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import {
+  branchDeletionSchema,
   createdBranchSchema,
+  deleteBranchSchema,
+  deletedBranchSchema,
   elementIndexQuerySchema,
   elementIndexSchema,
   createRepositorySchema,
@@ -57,6 +60,7 @@ import {
 } from "@repo/schemas";
 import { z } from "zod";
 
+import { BranchesService } from "#src/projects/branches.service";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
@@ -124,6 +128,7 @@ const OnTheRepository = () =>
 export class RepositoryController {
   constructor(
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
+    @Inject(BranchesService) private readonly branches: BranchesService,
     @Inject(DevService) private readonly dev: DevService,
   ) {}
 
@@ -248,6 +253,40 @@ export class RepositoryController {
     @Body({ schema: newBranchSchema }) body: z.output<typeof newBranchSchema>,
   ) {
     return this.repositories.createBranch(projectId, body);
+  }
+
+  /** What deleting a branch would lose: its own commits, its drafts, the requests it is in. */
+  @Get("branches/deletion")
+  @OnTheRepository()
+  @SerializeOptions({ schema: branchDeletionSchema })
+  @ApiOkResponse({ standardSchema: branchDeletionSchema.meta({ id: "BranchDeletion" }) })
+  @ApiConflictResponse({
+    description: "The host of the remote refuses the token its merge requests",
+    standardSchema: error,
+  })
+  previewBranchDeletion(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
+  ) {
+    return this.branches.deletion(projectId, query.branch);
+  }
+
+  /** Deletes a branch, on the remote too: never an environment's, nor the default one. */
+  @Post("branches/delete")
+  @HttpCode(200)
+  @OnTheRepository()
+  @SerializeOptions({ schema: deletedBranchSchema })
+  @ApiOkResponse({ standardSchema: deletedBranchSchema.meta({ id: "DeletedBranch" }) })
+  @ApiConflictResponse({
+    description:
+      "The branch is the default one, an environment's, in an open request, moved, or has commits of its own",
+    standardSchema: error,
+  })
+  deleteRepositoryBranch(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: deleteBranchSchema }) body: z.output<typeof deleteBranchSchema>,
+  ) {
+    return this.branches.delete(projectId, body);
   }
 
   @Get("tree")

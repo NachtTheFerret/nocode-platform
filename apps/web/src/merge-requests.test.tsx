@@ -362,6 +362,18 @@ describe("the merge requests of a project (ADR 0029)", () => {
     ]);
   });
 
+  it("offers the title of a promotion in the language of the console", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+    );
+    setPreferences({ language: "en" });
+    const screen = await renderApp(LIST, { keepPreferences: true });
+    await screen.getByRole("button", { name: "New request" }).click();
+    await expect
+      .element(screen.getByRole("dialog").getByRole("textbox", { name: "Title" }))
+      .toHaveValue("Promote dev to Staging");
+  });
+
   // Opened on the promotion of dev, then changed to other branches: the request kept
   // « Promouvoir dev vers Staging » for a title (test of 2026-12-15, K28).
   it("offers the title of the branches chosen until one is typed (K28)", async () => {

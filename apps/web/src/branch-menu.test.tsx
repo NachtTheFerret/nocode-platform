@@ -207,6 +207,38 @@ describe("the branch menu of the editor", () => {
       .toBeVisible();
   });
 
+  // A project the tool made has the code it started with on its default branch: a branch made from
+  // there lacked all the work (test of 2026-12-15, K28).
+  it("starts from the branch of Dev when the default one is another's (K28)", async () => {
+    reset();
+    const [local] = withEnvironments.environments;
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...withEnvironments,
+            environments: [
+              ...withEnvironments.environments,
+              { ...local!, id: "0198f0b2-0000-7000-8000-0000000000b3", slug: "dev", name: "Dev" },
+            ],
+          },
+        ],
+      }),
+      http.get("*/projects/:projectId/repository", () => {
+        const read = repository();
+        return HttpResponse.json({
+          ...read,
+          workspace: { ...read.workspace!, defaultBranch: "main" },
+        });
+      }),
+    );
+    const screen = await renderApp(`${editor}?branch=feature/notify`);
+    const list = await openMenu(screen, "feature/notify");
+    await list.getByRole("option", { name: "Créer une branche depuis…" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Créer une branche" });
+    await expect.element(dialog.getByRole("combobox", { name: "Partir de" })).toHaveValue("dev");
+  });
+
   it("stays on the branch when asked, from the branch chosen to start from", async () => {
     reset();
     const screen = await renderApp(`${editor}?branch=feature/notify`);

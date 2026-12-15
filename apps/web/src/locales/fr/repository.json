@@ -160,6 +160,39 @@
     "moved": "Une des branches a changé entre-temps : les conflits ont été relus. Vos choix tiennent pour les fichiers restés les mêmes ; vérifiez les autres.",
     "left": "Des fichiers sont encore en conflit, ou gardent des marques : rien n'est enregistré."
   },
+  "toolCode": {
+    "title": "Code de l'outil",
+    "hint": "L'outil a écrit le moteur des workflows, l'API d'administration et la configuration du projet. Quand il les fait évoluer, une demande de fusion apporte le nouveau code en gardant vos changements.",
+    "open": "Mettre à jour le code de l'outil",
+    "description": "L'outil compare ce qu'il avait écrit, ce qu'il écrit aujourd'hui et ce que vous en avez fait. Le résultat va sur une branche à part, avec une demande de fusion à relire : rien ne change avant.",
+    "branch": "Branche à mettre à jour",
+    "reading": "Comparaison avec le code d'aujourd'hui…",
+    "unreadable": "Le code de l'outil n'a pas pu se comparer. {{reason}}",
+    "upToDate": "Le code de l'outil est à jour sur {{branch}}.",
+    "foreign": "L'outil n'a pas écrit le code de {{branch}} : le dépôt existait avant d'être relié. Il ne sait pas ce qui y vient de lui, et ne le met pas à jour.",
+    "waiting": "Une mise à jour de {{branch}} attend déjà : <request>demande #{{number}}</request>. Fusionnez-la, ou fermez-la pour en refaire une.",
+    "files_one": "{{count, number}} fichier change sans conflit",
+    "files_many": "{{count, number}} de fichiers changent sans conflit",
+    "files_other": "{{count, number}} fichiers changent sans conflit",
+    "status": {
+      "added": "ajouté",
+      "modified": "modifié",
+      "deleted": "supprimé",
+      "renamed": "renommé"
+    },
+    "conflicts_one": "Vous avez changé ce fichier, et l'outil aussi : gardez une version, ou écrivez le texte.",
+    "conflicts_many": "Vous avez changé ces {{count, number}} de fichiers, et l'outil aussi : pour chacun, gardez une version, ou écrivez le texte.",
+    "conflicts_other": "Vous avez changé ces {{count, number}} fichiers, et l'outil aussi : pour chacun, gardez une version, ou écrivez le texte.",
+    "version": "la version de l'outil",
+    "ofProject": "{{branch}} (votre version)",
+    "ofTool": "La version de l'outil aujourd'hui",
+    "lockfile": "Des paquets changent de version : après l'ouverture de la demande, lancez « pnpm install » sur sa branche et commitez pnpm-lock.yaml. Sans cela, ses vérifications échouent.",
+    "save": "Ouvrir la demande de fusion",
+    "saving": "Ouverture…",
+    "moved": "{{branch}} a changé entre-temps : la comparaison est refaite. Vos choix tiennent pour les fichiers restés les mêmes ; vérifiez les autres.",
+    "notOpened": "La branche {{branch}} est prête, mais sa demande de fusion n'a pas pu s'ouvrir. {{reason}} Ouvrez-la vous-même depuis les demandes de fusion.",
+    "toRequests": "Voir les demandes de fusion"
+  },
   "convention": {
     "kinds": {
       "none": "Aucune",

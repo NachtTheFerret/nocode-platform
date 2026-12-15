@@ -421,6 +421,74 @@ describe("a merge request (ADR 0029)", () => {
     ]);
   });
 
+  // A merged request had no tab left: what went to Staging could not be read (test of 2026-12-15,
+  // K28).
+  it("shows what a merged request brought, its files open on the target (K28)", async () => {
+    const merged = request(3, {
+      state: "merged",
+      mergedAt: "2026-12-15T09:00:00.000Z",
+      merge: { by: ADA, commit: DEV_HEAD, method: "created" },
+    });
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(merged)),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+    );
+    // The tab of the checks was the one open: those of a source still to merge.
+    const screen = await renderApp(`${PAGE}?tab=checks`);
+    const tabs = screen.getByRole("tablist", { name: "Ce que la fusion a apporté" });
+    await expect
+      .element(tabs.getByRole("tab", { name: "Commits 2" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("feat: les commandes")).toBeVisible();
+    expect(tabs.getByRole("tab", { name: "Vérifications" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Fusionner" }).query()).toBeNull();
+
+    await tabs.getByRole("tab", { name: "Fichiers 3" }).click();
+    const link = screen.getByRole("link", { name: "apps/api/src/orders.ts" });
+    await expect.element(link).toBeVisible();
+    expect(new URL(link.element().getAttribute("href")!, location.origin).search).toContain(
+      "branch=staging",
+    );
+    await tabs.getByRole("tab", { name: "Migrations 2" }).click();
+    await expect.element(screen.getByText("orders.note")).toBeVisible();
+  });
+
+  it("says why what a merged request brought cannot be read any more (K28)", async () => {
+    const merged = request(3, {
+      state: "merged",
+      mergedAt: "2026-12-15T09:00:00.000Z",
+      merge: { by: ADA, commit: DEV_HEAD, method: "fast_forward" },
+    });
+    let problem = "merge_not_kept";
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(merged)),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        refused(problem === "not_found" ? 404 : 409, problem),
+      ),
+    );
+    const before = await renderApp(PAGE);
+    await expect
+      .element(
+        before.getByText(
+          "Cette demande a été fusionnée avant que l'outil ne garde ce qu'une fusion apporte.",
+        ),
+      )
+      .toBeVisible();
+    await before.unmount();
+
+    problem = "not_found";
+    const rewritten = await renderApp(PAGE);
+    await expect
+      .element(
+        rewritten.getByText(
+          "Les commits de cette fusion ne sont plus dans le dépôt : son historique a été réécrit.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("merges into Staging once its name is typed, recalling the migrations that touch its rows", async () => {
     const sent: unknown[] = [];
     let read = request(3);

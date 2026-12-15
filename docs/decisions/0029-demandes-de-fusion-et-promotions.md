@@ -165,6 +165,8 @@ hook la refuse, l'outil affiche le refus, récupère la branche, et la demande s
   d'abord, puis les fusionnées et les fermées.
 - **Une page par demande :** ses quatre onglets (commits, fichiers, migrations, vérifications),
   « Fusionner » et « Fermer ».
+- **Une demande fusionnée garde ses onglets**, sauf les vérifications : l'outil note les commits où
+  étaient ses deux branches, et y relit ce qu'elle a apporté. Celle d'un hébergeur se relit chez lui.
 - **Le bouton de promotion** sur le tableau de bord de Staging et de Production.
 - **Réglages → Dépôt** dit l'hébergeur, et son tableau « Branches des environnements » signale une
   branche absente : « absente : créée à la première promotion ».

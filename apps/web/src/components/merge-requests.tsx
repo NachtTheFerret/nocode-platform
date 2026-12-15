@@ -719,7 +719,60 @@ function MergeRequestDetails({
           hostName={hostName}
         />
       )}
+      {/* One of a host says it there: its own merge may have made other commits. */}
+      {request.state === "merged" && request.url === undefined && (
+        <MergedRequest project={project} request={request} tab={tab} onTab={onTab} />
+      )}
     </>
+  );
+}
+
+/**
+ * What a merged request brought, at the commits its branches were at: what went to Staging is
+ * looked for once it is there (test of 2026-12-15, K28). Its files open on the target, which has
+ * them: its source may be gone.
+ */
+function MergedRequest({
+  project,
+  request,
+  tab,
+  onTab,
+}: {
+  project: Project;
+  request: MergeRequest;
+  tab: MergeRequestTab;
+  onTab: (tab: MergeRequestTab) => void;
+}) {
+  const comparison = useCompareMergeRequest(project.id, request.number);
+  return (
+    <QueryState
+      query={comparison}
+      loading="Lecture de ce que la fusion a apporté…"
+      error={readFailure(
+        comparison.error,
+        "Ce que la fusion a apporté n'a pas pu se lire : le serveur d'exécution n'a pas répondu.",
+      )}
+      missing={(error) => {
+        switch ((error as { info?: { problem?: string } } | null)?.info?.problem) {
+          case "merge_not_kept":
+            return "Cette demande a été fusionnée avant que l'outil ne garde ce qu'une fusion apporte.";
+          case "not_found":
+            return "Les commits de cette fusion ne sont plus dans le dépôt : son historique a été réécrit.";
+          default:
+            return undefined;
+        }
+      }}
+    >
+      {(compared) => (
+        <PageTabs
+          label="Ce que la fusion a apporté"
+          // The checks are those of a source still to merge.
+          value={tab === "checks" ? "commits" : tab}
+          onChange={onTab}
+          tabs={comparisonTabs(project, compared, request.target)}
+        />
+      )}
+    </QueryState>
   );
 }
 
@@ -805,7 +858,7 @@ function OpenRequest({
               value={tab}
               onChange={onTab}
               tabs={[
-                ...comparisonTabs(project, compared),
+                ...comparisonTabs(project, compared, compared.source.name),
                 {
                   value: "checks",
                   label: "Vérifications",
@@ -958,10 +1011,12 @@ type ComparedFile = BranchComparison["files"]["items"][number];
 function FileRow({
   project,
   compared,
+  branch,
   file,
 }: {
   project: Project;
   compared: BranchComparison;
+  branch: string;
   file: ComparedFile;
 }) {
   const id = useId();
@@ -973,9 +1028,9 @@ function FileRow({
         {file.status === "deleted" ? (
           <span className="min-w-0 font-mono break-all">{file.path}</span>
         ) : (
-          // Opened as the source has it, in the editor.
+          // Opened in the editor, as the branch has it now.
           <Link
-            {...projectEditorLink(project.slug, { branch: compared.source.name, path: file.path })}
+            {...projectEditorLink(project.slug, { branch, path: file.path })}
             className={cn("min-w-0 font-mono break-all", textLink)}
           >
             {file.path}
@@ -999,7 +1054,9 @@ function FileRow({
         </Button>
       </div>
       <div id={`${id}-changes`} hidden={!open}>
-        {open && <FileChanges projectId={project.id} compared={compared} file={file} />}
+        {open && (
+          <FileChanges projectId={project.id} compared={compared} branch={branch} file={file} />
+        )}
       </div>
     </li>
   );
@@ -1013,14 +1070,15 @@ function FileRow({
 function FileChanges({
   projectId,
   compared,
+  branch,
   file,
 }: {
   projectId: string;
   compared: BranchComparison;
+  branch: string;
   file: ComparedFile;
 }) {
   const from = compared.base ?? compared.target.head;
-  const branch = compared.source.name;
   const readBefore = file.status !== "added" && from !== null;
   const readAfter = file.status !== "deleted";
   const before = useReadRepositoryFile(
@@ -1082,8 +1140,12 @@ const FILE_STATUS: Record<BranchComparison["files"]["items"][number]["status"], 
   renamed: "Renommé",
 };
 
-function comparisonTabs(project: Project, compared: BranchComparison): PageTab<MergeRequestTab>[] {
-  const source = compared.source.name;
+/** What a merge brings, or brought. `branch`: the one that has its files, where they open. */
+function comparisonTabs(
+  project: Project,
+  compared: BranchComparison,
+  branch: string,
+): PageTab<MergeRequestTab>[] {
   return [
     {
       value: "commits",
@@ -1122,7 +1184,13 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
           <>
             <ul className="flex flex-col divide-y rounded-xl border bg-card">
               {compared.files.items.map((file) => (
-                <FileRow key={file.path} project={project} compared={compared} file={file} />
+                <FileRow
+                  key={file.path}
+                  project={project}
+                  compared={compared}
+                  branch={branch}
+                  file={file}
+                />
               ))}
             </ul>
             <More shown={compared.files.items.length} total={compared.files.total} />
@@ -1141,7 +1209,7 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
             {compared.migrations.map((migration) => (
               <li key={migration.path} className="flex flex-col gap-1 px-4 py-2.5 text-sm">
                 <Link
-                  {...projectEditorLink(project.slug, { branch: source, path: migration.path })}
+                  {...projectEditorLink(project.slug, { branch, path: migration.path })}
                   className={cn("font-mono break-all", textLink)}
                 >
                   {migration.path}
@@ -1153,7 +1221,12 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
                 )}
                 {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
                 {migration.unread !== true && (
-                  <MigrationSql project={project} compared={compared} path={migration.path} />
+                  <MigrationSql
+                    project={project}
+                    compared={compared}
+                    branch={branch}
+                    path={migration.path}
+                  />
                 )}
               </li>
             ))}
@@ -1170,15 +1243,17 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
 function MigrationSql({
   project,
   compared,
+  branch,
   path,
 }: {
   project: Project;
   compared: BranchComparison;
+  branch: string;
   path: string;
 }) {
   const file = useReadRepositoryFile(
     project.id,
-    { branch: compared.source.name, path, commit: compared.source.head },
+    { branch, path, commit: compared.source.head },
     { query: { staleTime: Infinity } },
   );
   if (file.data === undefined) {

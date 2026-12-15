@@ -3,6 +3,7 @@ import { saveEnvironmentSchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { getListProjectsQueryKey, saveEnvironment } from "#src/api/generated/api";
 import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
@@ -34,9 +35,9 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { isProduction } from "#src/lib/environment";
 import { fieldErrors } from "#src/lib/field-errors";
-import { countOf } from "#src/lib/format";
 import { overviewLink } from "#src/lib/links";
 import { useStaysOn } from "#src/lib/stays-on";
 import { cn } from "#src/lib/utils";
@@ -68,19 +69,19 @@ function draftsOf(project: Project, environment: Environment) {
 function kindOf(environment: Environment) {
   if (environment.readByBrowser) {
     return {
-      label: "Sur votre machine.",
-      text: "Le projet que pnpm dev lance chez vous. Ce navigateur le lit directement, avec la clé qu'il garde : ni ses données ni sa clé ne passent par le serveur de l'outil.",
+      label: i18n.t("environments:form.localTitle"),
+      text: i18n.t("environments:form.localHint"),
     };
   }
   if (environment.deployedByTool) {
     return {
-      label: "Déployé par l'outil.",
-      text: "L'outil construit sa branche et lance chaque API du projet à chaque commit, avec sa propre base. Adresses et clés automatiques.",
+      label: i18n.t("environments:form.devTitle"),
+      text: i18n.t("environments:form.devHint"),
     };
   }
   return {
-    label: "Déployé par vous,",
-    text: "chez l'hébergeur de votre choix. L'outil lit chaque application par son adresse, et ses API avec la clé ADMIN_API_KEY qu'elles partagent.",
+    label: i18n.t("environments:form.yoursTitle"),
+    text: i18n.t("environments:form.yoursHint"),
   };
 }
 
@@ -94,10 +95,10 @@ function refusalOf(error: Error & { status?: number; info?: unknown }) {
   const message = errorMessage(error);
   if (error.status === 409) {
     if (/environment named/.test(message)) {
-      return "Ce projet a déjà un environnement de ce nom.";
+      return i18n.t("environments:form.nameTaken");
     }
     if (/out of date/.test(message)) {
-      return "Les applications du projet ont changé entre-temps : rechargez la page pour les voir.";
+      return i18n.t("environments:form.applicationsChanged");
     }
   }
   return message;
@@ -117,6 +118,7 @@ export function EnvironmentForm({
   project: Project;
   environment: Environment;
 }) {
+  const { t } = useTranslation(["environments", "common", "projects"]);
   const queryClient = useQueryClient();
   const { here, stays } = useStaysOn();
   const id = useId();
@@ -149,7 +151,7 @@ export function EnvironmentForm({
     }
   }, [attempt]);
 
-  const where = name.trim() || "cet environnement";
+  const where = name.trim() || t("form.thisEnvironment");
   const stored = { projectId: project.id, environmentId: environment.id };
   const keptOf = (applicationId: string): KeptDeployment | undefined =>
     environment.deployments.find((deployment) => deployment.applicationId === applicationId);
@@ -326,19 +328,21 @@ export function EnvironmentForm({
   }).length;
   const untested = done.filter((test) => test?.status !== "done").length;
   const summary = byTool
-    ? "L'outil donne leurs adresses et leurs clés."
+    ? t("form.byTool")
     : byBrowser
-      ? "Ce navigateur lit chaque application sur votre machine, avec la clé qu'il garde."
+      ? t("form.byBrowser")
       : deployed.length === 0
-        ? "Aucune application déployée."
+        ? t("form.noneDeployed")
         : failing === 0 && untested === 0
-          ? "Chaque application répond."
-          : `Testez chaque application : ${[
-              failing > 0 ? countOf(failing, "échec") : undefined,
-              untested > 0 ? `${untested} à tester` : undefined,
-            ]
-              .filter(Boolean)
-              .join(", ")}.`;
+          ? t("form.allUp")
+          : t("form.testEach", {
+              left: [
+                failing > 0 ? t("form.failures", { count: failing }) : undefined,
+                untested > 0 ? t("form.untested", { count: untested }) : undefined,
+              ]
+                .filter(Boolean)
+                .join(", "),
+            });
 
   return (
     <>
@@ -360,11 +364,11 @@ export function EnvironmentForm({
             className="flex flex-col gap-4 rounded-xl border bg-card p-4"
           >
             <h2 id={`${id}-name`} className="text-base font-semibold">
-              Nom
+              {t("common:fields.name")}
             </h2>
             <div className="grid gap-4 @lg/page:grid-cols-2">
               <Field data-invalid={errors.name !== undefined}>
-                <FieldLabel htmlFor={`${id}-env-name`}>Nom</FieldLabel>
+                <FieldLabel htmlFor={`${id}-env-name`}>{t("common:fields.name")}</FieldLabel>
                 <Input
                   id={`${id}-env-name`}
                   value={name}
@@ -379,11 +383,9 @@ export function EnvironmentForm({
                 {errors.name !== undefined && <FieldError errors={[{ message: errors.name }]} />}
               </Field>
               <div className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium">Identifiant</span>
+                <span className="text-sm font-medium">{t("projects:settings.slug")}</span>
                 <code className="py-1 font-mono text-sm">{environment.slug}</code>
-                <p className="text-sm text-muted-foreground">
-                  L'identifiant ne change pas : il est dans les adresses.
-                </p>
+                <p className="text-sm text-muted-foreground">{t("form.slugHint")}</p>
               </div>
             </div>
             <p className="text-sm text-muted-foreground">
@@ -401,7 +403,7 @@ export function EnvironmentForm({
             />
             <div className="grid gap-4 @lg/page:grid-cols-2">
               <Field data-invalid={errors.branch !== undefined}>
-                <FieldLabel htmlFor={`${id}-branch`}>Branche du dépôt</FieldLabel>
+                <FieldLabel htmlFor={`${id}-branch`}>{t("form.branch")}</FieldLabel>
                 <Input
                   id={`${id}-branch`}
                   value={branch}
@@ -417,8 +419,7 @@ export function EnvironmentForm({
                   }}
                 />
                 <FieldDescription id={`${id}-branch-description`}>
-                  Celle qu'il fait tourner : dev pour Local et Dev, staging, main pour la
-                  Production.
+                  {t("form.branchHint")}
                 </FieldDescription>
                 {errors.branch !== undefined && (
                   <FieldError errors={[{ message: errors.branch }]} />
@@ -435,11 +436,10 @@ export function EnvironmentForm({
                       setSaved(false);
                     }}
                   />
-                  Protégé
+                  {t("form.protected")}
                 </label>
                 <p id={`${id}-protected-description`} className="text-sm text-muted-foreground">
-                  Sa branche s'ouvre en lecture seule dans l'éditeur, et l'outil n'y commite pas.
-                  Pour Staging et Production.
+                  {t("form.protectedHint")}
                 </p>
               </div>
             </div>
@@ -448,13 +448,11 @@ export function EnvironmentForm({
           <section aria-labelledby={`${id}-apps`} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <h2 id={`${id}-apps`} className="text-base font-semibold">
-                Applications
+                {t("common:nav.applications")}
               </h2>
               <p className="text-sm text-muted-foreground">
-                {countOf(project.applications.length, "application")} ·{" "}
-                {byBrowser
-                  ? "adresse de chacune sur votre machine"
-                  : `adresse de chacune dans ${where}`}
+                {t("common:counts.application", { count: project.applications.length })} ·{" "}
+                {byBrowser ? t("form.addressesLocal") : t("form.addressesIn", { where })}
               </p>
             </div>
             {takesKey && apis.length > 0 && (
@@ -477,10 +475,10 @@ export function EnvironmentForm({
                       <span className="font-medium">{application.name}</span>
                       <span className="text-muted-foreground">
                         {application.type === "web"
-                          ? "pas encore déployée par l'outil"
+                          ? t("form.notDeployedByTool")
                           : kept
                             ? kept.url
-                            : "adresse et clé données à l'enregistrement"}
+                            : t("form.givenOnSave")}
                       </span>
                     </li>
                   );
@@ -520,13 +518,13 @@ export function EnvironmentForm({
           >
             <div className="flex items-center gap-2">
               <h2 id={`${id}-guards`} className="text-base font-semibold">
-                Garde-fous
+                {t("form.safeguards")}
               </h2>
               <span
                 id={`${id}-guards-later`}
                 className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
               >
-                À venir
+                {t("common:upcoming")}
               </span>
             </div>
             <div className="flex items-start gap-3 text-sm">
@@ -539,11 +537,10 @@ export function EnvironmentForm({
               />
               <span className="flex flex-col gap-0.5">
                 <span id={`${id}-guard-name`} className="font-medium">
-                  Environnement protégé
+                  {t("form.guarded")}
                 </span>
                 <span id={`${id}-guards-why`} className="text-muted-foreground">
-                  Avant une action sur plusieurs runs ou la désactivation d'un workflow, la console
-                  demandera de taper le nom de l'environnement. Coché par défaut pour Production.
+                  {t("form.guardedHint")}
                 </span>
               </span>
             </div>
@@ -555,18 +552,18 @@ export function EnvironmentForm({
               className="flex flex-col gap-3 rounded-xl border bg-card p-4"
             >
               <h2 id={`${id}-check`} className="text-base font-semibold">
-                Vérifier
+                {t("form.check")}
               </h2>
               <ul className="flex flex-col gap-1.5 text-sm pointer-coarse:gap-6">
                 {project.applications.map((application) => {
                   const draft = draftOf(application.id);
                   const test = tests.tests[application.id];
                   const text = !draft.deployed
-                    ? "non déployée"
+                    ? t("form.notDeployed")
                     : test === undefined
-                      ? "à tester"
+                      ? t("form.toTest")
                       : test.status === "testing"
-                        ? "test en cours…"
+                        ? t("form.testing")
                         : resultShort(test.result, application.slug);
                   return (
                     <li key={application.id} className="flex flex-wrap items-baseline gap-x-2">
@@ -604,16 +601,16 @@ export function EnvironmentForm({
             {...overviewLink({ project: project.slug, environment: environment.slug })}
             className={buttonVariants({ variant: "ghost" })}
           >
-            Annuler
+            {t("common:actions.cancel")}
           </Link>
           <p
             role="status"
             className="order-first basis-full text-sm text-muted-foreground @lg/page:order-none @lg/page:ml-auto @lg/page:basis-auto"
           >
-            {sending ? "Test des connexions…" : saved ? "Enregistré." : summary}
+            {sending ? t("form.testingConnections") : saved ? t("common:saved") : summary}
           </p>
           <Button type="submit" disabled={sending} className="ml-auto @lg/page:ml-0">
-            Enregistrer
+            {t("common:actions.save")}
           </Button>
         </div>
       </form>
@@ -629,35 +626,36 @@ export function EnvironmentForm({
         className="max-w-[27.5rem] p-5"
       >
         <div className="flex flex-col gap-4">
-          <Dialog.Title className="text-base font-semibold">Enregistrer quand même ?</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">
+            {t("form.saveAnywayTitle")}
+          </Dialog.Title>
           <Dialog.Description render={<div />} className="flex flex-col gap-3 text-sm">
-            <p>
-              {failures?.length === 1
-                ? "Une application ne répond pas comme attendu :"
-                : `${failures?.length ?? 0} applications ne répondent pas comme attendu :`}
-            </p>
+            <p>{t("form.unexpected", { count: failures?.length ?? 0 })}</p>
             <ul className="flex list-disc flex-col gap-1 pl-5">
               {failures?.map(({ application, text }) => (
                 <li key={application.slug}>
-                  <span className="font-medium">{application.name}</span> : {text}
+                  <Trans
+                    t={t}
+                    i18nKey="form.failureOf"
+                    values={{ name: application.name, text }}
+                    components={{ name: <span className="font-medium" /> }}
+                  />
                 </li>
               ))}
             </ul>
             <p className="text-muted-foreground">
-              {failures?.length === 1
-                ? "L'outil l'enregistre tout de même ; ses pages diront ce qui ne va pas."
-                : "L'outil les enregistre tout de même ; ses pages diront ce qui ne va pas."}
+              {t("form.savedAllTheSame", { count: failures?.length ?? 0 })}
             </p>
           </Dialog.Description>
           <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-            <Dialog.Close render={<Button variant="ghost" />}>Revenir au formulaire</Dialog.Close>
+            <Dialog.Close render={<Button variant="ghost" />}>{t("form.backToForm")}</Dialog.Close>
             <Button
               onClick={() => {
                 setFailures(undefined);
                 void send(here());
               }}
             >
-              Enregistrer quand même
+              {t("form.saveAnyway")}
             </Button>
           </div>
         </div>

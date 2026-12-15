@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import { EnvironmentForm } from "#src/components/environment-form";
 import { usePlace } from "#src/components/environment-state";
@@ -14,6 +15,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 
 /** The settings of an environment: its name, what it deploys of each application. */
 function EnvironmentSettingsPage() {
+  const { t } = useTranslation(["environments", "common"]);
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -23,11 +25,11 @@ function EnvironmentSettingsPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Réglages" },
+    { label: t("common:nav.settings") },
   );
 
   if (!project || !environment) {
-    const title = missing ? "Environnement introuvable" : "Environnement";
+    const title = missing ? t("common:missing.environment") : t("common:words.environment");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
@@ -39,17 +41,15 @@ function EnvironmentSettingsPage() {
 
   return (
     <>
-      <PageTitle parts={["Réglages", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.settings"), environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2">
-            <PageHeading>Modifier l'environnement {environment.name}</PageHeading>
+            <PageHeading>{t("form.title", { name: environment.name })}</PageHeading>
             <ProductionMark name={environment.name} />
           </div>
-          <p className="text-sm text-muted-foreground">
-            Chaque connexion est testée avant d'enregistrer.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("form.titleHint")}</p>
         </div>
         {/* Another environment, another form: what is typed belongs to the one it was typed for. */}
         <EnvironmentForm key={environment.id} project={project} environment={environment} />

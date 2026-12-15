@@ -1,6 +1,7 @@
 import { connectionTestSchema } from "@repo/schemas";
 import { AppWindow, Server } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { testConnection } from "#src/api/generated/api";
 import type { ConnectionResult, TestConnectionBody } from "#src/api/generated/api.schemas";
@@ -11,7 +12,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
-import { ofName } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
@@ -95,8 +96,8 @@ export function missingKey(
     return undefined;
   }
   return sealed && !key.replacing
-    ? "Une nouvelle adresse demande la clé à nouveau"
-    : "La clé ADMIN_API_KEY du .env des API";
+    ? i18n.t("environments:key.againShort")
+    : i18n.t("environments:key.missing");
 }
 
 /**
@@ -125,17 +126,23 @@ export function resultText(result: ConnectionResult | string, slug: string) {
   }
   if (result.state === "up") {
     if (result.http) {
-      return `Répond · HTTP ${result.http.status} en ${result.ms} ms`;
+      return i18n.t("environments:test.web", { status: result.http.status, ms: result.ms });
     }
-    const self =
-      result.self === null || result.self === undefined
-        ? ""
-        : result.self === slug
-          ? ` · se présente comme ${result.self}`
-          : ` · se présente comme ${result.self}, pas comme ${slug}`;
-    return `Répond${self} · révision ${result.revision ?? 0} · ${result.ms} ms`;
+    const values = { revision: result.revision ?? 0, ms: result.ms };
+    const { self } = result;
+    if (self === null || self === undefined) {
+      return i18n.t("environments:test.up", values);
+    }
+    return self === slug
+      ? i18n.t("environments:test.upAs", { ...values, self })
+      : i18n.t("environments:test.upAsOther", { ...values, self, slug });
   }
-  return `Échec · ${PROBLEM[result.state]}${result.message ? ` (${result.message})` : ""}`;
+  return result.message
+    ? i18n.t("environments:test.failedSaying", {
+        problem: PROBLEM[result.state],
+        message: result.message,
+      })
+    : i18n.t("environments:test.failed", { problem: PROBLEM[result.state] });
 }
 
 /** Whether a test says the address is the one of this application. */
@@ -150,12 +157,16 @@ export function resultOk(result: ConnectionResult | string, slug: string) {
 /** The same in a few words, in the summary of a form: « répond », « Échec : clé refusée ». */
 export function resultShort(result: ConnectionResult | string, slug: string) {
   if (typeof result === "string") {
-    return "Échec : test impossible";
+    return i18n.t("environments:test.impossible");
   }
   if (result.state !== "up") {
-    return `Échec : ${PROBLEM_SHORT[result.state].toLowerCase()}`;
+    return i18n.t("environments:test.failedShort", {
+      problem: PROBLEM_SHORT[result.state].toLowerCase(),
+    });
   }
-  return resultOk(result, slug) ? "répond" : `Échec : se présente comme ${result.self}`;
+  return resultOk(result, slug)
+    ? i18n.t("environments:test.responds")
+    : i18n.t("environments:test.failedAs", { self: result.self });
 }
 
 /** A test of an address: under way, or what it found and when. */
@@ -223,27 +234,29 @@ export function EnvironmentKeyField({
   moved: boolean;
   error: string | undefined;
 }) {
+  const { t } = useTranslation(["environments", "common"]);
   const id = useId();
   if (sealedAt !== null && !value.replacing && !moved) {
     return (
       <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium">Clé d'administration</span>
+        <span className="text-sm font-medium">{t("key.label")}</span>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="text-sm">
-            Clé enregistrée
-            <span className="text-muted-foreground">
-              {" "}
-              · scellée le {day(sealedAt)} : elle ne se lit plus
-            </span>
+            <Trans
+              t={t}
+              i18nKey="key.sealed"
+              values={{ day: day(sealedAt) }}
+              components={{ hint: <span className="text-muted-foreground" /> }}
+            />
           </p>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            aria-label="Remplacer la clé de l'environnement"
+            aria-label={t("key.replace")}
             onClick={() => onChange({ replacing: true, key: "" })}
           >
-            Remplacer
+            {t("common:actions.replace")}
           </Button>
         </div>
       </div>
@@ -252,16 +265,16 @@ export function EnvironmentKeyField({
   return (
     <Field data-invalid={error !== undefined}>
       <div className="flex items-center justify-between gap-2">
-        <FieldLabel htmlFor={`${id}-key`}>Clé d'administration</FieldLabel>
+        <FieldLabel htmlFor={`${id}-key`}>{t("key.label")}</FieldLabel>
         {sealedAt !== null && value.replacing && (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            aria-label="Annuler : garder la clé enregistrée"
+            aria-label={t("key.keep")}
             onClick={() => onChange({ replacing: false, key: "" })}
           >
-            Annuler
+            {t("common:actions.cancel")}
           </Button>
         )}
       </div>
@@ -276,12 +289,9 @@ export function EnvironmentKeyField({
       />
       <FieldDescription id={`${id}-key-description`}>
         {moved && !value.replacing ? (
-          "Une nouvelle adresse demande la clé à nouveau : la clé enregistrée ne va qu'aux adresses pour lesquelles elle a été donnée."
+          t("key.again")
         ) : (
-          <>
-            <InlineCode>ADMIN_API_KEY</InlineCode> du <InlineCode>.env</InlineCode> des API, la même
-            pour toutes : l'outil la scelle et ne la montre plus.
-          </>
+          <Trans t={t} i18nKey="key.hint" components={{ code: <InlineCode /> }} />
         )}
       </FieldDescription>
       {error !== undefined && <FieldError id={`${id}-key-error`} errors={[{ message: error }]} />}
@@ -324,9 +334,10 @@ export function DeploymentFields({
   /** The form is being sent: its switch is off too, which its `<fieldset>` does not reach. */
   disabled?: boolean;
 }) {
+  const { t } = useTranslation("environments");
   const id = useId();
   const Icon = application.type === "web" ? AppWindow : Server;
-  const where = environmentName.trim() || "cet environnement";
+  const where = environmentName.trim() || t("form.thisEnvironment");
   const testing = test?.status === "testing";
   const done = test?.status === "done" ? test : undefined;
   return (
@@ -334,7 +345,7 @@ export function DeploymentFields({
       id={application.slug}
       className="flex scroll-mt-[calc(var(--header-h)+1rem)] flex-col gap-3 rounded-lg border bg-card p-4"
     >
-      <legend className="sr-only">{`${application.name} dans ${where}`}</legend>
+      <legend className="sr-only">{t("deployment.in", { name: application.name, where })}</legend>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Icon aria-hidden className="size-4 text-muted-foreground" />
         <span className="font-medium">{application.name}</span>
@@ -348,8 +359,12 @@ export function DeploymentFields({
             onCheckedChange={(deployed) => onChange({ ...value, deployed })}
           />
           <span>
-            <span className="sr-only">{application.name} : </span>
-            Déployée dans {where}
+            <Trans
+              t={t}
+              i18nKey="deployment.deployedIn"
+              values={{ name: application.name, where }}
+              components={{ hidden: <span className="sr-only" /> }}
+            />
           </span>
         </label>
       </div>
@@ -357,7 +372,7 @@ export function DeploymentFields({
         <>
           <div className="grid gap-3 @lg/page:grid-cols-2">
             <Field data-invalid={errors.url !== undefined}>
-              <FieldLabel htmlFor={`${id}-url`}>Adresse</FieldLabel>
+              <FieldLabel htmlFor={`${id}-url`}>{t("deployment.url")}</FieldLabel>
               <Input
                 id={`${id}-url`}
                 value={value.url}
@@ -385,8 +400,11 @@ export function DeploymentFields({
               />
               {browser && (
                 <FieldDescription id={`${id}-url-description`}>
-                  Où votre machine la sert, comme <code className="font-mono">pnpm dev</code> la
-                  lance : ce navigateur la lit à cette adresse.
+                  <Trans
+                    t={t}
+                    i18nKey="deployment.localUrlHint"
+                    components={{ code: <code className="font-mono" /> }}
+                  />
                 </FieldDescription>
               )}
               {errors.url !== undefined && (
@@ -400,11 +418,11 @@ export function DeploymentFields({
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-label={`Tester la connexion ${ofName(application.name)}`}
+                aria-label={t("deployment.testOf", { name: application.name })}
                 disabled={testing || value.url.trim() === "" || keyMissing}
                 onClick={onTest}
               >
-                Tester la connexion
+                {t("deployment.test")}
               </Button>
               <p
                 role="status"
@@ -418,25 +436,27 @@ export function DeploymentFields({
                 )}
               >
                 {testing
-                  ? "Test en cours…"
+                  ? t("deployment.testing")
                   : done !== undefined
                     ? resultText(done.result, application.slug)
                     : keyMissing && value.url.trim() !== ""
-                      ? "La clé de l'environnement d'abord"
+                      ? t("deployment.keyFirst")
                       : ""}
               </p>
               {done !== undefined && (
                 <span className="text-xs text-muted-foreground">
-                  testée <Time value={done.at} />
+                  <Trans
+                    t={t}
+                    i18nKey="deployment.testedAt"
+                    components={{ date: <Time value={done.at} /> }}
+                  />
                 </span>
               )}
             </div>
           )}
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          Non déployée : l'outil n'a pas d'adresse pour elle dans {where}.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("deployment.none", { where })}</p>
       )}
     </fieldset>
   );

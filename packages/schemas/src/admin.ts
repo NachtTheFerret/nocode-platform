@@ -77,6 +77,8 @@ export const ADMIN_FEATURES = [
   "runs.retries",
   // Revision 17: the run a run relaunches, and the runs that relaunch it.
   "runs.relaunch",
+  // Revision 18: the turn a run waits for, when its workflow runs one at a time.
+  "runs.turn",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -277,6 +279,16 @@ export const adminRunSchema = adminRunSummarySchema.extend({
   relaunches: z
     .array(z.object({ id: z.uuid(), status: runStatusSchema, createdAt: instant }))
     .optional(),
+  /**
+   * Revision 18: the turn it waits for, when its workflow runs one at a time: the value it does by,
+   * as JSON (empty for the whole workflow), and the run that has the turn, unless a request does.
+   */
+  turn: z
+    .object({
+      value: z.string(),
+      behind: z.object({ id: z.uuid(), status: runStatusSchema, createdAt: instant }).nullable(),
+    })
+    .nullish(),
 });
 
 export const adminStepSchema = adminStepSummarySchema.extend({

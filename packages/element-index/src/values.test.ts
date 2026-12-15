@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { namesAt, readFile } from "./index";
+import { namesAt, readFile, toolNames } from "./index";
 import { demoFiles } from "./test-corpus";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 
@@ -603,6 +603,40 @@ const other = { run: (z: number) => "ELSE" };
       { name: "xWorkflow", origin: "module" },
       { name: "yWorkflow", origin: "module" },
       { name: "other", origin: "module" },
+    ]);
+  });
+
+  it("tells the names of a file no value reads from its data (K13)", () => {
+    const text = `import { Inject } from "@nestjs/common";
+import { ordersTable } from "@repo/db";
+import { defineWorkflow, Step } from "@repo/workflow";
+import { z } from "zod";
+import { RATES, TOKEN } from "#src/orders/rates";
+import { orderPaidEvent } from "#src/orders/order-paid.event";
+import { ShipWorkflow } from "#src/orders/ship.workflow";
+
+export const LIMIT = 100;
+const bounds = { min: 1 };
+enum Status { Paid = "paid" }
+const input = z.object({ id: z.uuid() }).strict();
+const other = defineWorkflow({ slug: "other" });
+function round(value: number) { return value; }
+
+@Workflow({ slug: "x", input })
+class XWorkflow {
+  constructor(@Inject(TOKEN) private readonly db: Db) {}
+}
+`;
+    const tools = toolNames(text);
+    const left = namesAt(text, text.length).filter(
+      (name) => name.origin === "module" && !tools.has(name.name),
+    );
+    expect(left.map((name) => name.name)).toEqual([
+      "RATES",
+      "orderPaidEvent",
+      "LIMIT",
+      "bounds",
+      "Status",
     ]);
   });
 

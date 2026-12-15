@@ -150,8 +150,8 @@ export function LocalLink({
                     {t("local.archiveHint", { branch: archived })}
                   </span>
                 )}
-                <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
-                  pnpm install && pnpm dev
+                <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono whitespace-pre">
+                  {"pnpm install\npnpm bootstrap\npnpm dev"}
                 </code>
               </>
             ) : (
@@ -160,6 +160,13 @@ export function LocalLink({
                 <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
                   pnpm dev
                 </code>
+                <span className="text-muted-foreground">
+                  <Trans
+                    t={t}
+                    i18nKey="local.firstTime"
+                    components={{ code: <code className="font-mono" /> }}
+                  />
+                </span>
               </>
             )}
             <span className="text-muted-foreground">

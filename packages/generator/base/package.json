@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.ts",
+    "dev": "turbo run dev",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "infra:down": "docker compose -f docker/compose.yaml down --remove-orphans",

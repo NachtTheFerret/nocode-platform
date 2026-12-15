@@ -212,6 +212,7 @@
     "forget": "Forget the key of this browser",
     "silent": "Your local project is not responding",
     "silentHint": "Nothing responds at <addresses/>. Run <code>pnpm dev</code>, then Try again.",
-    "tried": "Tried <when/>."
+    "tried": "Tried <when/>.",
+    "firstTime": "The first time, run <code>pnpm install</code> and <code>pnpm bootstrap</code> before it."
   }
 }

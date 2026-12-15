@@ -1,0 +1,73 @@
+{
+  "filters": {
+    "all": "Tous",
+    "failing": "Avec des échecs",
+    "late": "En retard",
+    "disabled": "Désactivés"
+  },
+  "outside": "Hors des applications déclarées",
+  "keyHints": {
+    "app": "Application qui le décrit",
+    "show": "Ce qu'il a fait"
+  },
+  "noAnswer": "Aucune API ne répond dans {{name}} : ses workflows ne se lisent pas.",
+  "undescribed": "Les API de {{name}} ne décrivent pas leurs workflows : régénérez le projet pour la révision {{needed}} de l'API d'administration, et voir à quelle application chacun appartient et ce qui le déclenche.",
+  "applicationUndescribed": "{{name}} (aucun workflow décrit)",
+  "applicationUnknown": "{{name}} (aucune application de ce nom)",
+  "shown_one": "{{count, number}} workflow affiché",
+  "shown_many": "{{count, number}} workflows affichés",
+  "shown_other": "{{count, number}} workflows affichés",
+  "none": "Aucun workflow dans {{name}}.",
+  "noneDeployedByTool": "Aucun workflow dans {{name}}. Un workflow créé dans l'éditeur y arrive une fois commité, au déploiement qui suit.",
+  "activity": {
+    "runsOf_one": "{{count, number}} run de {{workflow}} en {{hours}} h",
+    "runsOf_many": "{{count, number}} runs de {{workflow}} en {{hours}} h",
+    "runsOf_other": "{{count, number}} runs de {{workflow}} en {{hours}} h",
+    "failuresOf_one": "{{count, number}} échec de {{workflow}} en {{hours}} h",
+    "failuresOf_many": "{{count, number}} échecs de {{workflow}} en {{hours}} h",
+    "failuresOf_other": "{{count, number}} échecs de {{workflow}} en {{hours}} h",
+    "failures_one": "{{count, number}} échec",
+    "failures_many": "{{count, number}} échecs",
+    "failures_other": "{{count, number}} échecs",
+    "byHour": "Runs de {{workflow}} par heure sur 24 h : {{completed}}, {{failed}}."
+  },
+  "otherVersions": "Autres versions : {{versions}}",
+  "otherVersionsAside": "autres versions : {{versions}}",
+  "search": "Chercher un workflow",
+  "searchHint": "application:… état:en-retard, ou des mots du nom",
+  "unread": "Les workflows n'ont pas pu se lire.",
+  "loading": "Chargement des workflows…",
+  "stale": "Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+  "descriptionsUnread": "Les descriptions des API n'ont pas pu se lire : les workflows de la base sont montrés sans leur application, et leur déclencheur sans son détail.",
+  "allApplications": "Toutes les applications",
+  "which": "Quels workflows",
+  "noMatch": "Aucun workflow ne répond à ces filtres.",
+  "hoursUnread": "Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.",
+  "inRequest": "dans la requête",
+  "latest": "dernier",
+  "lastRun": "dernier run",
+  "openInEditorOf": "Ouvrir {{workflow}} dans l'éditeur",
+  "state": {
+    "disabled": "Désactivé",
+    "late": "En retard",
+    "dueBack": "aurait dû reprendre",
+    "active": "Actif"
+  },
+  "columns": {
+    "trigger": "Déclencheur",
+    "version": "Version",
+    "activity": "Activité 24 h",
+    "lastRun": "Dernier run"
+  },
+  "loadFailed": "Les workflows n'ont pas pu se charger.",
+  "triggers": {
+    "httpRoute": "Appel HTTP {{method}} {{path}}",
+    "http": "Appel HTTP",
+    "eventNamed": "Événement {{event}}",
+    "event": "Événement",
+    "cron": "Planifié",
+    "table": "Changement de table",
+    "discord": "Message Discord",
+    "other": "Autre déclencheur"
+  }
+}

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Activity as ActivityIcon, AppWindow, CodeXml, Server } from "lucide-react";
 import { Fragment, useId } from "react";
+import { useTranslation } from "react-i18next";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
@@ -18,17 +19,18 @@ import { buttonVariants } from "#src/components/ui/button";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { byGroup, filedBy } from "#src/lib/application-groups";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { lastUpOf, staleHealth, unverified, upOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
+import { barWords, plain } from "#src/lib/query-words";
 import { cn } from "#src/lib/utils";
 import {
   parseWorkflowQuery,
-  STATE_WORDS,
-  type WorkflowState,
+  workflowKeyOf,
   workflowQueryParts,
   type WorkflowsSearch,
 } from "#src/lib/workflow-query";
@@ -40,15 +42,7 @@ import {
   type WorkflowRow,
 } from "#src/lib/workflow-rows";
 
-const FILTERS: { value: WorkflowFilter; label: string }[] = [
-  { value: "all", label: "Tous" },
-  { value: "failing", label: "Avec des échecs" },
-  { value: "late", label: "En retard" },
-  { value: "disabled", label: "Désactivés" },
-];
-
-/** The group of the workflows of the database that no description claims. */
-const OUTSIDE = "Hors des applications déclarées";
+const FILTERS = ["all", "failing", "late", "disabled"] as const satisfies WorkflowFilter[];
 
 /**
  * The words of the bar of the page: an application, by its identifier (its name beside it), a
@@ -57,15 +51,23 @@ const OUTSIDE = "Hors des applications déclarées";
 function workflowBar(applications: { slug: string; name: string }[]): BarLanguage<WorkflowsSearch> {
   return {
     keys: [
-      { word: "application", icon: AppWindow, hint: "Application qui le décrit" },
-      { word: "état", icon: ActivityIcon, hint: "Ce qu'il a fait" },
+      {
+        word: barWords("workflowKeys").app,
+        icon: AppWindow,
+        hint: i18n.t("workflows:keyHints.app"),
+      },
+      {
+        word: barWords("workflowKeys").show,
+        icon: ActivityIcon,
+        hint: i18n.t("workflows:keyHints.show"),
+      },
     ],
     values: (key) =>
-      key === "application"
+      workflowKeyOf().get(plain(key)) === "app"
         ? applications.map((application) => ({ word: application.slug, hint: application.name }))
-        : FILTERS.filter((option) => option.value !== "all").map((option) => ({
-            word: STATE_WORDS[option.value as WorkflowState],
-            hint: option.label,
+        : FILTERS.filter((filter) => filter !== "all").map((filter) => ({
+            word: barWords("workflowStates")[filter],
+            hint: i18n.t(`workflows:filters.${filter}`),
           })),
     parse: parseWorkflowQuery,
     parts: workflowQueryParts,
@@ -91,6 +93,7 @@ export function WorkflowsList({
   search: WorkflowsSearch;
   onSearch: (change: Partial<WorkflowsSearch>) => void;
 }) {
+  const { t } = useTranslation(["workflows", "common"]);
   const id = useId();
   const health = useEnvironmentHealth(place);
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
@@ -147,11 +150,11 @@ export function WorkflowsList({
       {/* As compact as the head of the runs: the heading, and the bar on its line. */}
       <div className="flex flex-wrap items-start gap-2">
         <div className="flex items-center self-start max-md:basis-full">
-          <PageHeading className="mr-2">Workflows</PageHeading>
+          <PageHeading className="mr-2">{t("common:nav.workflows")}</PageHeading>
         </div>
         <QueryBar
-          label="Chercher un workflow"
-          placeholder="application:… état:en-retard, ou des mots du nom"
+          label={t("search")}
+          placeholder={t("searchHint")}
           language={workflowBar(applications)}
           query={search}
           live
@@ -168,7 +171,7 @@ export function WorkflowsList({
       return health.isError ? (
         <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : (
-        <Loading>Vérification de l'environnement…</Loading>
+        <Loading>{t("common:checkingEnvironment")}</Loading>
       );
     }
     const stale = (
@@ -181,7 +184,7 @@ export function WorkflowsList({
         <>
           {stale}
           <p className="text-sm text-muted-foreground">
-            Aucune API n'est déployée dans {environment.name}.
+            {t("common:noApiIn", { name: environment.name })}
           </p>
         </>
       );
@@ -195,7 +198,7 @@ export function WorkflowsList({
         <>
           {stale}
           <LoadError onRetry={health.refetch}>
-            Aucune API ne répond dans {environment.name} : ses workflows ne se lisent pas.
+            {t("noAnswer", { name: environment.name })}
           </LoadError>
         </>
       );
@@ -203,34 +206,27 @@ export function WorkflowsList({
     if (!workflows.data) {
       // Not read while the check fails: the check is what to try again.
       return workflows.isError ? (
-        <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+        <LoadError onRetry={workflows.refetch}>{t("unread")}</LoadError>
       ) : health.isError ? (
         <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
       ) : (
-        <Loading>Chargement des workflows…</Loading>
+        <Loading>{t("loading")}</Loading>
       );
     }
     if (plan.isPending) {
-      return <Loading>Chargement des workflows…</Loading>;
+      return <Loading>{t("loading")}</Loading>;
     }
 
     return (
       <>
         {stale}
-        <StaleNotice query={workflows}>
-          Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-        </StaleNotice>
+        <StaleNotice query={workflows}>{t("stale")}</StaleNotice>
         {plan.isError && !plan.data ? (
-          <LoadError onRetry={plan.refetch}>
-            Les descriptions des API n'ont pas pu se lire : les workflows de la base sont montrés
-            sans leur application, et leur déclencheur sans son détail.
-          </LoadError>
+          <LoadError onRetry={plan.refetch}>{t("descriptionsUnread")}</LoadError>
         ) : (
           !described && (
             <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-              Les API de {environment.name} ne décrivent pas leurs workflows : régénérez le projet
-              pour la révision 2 de l'API d'administration, et voir à quelle application chacun
-              appartient et ce qui le déclenche.
+              {t("undescribed", { name: environment.name, needed: 2 })}
             </p>
           )
         )}
@@ -238,17 +234,17 @@ export function WorkflowsList({
         <div className="flex flex-wrap items-center gap-2">
           {(described || search.app !== undefined) && (
             <label className="flex items-center gap-2 text-sm">
-              <span className="sr-only">Application</span>
+              <span className="sr-only">{t("common:words.application")}</span>
               <Select
                 value={search.app ?? ""}
                 onChange={(event) => onSearch({ app: event.target.value || undefined })}
               >
-                <option value="">Toutes les applications</option>
+                <option value="">{t("allApplications")}</option>
                 {unlisted !== undefined && (
                   <option value={unlisted}>
                     {unlistedName
-                      ? `${unlistedName} (aucun workflow décrit)`
-                      : `${unlisted} (aucune application de ce nom)`}
+                      ? t("applicationUndescribed", { name: unlistedName })
+                      : t("applicationUnknown", { name: unlisted })}
                   </option>
                 )}
                 {byGroup(applications).map(({ group, applications: grouped }) => {
@@ -269,17 +265,17 @@ export function WorkflowsList({
             </label>
           )}
           <Segmented
-            label="Quels workflows"
+            label={t("which")}
             value={filter}
-            options={FILTERS.map((option) => ({
-              value: option.value,
-              label: `${option.label} ${all.filter(keepsRow[option.value]).length}`,
+            options={FILTERS.map((value) => ({
+              value,
+              label: `${t(`filters.${value}`)} ${all.filter(keepsRow[value]).length}`,
             }))}
             onChange={(value) => onSearch({ show: value === "all" ? undefined : value })}
           />
         </div>
         <p id={`${id}-count`} role="status" className="sr-only">
-          {countOf(count, "workflow affiché", "workflows affichés")}
+          {t("shown", { count })}
         </p>
         <DaysUnread days={days} />
         {all.length === 0 && starting ? (
@@ -288,12 +284,12 @@ export function WorkflowsList({
           <Loading>{startingWords(starting)}</Loading>
         ) : all.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Aucun workflow dans {environment.name}.
-            {environment.deployedByTool &&
-              " Un workflow créé dans l'éditeur y arrive une fois commité, au déploiement qui suit."}
+            {t(environment.deployedByTool ? "noneDeployedByTool" : "none", {
+              name: environment.name,
+            })}
           </p>
         ) : count === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
+          <p className="text-sm text-muted-foreground">{t("noMatch")}</p>
         ) : (
           <WorkflowRows
             groups={shown}
@@ -325,13 +321,12 @@ export interface GroupHeads {
  */
 /** Said where the runs by the hour of the workflows could not be read, never left as empty bars. */
 export function DaysUnread({ days }: { days: ReturnType<typeof useWorkflowDays> }) {
+  const { t } = useTranslation("workflows");
   if (!days?.failed) {
     return null;
   }
   return (
-    <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-      Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.
-    </p>
+    <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{t("hoursUnread")}</p>
   );
 }
 
@@ -372,8 +367,9 @@ function GroupHead({
   group: WorkflowGroup;
   heads: GroupHeads;
 }) {
+  const { t } = useTranslation("workflows");
   if (!group.application) {
-    return <span className="font-medium">{OUTSIDE}</span>;
+    return <span className="font-medium">{t("outside")}</span>;
   }
   const application = group.application;
   const deployed = environment.deployments.some(
@@ -412,8 +408,9 @@ const ZERO = "bg-muted text-muted-foreground";
  * last failed; « dans la requête » for a workflow that runs in the request that calls it.
  */
 function Activity({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }) {
+  const { t } = useTranslation(["workflows", "common"]);
   if (row.inRequest) {
-    return <span className="text-xs text-muted-foreground">dans la requête</span>;
+    return <span className="text-xs text-muted-foreground">{t("inRequest")}</span>;
   }
   if (!row.recent) {
     return <span className="text-muted-foreground">—</span>;
@@ -423,28 +420,28 @@ function Activity({ row, place }: { row: WorkflowRow; place: EnvironmentPlace })
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
       <Link
         {...runsLink(place, { workflow: row.slug })}
-        aria-label={`${countOf(runs, "run")} de ${row.slug} en ${hours} h`}
+        aria-label={t("activity.runsOf", { count: runs, workflow: row.slug, hours })}
         className={cn(PILL, "hit-area hover:underline", runs > 0 ? [RUNS.tint, RUNS.text] : ZERO)}
       >
-        {countOf(runs, "run")}
+        {t("common:counts.run", { count: runs })}
       </Link>
       {failed > 0 ? (
         <>
           <Link
             {...runsLink(place, { workflow: row.slug, status: "failed" })}
-            aria-label={`${countOf(failed, "échec")} de ${row.slug} en ${hours} h`}
+            aria-label={t("activity.failuresOf", { count: failed, workflow: row.slug, hours })}
             className={cn(PILL, "hit-area hover:underline", FAILED.tint, FAILED.text)}
           >
-            {countOf(failed, "échec")}
+            {t("activity.failures", { count: failed })}
           </Link>
           {row.lastFailedAt && (
             <span className="text-xs whitespace-nowrap text-muted-foreground">
-              dernier <Time value={row.lastFailedAt} />
+              {t("latest")} <Time value={row.lastFailedAt} />
             </span>
           )}
         </>
       ) : (
-        <span className={cn(PILL, ZERO)}>0 échec</span>
+        <span className={cn(PILL, ZERO)}>{t("activity.failures", { count: 0 })}</span>
       )}
     </span>
   );
@@ -508,8 +505,9 @@ function DayActivity({
   days: WorkflowDays;
   lastRun?: string;
 }) {
+  const { t } = useTranslation(["workflows", "common"]);
   if (row.inRequest) {
-    return <span className="text-xs text-muted-foreground">dans la requête</span>;
+    return <span className="text-xs text-muted-foreground">{t("inRequest")}</span>;
   }
   const series = days.of(row.slug);
   const zeros = days.labels.map(() => 0);
@@ -529,7 +527,11 @@ function DayActivity({
             failed={failed}
             buckets={days.labels}
             max={days.max}
-            label={`Runs de ${row.slug} par heure sur 24 h : ${countOf(done, "terminé", "terminés")}, ${countOf(lost, "échoué", "échoués")}.`}
+            label={t("activity.byHour", {
+              workflow: row.slug,
+              completed: t("common:runCounts.completed", { count: done }),
+              failed: t("common:runCounts.failed", { count: lost }),
+            })}
             className="h-5"
           />
         )}
@@ -539,7 +541,7 @@ function DayActivity({
           {recent.runs > 0 ? (
             <Link
               {...runsLink(place, { workflow: row.slug, since: `${hours}h` })}
-              aria-label={`${countOf(recent.runs, "run")} de ${row.slug} en ${hours} h`}
+              aria-label={t("activity.runsOf", { count: recent.runs, workflow: row.slug, hours })}
               className={cn("hit-area", textLink)}
             >
               {formatCount(recent.runs)}
@@ -551,13 +553,17 @@ function DayActivity({
           {recent.failed > 0 ? (
             <Link
               {...runsLink(place, { workflow: row.slug, status: "failed", since: `${hours}h` })}
-              aria-label={`${countOf(recent.failed, "échec")} de ${row.slug} en ${hours} h`}
+              aria-label={t("activity.failuresOf", {
+                count: recent.failed,
+                workflow: row.slug,
+                hours,
+              })}
               className={cn("hit-area", textLink, "text-status-failed")}
             >
-              {countOf(recent.failed, "échec")}
+              {t("activity.failures", { count: recent.failed })}
             </Link>
           ) : (
-            <span className="text-muted-foreground">0 échec</span>
+            <span className="text-muted-foreground">{t("activity.failures", { count: 0 })}</span>
           )}
         </span>
       ) : (
@@ -565,7 +571,7 @@ function DayActivity({
       )}
       {row.lastRunAt && (
         <span className={cn("text-xs whitespace-nowrap text-muted-foreground", lastRun)}>
-          dernier run <Time value={row.lastRunAt} />
+          {t("lastRun")} <Time value={row.lastRunAt} />
         </span>
       )}
     </span>
@@ -574,6 +580,7 @@ function DayActivity({
 
 /** Its version, and how many more it has: which, on hover. */
 function Version({ row }: { row: WorkflowRow }) {
+  const { t } = useTranslation("workflows");
   const others = row.versions
     .filter((version) => version !== row.version)
     .map((version) => `v${version}`)
@@ -583,11 +590,11 @@ function Version({ row }: { row: WorkflowRow }) {
       v{row.version}
       {row.older > 0 && (
         <span
-          title={`Autres versions : ${others}`}
+          title={t("otherVersions", { versions: others })}
           className="ml-1 cursor-help text-xs text-muted-foreground underline decoration-dotted underline-offset-2"
         >
           <span aria-hidden>+{row.older}</span>
-          <span className="sr-only"> (autres versions : {others})</span>
+          <span className="sr-only"> ({t("otherVersionsAside", { versions: others })})</span>
         </span>
       )}
     </>
@@ -603,11 +610,12 @@ export interface EditorPlace {
 
 /** The icon that opens the file of a workflow in the editor, on the branch of the environment. */
 function EditorLink({ row, editor }: { row: WorkflowRow; editor: EditorPlace }) {
+  const { t } = useTranslation(["workflows", "common"]);
   return (
     <Link
       {...projectEditorLink(editor.project, { branch: editor.branch, workflow: row.slug })}
-      aria-label={`Ouvrir ${row.slug} dans l'éditeur`}
-      title="Ouvrir dans l'éditeur"
+      aria-label={t("openInEditorOf", { workflow: row.slug })}
+      title={t("common:actions.openInEditor")}
       className={cn(
         buttonVariants({ variant: "ghost", size: "icon-xs" }),
         "hit-area text-muted-foreground",
@@ -620,22 +628,23 @@ function EditorLink({ row, editor }: { row: WorkflowRow; editor: EditorPlace }) 
 
 /** Actif, En retard (and since when it should have resumed), Désactivé. */
 function State({ row }: { row: WorkflowRow }) {
+  const { t } = useTranslation("workflows");
   if (!row.enabled) {
-    return <span className="text-muted-foreground">Désactivé</span>;
+    return <span className="text-muted-foreground">{t("state.disabled")}</span>;
   }
   if (row.late) {
     return (
       <span className="flex flex-col">
-        <span className="text-status-waiting">En retard</span>
+        <span className="text-status-waiting">{t("state.late")}</span>
         {row.late.oldest && (
           <span className="text-xs text-muted-foreground">
-            aurait dû reprendre <Time value={row.late.oldest} />
+            {t("state.dueBack")} <Time value={row.late.oldest} />
           </span>
         )}
       </span>
     );
   }
-  return <span className="text-status-completed">Actif</span>;
+  return <span className="text-status-completed">{t("state.active")}</span>;
 }
 
 /** The rows of a group by module, each named over its rows when there is more than the root. */
@@ -661,34 +670,35 @@ function WorkflowsTable({
   editor: EditorPlace | undefined;
   days: WorkflowDays | undefined;
 }) {
+  const { t } = useTranslation(["workflows", "common"]);
   const wide = "hidden @5xl/page:table-cell";
   const columns = editor ? 7 : 6;
   return (
     <div className="hidden min-w-0 overflow-x-auto rounded-xl border @3xl/page:block">
-      <table aria-label="Workflows" className="w-full text-sm">
+      <table aria-label={t("common:nav.workflows")} className="w-full text-sm">
         <thead className="text-left text-xs whitespace-nowrap text-muted-foreground">
           <tr className="border-b">
             <th scope="col" className="px-4 py-2 font-medium">
-              Workflow
+              {t("common:words.workflow")}
             </th>
             <th scope="col" className="px-3 py-2 font-medium">
-              Déclencheur
+              {t("columns.trigger")}
             </th>
             <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
-              Version
+              {t("columns.version")}
             </th>
             <th scope="col" className="px-3 py-2 font-medium">
-              Activité 24 h
+              {t("columns.activity")}
             </th>
             <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
-              Dernier run
+              {t("columns.lastRun")}
             </th>
             <th scope="col" className="px-3 py-2 font-medium">
-              État
+              {t("common:fields.state")}
             </th>
             {editor && (
               <th scope="col" className="w-0 px-3 py-2">
-                <span className="sr-only">Éditeur</span>
+                <span className="sr-only">{t("common:nav.editor")}</span>
               </th>
             )}
           </tr>
@@ -794,6 +804,7 @@ function WorkflowCards({
   editor: EditorPlace | undefined;
   days: WorkflowDays | undefined;
 }) {
+  const { t } = useTranslation("workflows");
   return (
     <div className="flex flex-col gap-4 @3xl/page:hidden">
       {groups.map((group) => {
@@ -801,11 +812,11 @@ function WorkflowCards({
         return (
           <section
             key={group.application?.id ?? "rest"}
-            aria-label={group.application?.name ?? OUTSIDE}
+            aria-label={group.application?.name ?? t("outside")}
             className="flex flex-col gap-2"
           >
             {headed && (
-              <h2 className="text-sm font-medium">{group.application?.name ?? OUTSIDE}</h2>
+              <h2 className="text-sm font-medium">{group.application?.name ?? t("outside")}</h2>
             )}
             <ul className="flex flex-col gap-2">
               {modules.map(({ key: module, items }) => (

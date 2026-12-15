@@ -30,7 +30,8 @@
     "newProject": "Nouveau projet",
     "save": "Enregistrer",
     "openEditor": "Ouvrir l'éditeur",
-    "replace": "Remplacer"
+    "replace": "Remplacer",
+    "openInEditor": "Ouvrir dans l'éditeur"
   },
   "loading": {
     "projects": "Chargement des projets…",
@@ -62,7 +63,8 @@
     "warning": "Avertissement",
     "workflow": "Workflow",
     "api": "API",
-    "step": "Étape"
+    "step": "Étape",
+    "application": "Application"
   },
   "technicalDetail": "Détail technique : <code>{{detail}}</code>",
   "copy": {
@@ -165,5 +167,20 @@
     "start": "Arrêté : cliquer pour relire toutes les {{seconds}} s",
     "on": "Direct · {{seconds}} s",
     "off": "Direct arrêté"
-  }
+  },
+  "query": {
+    "help": "Entrée applique la requête ; les flèches parcourent les propositions ; Retour arrière, le champ vide, reprend la dernière condition.",
+    "remove": "Retirer {{condition}}",
+    "conditions": "Conditions",
+    "suggestions": "Propositions",
+    "notAFilter": "« {{key}} » n'est pas un filtre : {{keys}}.",
+    "valueExpected": "« {{key}}: » attend une valeur.",
+    "notAState": "« {{value}} » : un état parmi {{states}}.",
+    "notAStatus": "« {{value}} » : des statuts parmi {{statuses}}.",
+    "notAVersion": "« {{value}} » n'est pas une version : un nombre, 1 ou plus.",
+    "notATime": "« {{value}} » : une durée (30m, 24h, 7j) ou une date (2026-11-01).",
+    "notADuration": "« {{value}} » : une durée comme >5s, <1m ou 2s..10s.",
+    "notAnOrder": "« {{value}} » : un tri parmi {{orders}}."
+  },
+  "noApiIn": "Aucune API n'est déployée dans {{name}}."
 }

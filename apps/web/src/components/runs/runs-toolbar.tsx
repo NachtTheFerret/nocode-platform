@@ -1,5 +1,6 @@
 import { RUN_ORDERS, runStatusSchema } from "@repo/schemas";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRunFacets } from "#src/api/generated/api.schemas";
 import { FacetMenu, type FacetOption } from "#src/components/facet-menu";
@@ -9,17 +10,17 @@ import { runBar } from "#src/components/runs/run-bar";
 import { ViewsMenu } from "#src/components/runs/views-menu";
 import { RunStatusIcon } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
-import { countOf } from "#src/lib/format";
+import { barWords } from "#src/lib/query-words";
 import {
-  DURATIONS,
+  durations,
   FILTERED_STATUSES,
   isFiltered,
   needsRevision3,
   ORDER_SAID,
-  ORDER_WORDS,
-  PERIODS,
+  periods,
   type RunOrder,
   type RunQuery,
+  spanKept,
 } from "#src/lib/run-query";
 import { RUN_STATUS } from "#src/lib/runs";
 
@@ -30,10 +31,11 @@ const STATUS_OPTIONS = FILTERED_STATUSES.map((status) => ({
 }));
 
 /** The orders the facet offers: the default one, the most recent first, is its « Tous ». */
-const ORDERS = RUN_ORDERS.filter((order) => order !== "recent").map((order) => ({
-  value: order,
-  label: ORDER_WORDS[order],
-}));
+const orders = () =>
+  RUN_ORDERS.filter((order) => order !== "recent").map((order) => ({
+    value: order,
+    label: barWords("runOrders")[order],
+  }));
 
 /** The values of a parameter with commas. */
 const valuesOf = (value: string | undefined) => (value ? value.split(",") : []);
@@ -74,6 +76,7 @@ export function RunsToolbar({
   count?: number | "loading" | undefined;
   aside?: ReactNode;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   const set = (change: Partial<RunQuery>) => onQuery({ ...query, ...change });
   const counted = (options: readonly FacetOption[], counts?: Record<string, number>) =>
     options.map((option) => ({
@@ -86,12 +89,12 @@ export function RunsToolbar({
       <div className="flex flex-wrap items-start gap-2">
         {/* At the top of the line, as the heading of every page. */}
         <div className="flex items-center gap-2 self-start max-md:basis-full">
-          <PageHeading className="mr-2">Runs</PageHeading>
+          <PageHeading className="mr-2">{t("common:nav.runs")}</PageHeading>
           {aside && <div className="ml-auto">{aside}</div>}
         </div>
         <QueryBar
-          label="Requête des runs"
-          placeholder="statut:échoué workflow:… depuis:24h, ou des mots de l'entrée"
+          label={t("toolbar.query")}
+          placeholder={t("toolbar.queryHint")}
           language={runBar(workflows.slugs)}
           query={query}
           onApply={onQuery}
@@ -102,13 +105,13 @@ export function RunsToolbar({
         {full ? (
           <>
             <FacetMenu
-              label="Statut"
+              label={t("facets.status")}
               values={valuesOf(query.status)}
               options={counted(STATUS_OPTIONS, facets?.status)}
               onChange={(values) => set({ status: values.join(",") || undefined })}
             />
             <FacetMenu
-              label="Workflow"
+              label={t("common:words.workflow")}
               values={valuesOf(query.workflow)}
               state={workflows.state}
               options={counted(
@@ -119,24 +122,24 @@ export function RunsToolbar({
             />
             <FacetMenu
               single
-              label="Période"
+              label={t("facets.period")}
               empty="toute"
-              values={query.since ? [query.since] : []}
-              options={PERIODS}
+              values={query.since ? [spanKept(query.since)] : []}
+              options={periods()}
               onChange={([since]) => set({ since })}
             />
             <FacetMenu
               single
-              label="Durée"
+              label={t("facets.duration")}
               empty="toute"
               values={query.duration ? [query.duration] : []}
-              options={DURATIONS}
+              options={durations()}
               onChange={([duration]) => set({ duration })}
             />
             {versions.length > 1 && (
               <FacetMenu
                 single
-                label="Version"
+                label={t("facets.version")}
                 empty="toutes"
                 values={query.version === undefined ? [] : [String(query.version)]}
                 options={versions.map((version) => ({
@@ -149,10 +152,10 @@ export function RunsToolbar({
             )}
             <FacetMenu
               single
-              label="Tri"
-              empty="récent"
+              label={t("facets.sort")}
+              empty={barWords("runOrders").recent}
               values={query.sort ? [query.sort] : []}
-              options={ORDERS}
+              options={orders()}
               onChange={([sort]) => set({ sort: sort as RunOrder | undefined })}
             />
           </>
@@ -161,7 +164,7 @@ export function RunsToolbar({
             <>
               <FacetMenu
                 single
-                label="Workflow"
+                label={t("common:words.workflow")}
                 values={valuesOf(query.workflow).slice(0, 1)}
                 state={workflows.state}
                 options={workflows.slugs.map((slug) => ({ value: slug, label: slug }))}
@@ -169,7 +172,7 @@ export function RunsToolbar({
               />
               <FacetMenu
                 single
-                label="Statut"
+                label={t("facets.status")}
                 values={valuesOf(query.status).slice(0, 1)}
                 options={STATUS_OPTIONS}
                 onChange={([status]) => set({ status: runStatusSchema.safeParse(status).data })}
@@ -179,7 +182,7 @@ export function RunsToolbar({
         )}
         {isFiltered(query) && (
           <Button variant="ghost" size="sm" onClick={() => onQuery({})}>
-            Tout effacer
+            {t("toolbar.clear")}
           </Button>
         )}
         {/* The order is said once, by the header of « Démarré »: the sentence keeps it for a screen
@@ -189,10 +192,10 @@ export function RunsToolbar({
           className="text-xs whitespace-nowrap text-muted-foreground max-md:basis-full md:ml-auto"
         >
           {count === "loading" ? (
-            "Chargement…"
+            t("common:loading.default")
           ) : count === undefined ? null : (
             <>
-              {countOf(count, "run")} sur cette page
+              {t("toolbar.onPage", { count })}
               <span className="sr-only 2xl:not-sr-only">
                 , {ORDER_SAID[query.sort ?? "recent"]}
               </span>
@@ -202,8 +205,7 @@ export function RunsToolbar({
       </div>
       {full === false && needsRevision3(query) && (
         <p className="rounded-md bg-status-waiting/12 px-3 py-2 text-sm">
-          Ce projet sert la révision {revision ?? "?"} de l'API d'administration : il ne filtre que
-          par un workflow et un statut. Régénérez-le pour les autres conditions.
+          {t("toolbar.outdated", { revision: revision ?? "?" })}
         </p>
       )}
     </div>

@@ -1,0 +1,47 @@
+{
+  "orderSaid": {
+    "recent": "du plus récent au plus ancien",
+    "oldest": "du plus ancien au plus récent",
+    "longest": "du plus long au plus court",
+    "shortest": "du plus court au plus long"
+  },
+  "periods": {
+    "1h": "1 h",
+    "24h": "24 h",
+    "7j": "7 jours",
+    "30j": "30 jours"
+  },
+  "durations": {
+    "under1s": "moins d'1 s",
+    "over1s": "plus d'1 s",
+    "over10s": "plus de 10 s",
+    "over1min": "plus d'1 min"
+  },
+  "keyHints": {
+    "status": "Statut du run",
+    "workflow": "Workflow lancé",
+    "version": "Version du workflow",
+    "since": "Démarré depuis",
+    "before": "Démarré avant",
+    "duration": "Durée du run",
+    "step": "Étape du run",
+    "error": "Texte de l'erreur",
+    "sort": "Ordre de la liste"
+  },
+  "toolbar": {
+    "onPage_one": "{{count, number}} run sur cette page",
+    "onPage_many": "{{count, number}} runs sur cette page",
+    "onPage_other": "{{count, number}} runs sur cette page",
+    "outdated": "Ce projet sert la révision {{revision}} de l'API d'administration : il ne filtre que par un workflow et un statut. Régénérez-le pour les autres conditions.",
+    "query": "Requête des runs",
+    "queryHint": "statut:échoué workflow:… depuis:24h, ou des mots de l'entrée",
+    "clear": "Tout effacer"
+  },
+  "facets": {
+    "status": "Statut",
+    "period": "Période",
+    "duration": "Durée",
+    "version": "Version",
+    "sort": "Tri"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "titles": {
+    "emitters": "Emitted by",
+    "listeners": "Starts",
+    "waiters": "Awaited by"
+  },
+  "none": {
+    "emitters": "No workflow emits it",
+    "listeners": "Starts no workflow",
+    "waiters": "No workflow waits for it"
+  },
+  "unread_one": "The description of {{names}} could not be read: its events are missing.",
+  "unread_other": "The descriptions of {{names}} could not be read: their events are missing.",
+  "empty": "No events: the workflows of {{name}} neither emit nor await any, and no API declares any.",
+  "loadFailed": "The events could not be loaded.",
+  "stale": "The descriptions could not be refreshed: the events are shown as they were.",
+  "unreadAll": "The descriptions of the APIs could not be read.",
+  "loading": "Reading the descriptions…",
+  "event": "Event"
+}

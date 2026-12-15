@@ -1,6 +1,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { type CSSProperties, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import {
@@ -71,6 +72,7 @@ type Place = ReturnType<typeof usePlace>;
  * loads, that it failed, or that the environment is not there.
  */
 function RunsPage() {
+  const { t } = useTranslation(["runs", "common"]);
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -82,9 +84,9 @@ function RunsPage() {
     const crumbs = environmentCrumbs(
       ids,
       { project: project?.name, environment: environment?.name, missing },
-      { label: "Runs" },
+      { label: t("common:nav.runs") },
     );
-    const title = missing ? "Environnement introuvable" : "Runs";
+    const title = missing ? t("common:missing.environment") : t("common:nav.runs");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
@@ -92,8 +94,8 @@ function RunsPage() {
         <MissingEnvironment
           query={projects}
           heading={title}
-          loading="Chargement des runs…"
-          error="Les runs n'ont pas pu se charger."
+          loading={t("loading")}
+          error={t("loadFailed")}
         />
       </>
     );
@@ -131,6 +133,7 @@ function RunsList({
   project: NonNullable<Place["project"]>;
   environment: NonNullable<Place["environment"]>;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   const projectName = project.name;
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -287,13 +290,13 @@ function RunsList({
   const crumbs = environmentCrumbs(
     ids,
     { project: projectName, environment: environment.name, missing: false },
-    { label: "Runs" },
+    { label: t("common:nav.runs") },
   );
   const liveToggle = <LiveToggle reading={live} />;
 
   return (
     <>
-      <PageTitle parts={["Runs", environment.name]} />
+      <PageTitle parts={[t("common:nav.runs"), environment.name]} />
       <PageHeader
         crumbs={crumbs}
         environment={environment}
@@ -336,28 +339,27 @@ function RunsList({
           {/* A read that failed may have run out of time over every run: bounding it may do. */}
           {runs.isError && runs.data === undefined && readsEveryRun(filters) && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-status-waiting/12 px-3 py-2 text-sm">
-              Sans période, cette recherche parcourt tous les runs, ce qui peut dépasser les 4 s
-              qu'un environnement lui donne.
+              {t("searchTooWide.why")}
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => filter({ ...filters, since: TEXT_SEARCH_PERIOD })}
               >
-                Chercher sur les 7 derniers jours
+                {t("searchTooWide.bound")}
               </Button>
             </p>
           )}
-          <QueryState query={runs} loading="Chargement des runs…">
+          <QueryState query={runs} loading={t("loading")}>
             {(list) => (
               <>
                 <StaleNotice query={runs} className="rounded-md bg-status-waiting/12 px-3 py-2">
-                  La relecture a échoué : la liste est montrée telle qu'elle était.
+                  {t("stale")}
                 </StaleNotice>
                 {/* Empty when the page of the project is: never for runs kept behind the pill. The
                   empty page of the previous filters, while the new ones load, says nothing of
                   these. */}
                 {list.runs.length === 0 && runs.isPlaceholderData ? (
-                  <Loading>Chargement des runs…</Loading>
+                  <Loading>{t("loading")}</Loading>
                 ) : list.runs.length === 0 ? (
                   <RunsEmpty
                     filtered={isFiltered(filters)}
@@ -408,9 +410,7 @@ function RunsList({
                 <RunsPager
                   onNewer={newer}
                   onOlder={older}
-                  note={
-                    query.after && pace > 0 ? "Le direct ne relit que la première page." : undefined
-                  }
+                  note={query.after && pace > 0 ? t("liveFirstPage") : undefined}
                 />
               </>
             )}
@@ -434,7 +434,7 @@ function RunsList({
               opened && "animate-peek-in",
             )}
           >
-            <DrawerEdge label="Largeur du panneau du run" size={pane} />
+            <DrawerEdge label={t("paneWidth")} size={pane} />
             <RunPeek
               place={ids}
               environment={environment.name}

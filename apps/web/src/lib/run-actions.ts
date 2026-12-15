@@ -1,6 +1,3 @@
-// The actions of the operator on the runs and the workflows (ADR 0028): what each does, which runs
-// it applies to, which API of the environment receives it, what is confirmed first, and what a
-// refusal says in French. The API of the tool relays them; this browser sends Local's itself.
 import type { EnvironmentProblem } from "@repo/schemas";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -9,6 +6,10 @@ import type {
   EnvironmentPlan,
   ProjectEnvironmentsItem,
 } from "#src/api/generated/api.schemas";
+// The actions of the operator on the runs and the workflows (ADR 0028): what each does, which runs
+// it applies to, which API of the environment receives it, what is confirmed first, and what a
+// refusal says. The API of the tool relays them; this browser sends Local's itself.
+import { i18n } from "#src/i18n/i18n";
 import { isClientError, PROBLEM, problemOf, runStatus, statusOf } from "#src/lib/runs";
 
 /** The revision of the admin API that serves the actions. */
@@ -19,60 +20,37 @@ export type WorkflowAction = "cut" | "enable";
 export type Action = RunAction | WorkflowAction;
 
 /** What each action is called, what its dialog says it does, and what is said once it is done. */
-export const ACTIONS: Record<
-  Action,
-  { label: string; question: string; does: string; done: string; destructive: boolean }
-> = {
-  pause: {
-    label: "Mettre en pause",
-    question: "Mettre ce run en pause",
-    does: "Le run s'arrête avant sa prochaine étape, jusqu'à ce que vous le repreniez. Une étape en cours finit d'abord.",
-    done: "Run mis en pause",
-    destructive: false,
-  },
-  resume: {
-    label: "Reprendre",
-    question: "Reprendre ce run",
-    does: "Le run reprend où il s'était arrêté : un sommeil jusqu'à son heure, une attente avec les émissions venues pendant la pause.",
-    done: "Run repris",
-    destructive: false,
-  },
-  cancel: {
-    label: "Annuler le run",
-    question: "Annuler ce run",
-    does: "Le run s'arrête là. Rien n'est défait : ce que ses étapes ont fait reste fait. Une étape en cours finit d'abord.",
-    done: "Run annulé",
-    destructive: true,
-  },
-  retry: {
-    label: "Réessayer",
-    question: "Réessayer ce run",
-    does: "Le run reprend à l'étape qui a échoué, avec toutes ses tentatives. Ses étapes réussies ne repassent pas.",
-    done: "Run relancé depuis l'étape en échec",
-    destructive: false,
-  },
-  relaunch: {
-    label: "Relancer avec la même entrée",
-    question: "Relancer ce run avec la même entrée",
-    does: "Un nouveau run part, à la version courante du workflow, avec l'entrée de celui-ci : ses étapes refont ce qu'elles font, un e-mail ou un paiement compris. Celui-ci ne change pas.",
-    done: "Nouveau run lancé",
-    destructive: false,
-  },
-  cut: {
-    label: "Couper",
-    question: "Couper ce workflow",
-    does: "Il ne lance plus de run, ni sur une émission ni par un appel. Les émissions de la coupure ne seront pas rattrapées. Les runs déjà lancés continuent.",
-    done: "Workflow coupé",
-    destructive: true,
-  },
-  enable: {
-    label: "Réactiver",
-    question: "Réactiver ce workflow",
-    does: "Il lance de nouveau des runs. Les émissions venues pendant la coupure ne lancent rien.",
-    done: "Workflow réactivé",
-    destructive: false,
-  },
+export const ACTIONS: Record<Action, ReturnType<typeof about>> = {
+  pause: about("pause"),
+  resume: about("resume"),
+  cancel: about("cancel", true),
+  retry: about("retry"),
+  relaunch: about("relaunch"),
+  cut: about("cut", true),
+  enable: about("enable"),
 };
+
+/** The words are read as they are used, in the language shown then. */
+function about(action: Action, destructive = false) {
+  return {
+    destructive,
+    get label() {
+      return i18n.t(`run:actions.${action}.label`);
+    },
+    /** Its label once a first try failed. */
+    get again() {
+      return i18n.t(`run:actions.${action}.again`);
+    },
+    get does() {
+      return i18n.t(`run:actions.${action}.does`);
+    },
+    get done() {
+      return i18n.t(`run:actions.${action}.done`);
+    },
+    /** What the dialog asks, the name of the environment in it. */
+    question: (name: string) => i18n.t(`run:actions.${action}.question`, { name }),
+  };
+}
 
 /** The actions a run of this status takes, the first the one most often wanted. */
 export function actionsOf(status: string): RunAction[] {
@@ -161,52 +139,48 @@ function messageOf(error: unknown) {
 }
 
 /** A status the engine names, as the console names it: « Terminé ». */
-const named = (status: string) => `« ${runStatus(status).label} »`;
+const named = (status: string) => i18n.t("run:refused.status", { status: runStatus(status).label });
 
-/** The refusals of the engine (revision 10), in French. */
+/** The refusals of the engine (revision 10), in the language shown. */
 const REFUSALS: [RegExp, (match: RegExpExecArray, app: string) => string][] = [
   [
     /^The run is (\w+): it cannot be cancelled$/,
-    ([, status]) => `Ce run est ${named(status!)} : il ne s'annule plus.`,
+    ([, status]) => i18n.t("run:refused.notCancelled", { status: named(status!) }),
   ],
   [
     /^The run is (\w+): it cannot be paused$/,
-    ([, status]) => `Ce run est ${named(status!)} : il ne se met plus en pause.`,
+    ([, status]) => i18n.t("run:refused.notPausable", { status: named(status!) }),
   ],
   [
     /^The run is (\w+), not paused$/,
-    ([, status]) => `Ce run est ${named(status!)}, pas en pause : il n'y a rien à reprendre.`,
+    ([, status]) => i18n.t("run:refused.notPaused", { status: named(status!) }),
   ],
   [
     /^The run is (\w+): only a failed run is retried$/,
-    ([, status]) => `Seul un run échoué se réessaie ; celui-ci est ${named(status!)}.`,
+    ([, status]) => i18n.t("run:refused.notFailed", { status: named(status!) }),
   ],
   [
     /^This app no longer has the code of version (\d+) of (.+): relaunch the run$/,
-    ([, version, slug], app) =>
-      `${app} n'a plus le code de la version ${version} de ${slug} : relancez le run avec la même entrée.`,
+    ([, version, slug], app) => i18n.t("run:refused.versionGone", { app, version, slug }),
   ],
-  [
-    /^The run handled its failure/,
-    () =>
-      "Ce run a déjà traité son échec (un catch, un finally ou une compensation a tourné) : le réessayer laisserait ses données à moitié défaites. Relancez-le avec la même entrée.",
-  ],
-  [
-    /^The workflow (.+) is disabled$/,
-    ([, slug]) => `${slug} est coupé : réactivez-le avant de le relancer.`,
-  ],
+  [/^The run handled its failure/, () => i18n.t("run:refused.handled")],
+  [/^The workflow (.+) is disabled$/, ([, slug]) => i18n.t("run:refused.disabled", { slug })],
   [
     /^(.+) runs in the requests of its route, and is not disabled/,
-    ([, slug]) =>
-      `${slug} tourne dans les requêtes de sa route : il ne se coupe pas, c'est sa route qu'on retire.`,
+    ([, slug]) => i18n.t("run:refused.inRequest", { slug }),
   ],
   [
     /^(.+) now runs in the requests of its route/,
-    ([, slug]) =>
-      `${slug} tourne maintenant dans les requêtes de sa route : appelez la route plutôt.`,
+    ([, slug]) => i18n.t("run:refused.nowInRequest", { slug }),
   ],
-  [/^No run of a workflow of this app with this id$/, (_match, app) => `${app} n'a pas ce run.`],
-  [/^This app runs no workflow (.+)$/, ([, slug], app) => `${app} ne fait pas tourner ${slug}.`],
+  [
+    /^No run of a workflow of this app with this id$/,
+    (_match, app) => i18n.t("run:refused.noRun", { app }),
+  ],
+  [
+    /^This app runs no workflow (.+)$/,
+    ([, slug], app) => i18n.t("run:refused.noWorkflow", { app, slug }),
+  ],
 ];
 
 /** What stops an action before the app acts on it: the app never got it, or refused it unread. */
@@ -246,7 +220,7 @@ export function noLongerApplies(error: unknown) {
   );
 }
 
-/** What a failed action says, in French: what the project or the tool said of it. */
+/** What a failed action says: what the project or the tool said of it. */
 export function actionFailure(
   error: unknown,
   app: { name: string; url?: string | undefined },
@@ -254,11 +228,14 @@ export function actionFailure(
 ) {
   const status = statusOf(error);
   const said = messageOf(error);
+  const { name } = app;
   if (status === 400) {
-    return said === "" ? `${app.name} refuse cette action.` : `${app.name} refuse : ${said}`;
+    return said === ""
+      ? i18n.t("run:refused.refuses", { app: name })
+      : i18n.t("run:refused.refusesWhy", { app: name, said });
   }
   if (status === 404 && said.startsWith("No API of this id")) {
-    return `${app.name} n'est pas déployée dans ${environment.name}.`;
+    return i18n.t("run:refused.notDeployed", { app: name, name: environment.name });
   }
   for (const [pattern, text] of REFUSALS) {
     const match = pattern.exec(said);
@@ -268,20 +245,20 @@ export function actionFailure(
   }
   if (status === 404 || status === 409) {
     return said === ""
-      ? `${app.name} a répondu ${status}.`
-      : `${app.name} a répondu ${status} : ${said}`;
+      ? i18n.t("run:refused.answered", { app: name, status })
+      : i18n.t("run:refused.answeredWhy", { app: name, status, said });
   }
   const problem = problemOf(error);
   if (problem === "outdated") {
-    return `${app.name} n'a pas les actions sur les runs : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision ${ACTIONS_REVISION} de l'API d'administration.`;
+    return i18n.t("run:refused.outdated", { app: name, revision: ACTIONS_REVISION });
   }
   if (problem === "refused" && environment.readByBrowser) {
-    return `${app.name} refuse la clé de ce navigateur : reliez votre projet local de nouveau.`;
+    return i18n.t("run:refused.key", { app: name });
   }
   if (problem === "unreachable") {
     return environment.readByBrowser && app.url
-      ? `${app.name} ne répond pas sur ${app.url} : lancez votre projet avec pnpm dev.`
-      : `${app.name} ne répond pas dans ${environment.name}.`;
+      ? i18n.t("run:refused.localDown", { app: name, url: app.url })
+      : i18n.t("run:refused.down", { app: name, name: environment.name });
   }
-  return problem ? `${PROBLEM[problem]}.` : "L'action n'a pas abouti. Réessayez.";
+  return problem ? `${PROBLEM[problem]}.` : i18n.t("run:refused.unknown");
 }

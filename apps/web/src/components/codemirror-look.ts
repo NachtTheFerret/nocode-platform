@@ -2,6 +2,7 @@ import { HighlightStyle } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
+import { i18n } from "#src/i18n/i18n";
 import { CODE_TOKENS, TOKEN_STYLES } from "#src/lib/code-tokens";
 import { COMPLETION_ICONS } from "#src/lib/completion-items";
 
@@ -231,22 +232,23 @@ export const theme = EditorView.theme({
 
 /**
  * The words of CodeMirror: its folding, what it announces, its panels. The search panel is ours
- * (codemirror-search.tsx), in French already.
+ * (codemirror-search.tsx). Read as an editor is made, in the language shown then.
  */
-export const FRENCH = EditorState.phrases.of({
-  close: "fermer",
-  "current match": "occurrence en cours",
-  "replaced match on line $": "occurrence remplacée ligne $",
-  "replaced $ matches": "$ occurrences remplacées",
-  "on line": "ligne",
-  "Go to line": "Aller à la ligne",
-  go: "aller",
-  // « Lignes repliées 3 à 12. »
-  "Folded lines": "Lignes repliées",
-  "Unfolded lines": "Lignes dépliées",
-  to: "à",
-  "folded code": "code replié",
-  unfold: "déplier",
-  "Fold line": "Replier la ligne",
-  "Unfold line": "Déplier la ligne",
-});
+export const editorWords = () =>
+  EditorState.phrases.of({
+    close: i18n.t("values:editor.close"),
+    "current match": i18n.t("values:editor.currentMatch"),
+    "replaced match on line $": i18n.t("values:editor.replacedOnLine"),
+    "replaced $ matches": i18n.t("values:editor.replacedMany"),
+    "on line": i18n.t("values:editor.onLine"),
+    "Go to line": i18n.t("values:editor.goToLine"),
+    go: i18n.t("values:editor.go"),
+    // « Lignes repliées 3 à 12. »
+    "Folded lines": i18n.t("values:editor.foldedLines"),
+    "Unfolded lines": i18n.t("values:editor.unfoldedLines"),
+    to: i18n.t("values:editor.to"),
+    "folded code": i18n.t("values:editor.foldedCode"),
+    unfold: i18n.t("values:editor.unfold"),
+    "Fold line": i18n.t("values:editor.foldLine"),
+    "Unfold line": i18n.t("values:editor.unfoldLine"),
+  });

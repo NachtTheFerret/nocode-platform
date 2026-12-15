@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronDown, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { formatCount } from "#src/lib/format";
@@ -27,7 +28,7 @@ export function FacetMenu({
   options,
   onChange,
   single = false,
-  empty = "tous",
+  empty,
   state = "ready",
 }: {
   label: string;
@@ -41,6 +42,7 @@ export function FacetMenu({
   /** Whether the options are known yet, or could not be read. */
   state?: "ready" | "loading" | "error";
 }) {
+  const { t } = useTranslation("common");
   const chosen = values.map(
     (value) => options.find((option) => option.value === value) ?? { value, label: value },
   );
@@ -48,10 +50,10 @@ export function FacetMenu({
   const icons = options.some((option) => option.icon !== undefined);
   const said =
     chosen.length === 0
-      ? empty
+      ? (empty ?? t("facet.all"))
       : chosen.length <= 2
         ? chosen.map((option) => option.label).join(", ")
-        : `${chosen.length} choisis`;
+        : t("facet.chosen", { count: chosen.length });
   const toggle = (value: string, on: boolean) =>
     onChange(on ? [...values, value] : values.filter((candidate) => candidate !== value));
   /** What an item shows after its mark: its icon, its name, how many runs it gives. */
@@ -68,7 +70,7 @@ export function FacetMenu({
       )}
     </>
   );
-  const all: FacetOption = { value: "", label: "Tous" };
+  const all: FacetOption = { value: "", label: t("facet.allOption") };
   return (
     <span
       className={cn(
@@ -146,7 +148,7 @@ export function FacetMenu({
           )}
           {state !== "ready" && (
             <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
-              {state === "loading" ? "Chargement…" : "La liste n'a pas pu se charger."}
+              {state === "loading" ? t("loading.default") : t("facet.failed")}
             </p>
           )}
         </MenuPopup>
@@ -154,7 +156,7 @@ export function FacetMenu({
       {chosen.length > 0 && (
         <button
           type="button"
-          aria-label={`Retirer le filtre ${label}`}
+          aria-label={t("facet.remove", { label })}
           onClick={() => onChange([])}
           className="grid h-full min-w-[24px] place-items-center rounded-r-md border-l px-1.5 text-muted-foreground transition-colors outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >

@@ -170,5 +170,23 @@
     "notADuration": "“{{value}}”: a duration such as >5s, <1m or 2s..10s.",
     "notAnOrder": "“{{value}}”: an order among {{orders}}."
   },
-  "noApiIn": "No API is deployed in {{name}}."
+  "noApiIn": "No API is deployed in {{name}}.",
+  "table": {
+    "width": "Width of the column {{column}}",
+    "columnsHint": "Columns: show, hide, reorder, pin",
+    "columns": "Columns",
+    "moveUp": "Move {{label}} up",
+    "moveDown": "Move {{label}} down",
+    "unpin": "Unpin {{label}}",
+    "pin": "Pin {{label}} to the left",
+    "defaults": "Default columns"
+  },
+  "facet": {
+    "all": "all",
+    "allOption": "All",
+    "chosen_one": "{{count, number}} chosen",
+    "chosen_other": "{{count, number}} chosen",
+    "failed": "The list could not be loaded.",
+    "remove": "Remove the filter {{label}}"
+  }
 }

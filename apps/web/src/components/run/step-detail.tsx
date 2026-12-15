@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRun, AdminRunStepsItem, AdminStep } from "#src/api/generated/api.schemas";
 import { CodeView } from "#src/components/code-view";
@@ -10,7 +11,7 @@ import { Loading, QueryState } from "#src/components/load-state";
 import { StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { TabList } from "#src/components/ui/page-tabs";
-import { formatMs, plural } from "#src/lib/format";
+import { formatMs } from "#src/lib/format";
 import { usePreference } from "#src/lib/preferences";
 import { useStep } from "#src/lib/run-queries";
 import {
@@ -51,6 +52,7 @@ export function StepDetail({
   /** The clock of the engine, which the timeline measures with too. */
   now: number;
 }) {
+  const { t } = useTranslation("run");
   const summary = useMemo(
     () => run.steps.find((candidate) => candidate.key === stepKey),
     [run.steps, stepKey],
@@ -86,14 +88,17 @@ export function StepDetail({
           >
             {stepKey}
           </h2>
-          <CopyButton value={stepKey} label="Copier la clé de l'étape" />
+          <CopyButton value={stepKey} label={t("step.copyKey")} />
         </span>
         {summary && (
           <span className="text-xs text-muted-foreground max-md:basis-full">
             {STEP_ROLE[roleOf(summary)]} · {stepStatus(summary.status).label} ·{" "}
             {duration(summary.startedAt, stepEnd(summary), now)}
             {summary.kind === "step" &&
-              ` · ${summary.attempts} ${plural(summary.attempts, "essai")}${before.length > 0 ? ` (${all} en tout)` : ""}`}
+              t(before.length > 0 ? "step.attemptsInAll" : "step.attempts", {
+                count: summary.attempts,
+                all,
+              })}
           </span>
         )}
       </div>
@@ -101,22 +106,26 @@ export function StepDetail({
         <ul className="space-y-0.5 text-xs text-muted-foreground">
           {before.map((tried) => (
             <li key={tried.retriedAt}>
-              {`Avant la reprise du ${absolute(tried.retriedAt, timeZone)} : ${tried.attempts} ${plural(tried.attempts, "essai")}${tried.error?.message ? `, le dernier en échec : ${tried.error.message}` : ""}.`}
+              {t(tried.error?.message ? "step.triedBeforeWhy" : "step.triedBefore", {
+                date: absolute(tried.retriedAt, timeZone),
+                count: tried.attempts,
+                message: tried.error?.message,
+              })}
             </li>
           ))}
         </ul>
       )}
       {summary && held !== undefined && (
         <p className="text-xs text-muted-foreground">
-          A dormi {duration(summary.startedAt, stepEnd(summary), now)} ; son run n'a continué que{" "}
-          {formatMs(held)} après son réveil : il était en pause, ou aucun worker ne l'a pris à
-          temps.
+          {t("step.heldAfterWake", {
+            slept: duration(summary.startedAt, stepEnd(summary), now),
+            held: formatMs(held),
+          })}
         </p>
       )}
       {summary && summary.attempts > 1 && summary.status === "completed" && (
         <p className="text-xs text-status-waiting">
-          Réussie au {summary.attempts}ᵉ essai : le moteur ne garde pas les erreurs des essais
-          précédents.
+          {t("step.succeededLate", { attempt: summary.attempts })}
         </p>
       )}
       <div
@@ -132,7 +141,7 @@ export function StepDetail({
           // loading line, as tall as what comes, which pushes nothing down (the values of the run).
           <div className="relative">
             <div className="absolute inset-x-0 top-0">
-              <Loading>Chargement de l'étape…</Loading>
+              <Loading>{t("step.loading")}</Loading>
             </div>
             <div aria-hidden inert className="invisible space-y-3">
               <StepBlocks
@@ -148,7 +157,7 @@ export function StepDetail({
             query={step}
             missing={(error) =>
               statusOf(error) === 404 ? (
-                <span className={PLACEHOLDER}>Ce run n'a pas d'étape avec cette clé.</span>
+                <span className={PLACEHOLDER}>{t("step.missing")}</span>
               ) : undefined
             }
           >
@@ -210,10 +219,7 @@ function ghostOf(key: string, summary: AdminRunStepsItem | undefined): AdminStep
 /** The value of a step shown: what it worked on, or what it gave. */
 type StepValue = "input" | "output";
 
-const VALUE_TABS = [
-  { value: "input", label: "Entrée" },
-  { value: "output", label: "Sortie" },
-] as const satisfies readonly { value: StepValue; label: string }[];
+const VALUE_TABS = ["input", "output"] as const satisfies readonly StepValue[];
 
 /** A panel of a tab: not a stop of the keyboard when its value is, one when it only says why not. */
 const PANEL = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -235,32 +241,33 @@ function StepValues({
   value: StepValue | undefined;
   onValue: (value: StepValue) => void;
 }) {
+  const { t } = useTranslation("run");
   const shown = value ?? (data.output === null ? "input" : "output");
   return (
     <Tabs.Root value={shown} onValueChange={(next: StepValue) => onValue(next)}>
-      <TabList label="Valeurs de l'étape" tabs={VALUE_TABS} className="mb-3" />
+      <TabList
+        label={t("step.values")}
+        tabs={VALUE_TABS.map((value) => ({ value, label: t(`values.${value}`) }))}
+        className="mb-3"
+      />
       <Tabs.Panel value="input" tabIndex={data.input === null ? 0 : -1} className={PANEL}>
         {data.input === null ? (
-          <p className={PLACEHOLDER}>Le journal n'a pas gardé ce sur quoi elle a travaillé.</p>
+          <p className={PLACEHOLDER}>{t("step.inputNotKept")}</p>
         ) : (
-          <CodeView
-            value={data.input}
-            title="Ce sur quoi elle a travaillé"
-            filename={`${file}-input`}
-          />
+          <CodeView value={data.input} title={t("step.workedOn")} filename={`${file}-input`} />
         )}
       </Tabs.Panel>
       <Tabs.Panel value="output" tabIndex={data.output === null ? 0 : -1} className={PANEL}>
         {data.output === null ? (
           <p className={PLACEHOLDER}>
             {isMoving(data.status)
-              ? "Elle n'a encore rien rendu."
+              ? t("step.nothingYet")
               : data.status === "failed"
-                ? "Elle a échoué sans rien rendre."
-                : "Elle n'a rien rendu."}
+                ? t("step.failedWithNothing")
+                : t("step.nothing")}
           </p>
         ) : (
-          <CodeView value={data.output} title="Ce qu'elle a rendu" filename={`${file}-output`} />
+          <CodeView value={data.output} title={t("step.returned")} filename={`${file}-output`} />
         )}
       </Tabs.Panel>
     </Tabs.Root>
@@ -278,6 +285,7 @@ function StepBlocks({
   value: StepValue | undefined;
   onValue: (value: StepValue) => void;
 }) {
+  const { t } = useTranslation("run");
   const empty =
     !data.event &&
     data.match === null &&
@@ -288,47 +296,40 @@ function StepBlocks({
     <>
       {data.event && (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-lg border bg-card px-3 py-2.5 text-xs">
-          <dt className="text-muted-foreground">Événement attendu</dt>
+          <dt className="text-muted-foreground">{t("step.eventAwaited")}</dt>
           <dd className="font-mono wrap-anywhere">{data.event}</dd>
           {isMoving(data.status) ? (
             <>
-              <dt className="text-muted-foreground">Abandonne</dt>
+              <dt className="text-muted-foreground">{t("step.givesUp")}</dt>
               <dd>
                 <Time value={data.wakeAt} mayBeAhead className="whitespace-normal" />
               </dd>
-              <dt className="text-muted-foreground">Émission reçue</dt>
-              <dd>pas encore</dd>
+              <dt className="text-muted-foreground">{t("step.emissionReceived")}</dt>
+              <dd>{t("step.notYet")}</dd>
             </>
           ) : (
             <>
               {/* An ended wait keeps its deadline, which is no longer one. */}
-              <dt className="text-muted-foreground">Émission reçue</dt>
+              <dt className="text-muted-foreground">{t("step.emissionReceived")}</dt>
               {data.matchedOccurrenceId ? (
                 <dd className="min-w-0">
-                  <LongValue
-                    value={data.matchedOccurrenceId}
-                    label="Copier l'identifiant de l'émission reçue"
-                  />
+                  <LongValue value={data.matchedOccurrenceId} label={t("step.copyEmission")} />
                 </dd>
               ) : (
-                <dd>{data.status === "completed" ? "aucune : délai dépassé" : "aucune"}</dd>
+                <dd>{data.status === "completed" ? t("step.timedOut") : t("facts.none")}</dd>
               )}
             </>
           )}
         </dl>
       )}
       {data.match !== null && (
-        <CodeView
-          value={data.match}
-          title="Ce que l'événement doit contenir"
-          filename={`${file}-match`}
-        />
+        <CodeView value={data.match} title={t("step.match")} filename={`${file}-match`} />
       )}
       {(data.input !== null || data.output !== null) && (
         <StepValues data={data} file={file} value={value} onValue={onValue} />
       )}
-      {data.error !== null && <ErrorPanel error={data.error} title="Son erreur" />}
-      {empty && <p className={PLACEHOLDER}>Le journal n'a rien gardé d'autre de cette étape.</p>}
+      {data.error !== null && <ErrorPanel error={data.error} title={t("step.itsError")} />}
+      {empty && <p className={PLACEHOLDER}>{t("step.nothingElse")}</p>}
     </>
   );
 }

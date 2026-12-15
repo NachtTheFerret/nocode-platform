@@ -14,10 +14,10 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { editorWords, highlight, theme } from "#src/components/codemirror-look";
 import { searchPanel } from "#src/components/codemirror-search";
+import { i18n } from "#src/i18n/i18n";
 import { changeBetween } from "#src/lib/change-between";
-import { countOf } from "#src/lib/format";
 
 // CodeMirror 6, read only: loaded with the page of a run, never with the lists.
 
@@ -66,7 +66,7 @@ function foldedCount(state: EditorState, range: { from: number; to: number }) {
       count += 1;
     }
   }
-  return node.name === "Object" ? countOf(count, "clé") : countOf(count, "élément");
+  return i18n.t(node.name === "Object" ? "values:keys" : "values:items", { count });
 }
 
 export interface EditorHandle {
@@ -108,7 +108,7 @@ export default function CodeViewEditor({
         doc: latest.current.text,
         extensions: [
           EditorState.readOnly.of(true),
-          FRENCH,
+          editorWords(),
           lineNumbers(),
           codeFolding({
             preparePlaceholder: foldedCount,
@@ -116,10 +116,12 @@ export default function CodeViewEditor({
               const chip = document.createElement("span");
               chip.className = "cm-foldPlaceholder";
               chip.textContent = count === undefined ? "…" : `… ${count}`;
-              chip.title = "Déplier";
+              chip.title = i18n.t("values:unfold");
               chip.setAttribute(
                 "aria-label",
-                count === undefined ? "Code replié" : `Replié : ${count}`,
+                count === undefined
+                  ? i18n.t("values:foldedCode")
+                  : i18n.t("values:foldedCount", { held: count }),
               );
               chip.onclick = onclick;
               return chip;

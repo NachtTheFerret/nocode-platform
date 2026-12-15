@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import { formatCount } from "#src/lib/format";
 import { clampWidth, MAX_WIDTH, MIN_WIDTH } from "#src/lib/table-layout";
 import { cn } from "#src/lib/utils";
@@ -26,12 +28,13 @@ export function ResizeHandle({
   onResize: (width: number) => void;
   active: boolean;
 }) {
+  const { t } = useTranslation("common");
   const now = Math.round(width);
   return (
     <span
       role="separator"
       aria-orientation="vertical"
-      aria-label={`Largeur de la colonne ${label}`}
+      aria-label={t("table.width", { column: label })}
       aria-valuenow={now}
       aria-valuemin={MIN_WIDTH}
       aria-valuemax={MAX_WIDTH}

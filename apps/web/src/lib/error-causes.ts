@@ -3,7 +3,8 @@
 // (`ENOTFOUND`). Read from what a project sends: bounded, and each field taken only when it has
 // the type it should.
 
-import { frenchPostgres } from "#src/lib/postgres-words";
+import { i18n } from "#src/i18n/i18n";
+import { postgresRefusal } from "#src/lib/postgres-words";
 
 /** A cause of an error: its name, its code when it has one (`ENOTFOUND`, `23503`), its message. */
 export interface Cause {
@@ -21,29 +22,31 @@ export interface Cause {
 const MOST = 10;
 
 /** Codes of the network and of TLS that Node and undici give, in words. */
-const CODES: Record<string, string> = {
-  ENOTFOUND: "adresse introuvable",
-  EAI_AGAIN: "adresse introuvable pour l'instant",
-  ECONNREFUSED: "connexion refusée",
-  ECONNRESET: "connexion coupée",
-  EPIPE: "connexion coupée",
-  ETIMEDOUT: "délai dépassé",
-  EHOSTUNREACH: "machine injoignable",
-  ENETUNREACH: "réseau injoignable",
-  UND_ERR_CONNECT_TIMEOUT: "délai de connexion dépassé",
-  UND_ERR_HEADERS_TIMEOUT: "pas de réponse à temps",
-  UND_ERR_BODY_TIMEOUT: "réponse arrêtée en cours",
-  UND_ERR_SOCKET: "connexion coupée",
-  CERT_HAS_EXPIRED: "certificat expiré",
-  DEPTH_ZERO_SELF_SIGNED_CERT: "certificat auto-signé",
-  SELF_SIGNED_CERT_IN_CHAIN: "certificat auto-signé",
-  UNABLE_TO_VERIFY_LEAF_SIGNATURE: "certificat qui ne se vérifie pas",
-  ERR_TLS_CERT_ALTNAME_INVALID: "certificat d'un autre nom",
-};
+const CODES = {
+  ENOTFOUND: "addressNotFound",
+  EAI_AGAIN: "addressNotFoundNow",
+  ECONNREFUSED: "refused",
+  ECONNRESET: "cut",
+  EPIPE: "cut",
+  ETIMEDOUT: "timeout",
+  EHOSTUNREACH: "hostUnreachable",
+  ENETUNREACH: "networkUnreachable",
+  UND_ERR_CONNECT_TIMEOUT: "connectTimeout",
+  UND_ERR_HEADERS_TIMEOUT: "noAnswer",
+  UND_ERR_BODY_TIMEOUT: "answerStopped",
+  UND_ERR_SOCKET: "cut",
+  CERT_HAS_EXPIRED: "certificateExpired",
+  DEPTH_ZERO_SELF_SIGNED_CERT: "certificateSelfSigned",
+  SELF_SIGNED_CERT_IN_CHAIN: "certificateSelfSigned",
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: "certificateUnverified",
+  ERR_TLS_CERT_ALTNAME_INVALID: "certificateOtherName",
+} as const;
 
 /** A code in words, when it is one of those of the network. */
 export const codeWords = (code: string | undefined) =>
-  code === undefined ? undefined : CODES[code];
+  code !== undefined && Object.hasOwn(CODES, code)
+    ? i18n.t(`errors:network.${CODES[code as keyof typeof CODES]}`)
+    : undefined;
 
 /** The causes of an error, the first one first. */
 export function causesOf(error: unknown): Cause[] {
@@ -95,7 +98,9 @@ export function causeWords(error: unknown): string | undefined {
   if (words) return cause.message ? `${words} (${cause.message})` : words;
   const refused = postgresWords(cause);
   if (refused) return refused;
-  return [cause.code, cause.message].filter(Boolean).join(" : ") || undefined;
+  return cause.code && cause.message
+    ? i18n.t("common:labelled", { label: cause.code, text: cause.message })
+    : cause.code || cause.message || undefined;
 }
 
 /** The columns a detail of Postgres names: « Key (site_id)=(…) is not present… » gives site_id. */
@@ -112,17 +117,20 @@ const otherTableOf = (detail: string | undefined) => /table "([^"]+)"\.?$/.exec(
 function postgresWords(cause: Cause): string | undefined {
   const columns = keyOf(cause.detail);
   const other = otherTableOf(cause.detail);
-  const table = cause.table ?? "la table";
+  const table = cause.table ?? i18n.t("errors:postgres.theTable");
   if (cause.code === "23505" && columns) {
-    return `Valeur déjà prise pour ${columns} : une autre ligne de ${table} l'a déjà.`;
+    return i18n.t("errors:postgres.taken", { columns, table });
   }
   if (cause.code === "23503" && other) {
     // A row deleted that others point to: pg gives as its table the one that points, and names
     // the deleted row's in its message only.
     const pointed = /^update or delete on table "([^"]+)"/.exec(cause.message)?.[1];
     return cause.detail?.includes("is still referenced")
-      ? `Des lignes de ${other} renvoient encore à cette ligne de ${pointed ?? "la table"}.`
-      : columns && `${columns} ne renvoie à aucune ligne de ${other}.`;
+      ? i18n.t("errors:postgres.stillPointed", {
+          other,
+          table: pointed ?? i18n.t("errors:postgres.theTable"),
+        })
+      : columns && i18n.t("errors:postgres.noRow", { columns, table: other });
   }
-  return cause.code?.startsWith("2") ? frenchPostgres(cause.message) : undefined;
+  return cause.code?.startsWith("2") ? postgresRefusal(cause.message) : undefined;
 }

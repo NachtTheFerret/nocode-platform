@@ -1,6 +1,8 @@
 import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
-import { countOf, sizeOf } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { sizeOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 // A light, coloured view of a JSON value, for the panes that show a lot of runs: no editor to load.
@@ -95,7 +97,9 @@ function linesOf(text: string, shown: number) {
       const block = open.pop();
       if (block) {
         lines[block.index]!.close = lines.length;
-        lines[block.index]!.count = countOf(block.entries, block.object ? "clé" : "élément");
+        lines[block.index]!.count = i18n.t(block.object ? "values:keys" : "values:items", {
+          count: block.entries,
+        });
       }
       if (seen) {
         line.tail = highlightJson(trimmed.slice(0, shown - start - (raw.length - trimmed.length)));
@@ -129,6 +133,7 @@ export const JsonPreview = memo(function JsonPreview({
   value: unknown;
   wrap?: boolean;
 }) {
+  const { t } = useTranslation("values");
   const { text, lines, drawn, rest } = useMemo(() => {
     const text = JSON.stringify(value, null, 2) ?? "undefined";
     const cut = text.length > LIMIT;
@@ -164,8 +169,8 @@ export const JsonPreview = memo(function JsonPreview({
             {line.close !== undefined && (
               <button
                 type="button"
-                aria-label={shut ? "Déplier la ligne" : "Replier la ligne"}
-                title={shut ? "Déplier" : "Replier"}
+                aria-label={shut ? t("unfoldLine") : t("foldLine")}
+                title={shut ? t("unfold") : t("fold")}
                 aria-expanded={!shut}
                 onClick={() => toggle(at)}
                 className={cn(
@@ -183,8 +188,8 @@ export const JsonPreview = memo(function JsonPreview({
             <>
               <button
                 type="button"
-                aria-label={`Replié : ${line.count}`}
-                title="Déplier"
+                aria-label={t("foldedCount", { held: line.count })}
+                title={t("unfold")}
                 onClick={() => toggle(at)}
                 className="hit-area mx-0.5 cursor-pointer rounded-sm bg-muted px-1 font-sans text-[0.9em] text-muted-foreground hover:text-foreground"
               >
@@ -208,7 +213,7 @@ export const JsonPreview = memo(function JsonPreview({
       {rows}
       {rest > 0 && (
         <span className="mt-2 block font-sans text-muted-foreground">
-          … {sizeOf(rest)} de plus, sur la page du run.
+          {t("more", { size: sizeOf(rest) })}
         </span>
       )}
     </pre>

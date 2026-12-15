@@ -1,6 +1,7 @@
 import { useIsFetching } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { IconButton } from "#src/components/ui/icon-button";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
@@ -19,6 +20,7 @@ export function RefreshButton({
   onRefresh: () => unknown;
   queryKey: readonly unknown[];
 }) {
+  const { t } = useTranslation("runs");
   const fetching = useIsFetching({ queryKey }) > 0;
   const [turning, setTurning] = useState(false);
   const refresh = () => {
@@ -30,7 +32,7 @@ export function RefreshButton({
   };
   useShortcut(KEYMAP.refresh, refresh);
   return (
-    <IconButton size="icon-sm" label="Relire maintenant" shortcut="refresh" onClick={refresh}>
+    <IconButton size="icon-sm" label={t("refresh")} shortcut="refresh" onClick={refresh}>
       <RefreshCw
         aria-hidden
         className={cn(turning && "motion-safe:animate-turn")}

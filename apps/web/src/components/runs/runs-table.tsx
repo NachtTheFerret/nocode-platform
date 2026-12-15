@@ -1,6 +1,7 @@
 import { useTable } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { type CSSProperties, type KeyboardEvent, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
 import {
@@ -91,6 +92,7 @@ export function RunsTable({
   /** How the runs are sorted: the column it is by, and its way, said in its header. */
   order: RunOrder;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   const sortedBy = order === "longest" || order === "shortest" ? "duration" : "createdAt";
   const descending = order === "recent" || order === "longest";
   const SortArrow = descending ? ArrowDown : ArrowUp;
@@ -149,7 +151,7 @@ export function RunsTable({
           stale && "opacity-60 delay-wait",
         )}
         style={{ minWidth: table.getTotalSize() + MENU_WIDTH }}
-        aria-label="Runs"
+        aria-label={t("common:nav.runs")}
         aria-busy={stale}
         aria-rowcount={runs.length + 1}
       >

@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import { Button } from "#src/components/ui/button";
 
 /**
@@ -14,24 +16,25 @@ export function RunsEmpty({
   older: boolean;
   onClear: () => void;
 }) {
+  const { t } = useTranslation("runs");
   return (
     <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
       {filtered ? (
         <>
-          Aucun run avec ces filtres.{" "}
+          {t("empty.filtered")}{" "}
           {/* A word of the sentence, on its line, with a target of its own around it. */}
           <Button
             variant="link"
             onClick={onClear}
             className="hit-area h-auto p-0 align-baseline underline hover:decoration-2 pointer-coarse:h-auto"
           >
-            Retirer les filtres
+            {t("empty.clear")}
           </Button>
         </>
       ) : older ? (
-        "Plus aucun run plus ancien."
+        t("empty.older")
       ) : (
-        "Aucun run pour l'instant : ils apparaîtront ici dès que l'application en lancera."
+        t("empty.none")
       )}
     </div>
   );

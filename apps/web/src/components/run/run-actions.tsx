@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Pause, Play, Power, RotateCcw, Square, Undo2 } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   cancelRun,
@@ -18,6 +19,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { shortId } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
@@ -58,8 +60,8 @@ export const ACTION_ICONS: Record<Action, typeof Pause> = {
 function typeHint(name: string) {
   const capitals = name.match(/\p{Lu}/gu)?.length ?? 0;
   return capitals === 0
-    ? `Tapez ${name}.`
-    : `Tapez ${name}, avec ${capitals > 1 ? "ses majuscules" : "sa majuscule"}.`;
+    ? i18n.t("run:confirm.type", { name })
+    : i18n.t("run:confirm.typeCapitals", { name, count: capitals });
 }
 
 /** The red of a destructive button on a dialog, lighter in the dark theme (as for a deletion). */
@@ -158,11 +160,16 @@ export function useOperatorActions({
       )?.url;
       const final = mayHaveBeenMade(next.action, error);
       const moot = noLongerApplies(error);
-      const name = application?.name ?? "L'API";
+      const name = application?.name ?? i18n.t("run:confirm.theApi");
       setAsked({
         ...next,
         failure: final
-          ? `${name} ${problemOf(error) === "unreachable" ? "n'a pas répondu" : "n'a pas confirmé la relance"} : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.`
+          ? i18n.t(
+              problemOf(error) === "unreachable"
+                ? "run:confirm.maybeNoAnswer"
+                : "run:confirm.maybeUnconfirmed",
+              { name },
+            )
           : actionFailure(error, { name, url }, environment),
         final,
         moot,
@@ -245,6 +252,7 @@ function ActionDialog({
   busy: boolean;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation(["run", "common"]);
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
@@ -282,11 +290,11 @@ function ActionDialog({
       >
         <div className="flex flex-col gap-1">
           <Dialog.Title className="text-base font-semibold">
-            {about.question} dans {environment.name} ?
+            {about.question(environment.name)}
           </Dialog.Title>
           <p className="font-mono text-xs text-muted-foreground">
             {target.workflow}
-            {target.runId && ` · run ${shortId(target.runId)}`}
+            {target.runId && t("confirm.ofRun", { id: shortId(target.runId) })}
           </p>
         </div>
         <Dialog.Description className="text-sm">{about.does}</Dialog.Description>
@@ -295,8 +303,12 @@ function ActionDialog({
             <FieldLabel htmlFor={`${id}-name`}>
               {/* One run of text: the label lays its children out as flex items. */}
               <span>
-                Pour confirmer, tapez le nom de l'environnement :{" "}
-                <strong className="font-semibold">{environment.name}</strong>
+                <Trans
+                  t={t}
+                  i18nKey="confirm.typeName"
+                  values={{ name: environment.name }}
+                  components={{ strong: <strong className="font-semibold" /> }}
+                />
               </span>
             </FieldLabel>
             <Input
@@ -320,11 +332,11 @@ function ActionDialog({
           {moot ? (
             // Its page shows the run as it is now, read again: nothing is left to do here.
             <Dialog.Close render={<Button />} disabled={busy}>
-              Fermer
+              {t("common:actions.close")}
             </Dialog.Close>
           ) : (
             <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
-              Retour
+              {t("confirm.back")}
             </Dialog.Close>
           )}
           {!final && !moot && (
@@ -334,15 +346,11 @@ function ActionDialog({
               className={about.destructive ? onDialog : undefined}
               disabled={!exact || busy}
             >
-              {failure === undefined ? about.label : `${about.label} de nouveau`}
+              {failure === undefined ? about.label : about.again}
             </Button>
           )}
         </div>
-        {!exact && (
-          <p className="text-xs text-muted-foreground">
-            Le bouton s'active quand le nom est tapé en entier.
-          </p>
-        )}
+        {!exact && <p className="text-xs text-muted-foreground">{t("confirm.whenTyped")}</p>}
       </form>
     </DialogShell>
   );
@@ -361,6 +369,7 @@ export function ActionsUnavailable({
   workflow: string;
   environment: Pick<ProjectEnvironmentsItem, "name">;
 }): ReactNode {
+  const { t } = useTranslation("run");
   if (!operator.planned) {
     return null;
   }
@@ -373,16 +382,14 @@ export function ActionsUnavailable({
   if (older !== undefined) {
     return (
       <p className="text-sm text-muted-foreground">
-        {older} n'a pas encore les actions sur les runs : mettez à jour le code de l'outil, dans les
-        réglages du projet, pour avoir la révision {ACTIONS_REVISION} de son API d'administration.
+        {t("unavailable.outdated", { name: older, revision: ACTIONS_REVISION })}
       </p>
     );
   }
   if (!application) {
     return (
       <p className="text-sm text-muted-foreground">
-        Aucune API de {environment.name} ne dit faire tourner {workflow} : les actions n'ont pas où
-        aller.
+        {t("unavailable.noApi", { name: environment.name, workflow })}
       </p>
     );
   }
@@ -438,12 +445,13 @@ export function StoppingNotice({
   run: { status: string; leaseOwner?: string | null; leaseUntil?: string | null };
   now: number;
 }) {
+  const { t } = useTranslation("run");
   if (!stillStopping(run, now)) {
     return null;
   }
   return (
     <p role="status" className="text-sm text-status-waiting">
-      Son étape en cours finit d'abord : le run s'arrête juste après.
+      {t("stopping")}
     </p>
   );
 }

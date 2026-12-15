@@ -42,6 +42,153 @@
     "period": "Période",
     "duration": "Durée",
     "version": "Version",
-    "sort": "Tri"
-  }
+    "sort": "Tri",
+    "anyPeriod": "toute",
+    "anyDuration": "toute",
+    "allVersions": "toutes"
+  },
+  "status": {
+    "pending": "En file",
+    "running": "En cours",
+    "sleeping": "En sommeil",
+    "waiting": "Attend un événement",
+    "paused": "En pause",
+    "blocked": "Bloqué · version absente",
+    "completed": "Terminé",
+    "failed": "Échoué",
+    "cancelled": "Annulé"
+  },
+  "stepStatus": {
+    "pending": "En attente",
+    "running": "En cours",
+    "completed": "Fait",
+    "failed": "Échoué",
+    "skipped": "Ignoré"
+  },
+  "role": {
+    "step": "Étape",
+    "sleep": "Sommeil",
+    "wait": "Attente d'un événement",
+    "emit": "Émission",
+    "undo": "Compensation"
+  },
+  "noSuchRun": "Cet environnement n'a pas de run avec cet identifiant.",
+  "staleRun": "Le run n'a pas pu être relu : il est montré tel qu'il était.",
+  "noStepsYet": "Aucune étape pour l'instant.",
+  "environmentUnread": "L'outil n'a pas pu lire cet environnement.",
+  "diagnosis": {
+    "absent": "Le code de la v{{version}} n'est plus dans {{name}} : ce run ne peut plus avancer. Il repart seul quand ce code y revient ; sinon, annulez-le.",
+    "inStep": " (étape {{step}})",
+    "by": " par {{worker}}",
+    "atStep": " à l'étape {{step}}",
+    "atStepAgain": " à l'étape {{step}}, essai {{attempt}}",
+    "due": "Dû {{ago}} et pas encore pris : aucun worker de son application ne tourne, ou le réveil s'est perdu (le rattrapage le reprend chaque seconde).",
+    "queued": "En file : un worker va le prendre.",
+    "leaseOver": "Pris{{owner}}{{step}}, mais son bail a expiré {{ago}} : un autre worker va le reprendre.",
+    "running": "En cours{{owner}}{{step}}.",
+    "runningUntil": "En cours{{owner}}{{step}} ; bail jusqu'à {{date}}.",
+    "tryLate": "Son essai {{attempt}} de l'étape {{step}} aurait dû partir {{ago}} : réveil en retard.",
+    "tryFailed": "l'essai {{attempt}} a échoué",
+    "tryFailedWhy": "l'essai {{attempt}} a échoué, {{message}}",
+    "nextTry": "Prochain essai de l'étape {{step}} (essai {{attempt}}) : {{failure}}.",
+    "nextTryAt": "Prochain essai de l'étape {{step}} {{fromNow}} (essai {{attempt}}, à {{date}}) : {{failure}}.",
+    "wakeLate": "Aurait dû se réveiller {{ago}} : réveil en retard.",
+    "asleep": "Dort{{where}} jusqu'au —.",
+    "asleepUntil": "Dort{{where}} jusqu'au {{date}}, {{fromNow}}.",
+    "waiting": "Attend un événement{{where}}.",
+    "waitingUntil": "Attend un événement{{where}} ; abandonne le {{date}}, {{fromNow}}, et continue alors avec null.",
+    "paused": "En pause : il continue quand on le reprend.",
+    "blocked": "Bloqué : la version {{version}} de ce workflow n'est dans le code d'aucune instance en marche. Il repart seul quand une instance qui la garde démarre ; sinon, annulez-le.",
+    "failedAt_one": "Échoué à l'étape {{step}} après {{count}} essai : {{message}}",
+    "failedAt_many": "Échoué à l'étape {{step}} après {{count}} essais : {{message}}",
+    "failedAt_other": "Échoué à l'étape {{step}} après {{count}} essais : {{message}}",
+    "failed": "Échoué : {{message}}",
+    "cancelled": "Annulé.",
+    "cancelledWhy": "Annulé : {{message}}",
+    "turn": {
+      "run": "le run {{id}}, pas encore fini ({{status}})",
+      "request": "une demande en cours",
+      "oneByOne": "Attend son tour : les runs de ce workflow vont un par un, et {{who}}, passe avant lui.",
+      "sameValue": "Attend son tour derrière {{who}} : les runs de même valeur vont un par un.",
+      "value": "Attend son tour derrière {{who}} : les runs de même valeur ({{value}}) vont un par un."
+    }
+  },
+  "left": {
+    "said_one": "{{runs}} utilise encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, il sera bloqué.",
+    "said_many": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, ils seront bloqués.",
+    "said_other": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, ils seront bloqués.",
+    "ofEnvironment_one": "{{count, number}} run de {{name}}",
+    "ofEnvironment_many": "{{count, number}} runs de {{name}}",
+    "ofEnvironment_other": "{{count, number}} runs de {{name}}"
+  },
+  "retiring": {
+    "down": "ne répond pas",
+    "outdated": "ne compte pas encore ses runs par version : mettez à jour le code de l'outil, dans les réglages du projet"
+  },
+  "columns": {
+    "status": "Statut",
+    "workflow": "Workflow",
+    "createdAt": "Démarré",
+    "duration": "Durée",
+    "id": "Id",
+    "version": "Version",
+    "finishedAt": "Fini",
+    "wakeAt": "Prochain réveil",
+    "unfinished": "Jusqu'à maintenant : il n'est pas fini"
+  },
+  "empty": {
+    "filtered": "Aucun run avec ces filtres.",
+    "clear": "Retirer les filtres",
+    "older": "Plus aucun run plus ancien.",
+    "none": "Aucun run pour l'instant : ils apparaîtront ici dès que l'application en lancera."
+  },
+  "newRuns_one": "{{count, number}} nouveau run : l'afficher",
+  "newRuns_many": "{{count, number}} nouveaux runs : les afficher",
+  "newRuns_other": "{{count, number}} nouveaux runs : les afficher",
+  "wakesUp": "réveil <date/>",
+  "rowMenu": {
+    "only": "Seulement {{workflow}}",
+    "label": "Actions sur le run {{id}}",
+    "hint": "Actions sur ce run",
+    "open": "Ouvrir",
+    "openInTab": "Ouvrir dans un nouvel onglet",
+    "idCopied": "Identifiant copié",
+    "copyId": "Copier l'identifiant",
+    "linkCopied": "Lien copié",
+    "copyLink": "Copier le lien"
+  },
+  "refresh": "Relire maintenant",
+  "pager": {
+    "label": "Pages de runs",
+    "newest": "Les plus récents",
+    "older": "Runs plus anciens"
+  },
+  "views": {
+    "nameTaken": "Une vue de ce projet porte déjà ce nom.",
+    "saveFailed": "La vue n'a pas pu s'enregistrer : {{why}}",
+    "current": "Vues : {{name}}",
+    "title": "Vues",
+    "stale": "Les vues n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+    "loadFailed": "Les vues n'ont pas pu se charger.",
+    "none": "Aucune vue : enregistrez la requête de la page pour la retrouver.",
+    "saveQueryMore": "Enregistrer la requête…",
+    "manage": "Gérer les vues…",
+    "saveQuery": "Enregistrer la requête",
+    "name": "Nom de la vue",
+    "scope": "Elle vaut dans chaque environnement du projet, pour tous ceux qui ouvrent l'outil.",
+    "ofProject": "Les vues du projet",
+    "renameNamed": "Renommer la vue {{name}}",
+    "rename": "Renommer",
+    "deleteNamed": "Supprimer la vue {{name}}",
+    "deleteFailed": "La vue n'a pas pu se supprimer : {{why}}"
+  },
+  "searchTooWide": {
+    "why": "Sans période, cette recherche parcourt tous les runs, ce qui peut dépasser les 4 s qu'un environnement lui donne.",
+    "bound": "Chercher sur les 7 derniers jours"
+  },
+  "loading": "Chargement des runs…",
+  "loadFailed": "Les runs n'ont pas pu se charger.",
+  "stale": "La relecture a échoué : la liste est montrée telle qu'elle était.",
+  "liveFirstPage": "Le direct ne relit que la première page.",
+  "paneWidth": "Largeur du panneau du run"
 }

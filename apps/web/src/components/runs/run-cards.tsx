@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
 import { type RowMenuHandle, RowMenuTrigger } from "#src/components/runs/run-row-menu";
@@ -53,10 +54,11 @@ export function RunCards({
   menu: RowMenuHandle;
   ids: EnvironmentPlace;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   useRevealed(selected);
   return (
     <ul
-      aria-label="Runs"
+      aria-label={t("common:nav.runs")}
       aria-busy={stale}
       data-runs-list=""
       className={cn(
@@ -106,7 +108,11 @@ export function RunCards({
                 </span>
                 {asleep && (
                   <span>
-                    réveil <Time value={run.wakeAt} mayBeAhead />
+                    <Trans
+                      t={t}
+                      i18nKey="wakesUp"
+                      components={{ date: <Time value={run.wakeAt} mayBeAhead /> }}
+                    />
                   </span>
                 )}
                 <code className="font-mono">{shortId(run.id)}</code>

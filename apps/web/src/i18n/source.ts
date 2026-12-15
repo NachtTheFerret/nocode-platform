@@ -1,15 +1,18 @@
 import common from "../locales/en/common.json";
 import dashboard from "../locales/en/dashboard.json";
 import environments from "../locales/en/environments.json";
+import errors from "../locales/en/errors.json";
 import events from "../locales/en/events.json";
 import flow from "../locales/en/flow.json";
 import monitoring from "../locales/en/monitoring.json";
 import projects from "../locales/en/projects.json";
 import repository from "../locales/en/repository.json";
+import run from "../locales/en/run.json";
 import runs from "../locales/en/runs.json";
 import search from "../locales/en/search.json";
 import settings from "../locales/en/settings.json";
 import shell from "../locales/en/shell.json";
+import values from "../locales/en/values.json";
 import workflows from "../locales/en/workflows.json";
 
 /** The English texts, by part: their keys are those TypeScript accepts (i18next.d.ts). */
@@ -17,14 +20,17 @@ export const SOURCE_WORDS = {
   common,
   dashboard,
   environments,
+  errors,
   events,
   flow,
   monitoring,
   projects,
   repository,
+  run,
   runs,
   search,
   settings,
   shell,
+  values,
   workflows,
 };

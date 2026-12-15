@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { LongValue } from "#src/components/copy-button";
 import { Time } from "#src/components/time";
 import { textLink } from "#src/components/ui/text-link";
-import { countOf, formatCount, shortId } from "#src/lib/format";
+import { formatCount, shortId } from "#src/lib/format";
 import { runLink, useEnvironmentSlugs } from "#src/lib/links";
 import { usePreference } from "#src/lib/preferences";
 import { roleOf, runStatus } from "#src/lib/runs";
@@ -35,7 +36,7 @@ function Instant({ value }: { value: string | null }) {
     return <span className="text-muted-foreground">—</span>;
   }
   const text = absolute(value, timeZone, { milliseconds: true });
-  const space = text.search(/\s/);
+  const space = text.search(/\s(?=\d+:)/);
   return (
     // The tooltip of every date of the console: local, UTC and as the API wrote it.
     <time dateTime={value} title={describe(value, { dates: "absolute", timeZone }, 0).title}>
@@ -70,6 +71,7 @@ function OtherRun({ id }: { id: string }) {
 
 /** Everything the admin API says of the run, nothing left out. */
 export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
+  const { t } = useTranslation("run");
   // The steps of the flow, as the chip « Étape » of the timeline counts them: an emission and a
   // compensation are rows of the journal, not steps. A run cut at 2,000 rows has at least these.
   // Counted once per read, not on each render.
@@ -91,65 +93,65 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
     };
   }, [run.steps, run.retries]);
   const retries = run.retries?.length ?? 0;
-  const atLeast = (value: number) => `${run.truncated ? "au moins " : ""}${formatCount(value)}`;
+  const atLeast = (value: number) =>
+    run.truncated ? t("facts.atLeast", { count: value }) : formatCount(value);
   const muted = (text: string) => <span className="text-muted-foreground">{text}</span>;
   return (
     <div className="@container rounded-lg border bg-card px-3 py-2.5">
       <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 @xl:grid-cols-4 @xl:gap-y-3 @5xl:grid-cols-8">
-        <Fact label="Démarré">
+        <Fact label={t("facts.started")}>
           <Instant value={run.createdAt} />
         </Fact>
-        <Fact label="Fini">
+        <Fact label={t("facts.finished")}>
           <Instant value={run.finishedAt} />
         </Fact>
-        <Fact label="Durée totale">
-          <span title="De sa création à sa fin, file, sommeils, attentes et pauses compris">
-            {duration(run.createdAt, run.finishedAt, now)}
-          </span>
+        <Fact label={t("facts.total")}>
+          <span title={t("facts.totalHint")}>{duration(run.createdAt, run.finishedAt, now)}</span>
         </Fact>
-        <Fact label="Étapes · essais">
+        <Fact label={t("facts.steps")}>
           {atLeast(steps)} · {atLeast(attempts)}
-          {sleeps > 0 && muted(` + ${countOf(sleeps, "pause")}`)}
-          {waits > 0 && muted(` + ${countOf(waits, "attente")}`)}
+          {sleeps > 0 && muted(t("facts.sleeps", { count: sleeps }))}
+          {waits > 0 && muted(t("facts.waits", { count: waits }))}
           {before > 0 &&
-            muted(
-              ` + ${countOf(before, "essai")} avant ${retries > 1 ? "les reprises" : "la reprise"}`,
-            )}
+            muted(t(retries > 1 ? "facts.beforeRetries" : "facts.beforeRetry", { count: before }))}
         </Fact>
-        <Fact label="Prochain réveil">
+        <Fact label={t("facts.nextWake")}>
           <Time value={run.wakeAt} mayBeAhead className="whitespace-normal" />
         </Fact>
-        <Fact label="Déclenché par">
+        <Fact label={t("facts.triggeredBy")}>
           {/* « Relancer avec la même entrée » made it: the run it comes from (revision 17, J38). */}
           {run.relaunchOf ? (
             <>
-              {muted("relance de ")}
-              <OtherRun id={run.relaunchOf} />
+              <Trans
+                t={t}
+                i18nKey="facts.relaunchOf"
+                components={{
+                  muted: <span className="text-muted-foreground" />,
+                  run: <OtherRun id={run.relaunchOf} />,
+                }}
+              />
             </>
           ) : run.trigger?.event ? (
             <span title={[run.trigger.event, run.trigger.occurrenceId].filter(Boolean).join(" · ")}>
               {run.trigger.event}
             </span>
           ) : run.trigger?.occurrenceId ? (
-            <LongValue
-              value={run.trigger.occurrenceId}
-              label="Copier l'identifiant de l'émission"
-            />
+            <LongValue value={run.trigger.occurrenceId} label={t("facts.copyEmission")} />
           ) : (
-            muted("un appel")
+            muted(t("facts.aCall"))
           )}
         </Fact>
         {run.turn?.behind && (
-          <Fact label="Attend son tour après">
+          <Fact label={t("facts.turn")}>
             <OtherRun id={run.turn.behind.id} />
             {muted(` · ${runStatus(run.turn.behind.status).label}`)}
           </Fact>
         )}
         {/* Before revision 17 the API does not say them: no fact rather than a false « aucune ». */}
         {run.relaunches && (
-          <Fact label="Relances">
+          <Fact label={t("facts.relaunches")}>
             {run.relaunches.length === 0
-              ? muted("aucune")
+              ? muted(t("facts.none"))
               : run.relaunches.map((relaunch, index) => (
                   <span key={relaunch.id}>
                     {index > 0 && ", "}
@@ -159,18 +161,18 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
                 ))}
           </Fact>
         )}
-        <Fact label="Clé d'idempotence">
+        <Fact label={t("facts.idempotencyKey")}>
           {/* A key, as long as its project made it: on its line, cut rather than widen the band. */}
           {run.idempotencyKey ? (
-            <LongValue value={run.idempotencyKey} label="Copier la clé d'idempotence" />
+            <LongValue value={run.idempotencyKey} label={t("facts.copyIdempotencyKey")} />
           ) : (
             muted("—")
           )}
         </Fact>
-        <Fact label="Worker · bail">
+        <Fact label={t("facts.worker")}>
           {run.leaseOwner ? (
             <>
-              <LongValue value={run.leaseOwner} label="Copier le worker" /> ·{" "}
+              <LongValue value={run.leaseOwner} label={t("facts.copyWorker")} /> ·{" "}
               <Time value={run.leaseUntil} mayBeAhead className="whitespace-normal" />
             </>
           ) : (

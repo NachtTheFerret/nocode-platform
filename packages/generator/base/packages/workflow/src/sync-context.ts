@@ -21,11 +21,13 @@ import { swallowedStatement } from "./errors";
 import type { Registry, WorkflowDefinition } from "./registry";
 import type { Block, PendingUndo } from "./runner";
 import type { Store } from "./store";
+import { type HeldTurn, type RequestTurns, turnOf } from "./turns";
 
 export interface SyncDeps {
   store: Store;
   registry: Registry;
   logger: EngineLogger;
+  requestTurns: RequestTurns;
 }
 
 /** What one call of a workflow shares between its contexts. */
@@ -41,6 +43,8 @@ interface Call {
   fatal?: Error;
   /** The key of the step whose function runs: no other may start meanwhile. */
   stepping?: string | undefined;
+  /** Its turn, when its workflow runs one at a time. */
+  turn?: HeldTurn | undefined;
 }
 
 interface RunningStep {
@@ -98,6 +102,13 @@ class SynchronousContext implements EngineContext {
     }
   }
 
+  /** The turn lost, a workflow that fails undoes what it did all the same. */
+  private assertItsTurn(key: string) {
+    if (!key.startsWith("undo:")) {
+      this.call.turn?.assertHeld();
+    }
+  }
+
   private assertOutsideStep(method: string) {
     if (runningStep.getStore()) {
       this.misuse(new Error(`ctx.${method} cannot be called inside a step`));
@@ -108,6 +119,7 @@ class SynchronousContext implements EngineContext {
     this.assertFine();
     this.assertOutsideStep(method);
     const key = this.key(id);
+    this.assertItsTurn(key);
     if (this.call.stepping) {
       this.misuse(
         new Error(
@@ -143,6 +155,8 @@ class SynchronousContext implements EngineContext {
       } catch (error) {
         throw swallowedStatement(error) ?? error;
       }
+      // Thrown before the commit, what the step wrote is undone with it.
+      this.assertItsTurn(key);
       return output;
     });
   }
@@ -279,6 +293,18 @@ export async function runSync<Output>(
   input: unknown,
 ): Promise<Output> {
   const parsed = workflow.input.parse(input);
+  const turn = turnOf(workflow, parsed);
+  return turn === undefined
+    ? runCall(deps, workflow, parsed)
+    : deps.requestTurns.run(turn, (held) => runCall(deps, workflow, parsed, held));
+}
+
+async function runCall<Output>(
+  deps: SyncDeps,
+  workflow: WorkflowDefinition<Output>,
+  parsed: unknown,
+  turn?: HeldTurn,
+): Promise<Output> {
   const call: Call = {
     deps,
     id: randomUUID(),
@@ -286,6 +312,7 @@ export async function runSync<Output>(
     undos: [],
     blocks: [],
     emitted: new Set(),
+    turn,
   };
   const context = new SynchronousContext(call, "");
   try {

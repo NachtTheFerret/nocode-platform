@@ -85,6 +85,9 @@ après ceux du moteur, qui vident les tables `wf`.
 Branches parallèles, sous-workflows, limites de concurrence, annulation, gestionnaire d'erreurs, cron
 (BullMQ le fait déjà), outillage de versioning et purge des runs terminés.
 
+_Le 15 décembre 2026 : le moteur des projets générés exécute un run à la fois par valeur quand son
+workflow le demande ([ADR 0031](0031-un-run-a-la-fois.md))._
+
 ## Options écartées
 
 - **DBOS Transact.** Librairie mature, sur Postgres seul. Écartée pour garder la maîtrise du modèle

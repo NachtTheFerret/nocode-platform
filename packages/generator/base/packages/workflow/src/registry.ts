@@ -37,6 +37,12 @@ export interface WorkflowDefinition<Output = unknown> {
   input: z.ZodType;
   /** Whether the undos of its steps run when the run fails. */
   rollbackOnFailure: boolean;
+  /**
+   * Its runs go one at a time: the next starts once the one before is over, its sleeps and its
+   * waits included. `true`: whatever the input; the path of a field of the input (`"equipmentId"`,
+   * `"order.id"`): those with the same value there. Together by default.
+   */
+  oneAtATime?: boolean | string | undefined;
   run: (ctx: WorkflowContext, input: never) => Promise<Output>;
 }
 
@@ -49,6 +55,7 @@ export function defineWorkflow<Schema extends z.ZodType, Output>(workflow: {
   input: Schema;
   /** True by default. */
   rollbackOnFailure?: boolean;
+  oneAtATime?: boolean | string | undefined;
   run: (ctx: WorkflowContext, input: z.output<Schema>) => Promise<Output>;
 }): WorkflowDefinition<Output> {
   return {

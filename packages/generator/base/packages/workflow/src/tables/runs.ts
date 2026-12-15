@@ -74,6 +74,12 @@ export const wfRuns = wf.table(
      * start. Empty for a run older than the column, which `created_at` judges.
      */
     emissionsAfter: bigint({ mode: "number" }),
+    /**
+     * The line the run waits its turn in, for a workflow that runs one at a time: the value its
+     * `oneAtATime` reads in the input (`wf.turns`). Written when it first asks for its turn.
+     * `pending` with no `wake_at`, the run waits for it: the one before wakes it.
+     */
+    turnKey: text(),
     createdAt: createdAt(),
     finishedAt: instant(),
     /**
@@ -98,6 +104,10 @@ export const wfRuns = wf.table(
     index()
       .on(table.workflowId, table.version)
       .where(sql`${table.status} = 'blocked'`),
+    // Those that wait for their turn, the first of each line first.
+    index()
+      .on(table.workflowId, table.turnKey, table.createdAt, table.id)
+      .where(sql`${table.status} = 'pending' and ${table.turnKey} is not null`),
     // Expired leases.
     index()
       .on(table.leaseUntil)

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import {
   Body,
   Controller,
@@ -103,6 +105,31 @@ class BookWorkflow implements WorkflowRun<z.output<typeof bookInput>, string> {
   }
 }
 
+/** The requests of `RentWorkflow` under way, for each van and at most at once. */
+const renting = { now: new Map<string, number>(), most: 0 };
+
+/** One request at a time for each van, as the setting of the workflow says (K19). */
+@Workflow({
+  slug: "probe-rent",
+  trigger: { type: "http" },
+  input: z.object({ van: z.string() }),
+  oneAtATime: "van",
+})
+class RentWorkflow implements WorkflowRun<{ van: string }, void> {
+  async run(input: { van: string }) {
+    await this.rent(input.van);
+  }
+
+  @Step()
+  async rent(van: string) {
+    const together = (renting.now.get(van) ?? 0) + 1;
+    renting.now.set(van, together);
+    renting.most = Math.max(renting.most, together);
+    await delay(20);
+    renting.now.set(van, together - 1);
+  }
+}
+
 /** As the editor writes the route of a workflow whose path has a parameter. */
 @Controller("probe")
 class BookController {
@@ -127,6 +154,7 @@ class BookController {
     BookWorkflow,
     GreetWorkflow,
     QuoteWorkflow,
+    RentWorkflow,
     OnPingWorkflow,
     MovedWorkflowV1,
     MovedWorkflow,
@@ -178,6 +206,14 @@ describe("the workflows of the modules of the app", () => {
     await expect(app.get(Workflows).run(QuoteWorkflow, { quantity: 3 })).resolves.toBe(
       "hello buyer: 15",
     );
+  });
+
+  it("runs one request at a time by the field its decorator names (K19)", async () => {
+    const workflows = app.get(Workflows);
+
+    await Promise.all(Array.from({ length: 5 }, () => workflows.run(RentWorkflow, { van: "a" })));
+
+    expect(renting.most).toBe(1);
   });
 
   it("checks a rule on the whole input of a route with a parameter: 400, in the words of the rule (K10)", async () => {

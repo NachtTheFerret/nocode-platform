@@ -1,0 +1,509 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { INestApplication } from "@nestjs/common";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { AppModule } from "#src/app.module";
+import { configureApp } from "#src/app.setup";
+import { runCommand } from "#src/command";
+import { appEnv, ENV } from "#src/env";
+
+// Comparing and merging two branches of a project (ADR 0029, step 1): what a merge request
+// shows before it merges, and the merge itself, in the bare repository.
+
+const SECRET = "ab".repeat(32);
+const author = { name: "Ada", email: "ada@example.com" };
+const merger = { name: "Grace", email: "grace@example.com" };
+const SHA = /^[0-9a-f]{40}$/;
+
+let root: string;
+let app: INestApplication;
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "executor-merges-"));
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(ENV)
+    .useValue(
+      appEnv({
+        LOG_LEVEL: "silent",
+        ISOLATE: "off",
+        EXECUTOR_SECRET: SECRET,
+        WORKSPACES_DIR: join(root, "workspaces"),
+        ALLOW_FILE_REMOTES: "true",
+      }),
+    )
+    .compile();
+  app = configureApp(moduleRef.createNestApplication<NestExpressApplication>({ bufferLogs: true }));
+  await app.init();
+});
+
+afterAll(async () => {
+  await app?.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+/** git as a developer runs it, outside the executor. */
+async function git(cwd: string, args: string[], input?: string) {
+  const { stdout } = await runCommand(
+    "git",
+    ["-c", "user.name=Grace", "-c", "user.email=grace@example.com", ...args],
+    { cwd, timeoutMs: 60_000, ...(input === undefined ? {} : { input }) },
+  );
+  return stdout.toString().trim();
+}
+
+function api(method: "get" | "post" | "put", path: string) {
+  return request(app.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
+}
+
+/** A project, with `main` holding `files`, and its remote when one is given. */
+async function project(files: Record<string, string>, remoteUrl?: string) {
+  const id = randomUUID();
+  await api("put", `/v1/projects/${id}/workspace`)
+    .send({ defaultBranch: "main", ...(remoteUrl ? { remote: { url: remoteUrl } } : {}) })
+    .expect(201);
+  if (!remoteUrl) await change(id, "main", null, files);
+  return id;
+}
+
+/** The head of a branch, or null when it is not there. */
+async function head(id: string, branch: string) {
+  const { body } = await api("get", `/v1/projects/${id}/workspace`).expect(200);
+  return (
+    (body.branches as { name: string; head: string }[]).find((b) => b.name === branch)?.head ?? null
+  );
+}
+
+/** A commit on a branch: each file written, or deleted with null. */
+async function change(
+  id: string,
+  branch: string,
+  parent: string | null | undefined,
+  files: Record<string, string | null>,
+  message = "Change",
+) {
+  // Read before the request is made: supertest closes the server once a request ends.
+  const from = parent === undefined ? await head(id, branch) : parent;
+  const { body } = await api("post", `/v1/projects/${id}/commits`)
+    .send({
+      branch,
+      parent: from,
+      message,
+      author,
+      changes: Object.entries(files).map(([path, content]) => ({ path, content })),
+    })
+    .expect(201);
+  return body.commit as string;
+}
+
+async function branch(id: string, name: string, from: string) {
+  await api("post", `/v1/projects/${id}/branches`).send({ name, from }).expect(201);
+}
+
+function compare(id: string, source: string, target: string) {
+  return api("get", `/v1/projects/${id}/comparison`).query({ source, target });
+}
+
+/**
+ * Merges `source` into `target`, the heads expected being those read now unless given: the
+ * answer, which `answered` checks. Awaiting a request of supertest sends it.
+ */
+async function merge(
+  id: string,
+  source: string,
+  target: string,
+  expected?: { source: string; target: string | null },
+) {
+  const heads = expected ?? { source: await head(id, source), target: await head(id, target) };
+  const response = await api("post", `/v1/projects/${id}/branch-merges`).send({
+    source,
+    target,
+    expected: heads,
+    message: `Fusion de ${source} dans ${target}`,
+    author: merger,
+  });
+  return response;
+}
+
+/** The body of an answer, once its status is the one expected. */
+function answered(response: { status: number; body: unknown }, status: number) {
+  expect(response.status, JSON.stringify(response.body)).toBe(status);
+  // oxlint-disable-next-line typescript/no-explicit-any -- the answers are read field by field.
+  return response.body as Record<string, any>;
+}
+
+/** What git says of a commit of the project's bare repository. */
+function inRepository(id: string, args: string[]) {
+  return git(root, [`--git-dir=${join(root, "workspaces", id, "repo.git")}`, ...args]);
+}
+
+const MIGRATION = "packages/db/migrations/20261215120000_heures/migration.sql";
+
+describe("the comparison of two branches", () => {
+  it("lists what a merge would bring: the commits, the files from the common ancestor, the migrations the target lacks", async () => {
+    const id = await project({
+      "a.ts": "a\n",
+      "b.ts": "b\n",
+      "old.ts": "a file renamed later, long enough for git to see the same one\n",
+    });
+    await branch(id, "dev", "main");
+    const first = await change(
+      id,
+      "dev",
+      undefined,
+      { "a.ts": "a, on dev\n", "c.ts": "c\n" },
+      "Change a",
+    );
+    const second = await change(
+      id,
+      "dev",
+      first,
+      {
+        "b.ts": null,
+        "old.ts": null,
+        "new.ts": "a file renamed later, long enough for git to see the same one\n",
+        [MIGRATION]: 'ALTER TABLE "heures" DROP COLUMN "note";\n',
+      },
+      "Drop the notes",
+    );
+    // A change of main since: not in what dev brings.
+    await change(id, "main", undefined, { "z.ts": "z\n" });
+
+    const { body } = await compare(id, "dev", "main").expect(200);
+    expect(body.source).toEqual({ name: "dev", head: second });
+    expect(body.target).toEqual({ name: "main", head: await head(id, "main") });
+    expect(body.base).toBe(await inRepository(id, ["merge-base", "dev", "main"]));
+    expect(body.state).toBe("merge");
+    expect(body.conflicts).toEqual([]);
+    expect(body.commits.total).toBe(2);
+    expect(body.commits.items).toEqual([
+      {
+        sha: second,
+        parents: [first],
+        author,
+        date: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/),
+        subject: "Drop the notes",
+      },
+      expect.objectContaining({ sha: first, subject: "Change a" }),
+    ]);
+    expect(body.files).toEqual({
+      total: 5,
+      items: [
+        { path: "a.ts", status: "modified" },
+        { path: "b.ts", status: "deleted" },
+        { path: "c.ts", status: "added" },
+        { path: "new.ts", status: "renamed", from: "old.ts" },
+        { path: MIGRATION, status: "added" },
+      ],
+    });
+    expect(body.migrations).toEqual([
+      {
+        path: MIGRATION,
+        warnings: [{ kind: "drop_column", path: MIGRATION, table: "heures", column: "note" }],
+      },
+    ]);
+  });
+
+  it("says a fast-forward, a target already up to date, and an absent target, created by the merge", async () => {
+    const id = await project({ "a.ts": "a\n", [MIGRATION]: "SELECT 1;\n" });
+    await branch(id, "dev", "main");
+    const ahead = await change(id, "dev", undefined, { "a.ts": "a2\n" });
+
+    const forward = (await compare(id, "dev", "main").expect(200)).body;
+    expect(forward.state).toBe("fast_forward");
+    expect(forward.base).toBe(await head(id, "main"));
+    expect(forward.commits.items.map((c: { sha: string }) => c.sha)).toEqual([ahead]);
+    // main has the migration already.
+    expect(forward.migrations).toEqual([]);
+
+    const behind = (await compare(id, "main", "dev").expect(200)).body;
+    expect(behind.state).toBe("up_to_date");
+    expect(behind.commits).toEqual({ total: 0, items: [] });
+    expect(behind.files).toEqual({ total: 0, items: [] });
+
+    const absent = (await compare(id, "dev", "staging").expect(200)).body;
+    expect(absent.state).toBe("absent");
+    expect(absent.target).toEqual({ name: "staging", head: null });
+    expect(absent.base).toBeNull();
+    expect(absent.commits.total).toBe(2);
+    expect(absent.files.items).toEqual([
+      { path: "a.ts", status: "added" },
+      { path: MIGRATION, status: "added" },
+    ]);
+    expect(absent.migrations).toEqual([{ path: MIGRATION, warnings: [] }]);
+  });
+
+  it("names the files in conflict, and two branches with no commit in common", async () => {
+    const id = await project({ "a.ts": "one\ntwo\nthree\n", "b.ts": "b\n" });
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, {
+      "a.ts": "one\nTWO on dev\nthree\n",
+      "b.ts": "b on dev\n",
+    });
+    await change(id, "main", undefined, { "a.ts": "one\nTWO on main\nthree\n" });
+    const conflicting = (await compare(id, "dev", "main").expect(200)).body;
+    expect(conflicting.state).toBe("conflicts");
+    expect(conflicting.conflicts).toEqual(["a.ts"]);
+
+    // A branch begun from nothing: its first commit has no parent.
+    await change(id, "lone", null, { "lone.ts": "lone\n" });
+    const unrelated = (await compare(id, "lone", "main").expect(200)).body;
+    expect(unrelated.state).toBe("unrelated");
+    expect(unrelated.base).toBeNull();
+    expect(unrelated.conflicts).toEqual([]);
+    expect(unrelated.files.items).toEqual([
+      { path: "a.ts", status: "deleted" },
+      { path: "b.ts", status: "deleted" },
+      { path: "lone.ts", status: "added" },
+    ]);
+  });
+
+  it("keeps the first 250 commits and 1,000 files, says how many there are, and reads no migration over 2 MB", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    const main = (await head(id, "main"))!;
+    // Written by git fast-import: 1,001 files and a migration in one commit, then 250 commits.
+    const blob = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+    let stream = `commit refs/heads/dev\ncommitter Grace <grace@example.com> 1765800000 +0000\n${blob("Many files")}from ${main}\n`;
+    for (let i = 0; i < 1000; i++) {
+      stream += `M 100644 inline many/${String(i).padStart(4, "0")}.ts\n${blob(`${i}\n`)}`;
+    }
+    // 2 MB and a byte, of which a migrations job would refuse to read the text.
+    const big = `${"-- ".repeat((2 * 1024 * 1024) / 3)}--\n`;
+    expect(Buffer.byteLength(big)).toBe(2 * 1024 * 1024 + 1);
+    stream += `M 100644 inline ${MIGRATION}\n${blob(big)}`;
+    for (let i = 0; i < 250; i++) {
+      stream += `commit refs/heads/dev\ncommitter Grace <grace@example.com> ${1765800001 + i} +0000\n${blob(`Step ${i}`)}M 100644 inline a.ts\n${blob(`a ${i}\n`)}`;
+    }
+    await git(
+      root,
+      [`--git-dir=${join(root, "workspaces", id, "repo.git")}`, "fast-import", "--quiet"],
+      stream,
+    );
+
+    const { body } = await compare(id, "dev", "main").expect(200);
+    expect(body.commits.total).toBe(251);
+    expect(body.commits.items).toHaveLength(250);
+    expect(body.commits.items[0].subject).toBe("Step 249");
+    expect(body.files.total).toBe(1002);
+    expect(body.files.items).toHaveLength(1000);
+    expect(body.migrations).toEqual([{ path: MIGRATION, warnings: [], unread: true }]);
+  });
+
+  it("refuses a branch compared with itself, and an absent source", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await compare(id, "main", "main").expect(400);
+    const { body } = await compare(id, "nope", "main").expect(404);
+    expect(body.title).toContain("nope");
+    await compare(id, "-main", "main").expect(400);
+  });
+});
+
+describe("the merge of two branches", () => {
+  it("fast-forwards the target, with no commit of its own", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "dev", "main");
+    const ahead = await change(id, "dev", undefined, { "a.ts": "a2\n" });
+    const main = await head(id, "main");
+
+    const body = answered(await merge(id, "dev", "main"), 201);
+    expect(body).toEqual({
+      target: "main",
+      method: "fast_forward",
+      commit: ahead,
+      previous: main,
+      pushed: false,
+    });
+    expect(await head(id, "main")).toBe(ahead);
+  });
+
+  it("makes a merge commit by the person who merges when the target moved, with both changes", async () => {
+    const id = await project({ "a.ts": "a\n", "b.ts": "b\n" });
+    await branch(id, "dev", "main");
+    const devHead = await change(id, "dev", undefined, { "a.ts": "a on dev\n" });
+    const mainHead = await change(id, "main", undefined, { "b.ts": "b on main\n" });
+
+    const body = answered(await merge(id, "dev", "main"), 201);
+    expect(body).toEqual({
+      target: "main",
+      method: "merge_commit",
+      commit: expect.stringMatching(SHA),
+      previous: mainHead,
+      pushed: false,
+    });
+    expect(await head(id, "main")).toBe(body.commit);
+    expect(
+      await inRepository(id, ["log", "-1", "--format=%P%n%an <%ae>%n%cn%n%B", body.commit]),
+    ).toBe(`${mainHead} ${devHead}\nGrace <grace@example.com>\nGrace\nFusion de dev dans main`);
+    expect(await inRepository(id, ["show", `${body.commit}:a.ts`])).toBe("a on dev");
+    expect(await inRepository(id, ["show", `${body.commit}:b.ts`])).toBe("b on main");
+    // dev is untouched; merging main back is now a fast-forward.
+    expect(await head(id, "dev")).toBe(devHead);
+    expect((await compare(id, "main", "dev").expect(200)).body.state).toBe("fast_forward");
+  });
+
+  it("creates an absent target at the source's commit", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    const main = await head(id, "main");
+    const body = answered(await merge(id, "main", "staging", { source: main!, target: null }), 201);
+    expect(body).toEqual({
+      target: "staging",
+      method: "created",
+      commit: main,
+      previous: null,
+      pushed: false,
+    });
+    expect(await head(id, "staging")).toBe(main);
+  });
+
+  it("refuses a conflict, naming its files, and writes nothing", async () => {
+    const id = await project({ "a.ts": "one\ntwo\n", "b.ts": "b\n" });
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, { "a.ts": "one\ndev\n", "b.ts": "dev\n" });
+    const mainHead = await change(id, "main", undefined, {
+      "a.ts": "one\nmain\n",
+      "b.ts": "main\n",
+    });
+
+    const body = answered(await merge(id, "dev", "main"), 409);
+    expect(body).toMatchObject({ code: "merge_conflict", paths: ["a.ts", "b.ts"] });
+    expect(await head(id, "main")).toBe(mainHead);
+  });
+
+  it("refuses when a branch moved since it was read, and lets one of two merges at once through", async () => {
+    const id = await project({ "a.ts": "a\n", "b.ts": "b\n" });
+    await branch(id, "dev", "main");
+    const read = { source: (await head(id, "dev"))!, target: await head(id, "main") };
+    const devHead = await change(id, "dev", undefined, { "a.ts": "a2\n" });
+
+    // The source moved after the page read it: what it showed is not what would merge.
+    expect(answered(await merge(id, "dev", "main", read), 409).code).toBe("branch_moved");
+    const mainHead = await change(id, "main", undefined, { "b.ts": "b2\n" });
+    expect(
+      answered(await merge(id, "dev", "main", { source: devHead, target: read.target }), 409).code,
+    ).toBe("branch_moved");
+
+    const expected = { source: devHead, target: mainHead };
+    const answers = await Promise.all([
+      merge(id, "dev", "main", expected),
+      merge(id, "dev", "main", expected),
+    ]);
+    expect(answers.map((answer) => answer.status).sort((a, b) => a - b)).toEqual([201, 409]);
+    expect(answers.find((answer) => answer.status === 409)!.body.code).toBe("branch_moved");
+  });
+
+  it("refuses a merge with nothing to bring, a branch into itself, an absent source, and two unrelated histories", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, { "a.ts": "a2\n" });
+    expect(answered(await merge(id, "main", "dev"), 409).code).toBe("up_to_date");
+    answered(await merge(id, "main", "main"), 400);
+    const main = (await head(id, "main"))!;
+    answered(await merge(id, "nope", "main", { source: main, target: main }), 404);
+    await change(id, "lone", null, { "lone.ts": "lone\n" });
+    expect(answered(await merge(id, "lone", "main"), 409).code).toBe("unrelated_histories");
+    expect(await head(id, "main")).toBe(main);
+  });
+});
+
+describe("the merge of two branches of a project with a remote", () => {
+  /** A bare repository standing for a git server, with `main` holding `files`. */
+  async function server(name: string, files: Record<string, string>) {
+    const origin = join(root, `${name}.git`);
+    const work = join(root, `${name}-work`);
+    await git(root, ["init", "--bare", "--initial-branch=main", origin]);
+    await git(root, ["init", "--initial-branch=main", work]);
+    await git(work, ["remote", "add", "origin", origin]);
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(work, path, ".."), { recursive: true });
+      await writeFile(join(work, path), content);
+    }
+    await git(work, ["add", "-A"]);
+    await git(work, ["commit", "-m", "Start"]);
+    await git(work, ["push", "origin", "main"]);
+    return { origin, work };
+  }
+
+  it("pushes the target it moved, and a target it created", async () => {
+    const { origin } = await server(`pushed-${randomUUID()}`, { "a.ts": "a\n", "b.ts": "b\n" });
+    const id = await project({}, origin);
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, { "a.ts": "a on dev\n" });
+    await change(id, "main", undefined, { "b.ts": "b on main\n" });
+
+    const merged = answered(await merge(id, "dev", "main"), 201);
+    expect(merged).toMatchObject({ method: "merge_commit", pushed: true });
+    expect(await git(root, [`--git-dir=${origin}`, "rev-parse", "main"])).toBe(merged.commit);
+
+    const main = (await head(id, "main"))!;
+    const created = answered(
+      await merge(id, "main", "staging", { source: main, target: null }),
+      201,
+    );
+    expect(created).toMatchObject({ method: "created", pushed: true });
+    expect(await git(root, [`--git-dir=${origin}`, "rev-parse", "staging"])).toBe(main);
+  });
+
+  it("puts the target back when the server refuses the push, and says why", async () => {
+    const { origin } = await server(`refused-${randomUUID()}`, { "a.ts": "a\n" });
+    const id = await project({}, origin);
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, { "a.ts": "a on dev\n" });
+    const main = await head(id, "main");
+    // A protected branch, as a host would refuse it: a hook of the server.
+    await writeFile(
+      join(origin, "hooks", "pre-receive"),
+      "#!/bin/sh\necho 'La branche main est protégée' >&2\nexit 1\n",
+      { mode: 0o755 },
+    );
+
+    const body = answered(await merge(id, "dev", "main"), 502);
+    expect(body.reason).toBe("refused");
+    expect(body.title).toContain("La branche main est protégée");
+    expect(body.title).toContain("pre-receive hook declined");
+    expect(await head(id, "main")).toBe(main);
+    expect(await git(root, [`--git-dir=${origin}`, "rev-parse", "main"])).toBe(main);
+
+    // A commit the server turns down is said so too, and not taken for a branch that moved.
+    const committed = await api("post", `/v1/projects/${id}/commits`).send({
+      branch: "main",
+      parent: main,
+      message: "Change",
+      author,
+      changes: [{ path: "a.ts", content: "a on main\n" }],
+    });
+    expect(answered(committed, 502)).toMatchObject({ reason: "refused" });
+    expect(await head(id, "main")).toBe(main);
+  });
+
+  it("puts the target back when the server's branch moved, which a fetch then brings", async () => {
+    const { origin, work } = await server(`moved-${randomUUID()}`, {
+      "a.ts": "a\n",
+      "b.ts": "b\n",
+    });
+    const id = await project({}, origin);
+    await branch(id, "dev", "main");
+    await change(id, "dev", undefined, { "a.ts": "a on dev\n" });
+    const main = await head(id, "main");
+    // Someone pushed to the server's main meanwhile.
+    await writeFile(join(work, "b.ts"), "b from elsewhere\n");
+    await git(work, ["commit", "-am", "Elsewhere"]);
+    await git(work, ["push", "origin", "main"]);
+
+    expect(answered(await merge(id, "dev", "main"), 409).code).toBe("remote_moved");
+    expect(await head(id, "main")).toBe(main);
+    await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
+    const fetched = await head(id, "main");
+    expect(fetched).not.toBe(main);
+    expect(answered(await merge(id, "dev", "main"), 201)).toMatchObject({
+      method: "merge_commit",
+      previous: fetched,
+      pushed: true,
+    });
+  });
+});

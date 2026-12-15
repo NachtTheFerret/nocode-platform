@@ -25,28 +25,90 @@ export type ConflictCode =
   | "remote_moved"
   | "has_remote"
   | "no_remote"
-  | "remote_not_empty";
+  | "remote_not_empty"
+  | "merge_conflict"
+  | "unrelated_histories"
+  | "up_to_date";
 
-/** What the API asked for clashes with the state of the repository: a 409, with its code. */
+/**
+ * What the API asked for clashes with the state of the repository: a 409, with its code, and the
+ * files in conflict of a merge that cannot be made.
+ */
 export class Conflict extends Error {
   constructor(
     message: string,
     readonly code: ConflictCode,
+    readonly paths?: string[],
   ) {
     super(message);
   }
 }
 /** The file is too large to send to the editor: a 413. */
 export class TooLarge extends Error {}
-/** The remote repository refused or failed: a 502, with the reason. */
+/**
+ * The remote repository refused or failed: a 502, with the reason. `refused` is the server
+ * turning down a push it received (a protected branch, a hook), its words in the message.
+ */
 export class RemoteFailure extends Error {
   constructor(
-    readonly reason: "auth" | "unreachable" | "other",
+    readonly reason: "auth" | "unreachable" | "refused" | "other",
     message: string,
   ) {
     super(message);
   }
 }
+
+/**
+ * What merging a branch into another would do: nothing (`up_to_date`), move the target
+ * (`fast_forward`), make a merge commit (`merge`), or nothing it can (`conflicts`, `unrelated`);
+ * `absent`: the target is not there, and the merge makes it.
+ */
+export type MergeState =
+  | "up_to_date"
+  | "fast_forward"
+  | "merge"
+  | "conflicts"
+  | "absent"
+  | "unrelated";
+
+/** A commit a merge brings. */
+export type ComparedCommit = {
+  sha: string;
+  parents: string[];
+  author: { name: string; email: string };
+  date: string;
+  subject: string;
+};
+
+/** A file a merge changes, from the commit both branches share. */
+export type ComparedFile = {
+  path: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  /** Where a renamed file was. */
+  from?: string;
+};
+
+/** How much a comparison reads: the commits and files it lists, the migrations it reads. */
+export type CompareLimits = {
+  commits: number;
+  files: number;
+  migrations: { folder: string; files: number; bytes: number };
+};
+
+/** A migration file the source has and the target lacks; null where it is not read. */
+export type ComparedMigration = { path: string; sql: string | null };
+
+/** How a merge moved its target. */
+export type MergeMethod = "fast_forward" | "merge_commit" | "created";
+
+export type MergeInput = {
+  source: string;
+  target: string;
+  /** The heads the merge was asked on, as the page showed them: null for an absent target. */
+  expected: { source: string; target: string | null };
+  message: string;
+  author: { name: string; email: string };
+};
 
 export type GitOptions = {
   input?: string | Buffer;
@@ -992,21 +1054,41 @@ export class Repository {
     }
   }
 
-  /** Pushes a branch; a remote that moved is a conflict, which the caller resolves by a fetch. */
+  /**
+   * Pushes a branch, never forced. A remote that moved is a conflict, which the caller resolves
+   * by a fetch; a server that turns the push down (a protected branch, a hook) is a `refused`
+   * failure, with what it said.
+   */
   async push(branch: string, commit: string, auth: RemoteAuth) {
     try {
       await this.git(["push", "origin", `${commit}:refs/heads/${branchName(branch)}`], {
         env: authEnv(auth),
       });
     } catch (error) {
-      if (
-        error instanceof CommandError &&
-        /rejected|non-fast-forward|fetch first|stale info/.test(error.stderr)
-      ) {
-        throw new Conflict(
-          "The remote repository moved: fetch it, then commit again",
-          "remote_moved",
-        );
+      if (error instanceof CommandError) {
+        // `! [remote rejected] main -> main (pre-receive hook declined)`: read before `rejected`,
+        // which a branch that moved is (`! [rejected] main -> main (fetch first)`).
+        const refused = /\[remote rejected\][^\n]*\(([^)\n]*)\)/.exec(error.stderr);
+        if (refused) {
+          const said = error.stderr
+            .split("\n")
+            .filter((line) => line.startsWith("remote:"))
+            .map((line) => line.slice("remote:".length).trim())
+            .filter(Boolean);
+          throw new RemoteFailure(
+            "refused",
+            `The remote repository refused the push (${refused[1]})${said.length > 0 ? `: ${said.join("\n")}` : ""}`.slice(
+              0,
+              2000,
+            ),
+          );
+        }
+        if (/rejected|non-fast-forward|fetch first|stale info/.test(error.stderr)) {
+          throw new Conflict(
+            "The remote repository moved: fetch it, then commit again",
+            "remote_moved",
+          );
+        }
       }
       remoteFailure(error);
     }
@@ -1021,6 +1103,259 @@ export class Repository {
     } catch (error) {
       remoteFailure(error);
     }
+  }
+
+  /**
+   * What merging `sourceName` into `targetName` would do and bring (ADR 0029): the commits of the
+   * source the target lacks, the newest first; the files the source changed since the commit both
+   * share (or, with none, against the target, or against nothing when the target is absent); the
+   * migration files the source has and the target lacks, read.
+   */
+  async compare(sourceName: string, targetName: string, limits: CompareLimits) {
+    const source = branchName(sourceName);
+    const target = branchName(targetName);
+    if (source === target) throw new InvalidRequest("A branch cannot be compared with itself");
+    const sourceHead = await this.requireHead(source);
+    const targetHead = await this.head(target);
+    const base = targetHead === null ? null : await this.mergeBase(targetHead, sourceHead);
+    let state: MergeState;
+    let conflicts: string[] = [];
+    if (targetHead === null) state = "absent";
+    else if (base === null) state = "unrelated";
+    else if (base === sourceHead) state = "up_to_date";
+    else if (base === targetHead) state = "fast_forward";
+    else {
+      conflicts = (await this.mergeTree(targetHead, sourceHead)).conflicts;
+      state = conflicts.length > 0 ? "conflicts" : "merge";
+    }
+    return {
+      source: { name: source, head: sourceHead },
+      target: { name: target, head: targetHead },
+      base,
+      state,
+      conflicts,
+      commits: await this.commitsBetween(sourceHead, targetHead, limits.commits),
+      files: await this.filesBetween(
+        base ?? targetHead ?? (await this.emptyTree()),
+        sourceHead,
+        limits.files,
+      ),
+      migrations: await this.migrationsBetween(sourceHead, targetHead, limits.migrations),
+    };
+  }
+
+  /**
+   * Merges a branch into another, without a checkout (ADR 0029): a fast-forward when the target
+   * is an ancestor of the source, else a merge commit by the author, its tree from `git
+   * merge-tree`; an absent target is made at the source's commit. Never a squash nor a rebase:
+   * both branches keep the same commits. Refused, with nothing written, when either branch moved
+   * from the heads expected, when the merge conflicts, or brings nothing.
+   */
+  async mergeBranches(input: MergeInput) {
+    const source = branchName(input.source);
+    const target = branchName(input.target);
+    if (source === target) throw new InvalidRequest("A branch cannot be merged into itself");
+    const expected = {
+      source: objectId(input.expected.source),
+      target: input.expected.target === null ? null : objectId(input.expected.target),
+    };
+    const sourceHead = await this.requireHead(source);
+    const targetHead = await this.head(target);
+    if (sourceHead !== expected.source) {
+      throw new Conflict(`The branch ${source} moved: it is at ${sourceHead}`, "branch_moved");
+    }
+    if (targetHead !== expected.target) {
+      throw new Conflict(
+        targetHead === null
+          ? `The branch ${target} is gone`
+          : `The branch ${target} moved: it is at ${targetHead}`,
+        "branch_moved",
+      );
+    }
+
+    let commit: string;
+    let method: MergeMethod;
+    if (targetHead === null) {
+      commit = sourceHead;
+      method = "created";
+    } else {
+      const base = await this.mergeBase(targetHead, sourceHead);
+      if (base === null) {
+        throw new Conflict(
+          `The branches ${source} and ${target} have no commit in common`,
+          "unrelated_histories",
+        );
+      }
+      if (base === sourceHead) {
+        throw new Conflict(`The branch ${target} has every commit of ${source}`, "up_to_date");
+      }
+      if (base === targetHead) {
+        commit = sourceHead;
+        method = "fast_forward";
+      } else {
+        const merged = await this.mergeTree(targetHead, sourceHead);
+        if (merged.conflicts.length > 0) {
+          throw new Conflict(
+            `Merging ${source} into ${target} conflicts`,
+            "merge_conflict",
+            merged.conflicts,
+          );
+        }
+        const author = {
+          GIT_AUTHOR_NAME: input.author.name,
+          GIT_AUTHOR_EMAIL: input.author.email,
+          GIT_COMMITTER_NAME: input.author.name,
+          GIT_COMMITTER_EMAIL: input.author.email,
+        };
+        commit = (
+          await this.git(
+            ["commit-tree", merged.tree, "-p", targetHead, "-p", sourceHead, "-F", "-"],
+            { env: author, input: input.message },
+          )
+        ).stdout
+          .toString()
+          .trim();
+        method = "merge_commit";
+      }
+    }
+    // Moved only from the head it was read at: a concurrent change of the target wins.
+    try {
+      await this.git(["update-ref", `refs/heads/${target}`, commit, targetHead ?? ZERO]);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${target} moved`, "branch_moved");
+      }
+      throw error;
+    }
+    return { target, commit, previous: targetHead, method };
+  }
+
+  /** The best commit two commits share, or null when their histories have none. */
+  private async mergeBase(a: string, b: string) {
+    const { stdout, exitCode } = await this.git(["merge-base", a, b], {
+      accept: (code) => code === 1,
+    });
+    return exitCode === 1 ? null : objectId(stdout.toString().trim());
+  }
+
+  /**
+   * The tree `source` merged into `target` would have, written in the repository, and the files in
+   * conflict: `git merge-tree --write-tree` (git 2.38), which needs no checkout. Nothing points to
+   * the tree: git forgets it in time.
+   */
+  private async mergeTree(target: string, source: string) {
+    const { stdout, exitCode } = await this.git(
+      ["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", target, source],
+      // 1: the merge has conflicts, the tree holds them marked.
+      { accept: (code) => code === 1 },
+    );
+    const [tree, ...paths] = stdout.toString().split("\0");
+    return {
+      tree: objectId(tree!),
+      conflicts: exitCode === 1 ? paths.filter(Boolean) : [],
+    };
+  }
+
+  /** The commits of `source` that `target` lacks, the newest first: the first `limit`, and all. */
+  private async commitsBetween(source: string, target: string | null, limit: number) {
+    const range = target === null ? [source] : [source, `^${target}`];
+    const total = Number(
+      (await this.git(["rev-list", "--count", ...range, "--"])).stdout.toString().trim(),
+    );
+    const { stdout } = await this.git([
+      "log",
+      "-z",
+      `--max-count=${limit}`,
+      "--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%s",
+      ...range,
+      "--",
+    ]);
+    // Six fields a commit, each commit ended by a NUL too; a subject may be empty.
+    const fields = stdout.toString().split("\0");
+    if (fields.at(-1) === "") fields.pop();
+    const items: ComparedCommit[] = [];
+    for (let i = 0; i + 5 < fields.length; i += 6) {
+      const [sha, parents, name, email, date, subject] = fields.slice(i, i + 6) as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      items.push({
+        sha,
+        parents: parents === "" ? [] : parents.split(" "),
+        author: { name, email },
+        date: new Date(date).toISOString(),
+        subject,
+      });
+    }
+    return { total, items };
+  }
+
+  /** The files `to` changed from `from`, renames found: the first `limit`, and how many. */
+  private async filesBetween(from: string, to: string, limit: number) {
+    const { stdout } = await this.git([
+      "diff-tree",
+      "-r",
+      "-z",
+      "-M",
+      "--name-status",
+      "--no-commit-id",
+      from,
+      to,
+      "--",
+    ]);
+    const fields = stdout.toString().split("\0");
+    const items: ComparedFile[] = [];
+    let total = 0;
+    for (let i = 0; i < fields.length && fields[i] !== "";) {
+      const letter = fields[i++]!.slice(0, 1);
+      // A rename (R100) or a copy (C) names where it was, then where it is.
+      const from = letter === "R" || letter === "C" ? fields[i++]! : undefined;
+      const path = fields[i++]!;
+      total += 1;
+      if (items.length >= limit) continue;
+      if (letter === "R") items.push({ path, status: "renamed", from: from! });
+      else if (letter === "A" || letter === "C") items.push({ path, status: "added" });
+      else if (letter === "D") items.push({ path, status: "deleted" });
+      else items.push({ path, status: "modified" });
+    }
+    return { total, items };
+  }
+
+  /**
+   * The `migration.sql` files under `limits.folder` that `source` has and `target` lacks, with
+   * their text: the first `limits.files`, by path, each read up to `limits.bytes` (null beyond,
+   * or when not UTF-8).
+   */
+  private async migrationsBetween(
+    source: string,
+    target: string | null,
+    limits: CompareLimits["migrations"],
+  ): Promise<ComparedMigration[]> {
+    const folder = repoPath(limits.folder);
+    const { stdout } = await this.git(
+      target === null
+        ? ["ls-tree", "-r", "-z", "--name-only", source, "--", folder]
+        : ["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", target, source, "--", folder],
+    );
+    const paths = stdout
+      .toString()
+      .split("\0")
+      .filter(
+        (path) =>
+          path.startsWith(`${folder}/`) &&
+          /^[^/]+\/migration\.sql$/.test(path.slice(folder.length + 1)),
+      )
+      .sort()
+      .slice(0, limits.files);
+    const texts = await this.readTexts(
+      paths.map((path) => `${source}:${path}`),
+      limits.bytes,
+    );
+    return paths.map((path, index) => ({ path, sql: texts[index] ?? null }));
   }
 }
 

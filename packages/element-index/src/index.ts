@@ -113,6 +113,7 @@ export {
   isIndexSource,
   normalRoute,
   readRoutes,
+  sameRoute,
 } from "./routes";
 export {
   columnsGoneForOldVersions,

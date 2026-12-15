@@ -117,6 +117,9 @@
     "said_one": "{{runs}} utilise encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, il sera bloqué.",
     "said_many": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, ils seront bloqués.",
     "said_other": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans ce fichier, ils seront bloqués.",
+    "saidCode_one": "{{runs}} utilise encore la v{{version}} de <slug>{{slug}}</slug> : sans son code, il sera bloqué.",
+    "saidCode_many": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans son code, ils seront bloqués.",
+    "saidCode_other": "{{runs}} utilisent encore la v{{version}} de <slug>{{slug}}</slug> : sans son code, ils seront bloqués.",
     "ofEnvironment_one": "{{count, number}} run de {{name}}",
     "ofEnvironment_many": "{{count, number}} runs de {{name}}",
     "ofEnvironment_other": "{{count, number}} runs de {{name}}"

@@ -238,3 +238,12 @@ This part follows what is built; it does not change the decision.
   - Each pass of the catch-up now blocks the runs due for 30 s whose version no running process
     keeps. These 30 s let an application restart without its runs going through "blocked" at each
     deployment.
+- **16 December 2026: a number changed by hand.**
+  - The tool keeps the old code when it raises the number, and did nothing when the person had raised
+    it: the runs of the old version were blocked without a word (test of 15 December, M6).
+  - The commit dialog now says how many unfinished runs use the version that goes, or which
+    environment does not respond. "Keep the old code" writes `<slug>.v<N>.workflow.ts` and its line
+    in the module, as drafts of the same commit. It is offered, not done: the number may have been
+    raised once the old version had no run left.
+  - A slug that changes is said the same way, without the button: kept beside the new one, the old
+    workflow would start at each event too.

@@ -45,15 +45,17 @@ export function useEnvironmentReadings(
   }));
 }
 
-/** The runs a deletion leaves without the code of their version, in words. */
+/** The runs a change leaves without the code of their version, in words: its file, or the code. */
 export function RunsLeftSaid({
   slug,
   version,
   left,
+  without = "file",
 }: {
   slug: string;
   version: number;
   left: RunsLeft[];
+  without?: "file" | "code";
 }) {
   const { t } = useTranslation("runs");
   const runs = left.reduce((sum, { unfinished }) => sum + unfinished, 0);
@@ -61,7 +63,7 @@ export function RunsLeftSaid({
     <>
       <Trans
         t={t}
-        i18nKey="left.said"
+        i18nKey={without === "file" ? "left.said" : "left.saidCode"}
         count={runs}
         values={{
           runs: listOf(

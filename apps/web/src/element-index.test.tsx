@@ -733,6 +733,193 @@ export class ShipOrderWorkflowV1 {
     index = indexed;
   });
 
+  describe("whose number is changed by hand (M6)", () => {
+    const modulePath = "apps/api/src/orders/orders.module.ts";
+    const coded = (head: string) => `@Workflow({
+  ${head},
+  trigger: { type: "event", event: "order.created" },
+})
+export class ShipOrderWorkflow {
+  async run() {
+    return 1;
+  }
+}
+`;
+    const moduleText = `import { Module } from "@nestjs/common";
+
+import { ShipOrderWorkflow } from "#src/orders/ship-order.workflow";
+
+@Module({ providers: [ShipOrderWorkflow] })
+export class OrdersModule {}
+`;
+    const branchFiles: Record<string, string> = {
+      [SHIP_ORDER]: coded(`slug: "ship-order",\n  version: 1`),
+      [modulePath]: moduleText,
+    };
+
+    /** The branch has ship-order in version 1, and a draft of it says `head`. */
+    const changedTo = (head: string, unfinished: Record<string, number | "down">) => {
+      index = {
+        ...indexed,
+        elements: indexed.elements.map((element) =>
+          element.path === SHIP_ORDER && element.kind === "workflow"
+            ? { ...element, version: 1, modules: [modulePath] }
+            : element,
+        ),
+        problems: [],
+      };
+      const drafts = new Map([[SHIP_ORDER, coded(head)]]);
+      const draftOf = (path: string) => ({
+        branch: "main",
+        path,
+        content: drafts.get(path)!,
+        encoding: "utf-8",
+        base: HEAD,
+        baseSha: null,
+        updatedAt: "2026-12-15T22:00:00.000Z",
+        savedBy: null,
+      });
+      worker.use(
+        ...answering(unfinished),
+        http.get("*/projects/:projectId/repository/file", ({ request }) => {
+          const path = new URL(request.url).searchParams.get("path")!;
+          const content = branchFiles[path];
+          return content === undefined
+            ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+            : HttpResponse.json({
+                branch: "main",
+                path,
+                sha: "a".repeat(40),
+                commit: HEAD,
+                size: content.length,
+                encoding: "utf-8",
+                content,
+              });
+        }),
+        http.get("*/projects/:projectId/repository/drafts", () =>
+          HttpResponse.json({
+            branch: "main",
+            head: HEAD,
+            drafts: [...drafts.keys()].map((path) => ({
+              path,
+              kind: path in branchFiles ? "modified" : "added",
+              encoding: "utf-8",
+              base: HEAD,
+              baseSha: null,
+              updatedAt: "2026-12-15T22:00:00.000Z",
+              savedBy: null,
+              stale: false,
+              conflicted: false,
+            })),
+          }),
+        ),
+        http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+          const path = new URL(request.url).searchParams.get("path")!;
+          return drafts.has(path)
+            ? HttpResponse.json(draftOf(path))
+            : HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 });
+        }),
+        http.post("*/projects/:projectId/repository/format", async ({ request }) =>
+          HttpResponse.json({ content: ((await request.json()) as { content: string }).content }),
+        ),
+        http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+          const body = (await request.json()) as { drafts: { path: string; content: string }[] };
+          for (const draft of body.drafts) drafts.set(draft.path, draft.content);
+          return HttpResponse.json({ drafts: body.drafts.map(({ path }) => draftOf(path)) });
+        }),
+      );
+      return drafts;
+    };
+    /** « Changements », opened on its one draft. */
+    const askCommit = async () => {
+      const screen = await renderApp(editor);
+      await screen.getByRole("button", { name: "Changements · 1", exact: true }).click();
+      return { screen, dialog: screen.getByRole("dialog", { name: "Changements sur main" }) };
+    };
+    const raisedTo2 = `slug: "ship-order",\n  version: 2`;
+
+    it("says at the commit the runs it blocks, and « Garder l'ancien code » writes it in the same commit", async () => {
+      const drafts = changedTo(raisedTo2, { [local!.id]: 0, [production!.id]: 2 });
+      const { dialog } = await askCommit();
+      const said = dialog.getByRole("list", { name: "Runs sans leur code" });
+      await expect
+        .element(said)
+        .toMatchTextContent(
+          "ship-order.workflow.ts n'a plus la version 1, et 2 runs de Production utilisent encore la v1 de ship-order : sans son code, ils seront bloqués.",
+        );
+      await expect
+        .element(dialog.getByRole("button", { name: "Commiter 1 fichier quand même" }))
+        .toBeVisible();
+
+      await dialog
+        .getByRole("button", { name: "Garder l'ancien code : version 1 de ship-order" })
+        .click();
+
+      await expect
+        .element(dialog.getByRole("button", { name: "Commiter 3 fichiers", exact: true }))
+        .toBeEnabled();
+      await expect.element(said).not.toBeInTheDocument();
+      await expect
+        .element(dialog.getByRole("textbox", { name: "Message du commit" }))
+        .toHaveFocus();
+      const kept = "apps/api/src/orders/ship-order.v1.workflow.ts";
+      // The code of the branch, its class renamed, listed beside the new one, which is not touched.
+      expect(drafts.get(kept)).toBe(
+        branchFiles[SHIP_ORDER]!.replace("ShipOrderWorkflow", "ShipOrderWorkflowV1"),
+      );
+      expect(drafts.get(modulePath)).toContain(
+        "providers: [ShipOrderWorkflow, ShipOrderWorkflowV1]",
+      );
+      expect(drafts.get(SHIP_ORDER)).toBe(coded(raisedTo2));
+
+      // Left out of the commit, the old code is lost again.
+      await dialog.getByRole("checkbox", { name: `Commiter ${kept}` }).click();
+      await dialog.getByRole("checkbox", { name: `Commiter ${modulePath}` }).click();
+      await expect.element(said).toBeVisible();
+      index = indexed;
+    });
+
+    it("says the environments that do not answer, and nothing once no run uses it", async () => {
+      changedTo(raisedTo2, { [local!.id]: "down", [production!.id]: 0 });
+      const { screen, dialog } = await askCommit();
+      await expect
+        .element(dialog.getByRole("list", { name: "Runs que l'outil ne peut pas lire" }))
+        .toMatchTextContent(
+          "ship-order.workflow.ts n'a plus la version 1 de ship-order. L'outil ne sait pas si des runs l'utilisent encore : Local ne répond pas.",
+        );
+      await expect
+        .element(dialog.getByRole("button", { name: /^Garder l'ancien code/ }))
+        .toBeVisible();
+      await expect
+        .element(dialog.getByRole("button", { name: "Commiter 1 fichier", exact: true }))
+        .toBeVisible();
+      await screen.unmount();
+
+      changedTo(raisedTo2, { [local!.id]: 0, [production!.id]: 0 });
+      const again = await askCommit();
+      await expect
+        .element(again.dialog.getByRole("button", { name: "Commiter 1 fichier", exact: true }))
+        .toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(
+        again.dialog.getByRole("button", { name: /^Garder l'ancien code/ }).query(),
+      ).toBeNull();
+      index = indexed;
+    });
+
+    it("says the runs of a slug that changes, which only giving the change up keeps", async () => {
+      changedTo(`slug: "send-order",\n  version: 1`, { [local!.id]: 1, [production!.id]: 0 });
+      const { dialog } = await askCommit();
+      await expect
+        .element(dialog.getByRole("list", { name: "Runs sans leur code" }))
+        .toHaveTextContent(
+          "ship-order.workflow.ts n'a plus la version 1, et 1 run de Local utilise encore la v1 de ship-order : sans son code, il sera bloqué. Pour la garder, abandonnez son changement.",
+        );
+      expect(dialog.getByRole("button", { name: /^Garder l'ancien code/ }).query()).toBeNull();
+      index = indexed;
+    });
+  });
+
   it("drains while runs use it, and waits for an environment that does not answer", async () => {
     index = withKept;
     worker.use(...answering({ [local!.id]: 0, [production!.id]: 2 }));

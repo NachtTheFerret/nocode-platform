@@ -1,7 +1,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { page as browser, userEvent } from "vitest/browser";
 
 import {
   getDeleteApplicationMockHandler,
@@ -802,6 +802,86 @@ describe("the settings of a project", () => {
 
     await expect.poll(() => screen.router.state.location.pathname).not.toBe(settings);
     expect(deleted).toBe(1);
+  });
+
+  describe("what its deletion erases (L16)", () => {
+    const withDev: Project = {
+      ...boutique,
+      environments: boutique.environments.map((environment) =>
+        environment.id === LOCAL
+          ? { ...environment, name: "Dev", slug: "dev", deployedByTool: true }
+          : environment,
+      ),
+    };
+    async function openDeletion(repository: Repository, of = withDev) {
+      worker.use(
+        getListProjectsMockHandler({ projects: [of] }),
+        http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+      );
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Supprimer le projet…" }).click();
+      return screen.getByRole("alertdialog", { name: "Supprimer le projet Boutique ?" });
+    }
+
+    it("says its repository lives only there, and that the base of Dev goes with its data", async () => {
+      const dialog = await openDeletion(localRepository);
+
+      await expect
+        .element(
+          dialog.getByText(
+            "son dépôt, avec toutes ses branches et leurs commits : il n'existe que dans l'outil",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          dialog.getByText(
+            "l'environnement Dev : ses applications s'arrêtent, leur base et ses données sont effacées",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByText("les changements pas encore commités")).toBeVisible();
+      await expect.element(dialog.getByText(/téléchargez-le d'abord/)).toBeVisible();
+      // What it said before of every application, that of Dev included.
+      await expect.element(dialog.getByText(/^Rien n'est supprimé/)).not.toBeInTheDocument();
+    });
+
+    it("says the remote repository stays", async () => {
+      const dialog = await openDeletion(linkedRepository);
+
+      await expect
+        .element(
+          dialog.getByText(
+            "la copie de son dépôt dans l'outil ; le dépôt distant (https://github.com/equipe/boutique.git) reste",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByText(/téléchargez-le d'abord/)).not.toBeInTheDocument();
+    });
+
+    it("erases nothing of a project with no repository, whose applications run elsewhere", async () => {
+      const dialog = await openDeletion({ ...localRepository, createdAt: null, workspace: null });
+
+      await expect.element(dialog.getByText(/^Rien n'est supprimé/)).toBeVisible();
+      await expect.element(dialog.getByText("Supprimé pour de bon :")).not.toBeInTheDocument();
+    });
+
+    it("holds its title and its buttons in the screen of a phone on its side: its text scrolls", async () => {
+      await browser.viewport(844, 390);
+      onTestFinished(() => browser.viewport(1280, 800));
+      const dialog = await openDeletion(localRepository);
+
+      await expect.element(dialog.getByText(/téléchargez-le d'abord/)).toBeInTheDocument();
+      const title = dialog.getByRole("heading", { name: "Supprimer le projet Boutique ?" });
+      await expect.element(title).toBeInViewport({ ratio: 1 });
+      await expect
+        .element(dialog.getByRole("button", { name: "Je veux supprimer Boutique" }))
+        .toBeInViewport({ ratio: 1 });
+      // The whole of it, not the part a focus scrolled to.
+      const { top, bottom } = dialog.element().getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(bottom).toBeLessThanOrEqual(390);
+    });
   });
 
   it("gives the focus back to its button when its deletion is cancelled, at either step", async () => {

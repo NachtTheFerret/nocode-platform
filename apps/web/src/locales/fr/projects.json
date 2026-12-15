@@ -121,7 +121,7 @@
   },
   "settings": {
     "danger": "Zone de danger",
-    "deleteHint": "Supprimer le projet {{name}} : l'outil oublie ses environnements, leurs adresses et leurs clés, et ses applications. Rien n'est supprimé dans les applications qui tournent.",
+    "deleteHint": "Supprimer le projet {{name}} : l'outil efface son dépôt, ses changements pas encore commités et son environnement Dev avec sa base, puis oublie ses autres environnements, leurs adresses et leurs clés.",
     "delete": "Supprimer le projet…",
     "forgets": {
       "read": "ce que l'outil a lu de chaque application (workflows, événements)",
@@ -135,7 +135,17 @@
       "applications_many": "ses {{count, number}} applications déclarées ({{names}})",
       "applications_other": "ses {{count, number}} applications déclarées ({{names}})"
     },
+    "deleteHintNoRepository": "Supprimer le projet {{name}} : l'outil oublie ses environnements, leurs adresses et leurs clés, et ses applications. Rien n'est supprimé dans les applications qui tournent.",
+    "deletes": {
+      "onlyRepository": "son dépôt, avec toutes ses branches et leurs commits : il n'existe que dans l'outil",
+      "copy": "la copie de son dépôt dans l'outil ; le dépôt distant ({{url}}) reste",
+      "repository": "son dépôt dans l'outil, avec toutes ses branches et leurs commits",
+      "drafts": "les changements pas encore commités",
+      "dev": "l'environnement {{name}} : ses applications s'arrêtent, leur base et ses données sont effacées"
+    },
     "keeps": "Rien n'est supprimé dans les applications qui tournent : leur code, leurs bases et leurs runs restent où ils sont.",
+    "keepsOthers": "Les applications des autres environnements continuent de tourner : leur code, leurs bases et leurs runs restent où ils sont.",
+    "downloadFirst": "Pour garder son code, téléchargez-le d'abord dans l'onglet Dépôt de ces réglages.",
     "again": "Pour le recréer, il faudra saisir les clés à nouveau.",
     "tabs": {
       "general": "Général",

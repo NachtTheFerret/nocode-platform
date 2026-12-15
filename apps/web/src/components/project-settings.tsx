@@ -3,7 +3,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { deleteProject, renameProject, useListProjects } from "#src/api/generated/api";
+import {
+  deleteProject,
+  renameProject,
+  useGetRepository,
+  useListProjects,
+} from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
 import { ApplicationsSection } from "#src/components/applications-section";
@@ -51,6 +56,11 @@ export function ProjectSettings({
   const keys = project.environments.flatMap((environment) =>
     environment.deployments.filter((deployment) => deployment.keySetAt !== null),
   );
+  const repository = useGetRepository(project.id).data;
+  // Until the repository is read, what it would lose is said all the same.
+  const hasRepository = repository === undefined || repository.createdAt !== null;
+  const onlyHere = repository !== undefined && hasRepository && repository.remote === null;
+  const dev = project.environments.find((environment) => environment.deployedByTool);
   const general = (
     <>
       <NameSection project={project} write={write} />
@@ -69,12 +79,29 @@ export function ProjectSettings({
         <h2 id={`${id}-danger`} className="text-base font-semibold">
           {t("settings.danger")}
         </h2>
-        <p className="text-sm">{t("settings.deleteHint", { name: project.name })}</p>
+        <p className="text-sm">
+          {t(hasRepository ? "settings.deleteHint" : "settings.deleteHintNoRepository", {
+            name: project.name,
+          })}
+        </p>
         <div>
           <ConfirmDeletion
             kind="project"
             name={project.name}
             label={t("settings.delete")}
+            deletes={
+              hasRepository
+                ? [
+                    repository?.remote
+                      ? t("settings.deletes.copy", { url: repository.remote.url })
+                      : onlyHere
+                        ? t("settings.deletes.onlyRepository")
+                        : t("settings.deletes.repository"),
+                    t("settings.deletes.drafts"),
+                    ...(dev ? [t("settings.deletes.dev", { name: dev.name })] : []),
+                  ]
+                : []
+            }
             forgets={[
               ...(project.environments.length > 0
                 ? [
@@ -95,7 +122,12 @@ export function ProjectSettings({
                 : []),
               t("settings.forgets.read"),
             ]}
-            keeps={t("settings.keeps")}
+            keeps={
+              <>
+                {t(hasRepository && dev ? "settings.keepsOthers" : "settings.keeps")}
+                {onlyHere && <> {t("settings.downloadFirst")}</>}
+              </>
+            }
             again={keys.length > 0 ? t("settings.again") : undefined}
             onDelete={async () => {
               // Already gone (another tab): deleted all the same.

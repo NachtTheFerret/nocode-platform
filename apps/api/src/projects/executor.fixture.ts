@@ -23,7 +23,10 @@ import {
   ExecutorError,
   type ExecutorMergeInput,
   type ExecutorResolution,
+  type ExecutorToolCode,
+  type ExecutorToolCodeUpdate,
   type ExecutorWorkspace,
+  type ToolCodeMarks,
 } from "#src/projects/executor-client";
 
 /** A remote repository as the fake executor sees it: its branches, and the token it asks for. */
@@ -478,6 +481,16 @@ export class FakeExecutor implements Public<ExecutorClient> {
     if (base === null) return { ...none, state: "unrelated" as const };
     if (base === sourceHead) return { ...none, base, state: "up_to_date" as const };
     if (base === targetHead) return { ...none, base, state: "fast_forward" as const };
+    return this.mergeFrom(workspace, base, sourceHead, targetHead);
+  }
+
+  /** Three commits merged file by file: the source over the target, from `base`. */
+  private mergeFrom(
+    workspace: FakeWorkspace,
+    base: string,
+    sourceHead: string,
+    targetHead: string,
+  ) {
     const of = (commit: string) => workspace.trees.get(commit) ?? new Map<string, FakeFile>();
     const [from, ours, theirs] = [of(base), of(targetHead), of(sourceHead)];
     const tree = new Map(ours);
@@ -573,45 +586,52 @@ export class FakeExecutor implements Public<ExecutorClient> {
     });
     const [sourceHead, targetHead] = heads as [string, string];
     const { base, conflicts } = this.mergeOf(workspace, sourceHead, targetHead);
-    const of = (commit: string | null) => workspace.trees.get(commit ?? "") ?? new Map();
-    const files = conflicts.map((path) => ({
-      path,
-      base: of(base).get(path) as FakeFile | undefined,
-      source: of(sourceHead).get(path) as FakeFile | undefined,
-      target: of(targetHead).get(path) as FakeFile | undefined,
-    }));
+    const files = this.filesIn(workspace, conflicts, { base, sourceHead, targetHead });
     return { workspace, sourceHead, targetHead, files };
   }
 
-  async conflicts(projectId: string, source: string, target: string): Promise<MergeConflicts> {
-    this.record("conflicts", projectId);
-    const { sourceHead, targetHead, files } = this.conflictsOf(projectId, source, target);
-    const side = (file: FakeFile | undefined) =>
-      file === undefined ? "absent" : typeof file === "string" ? "text" : "binary";
-    return {
-      source: { name: source, head: sourceHead },
-      target: { name: target, head: targetHead },
-      files: files.map((file) => ({
-        path: file.path,
-        base: side(file.base),
-        source: side(file.source),
-        target: side(file.target),
-        settles: true,
-        revision: createHash("sha1")
-          .update(JSON.stringify([file.base, file.source, file.target]))
-          .digest("hex"),
-      })),
-    };
+  /** The files of a conflict in each of the three commits. */
+  private filesIn(
+    workspace: FakeWorkspace,
+    conflicts: string[],
+    {
+      base,
+      sourceHead,
+      targetHead,
+    }: { base: string | null; sourceHead: string; targetHead: string },
+  ) {
+    const of = (commit: string | null) =>
+      workspace.trees.get(commit ?? "") ?? new Map<string, FakeFile>();
+    return conflicts.map((path) => ({
+      path,
+      base: of(base).get(path),
+      source: of(sourceHead).get(path),
+      target: of(targetHead).get(path),
+    }));
   }
 
-  async conflict(
-    projectId: string,
-    source: string,
-    target: string,
+  /** What each side made of the files of a conflict, as the executor lists them. */
+  private listed(files: ReturnType<FakeExecutor["filesIn"]>): MergeConflicts["files"] {
+    const side = (file: FakeFile | undefined) =>
+      file === undefined ? "absent" : typeof file === "string" ? "text" : "binary";
+    return files.map((file) => ({
+      path: file.path,
+      base: side(file.base),
+      source: side(file.source),
+      target: side(file.target),
+      settles: true,
+      revision: createHash("sha1")
+        .update(JSON.stringify([file.base, file.source, file.target]))
+        .digest("hex"),
+    }));
+  }
+
+  /** The texts of one of them, and both put together. */
+  private textsOf(
+    files: ReturnType<FakeExecutor["filesIn"]>,
     path: string,
-  ): Promise<MergeConflict> {
-    this.record("conflict", projectId);
-    const { files } = this.conflictsOf(projectId, source, target);
+    { source, target }: { source: string; target: string },
+  ): MergeConflict {
     const file = files.find((one) => one.path === path);
     if (!file) throw new ExecutorError(404, "not_found", `No conflict in ${path}`);
     const text = (side: FakeFile | undefined) => (typeof side === "string" ? side : null);
@@ -628,6 +648,190 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
+  /** The tree of a merge with each file in conflict as chosen: refused while one is left. */
+  private settled(
+    tree: Map<string, FakeFile>,
+    files: ReturnType<FakeExecutor["filesIn"]>,
+    choices: ExecutorResolution["files"],
+  ) {
+    const chosen = new Map(choices.map((file) => [file.path, file]));
+    const left = files.filter((file) => !chosen.has(file.path)).map((file) => file.path);
+    if (left.length > 0) throw new ExecutorError(409, "merge_conflict", "Files are left", left);
+    const result = new Map(tree);
+    for (const file of files) {
+      const choice = chosen.get(file.path)!;
+      const content = "content" in choice ? choice.content : file[choice.keep];
+      if (content === undefined) result.delete(file.path);
+      else result.set(file.path, content);
+    }
+    return result;
+  }
+
+  /** A commit of a tree, which no branch has yet. */
+  private written(
+    workspace: FakeWorkspace,
+    tree: Map<string, FakeFile>,
+    parents: string[],
+    { message, author }: { message: string; author: { name: string; email: string } },
+  ) {
+    const commit = sha();
+    workspace.trees.set(commit, tree);
+    this.history.set(commit, {
+      parents,
+      subject: message.split("\n")[0]!,
+      author,
+      date: new Date().toISOString(),
+    });
+    return commit;
+  }
+
+  /** The files a commit has otherwise than another. */
+  private changedFiles(workspace: FakeWorkspace, from: string, tree: Map<string, FakeFile>) {
+    const before = workspace.trees.get(from) ?? new Map<string, FakeFile>();
+    return [...new Set([...before.keys(), ...tree.keys()])]
+      .filter((path) => before.get(path) !== tree.get(path))
+      .toSorted()
+      .map((path) => ({
+        path,
+        status: !before.has(path)
+          ? ("added" as const)
+          : tree.has(path)
+            ? ("modified" as const)
+            : ("deleted" as const),
+      }));
+  }
+
+  async toolCode(projectId: string, { branch, email, subjects }: ToolCodeMarks) {
+    this.record("toolCode", projectId);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    const commit =
+      this.ancestors(head).find((one) => {
+        const known = this.history.get(one);
+        return known?.author.email === email && subjects.includes(known.subject);
+      }) ?? null;
+    return { head, commit, apps: commit === null ? [] : this.appsIn(workspace, commit) };
+  }
+
+  private appsIn(workspace: FakeWorkspace, commit: string) {
+    const paths = [...(workspace.trees.get(commit) ?? new Map<string, FakeFile>()).keys()];
+    return [
+      ...new Set(paths.flatMap((path) => /^apps\/([^/]+)\//.exec(path)?.[1] ?? [])),
+    ].toSorted();
+  }
+
+  async prepareToolCode(projectId: string, input: ExecutorToolCode) {
+    this.record("prepareToolCode", projectId);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(input.branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${input.branch}`);
+    const had = this.appsIn(workspace, input.commit);
+    const last = new Map(workspace.trees.get(input.commit));
+    const model = new Map(input.model?.files.map((file) => [file.path, file.content]));
+    for (const file of input.files) {
+      const [, app, rest] = /^apps\/([^/]+)\/(.+)$/.exec(file.path) ?? [];
+      if (app === undefined || had.includes(app) || !input.model) continue;
+      // What names the application, or what it was given with it: no finer than a whole file.
+      const path = `apps/${input.model.app}/${rest}`;
+      const then = last.get(path);
+      if (then === undefined) continue;
+      last.set(file.path, then === model.get(path) ? file.content : then);
+    }
+    for (const path of last.keys()) {
+      const app = /^apps\/([^/]+)\//.exec(path)?.[1];
+      if (app !== undefined && !input.apps.includes(app)) last.delete(path);
+    }
+    const base = this.written(workspace, last, [input.commit], {
+      message: input.baseMessage,
+      author: input.author,
+    });
+    const files = new Map<string, FakeFile>(input.files.map((file) => [file.path, file.content]));
+    const update = this.written(workspace, files, [base], input);
+    const merge = this.mergeFrom(workspace, base, head, update);
+    const changed = this.changedFiles(workspace, head, merge.tree).filter(
+      (file) => !merge.conflicts.includes(file.path),
+    );
+    return {
+      head,
+      base,
+      update,
+      files: { total: changed.length, items: changed },
+      conflicts: this.listed(
+        this.filesIn(workspace, merge.conflicts, { base, sourceHead: head, targetHead: update }),
+      ),
+    };
+  }
+
+  async toolCodeConflict(
+    projectId: string,
+    query: Record<"head" | "base" | "update" | "path" | "source" | "target", string>,
+  ) {
+    this.record("toolCodeConflict", projectId);
+    const workspace = this.workspace(projectId);
+    const { head, base, update } = query;
+    const { conflicts } = this.mergeFrom(workspace, base, head, update);
+    const files = this.filesIn(workspace, conflicts, {
+      base,
+      sourceHead: head,
+      targetHead: update,
+    });
+    return this.textsOf(files, query.path, query);
+  }
+
+  async updateToolCode(
+    projectId: string,
+    input: ExecutorToolCodeUpdate & { token?: string | undefined },
+  ) {
+    this.record("updateToolCode", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    const { head, base, update } = input;
+    if (workspace.branches.get(input.branch) !== head) {
+      throw new ExecutorError(409, "branch_moved", `The branch ${input.branch} moved`);
+    }
+    if (workspace.branches.has(input.name)) {
+      throw new ExecutorError(409, "branch_exists", `The branch ${input.name} already exists`);
+    }
+    const merge = this.mergeFrom(workspace, base, head, update);
+    const files = this.filesIn(workspace, merge.conflicts, {
+      base,
+      sourceHead: head,
+      targetHead: update,
+    });
+    const tree = this.settled(merge.tree, files, input.files);
+    const paths = this.changedFiles(workspace, head, tree).map((file) => file.path);
+    if (paths.length === 0) throw new ExecutorError(409, "up_to_date", "It has it already");
+    const remote = workspace.remote === null ? null : this.remote(workspace.remote, input.token);
+    if (remote?.refuses?.includes(input.name)) {
+      throw new ExecutorError(502, "remote_refused", "The remote repository refused the push");
+    }
+    const commit = this.written(workspace, tree, [head, update], input);
+    workspace.branches.set(input.name, commit);
+    remote?.branches.set(input.name, commit);
+    return { name: input.name, commit, paths, pushed: remote !== null };
+  }
+
+  async conflicts(projectId: string, source: string, target: string): Promise<MergeConflicts> {
+    this.record("conflicts", projectId);
+    const { sourceHead, targetHead, files } = this.conflictsOf(projectId, source, target);
+    return {
+      source: { name: source, head: sourceHead },
+      target: { name: target, head: targetHead },
+      files: this.listed(files),
+    };
+  }
+
+  async conflict(
+    projectId: string,
+    source: string,
+    target: string,
+    path: string,
+  ): Promise<MergeConflict> {
+    this.record("conflict", projectId);
+    const { files } = this.conflictsOf(projectId, source, target);
+    return this.textsOf(files, path, { source, target });
+  }
+
   async resolveConflicts(
     projectId: string,
     input: ExecutorResolution & { token?: string | undefined },
@@ -642,28 +846,13 @@ export class FakeExecutor implements Public<ExecutorClient> {
       throw new ExecutorError(409, "branch_moved", "A branch moved since it was read");
     }
     if (files.length === 0) throw new ExecutorError(409, "up_to_date", "Nothing conflicts");
-    const chosen = new Map(input.files.map((file) => [file.path, file]));
-    const left = files.filter((file) => !chosen.has(file.path)).map((file) => file.path);
-    if (left.length > 0) throw new ExecutorError(409, "merge_conflict", "Files are left", left);
-    const tree = new Map(this.mergeOf(workspace, sourceHead, targetHead).tree);
-    for (const file of files) {
-      const choice = chosen.get(file.path)!;
-      const content = "content" in choice ? choice.content : file[choice.keep];
-      if (content === undefined) tree.delete(file.path);
-      else tree.set(file.path, content);
-    }
+    const merged = this.mergeOf(workspace, sourceHead, targetHead).tree;
+    const tree = this.settled(merged, files, input.files);
     const remote = workspace.remote === null ? null : this.remote(workspace.remote, input.token);
     if (remote && remote.branches.get(input.source) !== sourceHead) {
       throw new ExecutorError(409, "remote_moved", `The remote's ${input.source} moved`);
     }
-    const commit = sha();
-    workspace.trees.set(commit, tree);
-    this.history.set(commit, {
-      parents: [sourceHead, targetHead],
-      subject: input.message.split("\n")[0]!,
-      author: input.author,
-      date: new Date().toISOString(),
-    });
+    const commit = this.written(workspace, tree, [sourceHead, targetHead], input);
     workspace.branches.set(input.source, commit);
     remote?.branches.set(input.source, commit);
     return { branch: input.source, commit, previous: sourceHead, pushed: remote !== null };

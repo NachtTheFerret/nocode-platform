@@ -10,9 +10,10 @@ import { RepositoryService } from "#src/projects/repository.service";
 
 /**
  * What drizzle-kit reads to write the migrations of a project, laid out as the generator writes
- * it: its schema, and the file of each table.
+ * it: its schema, the file of each table, and those of the engine, which an update of the tool's
+ * code may change.
  */
-const SCHEMA_FILES = /^packages\/db\/src\/(?:schema\.ts$|tables\/)/;
+const SCHEMA_FILES = /^packages\/(?:db\/src\/(?:schema\.ts$|tables\/)|workflow\/src\/tables\/)/;
 
 /** What every commit of the tool on a branch is held to, and what follows it. */
 @Injectable()

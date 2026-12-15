@@ -39,6 +39,7 @@ import {
   MAX_DRAFT_LENGTH,
   MAX_REWRITES,
   type MigrationCheck,
+  type ToolCode,
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
@@ -9613,6 +9614,213 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
     expect(numbers.toSorted((a, b) => a - b)).toEqual([2, 3]);
   });
 
+  describe("the code of the tool in a project, brought up to date (K2)", () => {
+    const ENGINE = "packages/workflow/src/engine.ts";
+    const TABLE = "packages/workflow/src/tables/runs.ts";
+    const README = "README.md";
+
+    const read = async (id: string, branch = "main") => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/tool-code`)
+        .query({ branch })
+        .expect(200);
+      return body as ToolCode;
+    };
+    const update = (id: string, code: ToolCode, files: object[] = []) =>
+      api()
+        .post(`/projects/${id}/repository/tool-code`)
+        .send({ branch: code.branch, head: code.head, ...code.merge, files, author: grace });
+
+    /** What an older tool wrote in the starter of a project, where it differs from today's. */
+    function older(id: string, files: Record<string, string | null>) {
+      const tree = executor.workspaces.get(id)!.trees.get(head(id, "main")!)!;
+      for (const [path, content] of Object.entries(files)) {
+        if (content === null) tree.delete(path);
+        else tree.set(path, content);
+      }
+    }
+    const textOf = async (id: string, branch: string, path: string) =>
+      (await executor.file(id, branch, path)).content;
+
+    it("finds nothing to take in a project the tool just made, nor in an application it just added", async () => {
+      const id = await project();
+      expect(await read(id)).toEqual({
+        state: "up_to_date",
+        branch: "main",
+        head: head(id, "main"),
+        merge: null,
+        files: { total: 0, items: [] },
+        conflicts: [],
+        lockfile: false,
+        request: null,
+      });
+
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ slug: "compta", name: "Comptabilité", type: "api", port: 3007, branch: "dev" })
+        .expect(201);
+      const drafts = await Promise.all(
+        (body.files as string[]).map(async (path) => {
+          const draft = await api()
+            .get(`/projects/${id}/repository/drafts/file`)
+            .query({ branch: "dev", path });
+          return [path, draft.body.content as string] as const;
+        }),
+      );
+      // A folder a developer made, which the tool does not write.
+      const own = { "apps/site/package.json": '{ "name": "site" }\n' };
+      await change(id, "dev", { ...Object.fromEntries(drafts), ...own }, "feat: compta");
+      expect(await read(id, "dev")).toMatchObject({ state: "up_to_date", conflicts: [] });
+    });
+
+    it("opens a request of what the tool writes today, the changes of the project kept", async () => {
+      const id = await project();
+      const [engine, table] = [await textOf(id, "main", ENGINE), await textOf(id, "main", TABLE)];
+      older(id, { [ENGINE]: "old engine\n", [TABLE]: "old table\n", "old.ts": "old\n" });
+      await change(id, "main", { [README]: "# À nous\n", "pnpm-lock.yaml": "lock\n" }, "docs: a");
+      // Renamed since: the name of its package, and of its volumes, stays.
+      await api().patch(`/projects/${id}`).send({ name: "Jardinerie" }).expect(200);
+
+      const code = await read(id);
+      expect(code).toMatchObject({
+        state: "outdated",
+        head: head(id, "main"),
+        files: {
+          total: 3,
+          items: [
+            { path: "old.ts", status: "deleted" },
+            { path: ENGINE, status: "modified" },
+            { path: TABLE, status: "modified" },
+          ],
+        },
+        conflicts: [],
+        lockfile: false,
+        request: null,
+      });
+      executor.calls.length = 0;
+      const { body } = await update(id, code).expect(201);
+      expect(body).toEqual({
+        branch: "mise-a-jour-outil",
+        commit: head(id, "mise-a-jour-outil"),
+        request: 1,
+        refusal: null,
+      });
+      expect(await textOf(id, body.branch, ENGINE)).toBe(engine);
+      expect(await textOf(id, body.branch, TABLE)).toBe(table);
+      expect(await textOf(id, body.branch, README)).toBe("# À nous\n");
+      // Those of the engine are tables too: their migration is written.
+      expect(executor.migrations.at(-1)).toMatchObject({ branch: body.branch });
+      await expect
+        .poll(() => executor.calls.map((call) => call.action))
+        .toEqual(expect.arrayContaining(["startMigrations", "startChecks"]));
+      const { body: opened } = await api().get(`/projects/${id}/merge-requests/1`).expect(200);
+      expect(opened).toMatchObject({
+        title: "Mettre à jour le code de l'outil",
+        source: "mise-a-jour-outil",
+        target: "main",
+        state: "open",
+        author: grace,
+      });
+      expect((await read(id)).request).toBe(1);
+
+      // Merged, there is nothing left to take.
+      answered(await merge(id, 1), 200);
+      expect(await read(id)).toMatchObject({ state: "up_to_date", request: null });
+    });
+
+    it("gives what both changed, and refuses the update while a file is left or has marks", async () => {
+      const id = await project();
+      const engine = (await textOf(id, "main", ENGINE))!;
+      older(id, { [ENGINE]: "old engine\n" });
+      await change(id, "main", { [ENGINE]: "our engine\n" }, "fix: engine");
+      const code = await read(id);
+      expect(code).toMatchObject({
+        state: "outdated",
+        files: { total: 0 },
+        conflicts: [{ path: ENGINE, base: "text", source: "text", target: "text", settles: true }],
+      });
+      const query = { branch: "main", head: code.head, ...code.merge, path: ENGINE };
+      const { body: texts } = await api()
+        .get(`/projects/${id}/repository/tool-code/conflict`)
+        .query(query)
+        .expect(200);
+      expect(texts).toMatchObject({
+        base: "old engine\n",
+        source: "our engine\n",
+        target: engine,
+      });
+      expect(texts.merged).toContain("<<<<<<< main\n");
+      expect(texts.merged).toContain(">>>>>>> outil\n");
+
+      const left = await update(id, code).expect(409);
+      expect(left.body).toMatchObject({ problem: "merge_conflict", paths: [ENGINE] });
+      const marked = await update(id, code, [{ path: ENGINE, content: texts.merged }]).expect(409);
+      expect(marked.body).toMatchObject({ problem: "merge_conflict", paths: [ENGINE] });
+      expect(head(id, "mise-a-jour-outil")).toBeNull();
+
+      const { body } = await update(id, code, [{ path: ENGINE, keep: "target" }]).expect(201);
+      expect(await textOf(id, body.branch, ENGINE)).toBe(engine);
+    });
+
+    it("makes another branch beside one already there, and none from a branch that moved", async () => {
+      const id = await project();
+      older(id, { [ENGINE]: "old engine\n" });
+      const code = await read(id);
+      await executor.createBranch(id, { name: "mise-a-jour-outil", from: "main" });
+      const { body } = await update(id, code).expect(201);
+      expect(body.branch).toBe("mise-a-jour-outil-2");
+
+      await change(id, "main", { "a.ts": "a\n" }, "feat: a");
+      expect((await update(id, code).expect(409)).body.problem).toBe("branch_moved");
+    });
+
+    it("says a repository the tool did not write, and refuses what is not there", async () => {
+      const id = await project();
+      const starter = head(id, "main")!;
+      const { body: other } = await api()
+        .post("/projects")
+        .send({ name: "Reprise", applications: [] })
+        .expect(201);
+      const url = "https://git.example.com/equipe/reprise.git";
+      executor.remotes.set(url, { defaultBranch: "main", branches: new Map([["main", starter]]) });
+      await api()
+        .put(`/projects/${other.id}/repository`)
+        .send({ start: "remote", remote: { url } })
+        .expect(201);
+      executor.workspaces.get(other.id)!.branches.set("main", "f".repeat(40));
+      expect(await read(other.id)).toMatchObject({ state: "foreign", merge: null, conflicts: [] });
+
+      const code = { branch: "nulle-part" };
+      const gone = await api().get(`/projects/${id}/repository/tool-code`).query(code).expect(404);
+      expect(gone.body.problem).toBe("not_found");
+      await api().get(`/projects/${randomUUID()}/repository/tool-code`).query(code).expect(404);
+      await api().get(`/projects/${id}/repository/tool-code`).expect(400);
+      executor.down = true;
+      const down = await api()
+        .get(`/projects/${id}/repository/tool-code`)
+        .query({ branch: "main" })
+        .expect(503);
+      expect(down.body.problem).toBe("executor_unavailable");
+    });
+
+    it("says that the lockfile is to be made again when the packages change", async () => {
+      const id = await project();
+      const manifest = await textOf(id, "main", "package.json");
+      older(id, {
+        "package.json": manifest!.replace(
+          /"packageManager": "pnpm@[^"]+"/,
+          '"packageManager": "pnpm@1.0.0"',
+        ),
+      });
+      expect((await read(id)).lockfile).toBe(false);
+      await change(id, "main", { "pnpm-lock.yaml": "lock\n" }, "chore: lock");
+      expect(await read(id)).toMatchObject({
+        files: { items: [{ path: "package.json", status: "modified" }] },
+        lockfile: true,
+      });
+    });
+  });
+
   it("asks a host it does not know yet, and reads none of its own once the host has them", async () => {
     // Not recognized at the link, and out of reach still: not taken for a git server.
     reachable = false;
@@ -9971,6 +10179,34 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     expect(remote().branches.get("dev")).toBe(resolved.body.commit);
     expect(answered(await merge(pull.number), 200).merge.method).toBe("fast_forward");
     expect(remote().branches.get("main")).toBe(resolved.body.commit);
+  });
+
+  it("keeps the branch of an update of the tool's code when the host does not open its request (K2)", async () => {
+    const id = await project();
+    const tree = executor.workspaces.get(id)!.trees.get(head("main")!)!;
+    tree.set("packages/workflow/src/engine.ts", "old engine\n");
+    const url = `/projects/${id}/repository/tool-code`;
+    const { body: code } = await api().get(url).query({ branch: "main" }).expect(200);
+    const send = () =>
+      api()
+        .post(url)
+        .send({ branch: "main", head: code.head, ...code.merge, files: [], author: grace });
+    forced = { status: 403, text: '{"message":"Resource not accessible"}' };
+    const { body: refused } = await send().expect(201);
+    expect(refused).toMatchObject({
+      branch: "mise-a-jour-outil",
+      request: null,
+      refusal: { problem: "host_forbidden", said: "Resource not accessible" },
+    });
+    expect(remote().branches.get("mise-a-jour-outil")).toBe(refused.commit);
+    // Nor does a host that says no more hide what there is to take.
+    const { body: again } = await api().get(url).query({ branch: "main" }).expect(200);
+    expect(again).toMatchObject({ state: "outdated", request: null });
+
+    forced = undefined;
+    const { body: opened } = await send().expect(201);
+    expect(opened).toMatchObject({ branch: "mise-a-jour-outil-2", request: 41, refusal: null });
+    expect(pulls).toMatchObject([{ head: "mise-a-jour-outil-2", base: "main" }]);
   });
 
   it("lists the pull requests of GitHub as its merge requests, the open ones first, and keeps none", async () => {

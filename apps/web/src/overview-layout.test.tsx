@@ -11,6 +11,7 @@ import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
@@ -221,6 +222,47 @@ describe("the overview on a phone", () => {
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     });
   }
+});
+
+/**
+ * The header of a column kept for a screen reader is placed on the page, not in the table that
+ * scrolls, unless that one holds it: the page was 934 px wide on a phone (test of 2026-12-16, N4).
+ */
+describe("the grouped errors on a phone (N4)", () => {
+  it("scroll in their own box, the page no wider than the screen", async () => {
+    const width = 375;
+    worker.use(
+      getReadEnvironmentHealthMockHandler(healthFrom({ ...up, revision: 8 })),
+      getReadEnvironmentErrorStatsMockHandler({
+        from: "2026-11-09T13:00:00.000Z",
+        to: "2026-11-10T13:00:00.000Z",
+        bucket: "1h",
+        buckets: ["2026-11-10T12:00:00.000Z"],
+        failed: 7,
+        groups: 1,
+        errors: [
+          {
+            workflow: "fulfill-order",
+            step: "reserve",
+            name: "Error",
+            message: "Stock insuffisant pour la commande",
+            runs: 7,
+            first: "2026-11-10T12:10:00.000Z",
+            last: "2026-11-10T12:29:09.000Z",
+            series: [7],
+          },
+        ],
+      }),
+    );
+    await screenOf(width);
+    const screen = await renderApp(page);
+    const header = screen.getByRole("columnheader", { name: "Runs", exact: true }).last();
+    await expect.element(screen.getByText("Stock insuffisant pour la commande")).toBeVisible();
+
+    const table = header.element().closest("table")!;
+    expect(table.parentElement!.scrollWidth).toBeGreaterThan(width);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
 });
 
 describe("the overview as it loads", () => {

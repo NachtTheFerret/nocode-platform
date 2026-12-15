@@ -5,13 +5,17 @@ import {
   numberOf,
   pastedDateOf,
 } from "#src/components/database/column-kinds";
-import { parseCsv } from "#src/lib/csv";
+import { delimiterOf, parseCsv } from "#src/lib/csv";
+import { formatCount } from "#src/lib/format";
 
 // Rows pasted to be added at once (gardening test of 2026-12-13, J11): a list of objects in JSON,
 // or rows copied from a spreadsheet or a CSV file, the names of the columns on the first line.
 
-/** The rows added at once at most, as the admin API takes them (revision 15). */
-export const MAX_BULK_ROWS = 100;
+/** The rows of a request at most, all added or none, as the admin API takes them (revision 15). */
+export const ROWS_PER_REQUEST = 100;
+
+/** The rows pasted at most, sent by the hundred (K18): past it, a field is no way to add them. */
+const MAX_PASTED_ROWS = 10_000;
 
 /** The rows read from what was pasted, and the columns they give, in the order of the table. */
 export interface BulkRows {
@@ -46,13 +50,16 @@ function fromJson(text: string): { rows: Record<string, unknown>[] } | { error: 
   return { rows: items as Record<string, unknown>[] };
 }
 
+/** The lines of a CSV that hold something, the one of the names of the columns first. */
+const csvLines = (text: string) =>
+  parseCsv(text).filter((cells) => cells.some((cell) => cell.trim() !== ""));
+
 /**
  * The rows of a CSV or of cells copied from a spreadsheet (tabs): the first line names the
  * columns; an empty cell gives no value, which leaves its column to its default.
  */
 function fromCsv(text: string): { rows: Record<string, unknown>[] } | { error: string } {
-  const lines = parseCsv(text).filter((cells) => cells.some((cell) => cell.trim() !== ""));
-  const [names = [], ...cells] = lines;
+  const [names = [], ...cells] = csvLines(text);
   const header = names.map((name) => name.trim());
   const empty = header.findIndex((name) => name === "");
   if (empty >= 0) return { error: `La colonne ${empty + 1} de la première ligne n'a pas de nom.` };
@@ -115,15 +122,34 @@ function converted(
   return { rows: read, ...(first ? { converted: { count, ...first } } : {}) };
 }
 
+const formatOf = (trimmed: string) => (/^[[{]/.test(trimmed) ? "json" : "csv");
+
+/**
+ * What was pasted without its first `added` rows, which are in the table: sent again, they would be
+ * there twice. The others as they were pasted, their dates and numbers not converted.
+ */
+export function rowsLeft(text: string, added: number) {
+  if (formatOf(text.trim()) === "json") {
+    return JSON.stringify([JSON.parse(text)].flat().slice(added), null, 2);
+  }
+  const delimiter = delimiterOf(text);
+  const written = (cell: string) =>
+    cell.includes(delimiter) || /["\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  const [names = [], ...rows] = csvLines(text);
+  return [names, ...rows.slice(added)]
+    .map((cells) => `${cells.map(written).join(delimiter)}\n`)
+    .join("");
+}
+
 /**
  * The rows of what was pasted, for the table: JSON when it starts as a list or an object, a CSV or
  * cells of a spreadsheet otherwise. Refused, with what to change: a column the table does not
- * have, no row, more than 100, a date that is none. Undefined while nothing is pasted.
+ * have, no row, more than 10,000, a date that is none. Undefined while nothing is pasted.
  */
 export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkReading | undefined {
   const trimmed = text.trim();
   if (trimmed === "") return undefined;
-  const format = /^[[{]/.test(trimmed) ? "json" : "csv";
+  const format = formatOf(trimmed);
   const read = format === "json" ? fromJson(trimmed) : fromCsv(text);
   if ("error" in read) return read;
   const { rows } = read;
@@ -133,9 +159,9 @@ export function readBulkRows(text: string, table: AdminTablesTablesItem): BulkRe
         format === "json" ? "La liste est vide." : "Aucune ligne sous celle des noms des colonnes.",
     };
   }
-  if (rows.length > MAX_BULK_ROWS) {
+  if (rows.length > MAX_PASTED_ROWS) {
     return {
-      error: `${MAX_BULK_ROWS} lignes au plus à la fois : ${rows.length} sont collées.`,
+      error: `${formatCount(MAX_PASTED_ROWS)} lignes au plus à la fois : ${formatCount(rows.length)} sont collées.`,
     };
   }
   const known = new Set(table.columns.map((column) => column.name));

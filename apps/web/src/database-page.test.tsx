@@ -1,7 +1,7 @@
 import "./styles.css";
 import { focusManager } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
 import {
@@ -1732,6 +1732,137 @@ describe("rows added together, pasted in JSON or from a spreadsheet", () => {
         "Le projet refuse la ligne 2 : quantity est obligatoire : donnez-lui une valeur. Aucune ligne n'est ajoutée.",
       );
     await expect.element(field).toHaveValue(pasted);
+  });
+
+  /** A CSV of `count` orders, whose quantities are the numbers of their rows. */
+  const orders = (count: number, from = 1) =>
+    `product_id,quantity\n${Array.from({ length: count }, (_, index) => `${PRODUCT},${from + index}\n`).join("")}`;
+  const quantities = () =>
+    (sent as { body: { rows: { quantity: string }[] } }[]).map(({ body }) => [
+      body.rows[0]!.quantity,
+      body.rows.at(-1)!.quantity,
+    ]);
+
+  it("sends more than 100 rows by the hundred, in their order (K18)", async () => {
+    const { screen, dialog, field } = await openBulk();
+
+    await field.fill(orders(250));
+    await dialog.getByRole("button", { name: "Ajouter les 250 lignes" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(screen.getByText("250 lignes ajoutées.")).toBeVisible();
+    expect(quantities()).toEqual([
+      ["1", "100"],
+      ["101", "200"],
+      ["201", "250"],
+    ]);
+    // Read again once, at the end.
+    await expect.poll(() => asked.filter((call) => call.table === "orders").length).toBe(2);
+  });
+
+  it("stops at the first rows refused, says what is in, and keeps the others to be sent (K18)", async () => {
+    const { screen, dialog, field } = await openBulk();
+    worker.use(
+      http.post(
+        "*/projects/:projectId/environments/:environmentId/tables/:table/rows/batch",
+        async ({ request }) => {
+          const { rows } = (await request.clone().json()) as { rows: { quantity: string }[] };
+          const refused = rows.findIndex((row) => row.quantity === "145");
+          if (refused === -1) return undefined;
+          sent.push({ method: "POST", table: "orders", body: { rows } });
+          return HttpResponse.json(
+            { message: `Row ${refused + 1}: invalid input syntax for type integer: "145"` },
+            { status: 400 },
+          );
+        },
+      ),
+    );
+
+    await field.fill(orders(250));
+    await dialog.getByRole("button", { name: "Ajouter les 250 lignes" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "100 lignes sont ajoutées et ne sont plus dans le champ. Le projet refuse la ligne 145, la 45 de celles qui restent : « 145 » n'est pas un nombre entier.",
+      );
+    expect(quantities()).toEqual([
+      ["1", "100"],
+      ["101", "200"],
+    ]);
+    // What is in would be added twice: the field has only the others.
+    await expect.element(field).toHaveValue(orders(150, 101));
+    await expect.poll(() => asked.filter((call) => call.table === "orders").length).toBe(2);
+
+    sent = [];
+    batchWrites();
+    await field.fill(orders(150, 101).replace(",145\n", ",7\n"));
+    await dialog.getByRole("button", { name: "Ajouter les 150 lignes" }).click();
+    await expect.element(screen.getByText("150 lignes ajoutées.")).toBeVisible();
+    expect(quantities()).toEqual([
+      ["101", "200"],
+      ["201", "250"],
+    ]);
+  });
+
+  it("says that rows may be in when their answer is lost, after those that are (K18)", async () => {
+    const { dialog, field } = await openBulk();
+    worker.use(
+      http.post(
+        "*/projects/:projectId/environments/:environmentId/tables/:table/rows/batch",
+        async ({ request }) => {
+          const { rows } = (await request.clone().json()) as { rows: { quantity: string }[] };
+          return rows[0]!.quantity === "101" ? HttpResponse.error() : undefined;
+        },
+      ),
+    );
+
+    await field.fill(orders(250));
+    await dialog.getByRole("button", { name: "Ajouter les 250 lignes" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toMatchTextContent(
+        /^100 lignes sont ajoutées et ne sont plus dans le champ\. .*Les 100 suivantes ont pu l'être aussi : relisez la table avant de recommencer\.$/,
+      );
+    await expect.element(field).toHaveValue(orders(150, 101));
+  });
+
+  it("stops when asked, once the rows on their way are in (K18)", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    onTestFinished(answer);
+    const { screen, dialog, field } = await openBulk();
+    worker.use(
+      http.post(
+        "*/projects/:projectId/environments/:environmentId/tables/:table/rows/batch",
+        async ({ request }) => {
+          const { rows } = (await request.clone().json()) as { rows: { quantity: string }[] };
+          if (rows[0]!.quantity === "101") await answered;
+          return undefined;
+        },
+      ),
+    );
+
+    await field.fill(orders(250));
+    await dialog.getByRole("button", { name: "Ajouter les 250 lignes" }).click();
+    await expect.element(dialog.getByText("100 lignes ajoutées sur 250…")).toBeVisible();
+    await dialog.getByRole("button", { name: "Arrêter" }).click();
+    answer();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "200 lignes sont ajoutées et ne sont plus dans le champ. Les 50 autres y restent.",
+      );
+    expect(quantities()).toEqual([
+      ["1", "100"],
+      ["101", "200"],
+    ]);
+    await expect.element(field).toHaveValue(orders(50, 201));
+    await expect.element(screen.getByText("200 lignes ajoutées.")).toBeInTheDocument();
   });
 
   it("says to regenerate a project before revision 15, which adds a row at a time", async () => {

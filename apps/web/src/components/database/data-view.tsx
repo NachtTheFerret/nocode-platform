@@ -746,16 +746,18 @@ function TableRows({
     }
   };
 
-  /** Adds the rows pasted, all or none (revision 15). */
-  const addRows = async (values: Record<string, unknown>[]) => {
+  /** Adds rows pasted, all or none (revision 15), after `before` others of the same paste. */
+  const addRows = async (values: Record<string, unknown>[], before: number) => {
     try {
-      const { rows: added } = await insertMany.mutateAsync({ ...where, data: { rows: values } });
-      setSaid(`${countOf(added.length, "ligne ajoutée", "lignes ajoutées")}.`);
+      await insertMany.mutateAsync({ ...where, data: { rows: values } });
     } catch (error) {
-      throw new Error(writeFailure(error, table));
-    } finally {
-      void reread();
+      throw new Error(writeFailure(error, table, { before, count: values.length }));
     }
+  };
+  /** Read again once for all the rows pasted, and even with none: an answer may be lost. */
+  const onRowsAdded = (added: number) => {
+    if (added > 0) setSaid(`${countOf(added, "ligne ajoutée", "lignes ajoutées")}.`);
+    void reread();
   };
 
   /** Deletes the rows asked, by their keys: the panel of one of them closes. */
@@ -1112,6 +1114,7 @@ function TableRows({
         open={bulkOpen}
         onOpenChange={setBulkOpen}
         onAdd={addRows}
+        onAdded={onRowsAdded}
       />
       <DeleteRowsDialog
         table={table.name}

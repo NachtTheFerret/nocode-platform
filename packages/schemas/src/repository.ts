@@ -80,6 +80,64 @@ export const repositoryBranchSchema = z.object({ name: z.string(), head: z.strin
 /** A branch made by the platform: pushed when the project has a remote. */
 export const createdBranchSchema = repositoryBranchSchema.extend({ pushed: z.boolean() });
 
+/** The longest regular expression the titles of commits can be held to. */
+export const MAX_COMMIT_PATTERN = 200;
+
+const compiles = (pattern: string) => {
+  try {
+    new RegExp(pattern, "u");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The convention the titles of the commits of a project follow (ADR 0020): none, Conventional
+ * Commits, or a regular expression of JavaScript its title matches.
+ */
+export const commitConventionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("none") }),
+  z.object({ kind: z.literal("conventional") }),
+  z.object({
+    kind: z.literal("pattern"),
+    // Not trimmed: a space it ends with is part of what it asks.
+    pattern: z
+      .string()
+      .min(1, "Une expression régulière")
+      .max(MAX_COMMIT_PATTERN, `${MAX_COMMIT_PATTERN} caractères au plus`)
+      .refine(compiles, "Cette expression régulière ne se lit pas"),
+  }),
+]);
+
+/** `type(portée)!: description`, the type in lower case, the scope and the `!` optional. */
+const CONVENTIONAL_TITLE = /^[a-z]+(?:\([^()\r\n]+\))?!?: \S/;
+
+/** The first line of a commit message: what the convention holds. */
+export const commitTitleOf = (message: string) => message.trim().split(/\r?\n/, 1)[0] ?? "";
+
+/**
+ * What is wrong with the title of `message` under `convention`, in a sentence; nothing when it
+ * follows it. The commits the tool writes itself (its migrations) are not held to it.
+ */
+export function commitTitleProblem(
+  message: string,
+  convention: CommitConvention,
+): string | undefined {
+  const title = commitTitleOf(message);
+  if (convention.kind === "conventional") {
+    return CONVENTIONAL_TITLE.test(title)
+      ? undefined
+      : "Le titre suit Conventional Commits : type(portée): description, comme « feat(commandes): prévenir le client ».";
+  }
+  if (convention.kind === "pattern") {
+    return new RegExp(convention.pattern, "u").test(title)
+      ? undefined
+      : `Le titre suit l'expression régulière du projet : ${convention.pattern}`;
+  }
+  return undefined;
+}
+
 export const repositorySchema = z.object({
   /** Null: the project has no repository yet, and every other field is null. */
   createdAt: datetime.nullable(),
@@ -93,6 +151,8 @@ export const repositorySchema = z.object({
     })
     .nullable(),
   fetchedAt: datetime.nullable(),
+  /** The convention of the titles of its commits; none without a repository. */
+  commitConvention: commitConventionSchema,
   /** What the executor holds; null when it does not answer. */
   workspace: z
     .object({ defaultBranch: z.string(), branches: z.array(repositoryBranchSchema) })
@@ -199,6 +259,8 @@ export const REPOSITORY_PROBLEMS = [
   "draft_conflicts",
   /** The branch is the one of a protected environment: read only in the tool. */
   "branch_protected",
+  /** The title of a commit does not follow the convention of the project. */
+  "commit_convention",
   /** A file a draft would create is on the branch already, or has a draft. */
   "file_exists",
   /** The draft a text was typed over was saved since, elsewhere: another tab, or someone else. */
@@ -216,6 +278,7 @@ export const repositoryErrorSchema = z.object({
 });
 
 export type Repository = z.infer<typeof repositorySchema>;
+export type CommitConvention = z.output<typeof commitConventionSchema>;
 export type RepositoryTree = z.infer<typeof repositoryTreeSchema>;
 export type RepositoryFiles = z.infer<typeof repositoryFilesSchema>;
 export type GoneDraftBranches = z.infer<typeof goneDraftBranchesSchema>;

@@ -39,6 +39,7 @@ import {
   newBranchSchema,
   remoteSchema,
   replaceTokenSchema,
+  commitConventionSchema,
   repositoryArchiveQuerySchema,
   repositoryErrorSchema,
   repositoryFileSchema,
@@ -184,6 +185,19 @@ export class RepositoryController {
       this.dev.inBackground(projectId, () => this.dev.afterFetch(projectId, workspace));
     }
     return repository;
+  }
+
+  /** The convention the titles of its commits follow (ADR 0020), held at each commit. */
+  @Put("commit-convention")
+  @OnTheRepository()
+  @SerializeOptions({ schema: repositorySchema })
+  @ApiOkResponse({ standardSchema: repositorySchema })
+  @ApiNotFoundResponse({ description: "The project has no repository yet", standardSchema: error })
+  setCommitConvention(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: commitConventionSchema }) body: z.output<typeof commitConventionSchema>,
+  ) {
+    return this.repositories.setCommitConvention(projectId, body);
   }
 
   @Post("fetch")

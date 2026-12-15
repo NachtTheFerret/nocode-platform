@@ -5,6 +5,7 @@ import { type Db, draftsTable, environmentsTable } from "@repo/db";
 import {
   CONFLICT_MARKER,
   type commitDraftsSchema,
+  commitTitleProblem,
   type Draft,
   type DraftSummary,
   MAX_DRAFT_LENGTH,
@@ -743,6 +744,11 @@ export class DraftsService {
   async commit(projectId: string, body: z.output<typeof commitDraftsSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
+    const problem = commitTitleProblem(
+      body.message,
+      await this.repositories.commitConvention(projectId),
+    );
+    if (problem !== undefined) throw new ExecutorError(400, "commit_convention", problem);
     const paths = [...new Set(body.paths)];
     const rows = await this.db
       .select()

@@ -486,6 +486,7 @@ export const noRepository: Repository = {
   createdAt: null,
   remote: null,
   fetchedAt: null,
+  commitConvention: { kind: "none" },
   workspace: null,
 };
 
@@ -494,6 +495,7 @@ export const localRepository: Repository = {
   createdAt: "2026-11-15T09:00:00.000Z",
   remote: null,
   fetchedAt: null,
+  commitConvention: { kind: "none" },
   workspace: {
     defaultBranch: "main",
     branches: [{ name: "main", head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }],

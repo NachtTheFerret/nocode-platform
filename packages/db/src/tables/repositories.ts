@@ -22,5 +22,11 @@ export const repositoriesTable = snakeCase.table("repositories", {
   tokenSetAt: timestamp({ withTimezone: true }),
   /** When the branches of the remote were last taken. */
   fetchedAt: timestamp({ withTimezone: true }),
+  /**
+   * The convention the titles of its commits follow (ADR 0020): `conventional` (Conventional
+   * Commits) or `pattern` (`commit_pattern`, a regular expression); none by default.
+   */
+  commitConvention: text(),
+  commitPattern: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });

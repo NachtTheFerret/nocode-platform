@@ -4850,6 +4850,40 @@ export const parcelsTable = snakeCase.table("parcels", {
       expect(answers[2]!.body).toEqual({ content: "const b = 2\n" });
     });
 
+    it("starts the formatter with nothing of the API's environment, nor its options of Node", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "format-worker-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      // Answers with what it was started with, instead of a formatted file.
+      const worker = join(folder, "telling.mjs");
+      writeFileSync(
+        worker,
+        [
+          "process.send({ ready: true });",
+          'process.on("message", () => {',
+          "  const told = { env: Object.keys(process.env), execArgv: process.execArgv };",
+          "  process.send({ code: JSON.stringify(told), errors: [] });",
+          "});",
+          "",
+        ].join("\n"),
+      );
+      vi.stubEnv("FORMATTER_TEST_SECRET", "kept by the API");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      const other = new Formatter({ worker, timeout: 5000 });
+      onTestFinished(() => other.onApplicationShutdown());
+
+      const { code } = await other.format(path, "const a = 1\n", {});
+      const told = JSON.parse(code) as { env: string[]; execArgv: string[] };
+      // The secrets of the API are in its environment: none of it goes to the worker.
+      expect(process.env.DATABASE_URL).toBeDefined();
+      for (const name of ["FORMATTER_TEST_SECRET", "DATABASE_URL", "NODE_OPTIONS"]) {
+        expect(told.env).not.toContain(name);
+      }
+      // Never the API's own flags: an --inspect would take its port.
+      expect(told.execArgv).toEqual([]);
+    });
+
     // The API once turned it off whatever the branch said, so that a file it formatted failed
     // the project's `pnpm format`.
     it("formats the code inside a template as the branch's settings say", async () => {

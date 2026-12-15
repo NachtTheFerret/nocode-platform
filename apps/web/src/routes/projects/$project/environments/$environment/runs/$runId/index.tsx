@@ -33,6 +33,7 @@ import {
 import { RunFacts } from "#src/components/run/run-facts";
 import { RunValues } from "#src/components/run/run-values";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
+import { useRunVersion } from "#src/components/run/use-run-version";
 import { RunStatusPill } from "#src/components/status";
 import { shortId } from "#src/lib/format";
 import { type EnvironmentPlace, runLink, runsLink } from "#src/lib/links";
@@ -120,6 +121,7 @@ function RunView({
   const navigate = Route.useNavigate();
   // The same read as the side pane of the list, and the same pace: they share its cache.
   const run = useRun(ids.projectId, ids.environmentId, runId);
+  const version = useRunVersion(ids, run.data);
   // The clock of Postgres at the last read (every 2 s while the run moves): the engine's clock.
   // The page does not render on the ticks of its own clock.
   const now = useEngineNow(run.data?.now);
@@ -228,9 +230,9 @@ function RunView({
           {operator.dialog}
           <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />
-          <OldVersion place={ids} run={data} />
-          <Diagnosis run={data} />
-          {data.status === "blocked" && (
+          <OldVersion run={data} current={version.current} />
+          <Diagnosis run={data} absentIn={version.absent ? environment.name : undefined} />
+          {(data.status === "blocked" || version.absent) && (
             <RestoreVersion
               project={project}
               environment={environment}

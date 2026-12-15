@@ -827,6 +827,44 @@ describe("the test mode of the editor", () => {
       .toBe(true);
   });
 
+  // « Avancer le temps » answered 404, « No run of a workflow of this app », with the run in sight
+  // under it (test of 2026-12-15, K23).
+  it("says the code of a run's version is gone, in place of moving it on in time (K23)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(
+      http.get(`${ADMIN}/workflows`, () =>
+        HttpResponse.json({
+          workflows: [
+            {
+              slug: "ship-order",
+              name: "Expédier",
+              enabled: true,
+              currentVersion: sleeping.version + 1,
+              versions: [
+                {
+                  version: sleeping.version,
+                  status: "retired",
+                  trigger: "event",
+                  createdAt: null,
+                  unfinished: 1,
+                },
+              ],
+              runs: {},
+            },
+          ],
+        }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByText(/^Le code de la v1 n'est plus dans Local : ce run ne peut plus/))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Relancer avec la même entrée" }))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Avancer le temps" }).query()).toBeNull();
+  });
+
   it("relaunches a run with the same input, as a new run of its workflow", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);

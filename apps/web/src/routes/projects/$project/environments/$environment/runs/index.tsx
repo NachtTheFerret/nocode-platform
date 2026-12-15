@@ -437,6 +437,7 @@ function RunsList({
             <DrawerEdge label="Largeur du panneau du run" size={pane} />
             <RunPeek
               place={ids}
+              environment={environment.name}
               runId={query.run!}
               onClose={close}
               onMove={(by) => move(by, { focus: false })}

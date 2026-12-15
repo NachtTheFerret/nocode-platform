@@ -16,8 +16,10 @@ import { FormError } from "#src/components/form";
 import { QueryState, StaleNotice, StateBlock } from "#src/components/load-state";
 import { useLocalKey } from "#src/components/local-link";
 import { RunTimeline } from "#src/components/run-timeline";
+import { Diagnosis } from "#src/components/run/diagnosis";
 import { RunFacts } from "#src/components/run/run-facts";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
+import { useRunVersion } from "#src/components/run/use-run-version";
 import { useSidebarPlace } from "#src/components/sidebar-place";
 import { RunStatusPill } from "#src/components/status";
 import { LaunchTab, type TestWorkflow } from "#src/components/test-mode/launch-tab";
@@ -473,6 +475,7 @@ function TestRun({
   const { projectId, environmentId } = tested;
   const run = useRun(projectId, environmentId, runId);
   const now = useEngineNow(run.data?.now);
+  const { absent } = useRunVersion(tested, run.data);
   const action = useTestAction(tested, "L'action a échoué.");
   if (!run.data) {
     return (
@@ -498,7 +501,9 @@ function TestRun({
         </h2>
         <RunStatusPill status={data.status} live={!isFinal(data.status)} />
         <div className="ml-auto flex flex-wrap gap-2">
-          {asleep && api && (
+          {/* Without the code of its version, no app takes it: it was refused as a run the app
+              does not have, with the run in sight under it (K23). */}
+          {asleep && api && !absent && (
             <Button
               size="sm"
               variant="outline"
@@ -539,6 +544,7 @@ function TestRun({
         </div>
       </div>
       <FormError message={action.failure} />
+      {absent && <Diagnosis run={data} absentIn={tested.name} />}
       <RunFacts run={data} now={now} />
       <RunTimeline run={data} now={now} selected={step} onSelect={onStep} />
     </div>

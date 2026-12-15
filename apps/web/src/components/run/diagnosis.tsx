@@ -9,15 +9,18 @@ import { cn } from "#src/lib/utils";
 /** Why a run that is not finished is where it is, in a sentence: on its page and in the pane. */
 export function Diagnosis({
   run,
+  absentIn,
   className,
 }: {
   run: Parameters<typeof diagnosis>[0];
+  /** The environment whose code has lost the version of the run, by its name (`useRunVersion`). */
+  absentIn?: string | undefined;
   className?: string;
 }) {
   // The clock of Postgres when the run was read: the delays of the engine follow it.
   const now = useEngineNow(run.now);
   const timeZone = usePreference((preferences) => preferences.timeZone);
-  const found = diagnosis(run, now, timeZone);
+  const found = diagnosis(run, now, timeZone, absentIn);
   if (!found) {
     return null;
   }

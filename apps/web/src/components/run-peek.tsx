@@ -5,6 +5,7 @@ import { LongValue, ShortId } from "#src/components/copy-button";
 import { JsonPreview } from "#src/components/json-preview";
 import { QueryState, StaleNotice } from "#src/components/load-state";
 import { Diagnosis } from "#src/components/run/diagnosis";
+import { useRunVersion } from "#src/components/run/use-run-version";
 import { RunStatusPill, StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -34,6 +35,7 @@ const LABEL = "text-xs font-medium tracking-wider text-muted-foreground uppercas
  */
 export function RunPeek({
   place,
+  environment,
   runId,
   onClose,
   onMove,
@@ -41,6 +43,8 @@ export function RunPeek({
   hasNext,
 }: {
   place: EnvironmentPlace;
+  /** Its name, for what the pane says of it. */
+  environment: string;
   runId: string;
   onClose: () => void;
   /** To the run `by` rows away in the list. */
@@ -50,6 +54,7 @@ export function RunPeek({
 }) {
   // The same read as the page of the run, and the same pace: they share its cache.
   const run = useRun(place.projectId, place.environmentId, runId);
+  const version = useRunVersion(place, run.data);
   // The clock of Postgres when the run was read, as on the page of the run; the browser's before.
   const now = useEngineNow(run.data?.now);
   const steps = run.data?.steps.length ?? 0;
@@ -142,7 +147,11 @@ export function RunPeek({
               <StaleNotice query={run} className="text-xs">
                 {STALE_RUN}
               </StaleNotice>
-              <Diagnosis run={data} className="text-xs" />
+              <Diagnosis
+                run={data}
+                absentIn={version.absent ? environment : undefined}
+                className="text-xs"
+              />
               <section aria-label="Étapes" className="space-y-1">
                 <h3 className={LABEL}>
                   Étapes ({data.truncated ? "2 000 premières" : formatCount(steps)})

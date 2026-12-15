@@ -55,7 +55,12 @@ export class WorkspaceErrors implements ExceptionFilter {
     if (error instanceof NotFound) {
       return problem(404, error.message, error.code ? { code: error.code } : {});
     }
-    if (error instanceof Conflict) return problem(409, error.message, { code: error.code });
+    if (error instanceof Conflict) {
+      return problem(409, error.message, {
+        code: error.code,
+        ...(error.paths ? { paths: error.paths } : {}),
+      });
+    }
     if (error instanceof TooLarge) return problem(413, error.message);
     if (error instanceof DevUnavailable) {
       return problem(503, error.message, { code: "dev_unavailable" });
@@ -179,6 +184,28 @@ const mergeSchema = z.object({
   path: z.string().min(1).max(1024),
   base: z.string().length(40),
   content: z.string().max(2 * 1024 * 1024),
+});
+
+/** Two branches: what merging the source into the target would do (ADR 0029). */
+const comparisonSchema = z.object({
+  source: z.string().min(1).max(200),
+  target: z.string().min(1).max(200),
+});
+
+const commitId = z.string().regex(/^[0-9a-f]{40}$/);
+
+/**
+ * A branch merged into another, on the heads the page showed (null: the target is absent), by the
+ * person who merges; the token pushes the target when the project has a remote.
+ */
+const branchMergeSchema = comparisonSchema.extend({
+  expected: z.object({ source: commitId, target: commitId.nullable() }),
+  message: z.string().trim().min(1).max(10_000),
+  author: z.object({
+    name: z.string().trim().min(1).max(200),
+    email: z.string().trim().min(3).max(320),
+  }),
+  token: z.string().min(1).max(4096).optional(),
 });
 
 const jobSchema = z.discriminatedUnion("kind", [
@@ -372,6 +399,28 @@ export class WorkspacesController {
     @Body({ schema: mergeSchema }) body: z.output<typeof mergeSchema>,
   ) {
     return this.workspaces.merge(projectId, body);
+  }
+
+  /**
+   * What merging a branch into another would do, and the commits, files and migrations it would
+   * bring: what a merge request shows before it merges (ADR 0029).
+   */
+  @Get("comparison")
+  compare(
+    @Param("projectId") projectId: string,
+    @Query({ schema: comparisonSchema }) query: z.output<typeof comparisonSchema>,
+  ) {
+    return this.workspaces.compare(projectId, query);
+  }
+
+  /** Merges a branch into another: a fast-forward, or a merge commit; then the target is pushed. */
+  @Post("branch-merges")
+  @HttpCode(201)
+  mergeBranches(
+    @Param("projectId") projectId: string,
+    @Body({ schema: branchMergeSchema }) body: z.output<typeof branchMergeSchema>,
+  ) {
+    return this.workspaces.mergeBranches(projectId, body);
   }
 
   /**

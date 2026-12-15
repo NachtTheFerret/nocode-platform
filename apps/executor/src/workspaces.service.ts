@@ -45,6 +45,7 @@ import {
   changedPaths,
   Conflict,
   gitPrefix,
+  type MergeInput,
   NotFound,
   type RemoteAuth,
   Repository,
@@ -153,6 +154,16 @@ const GENERATE_ENV = { DATABASE_URL: "postgres://generate@127.0.0.1:1/generate" 
 
 /** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
 const MIGRATIONS = "packages/db/migrations";
+
+/**
+ * What the comparison of two branches lists (ADR 0029): enough commits and files for a page to
+ * show, with their totals; every migration the target lacks, read as a migrations job reads them.
+ */
+const COMPARE_LIMITS = {
+  commits: 250,
+  files: 1000,
+  migrations: { folder: MIGRATIONS, files: MAX_MIGRATION_FILES, bytes: MAX_FILE_BYTES },
+};
 
 /**
  * The git index of a checkout's folder, next to it. No folder of a branch takes that name: a `~`
@@ -1540,6 +1551,44 @@ ${read}`,
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return repository.merge({ ...input, branch: branchName(input.branch) });
+    });
+  }
+
+  /**
+   * What merging a branch into another would do and bring (ADR 0029), each migration the target
+   * lacks with what it may do to the rows there, as said at its commit.
+   */
+  compare(projectId: string, input: { source: string; target: string }) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const compared = await repository.compare(input.source, input.target, COMPARE_LIMITS);
+      return {
+        ...compared,
+        migrations: compared.migrations.map(({ path, sql }) =>
+          sql === null
+            ? { path, warnings: [], unread: true as const }
+            : { path, warnings: migrationWarnings(path, sql) },
+        ),
+      };
+    });
+  }
+
+  /**
+   * Merges a branch into another (ADR 0029), then pushes the target when the project has a
+   * remote: a git server the tool merges for. A push refused puts the target back where it was.
+   */
+  mergeBranches(projectId: string, input: MergeInput & { token?: string | undefined }) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const result = await repository.mergeBranches(input);
+      if ((await repository.remoteUrl()) === null) return { ...result, pushed: false };
+      try {
+        await repository.push(result.target, result.commit, this.auth(input.token));
+      } catch (error) {
+        await repository.moveBack(result.target, result.commit, result.previous);
+        throw error;
+      }
+      return { ...result, pushed: true };
     });
   }
 

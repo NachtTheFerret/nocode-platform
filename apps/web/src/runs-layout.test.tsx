@@ -256,9 +256,14 @@ describe("the motion of the list", () => {
         ((animation.effect as KeyframeEffect | null)?.target as Element | null)?.closest("tr"),
       );
     expect(onRows).toEqual([]);
-    // What changed of the buttons of the pane (one is off at an end) is done in a moment.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(moving()).toEqual([]);
+    // What changed of the buttons of the pane (one is off at an end) is done in a moment: as its
+    // styles say, not by the clock, which a slow machine is behind.
+    for (const animation of document.getAnimations()) {
+      if (animation instanceof CSSTransition) {
+        expect(animation.effect?.getComputedTiming().endTime).toBeLessThanOrEqual(200);
+      }
+    }
+    await expect.poll(() => moving()).toEqual([]);
   });
 
   it("lights the menu of a row at once as the pointer comes over the row: nothing in it fades", async () => {

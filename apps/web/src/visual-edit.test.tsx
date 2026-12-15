@@ -2505,6 +2505,9 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
     expect(moveEdit(constraints, map)).toEqual(constraints);
     const unique = { kind: "column-unique", table: 1, column: "code", unique: true } as const;
     expect(moveEdit(unique, map)).toEqual(unique);
+    // So is what it takes by default (K9).
+    const fallback = { kind: "column-default", table: 1, column: "code", default: "A" } as const;
+    expect(moveEdit(fallback, map)).toEqual(fallback);
   });
 
   it("moves a rule added to a field with it, and leaves one on all the fields as it is (G3)", () => {

@@ -39,6 +39,7 @@ import {
   ExecutorClient,
   type ExecutorCommit,
   ExecutorError,
+  type ExecutorMergeInput,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 import { Formatter } from "#src/projects/formatter";
@@ -444,6 +445,25 @@ export class RepositoryService {
       this.logger.warn(`Host of ${row.projectId} not recognized: ${messageOf(error)}`);
       return row;
     }
+  }
+
+  /**
+   * What serves the remote of a project, null without one: recognized first when it is not yet,
+   * 502 `remote_unreachable` when it cannot be asked.
+   */
+  async hostOf(projectId: string): Promise<RepositoryHost | null> {
+    const row = await this.existing(projectId);
+    if (row.remoteUrl === null) return null;
+    const known = hostOf(row);
+    if (known) return known.kind;
+    // Kept by the recognition, or chosen meanwhile: either way, the row has one now.
+    return hostOf(await this.recognize(row))!.kind;
+  }
+
+  /** Merges a branch into another (ADR 0029), and pushes the target with the token kept. */
+  async mergeBranches(projectId: string, input: ExecutorMergeInput) {
+    const row = await this.existing(projectId);
+    return this.executor.mergeBranches(projectId, { ...input, token: this.token(row) });
   }
 
   /** The host of the remote chosen by hand, or recognized again (`auto`). */

@@ -122,6 +122,50 @@ describe("ExecutorClient", () => {
     });
   });
 
+  it("gives the refusals of a merge, with the files of a conflict (ADR 0029)", async () => {
+    const input = {
+      source: "dev",
+      target: "main",
+      expected: { source: "a".repeat(40), target: "b".repeat(40) },
+      message: "Merge branch 'dev' into main",
+      author: { name: "Grace", email: "grace@example.com" },
+    };
+    answer = {
+      status: 409,
+      body: { status: 409, title: "Merging conflicts", code: "merge_conflict", paths: ["a.ts"] },
+    };
+    expect(await failure(client.mergeBranches(PROJECT, input))).toMatchObject({
+      statusCode: 409,
+      problem: "merge_conflict",
+      paths: ["a.ts"],
+    });
+    expect(received.at(-1)).toMatchObject({
+      method: "POST",
+      url: `/v1/projects/${PROJECT}/branch-merges`,
+    });
+    expect(JSON.parse(received.at(-1)!.body)).toEqual(input);
+    for (const code of ["unrelated_histories", "up_to_date"] as const) {
+      answer = { status: 409, body: { status: 409, title: "No merge", code } };
+      expect(await failure(client.mergeBranches(PROJECT, input))).toMatchObject({
+        problem: code,
+      });
+    }
+    answer = {
+      status: 502,
+      body: { status: 502, title: "The remote refused the push", reason: "refused" },
+    };
+    expect(await failure(client.mergeBranches(PROJECT, input))).toMatchObject({
+      statusCode: 502,
+      problem: "remote_refused",
+    });
+
+    answer = { status: 200, body: { state: "merge" } };
+    await client.compare(PROJECT, "dev", "feature/a b");
+    expect(received.at(-1)?.url).toBe(
+      `/v1/projects/${PROJECT}/comparison?source=dev&target=feature%2Fa+b`,
+    );
+  });
+
   it("passes on what the executor refuses of the request", async () => {
     for (const [status, problem] of [
       [400, "invalid"],

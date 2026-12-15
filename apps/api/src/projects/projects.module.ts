@@ -17,6 +17,8 @@ import { HiddenStatsService } from "#src/projects/hidden-stats.service";
 import { JobsController } from "#src/projects/jobs.controller";
 import { KeyVault } from "#src/projects/key-vault";
 import { LanguageServerRelay } from "#src/projects/language-server.relay";
+import { MergeRequestsController } from "#src/projects/merge-requests.controller";
+import { MergeRequestsService } from "#src/projects/merge-requests.service";
 import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
 import { HostClient } from "#src/projects/repository-hosts";
@@ -41,6 +43,7 @@ import { ViewsService } from "#src/projects/views.service";
     DevController,
     TestModeController,
     RunActionsController,
+    MergeRequestsController,
   ],
   providers: [
     ProjectsService,
@@ -54,6 +57,7 @@ import { ViewsService } from "#src/projects/views.service";
     Formatter,
     RepositoryService,
     HostClient,
+    MergeRequestsService,
     DraftsService,
     DevService,
     LanguageServerRelay,

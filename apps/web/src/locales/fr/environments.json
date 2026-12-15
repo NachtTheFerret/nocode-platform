@@ -227,6 +227,7 @@
     "forget": "Oublier la clé de ce navigateur",
     "silent": "Votre projet local ne répond pas",
     "silentHint": "Rien ne répond sur <addresses/>. Lancez <code>pnpm dev</code>, puis Réessayer.",
-    "tried": "Essayé <when/>."
+    "tried": "Essayé <when/>.",
+    "firstTime": "La première fois, lancez <code>pnpm install</code> puis <code>pnpm bootstrap</code> avant."
   }
 }

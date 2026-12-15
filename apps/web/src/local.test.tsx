@@ -166,7 +166,9 @@ describe("Local, read by this browser", () => {
     await expect
       .element(card.getByRole("link", { name: "Relier un dépôt distant" }))
       .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
-    await expect.element(card.getByText("pnpm install && pnpm dev")).toBeVisible();
+    await expect
+      .element(card.getByText(/^pnpm install\s+pnpm bootstrap\s+pnpm dev$/))
+      .toBeVisible();
     // Or its code at once, as it is committed: Local has no branch here, the main one is taken
     // (owner's yes of 2026-12-14).
     const download = card.getByRole("link", { name: "Télécharger le code de main (.zip)" });

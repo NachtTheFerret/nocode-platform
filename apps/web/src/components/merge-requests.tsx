@@ -12,7 +12,7 @@ import {
   type LucideIcon,
   Plus,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 
 import {
   closeMergeRequest,
@@ -46,6 +46,7 @@ import { DeleteBranch } from "#src/components/branch-deletion";
 import { JobDialog, running, STEP_NAMES, WARNING_TEXT } from "#src/components/checks-status";
 import { DiffTable } from "#src/components/diff-table";
 import { LoadError, QueryState, StateBlock } from "#src/components/load-state";
+import { ResolveConflicts } from "#src/components/merge-conflicts";
 import { PageHeading } from "#src/components/page-heading";
 import {
   HOST_NAMES,
@@ -722,6 +723,7 @@ function MergeRequestDetails({
           tab={tab}
           onTab={onTab}
           hostName={hostName}
+          focusAfter={top}
         />
       )}
       {request.state === "merged" && repository.data !== undefined && (
@@ -799,7 +801,7 @@ const MERGE_TEXT: Record<BranchComparison["state"], string> = {
     "Un commit de fusion réunit les deux branches : la cible a des commits que la source n'a pas.",
   absent: "La cible n'existe pas encore : la fusion la crée au dernier commit de la source.",
   conflicts:
-    "Des fichiers changent des deux côtés : corrigez-les sur la source, puis rechargez la demande. Rien ne se fusionne tant qu'ils sont en conflit.",
+    "Des fichiers changent des deux côtés : réglez leurs conflits ici, ou corrigez-les sur la source. Rien ne se fusionne tant qu'ils sont en conflit.",
   up_to_date: "La cible a déjà tout ce que la source apporte : rien à fusionner.",
   unrelated: "Les deux branches n'ont aucun commit en commun : elles ne se fusionnent pas.",
 };
@@ -812,6 +814,7 @@ function OpenRequest({
   tab,
   onTab,
   hostName,
+  focusAfter,
 }: {
   project: Project;
   request: MergeRequest;
@@ -819,6 +822,8 @@ function OpenRequest({
   onTab: (tab: MergeRequestTab) => void;
   /** The name of the host the request is mirrored from, if it is. */
   hostName: string | undefined;
+  /** What takes the focus when the button that had it goes. */
+  focusAfter: RefObject<HTMLElement | null>;
 }) {
   const comparison = useCompareMergeRequest(project.id, request.number);
   const host = hostName ?? "l'hébergeur";
@@ -873,6 +878,9 @@ function OpenRequest({
                     </li>
                   ))}
                 </ul>
+              )}
+              {compared.state === "conflicts" && (
+                <ResolveConflicts project={project} request={request} focusAfter={focusAfter} />
               )}
               {migrations.data !== undefined && (
                 <FailingMigration check={migrations.data} target={request.target} />

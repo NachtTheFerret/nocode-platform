@@ -96,13 +96,28 @@ L'exécuteur fusionne sans extraire les fichiers, dans le dépôt nu :
 - **L'avance rapide** déplace la branche cible.
 - **Le commit de fusion** : `git merge-tree --write-tree` calcule l'arbre fusionné, et
   `git commit-tree` écrit le commit avec ses deux parents. Son auteur est la personne qui fusionne.
-- **Un conflit refuse la fusion.** L'outil nomme les fichiers en cause et n'écrit rien. Résoudre un
-  conflit dans l'outil viendra plus tard. En attendant, on corrige la source, et la demande se met à
-  jour seule.
+- **Un conflit refuse la fusion.** L'outil nomme les fichiers en cause et n'écrit rien. On le
+  règle sur la source, dans l'outil ou ailleurs, et la demande se met à jour seule.
 - **La cible n'avance que si elle n'a pas bougé** (`update-ref` avec son ancienne valeur). Deux
   fusions simultanées ne se marchent pas dessus : la seconde est refusée et relit la demande.
 - **Une cible absente est créée** au commit de la source. Une première promotion vers `staging` fait
   ainsi la branche qui manquait.
+
+### Régler un conflit
+
+Ajouté le 15 décembre 2026 (K27 du troisième test de jardinage, choix du propriétaire). Les conflits
+d'une demande ouverte se règlent dans l'outil, fichier par fichier : garder la source, garder la
+cible, ou écrire le texte à partir des deux versions réunies.
+
+- **Le commit va sur la source**, pas sur la cible : un commit de fusion de la cible dans la source,
+  comme un développeur le ferait sur sa machine. La demande avance ensuite sans nouveau commit, ses
+  vérifications passent avant la fusion, et la cible ne bouge que par la demande.
+- **Tous les fichiers d'un coup.** Un fichier laissé en conflit, ou qui garde les marques de git,
+  fait tout refuser : la branche n'a jamais un conflit à moitié réglé.
+- **Pas sur la branche d'un environnement protégé,** qui ne reçoit ses changements que par une
+  demande. De `staging` vers `main`, on part d'une branche faite de `staging`.
+- **Un conflit d'un seul fichier.** Un dossier à la place d'un fichier, ou un fichier renommé des
+  deux côtés, donne plusieurs chemins pour un même conflit : l'outil le dit, et ne le règle pas.
 
 ### Vérifier les migrations avant de fusionner
 

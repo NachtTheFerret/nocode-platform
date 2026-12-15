@@ -1,25 +1,19 @@
 import { KEPT_VERSION, keepVersion } from "@repo/element-index";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Archive, CircleX, Hourglass, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
-import {
-  getListEnvironmentWorkflowsQueryOptions,
-  getReadEnvironmentHealthQueryOptions,
-  readRepositoryFile,
-  useListDrafts,
-  useReadElementIndex,
-} from "#src/api/generated/api";
+import { readRepositoryFile, useListDrafts, useReadElementIndex } from "#src/api/generated/api";
 import type { ElementIndex, Project } from "#src/api/generated/api.schemas";
 import { KIND_WORDS, TriggerChip } from "#src/components/element-heading";
 import { QueryState } from "#src/components/load-state";
 import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { useEnvironmentReadings } from "#src/components/runs-left";
 import { Button } from "#src/components/ui/button";
 import { textLink } from "#src/components/ui/text-link";
 import { announce } from "#src/lib/announce";
-import { upOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
 import { type Retiring, retiringOf } from "#src/lib/retiring";
@@ -369,30 +363,7 @@ function useRetiring(project: Project, index: ElementIndex) {
       ? [{ path: element.path, slug: element.slug, version: element.version }]
       : [],
   );
-  const enabled = kept.length > 0;
-  const healths = useQueries({
-    queries: project.environments.map((environment) =>
-      getReadEnvironmentHealthQueryOptions(project.id, environment.id, {
-        query: { enabled, retry: false, staleTime: 30_000 },
-      }),
-    ),
-  });
-  const workflows = useQueries({
-    queries: project.environments.map((environment, at) =>
-      getListEnvironmentWorkflowsQueryOptions(project.id, environment.id, {
-        query: {
-          enabled: enabled && upOf(healths[at]!) !== undefined,
-          retry: false,
-          staleTime: 30_000,
-        },
-      }),
-    ),
-  });
-  const readings = project.environments.map((environment, at) => ({
-    name: environment.name,
-    health: healths[at]!,
-    workflows: workflows[at]!,
-  }));
+  const readings = useEnvironmentReadings(project.id, project.environments, kept.length > 0);
   return kept.map((version): { path: string; retiring: Retiring } => ({
     path: version.path,
     retiring: retiringOf(version.slug, version.version, readings),

@@ -33,7 +33,7 @@ import {
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
 import { type Db, resetDatabase } from "@repo/db";
-import { type Engine, MAX_BREAKPOINTS } from "@repo/workflow";
+import { type Engine, MAX_BREAKPOINTS, WorkflowUnavailable } from "@repo/workflow";
 import { type Admin, MAX_EMISSIONS } from "@repo/workflow/admin";
 import { toResponse } from "@repo/workflow/runtime";
 import { z } from "zod";
@@ -242,6 +242,7 @@ export class AdminTestController {
   @SerializeOptions({ schema: startedResponse })
   @ApiCreatedResponse({ standardSchema: startedResponse })
   @ApiBadRequestResponse({ description: "An input its workflow refuses" })
+  @ApiConflictResponse({ description: "Its workflow is cut" })
   async adminTestStartRun(@Body({ schema: startBody }) body: z.output<typeof startBody>) {
     if (!this.runsHere(body.workflow)) {
       throw new NotFoundException(`This app runs no workflow ${body.workflow} in the background`);
@@ -249,6 +250,10 @@ export class AdminTestController {
     try {
       return { id: await this.engine.trigger(body.workflow, body.input) };
     } catch (error) {
+      // This app runs it: it is cut. Said as the relaunch of a run says it.
+      if (error instanceof WorkflowUnavailable) {
+        throw new ConflictException(`The workflow ${body.workflow} is disabled`);
+      }
       throw refusalOf(error);
     }
   }

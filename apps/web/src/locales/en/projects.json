@@ -248,7 +248,7 @@
   "new": {
     "fetchFrom": "Fetch the repository from {{host}}",
     "fetch": "Fetch the repository",
-    "branchHint": "The tool also creates the <code>{{dev}}</code> branch from this one: the editor works there, and Local and Dev follow it. Staging follows <code>{{staging}}</code> and Production <code>{{production}}</code>: they receive the work from <code>{{dev}}</code> when you merge it into these branches, on the remote repository.",
+    "branchHint": "The tool also creates the <code>{{dev}}</code> branch from this one: the editor works there, and Local and Dev follow it. Staging follows <code>{{staging}}</code> and Production <code>{{production}}</code>: they receive the work from <code>{{dev}}</code> through merge requests, in the tool or on the remote repository.",
     "inFolder": "<hidden>In folder </hidden>{{folder}}",
     "remote": "Remote repository <optional>(optional)</optional>",
     "tryAgain": "Try again, or <settings>create the repository later in the project settings</settings>.",

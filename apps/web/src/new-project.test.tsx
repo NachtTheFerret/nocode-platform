@@ -147,7 +147,7 @@ describe("a new project", () => {
     await expect
       .element(branch)
       .toHaveAccessibleDescription(
-        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production main : ils reçoivent le travail de dev quand vous le fusionnez dans ces branches, sur le dépôt distant.",
+        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production main : ils reçoivent le travail de dev par des demandes de fusion, dans l'outil ou sur le dépôt distant.",
       );
   });
 
@@ -158,7 +158,7 @@ describe("a new project", () => {
     await expect
       .element(branch)
       .toHaveAccessibleDescription(
-        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production trunk : ils reçoivent le travail de dev quand vous le fusionnez dans ces branches, sur le dépôt distant.",
+        "L'outil fait aussi la branche dev depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit staging et Production trunk : ils reçoivent le travail de dev par des demandes de fusion, dans l'outil ou sur le dépôt distant.",
       );
   });
 

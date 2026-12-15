@@ -258,7 +258,7 @@
   "new": {
     "fetchFrom": "Récupérer le dépôt {{host}}",
     "fetch": "Récupérer le dépôt",
-    "branchHint": "L'outil fait aussi la branche <code>{{dev}}</code> depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit <code>{{staging}}</code> et Production <code>{{production}}</code> : ils reçoivent le travail de <code>{{dev}}</code> quand vous le fusionnez dans ces branches, sur le dépôt distant.",
+    "branchHint": "L'outil fait aussi la branche <code>{{dev}}</code> depuis celle-ci : l'éditeur y travaille, Local et Dev la suivent. Staging suit <code>{{staging}}</code> et Production <code>{{production}}</code> : ils reçoivent le travail de <code>{{dev}}</code> par des demandes de fusion, dans l'outil ou sur le dépôt distant.",
     "inFolder": "<hidden>Dans le dossier </hidden>{{folder}}",
     "remote": "Dépôt distant <optional>(facultatif)</optional>",
     "tryAgain": "Réessayez, ou <settings>créez le dépôt plus tard dans les réglages du projet</settings>.",

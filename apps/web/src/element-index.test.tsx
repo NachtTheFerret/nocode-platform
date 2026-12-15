@@ -209,6 +209,61 @@ describe("the element index", () => {
   });
 });
 
+describe("the problems of the file shown", () => {
+  // The home of the editor alone said them, with no file open (test of 2026-12-15, K21).
+  it("says above a file what only its project knows, as long as no draft may have mended it (K21)", async () => {
+    index = indexed;
+    const said = /^ShipOrderWorkflow n'est dans les providers d'aucun module/;
+    const screen = await renderApp(`${editor}?path=${SHIP_ORDER}`);
+    await expect.element(screen.getByText(said), SOON).toBeVisible();
+    await screen.unmount();
+
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          drafts: [
+            {
+              path: "apps/api/src/orders/orders.module.ts",
+              kind: "added",
+              encoding: "utf-8",
+              base: HEAD,
+              baseSha: null,
+              updatedAt: "2026-12-14T10:00:00.000Z",
+              savedBy: null,
+              stale: false,
+              conflicted: false,
+            },
+          ],
+        }),
+      ),
+    );
+    const again = await renderApp(`${editor}?path=${SHIP_ORDER}`);
+    await expect
+      .element(again.getByRole("button", { name: "Changements · 1" }), SOON)
+      .toBeVisible();
+    await expect
+      .element(again.getByRole("heading", { name: "ship-order.workflow.ts", level: 1 }))
+      .toBeVisible();
+    await expect.element(again.getByText(said)).not.toBeInTheDocument();
+  });
+
+  it("says that a version kept beside its workflow is an older one (K25)", async () => {
+    const kept = "apps/api/src/orders/ship-order.v1.workflow.ts";
+    files[kept] = `@Workflow({ slug: "ship-order", version: 1, trigger: { type: "manual" } })
+export class ShipOrderWorkflowV1 {
+  async run() {}
+}
+`;
+    const screen = await renderApp(`${editor}?path=${kept}`);
+    await expect
+      .element(screen.getByText(/^Version 1, gardée pour les runs qui ont démarré avec elle/), SOON)
+      .toBeVisible();
+    delete files[kept];
+  });
+});
+
 describe("a workflow opened by its slug", () => {
   it("opens the file of the workflow in the editor, in place of the address that asked", async () => {
     index = indexed;

@@ -3037,6 +3037,60 @@ describe("the migration of the tables", () => {
     expect(posts).toBe(1);
   });
 
+  it("repairs two migrations drizzle-kit finds in conflict, where running it again never would (L1)", async () => {
+    resetDrafts();
+    const conflict = migration("failed", [
+      step("checkout", "passed"),
+      step("install", "passed"),
+      step(
+        "generate",
+        "failed",
+        " Conflicting migrations detected  Found 1 conflict across 2 migrations\n" +
+          "To apply this fix, run:\n  drizzle-kit generate --fix-conflicts\n",
+        1,
+      ),
+      step("commit", "skipped"),
+    ]);
+    let migrations = [conflict];
+    const sent: unknown[] = [];
+    worker.use(
+      ...jobsOf(() => migrations),
+      http.post("*/projects/:projectId/repository/migrations", async ({ request }) => {
+        sent.push(await request.json());
+        if (sent.length === 1) {
+          return HttpResponse.json(
+            { problem: "migrations_unreadable", message: "The history cannot be read" },
+            { status: 409 },
+          );
+        }
+        migrations = [migration("running", [step("checkout", "running")])];
+        return HttpResponse.json(migrations[0], { status: 202 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    const popup = await openBadge(
+      screen,
+      "Migrations en conflit : à remettre à la suite",
+      MIGRATION,
+    );
+    await expect
+      .element(popup.getByText(/^Deux branches fusionnées ont changé la même chose/))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
+
+    const repair = popup.getByRole("button", { name: "Réparer les migrations" });
+    await repair.click();
+    await expect
+      .element(popup.getByText(/^L'outil ne sait pas lire l'historique des migrations/))
+      .toBeVisible();
+    await repair.click();
+    await expect.element(popup.getByText(/^Migration de la base en cours/)).toBeVisible();
+    expect(sent).toEqual([
+      { branch: "main", repair: true },
+      { branch: "main", repair: true },
+    ]);
+  });
+
   it("says a migration with nothing to write, and one that failed otherwise", async () => {
     resetDrafts();
     let migrations = [

@@ -52,7 +52,7 @@ import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { environmentBinding } from "#src/projects/environment-key";
-import { ExecutorClient } from "#src/projects/executor-client";
+import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { FakeExecutor } from "#src/projects/executor.fixture";
 import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
@@ -7067,6 +7067,34 @@ describe("the checks of a project", () => {
       author: { name: "No-code tool", email: "nocode@localhost" },
       token: undefined,
     });
+  });
+
+  it("puts migrations in conflict in a row when asked, and passes the refusal on (test of 2026-12-15, L1)", async () => {
+    const { id } = await started();
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    const repair = (status: number) =>
+      api()
+        .post(`/projects/${id}/repository/migrations`)
+        .send({ branch: "main", repair: true })
+        .expect(status);
+    await repair(202);
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "main",
+      message: "chore: database migration",
+      author: { name: "No-code tool", email: "nocode@localhost" },
+      token: undefined,
+      repair: { message: "chore: put the migrations in a row" },
+    });
+
+    asked.mockRejectedValueOnce(
+      new ExecutorError(409, "migrations_unreadable", "The history cannot be read"),
+    );
+    expect((await repair(409)).body).toMatchObject({ problem: "migrations_unreadable" });
+
+    // On a protected branch the tool commits nothing, this neither.
+    await saveFixed(api, id, { name: "Production", protected: true });
+    expect((await repair(409)).body).toMatchObject({ problem: "branch_protected" });
   });
 
   it("lists what a migration it committed may do to the rows there (test of 2026-12-14, J33)", async () => {

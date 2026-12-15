@@ -797,7 +797,8 @@ export class DraftsService {
    * Writes the migration of a branch again, with the answers to what drizzle-kit asked: whether a
    * new table or column is one gone renamed, or a new one. Committed by the tool, then the checks
    * and Dev, which the executor runs after it, as after a commit that changed the tables. Not on a
-   * protected branch, which the tool commits nothing on.
+   * protected branch, which the tool commits nothing on. `repair` puts the migrations of two
+   * branches in a row first (test of 2026-12-15, L1).
    */
   async migrate(projectId: string, body: z.output<typeof startMigrationsSchema>) {
     await this.repositories.existing(projectId);
@@ -806,7 +807,10 @@ export class DraftsService {
       projectId,
       body.branch,
       migrationMessage(body.hints),
-      body.hints,
+      {
+        hints: body.hints,
+        ...(body.repair ? { repair: { message: "chore: put the migrations in a row" } } : {}),
+      },
     );
     this.checkAndDeploy(projectId, body.branch);
     return job;

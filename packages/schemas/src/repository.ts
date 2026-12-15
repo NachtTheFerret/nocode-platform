@@ -347,6 +347,8 @@ export const REPOSITORY_PROBLEMS = [
   "branch_in_request",
   /** The branch has commits no other branch has: deleted only when told so. */
   "branch_not_merged",
+  /** The history of the migrations is not as the tool knows it: it repairs none of it. */
+  "migrations_unreadable",
   /** The title of a commit does not follow the convention of the project. */
   "commit_convention",
   /** A file a draft would create is on the branch already, or has a draft. */
@@ -1020,6 +1022,11 @@ export const startChecksSchema = z.object({
 export const startMigrationsSchema = z.object({
   branch: branchNameSchema,
   hints: z.array(migrationHintSchema).max(200).default([]),
+  /**
+   * Puts the migrations of two branches in a row first, in a commit of its own: those drizzle-kit
+   * finds in conflict, and writes no other after. Their SQL does not change.
+   */
+  repair: z.boolean().default(false),
 });
 
 /** The lockfile of a branch written again: the registry did not answer the first time. */

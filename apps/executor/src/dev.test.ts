@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -1286,6 +1287,96 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
     // The checks of the branch do not show it.
     const { body: checks } = await call("get", `/v1/projects/${id}/jobs?kind=checks`).expect(200);
     expect(checks.jobs).toEqual([]);
+  });
+
+  describe("with a repair asked (test of 2026-12-15, L1)", () => {
+    const snapshot = (id: string, prevIds: string[], type: "base" | "diff" = "diff") =>
+      `${JSON.stringify(
+        {
+          type,
+          version: "9",
+          dialect: "postgres",
+          id,
+          prevIds,
+          footprints: [],
+          ...(type === "base" ? { ddl: [] } : { deltas: [] }),
+        },
+        null,
+        2,
+      )}\n`;
+    const path = (name: string) => `packages/db/migrations/${name}/snapshot.json`;
+    const author = { name: "Outil", email: "outil@nocode.local" };
+
+    /** A project whose branch has these snapshots, by migration. */
+    async function withHistory(snapshots: Record<string, string>) {
+      const { id, head } = await project();
+      const changes = Object.entries(snapshots).flatMap(([name, content]) => [
+        { path: path(name), content },
+        { path: `packages/db/migrations/${name}/migration.sql`, content: "SELECT 'notes';\n" },
+      ]);
+      const { body } = await call("post", `/v1/projects/${id}/commits`)
+        .send({ branch: "main", parent: head, message: "feat: tables", author, changes })
+        .expect(201);
+      return { id, head: body.commit as string };
+    }
+    const repair = (id: string, expected: number) =>
+      call("post", `/v1/projects/${id}/jobs`)
+        .send({
+          kind: "migrations",
+          branch: "main",
+          message: "chore: database migration",
+          author,
+          repair: { message: "chore: put the migrations in a row" },
+        })
+        .expect(expected);
+    const headOf = async (id: string) => {
+      const { body } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+      return body.branches.find((branch: { name: string }) => branch.name === "main").head;
+    };
+
+    it("puts the migrations of two branches in a row, in a commit of its own, then runs", async () => {
+      const { id, head } = await withHistory({
+        "0001_init": snapshot("init", ["00000000-0000-0000-0000-000000000000"], "base"),
+        "0002_one": snapshot("one", ["init"]),
+        "0003_two": snapshot("two", ["init"]),
+      });
+      const { body } = await repair(id, 202);
+      const repaired = await headOf(id);
+      expect(repaired).not.toBe(head);
+      const job = await ended(id, body.id);
+      expect(job).toMatchObject({ status: "passed", commit: repaired });
+
+      const read = async (name: string) =>
+        (
+          await call("get", `/v1/projects/${id}/file`)
+            .query({ branch: "main", path: path(name) })
+            .expect(200)
+        ).body.content;
+      expect(await read("0003_two")).toBe(snapshot("two", ["one"]));
+      expect(await read("0002_one")).toBe(snapshot("one", ["init"]));
+      const { stdout } = spawnSync(
+        "git",
+        ["-C", join(root, "migrations", id, "repo.git"), "log", "-1", "--format=%s%n%an", "main"],
+        { encoding: "utf8" },
+      );
+      expect(stdout).toBe("chore: put the migrations in a row\nOutil\n");
+
+      // Asked again: nothing to put in a row, no commit.
+      await ended(id, (await repair(id, 202)).body.id);
+      expect(await headOf(id)).toBe(repaired);
+    });
+
+    it("refuses a history it cannot read, with no job nor commit", async () => {
+      const { id, head } = await withHistory({
+        "0001_init": snapshot("init", ["00000000-0000-0000-0000-000000000000"], "base"),
+        "0002_one": snapshot("one", ["lost"]),
+      });
+      const { body } = await repair(id, 409);
+      expect(body).toMatchObject({ code: "migrations_unreadable", paths: [path("0002_one")] });
+      expect(await headOf(id)).toBe(head);
+      const { body: jobs } = await call("get", `/v1/projects/${id}/jobs?kind=migrations`);
+      expect(jobs.jobs).toEqual([]);
+    });
   });
 
   it("commits nothing when the migrations are already there", async () => {

@@ -92,6 +92,7 @@ const CODES = new Set<RepositoryProblem>([
   "up_to_date",
   "default_branch",
   "branch_not_merged",
+  "migrations_unreadable",
 ]);
 
 /** The problem the API reports for an answer of the executor other than 2xx. */
@@ -543,6 +544,8 @@ export class ExecutorClient {
       author: { name: string; email: string };
       token?: string | undefined;
       hints?: MigrationHint[];
+      /** Puts migrations in conflict in a row first, in a commit of its own. */
+      repair?: { message: string };
     },
   ) {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });

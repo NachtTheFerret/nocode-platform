@@ -60,6 +60,8 @@ export function repositoryRefusal(error: unknown) {
       return i18n.t("repository:refusal.requestBranch");
     case "branch_not_merged":
       return i18n.t("repository:refusal.notMerged");
+    case "migrations_unreadable":
+      return i18n.t("repository:refusal.migrationsUnreadable");
     case "remote_refused":
       return i18n.t("repository:refusal.remoteRefused");
     case "fork_request":

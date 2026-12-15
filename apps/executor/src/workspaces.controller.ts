@@ -315,6 +315,8 @@ const jobSchema = z.discriminatedUnion("kind", [
     token: z.string().min(1).max(4096).optional(),
     // The answers to drizzle-kit's questions, given to it as an argument: names only, checked.
     hints: z.array(hintSchema).max(200).optional(),
+    // Puts migrations in conflict in a row first, in a commit of its own with this message.
+    repair: z.object({ message: z.string().trim().min(1).max(10_000) }).optional(),
   }),
   // pnpm-lock.yaml written again from the manifests of the branch, committed by the author given.
   z.object({

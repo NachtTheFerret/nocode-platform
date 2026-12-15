@@ -76,8 +76,8 @@ jobs:
       - name: Full check (format, lint, typecheck, test and build)
         run: pnpm check
 
-  # Every page of the console in Chromium, WebKit and Firefox (apps/e2e/README.md): over an hour on
-  # one of these machines, so each of several runs its part of the tests.
+  # Every page of the console in Chromium, WebKit and Firefox (apps/e2e/README.md): about 32 minutes
+  # of tests on one of these machines, so each of several runs its part, in 4 to 7 minutes.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30

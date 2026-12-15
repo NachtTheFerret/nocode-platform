@@ -16,7 +16,7 @@ import { leftOut, PROJECTS } from "#tests/projects";
 export default defineConfig({
   testDir: "tests",
   globalSetup: "./global-setup.ts",
-  // No CI runs here: a stray test.only would skip the rest of the suite without a word.
+  // Off the CI too: a stray test.only would skip the rest of the suite without a word.
   forbidOnly: true,
   fullyParallel: true,
   reporter: [["list"], ["html", { open: "never" }]],

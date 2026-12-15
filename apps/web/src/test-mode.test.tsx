@@ -649,6 +649,33 @@ describe("the test mode of the editor", () => {
     await expect.element(screen.getByText("HTTP 201")).toBeVisible();
   });
 
+  // Under a request refused before it was sent, the green « HTTP 201 » of the one before read as its
+  // own (test of 2026-12-15, K20).
+  it("says an answer is of the request before once the request changes (K20)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByLabelText("Workflow").selectOptions("create-order");
+    const body = screen.getByLabelText("Corps (JSON)");
+    const example = JSON.stringify({ quantity: 2 }, null, 2);
+    await expect.element(body).toHaveValue(example);
+    const send = screen.getByRole("button", { name: "Envoyer la requête" });
+    await send.click();
+    const answer = screen.getByRole("region", { name: "Réponse de la route" });
+    await expect.element(answer.getByRole("status")).toMatchTextContent(/^HTTP 201 · \d+ ms$/);
+
+    await body.fill('{ "quantity": ');
+    await expect.element(send).toBeDisabled();
+    const before = screen.getByRole("region", { name: "Réponse à la requête d'avant" });
+    await expect
+      .element(before.getByRole("status"))
+      .toMatchTextContent(/^HTTP 201 · \d+ ms · à la requête d'avant$/);
+    expect(answer.query()).toBeNull();
+
+    // The same request again: its answer is its own.
+    await body.fill(example);
+    await expect.element(answer.getByRole("status")).toMatchTextContent(/^HTTP 201 · \d+ ms$/);
+  });
+
   // `:id` had no field: it was replaced by hand in the path, and sent as it was the API answered
   // 400 « id: Invalid UUID », with no word of the path (test of 2026-12-13, J34).
   it("asks each parameter of the path in a field of its own, and sends it in the path (J34)", async () => {

@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { DB } from "#src/database";
 import { apiClient, startApp } from "#src/testing";
-import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+import { operationOf, Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import {
   ENGINE,
   WORKFLOW_CATALOG,
@@ -93,6 +93,31 @@ class MovedWorkflow implements WorkflowRun {
   ],
 })
 class ProbeModule {}
+
+/** Documented in its decorator, as the editor writes it. */
+@Workflow({
+  slug: "probe-documented",
+  name: "Sonder",
+  description: "# Sonder\n\nRépond **tout de suite**.",
+  trigger: { type: "http" },
+  input: z.object({}),
+})
+class DocumentedWorkflow implements WorkflowRun {
+  async run() {}
+}
+
+describe("the operation of the route of a workflow", () => {
+  it("is the name and the documentation its decorator says, read there", () => {
+    expect(operationOf(DocumentedWorkflow)).toEqual({
+      summary: "Sonder",
+      description: "# Sonder\n\nRépond **tout de suite**.",
+    });
+  });
+
+  it("says nothing its decorator does not", () => {
+    expect(operationOf(GreetWorkflow)).toEqual({});
+  });
+});
 
 describe("the workflows of the modules of the app", () => {
   let app: INestApplication;

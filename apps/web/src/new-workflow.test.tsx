@@ -318,6 +318,38 @@ describe("a new workflow", () => {
     );
   });
 
+  it("has its route read its name and documentation in its decorator, where the project serves operationOf, and not elsewhere", async () => {
+    const DECORATOR = "apps/api/src/workflows/workflow.decorator.ts";
+    const create = async () => {
+      const screen = await renderApp(`${editor}?path=${CHECKOUT}`);
+      await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Prévenir le transporteur");
+      await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+      await dialog.getByRole("button", { name: "Créer" }).click();
+      await expect.element(dialog, SOON).not.toBeInTheDocument();
+      await screen.unmount();
+      return batches.at(-1)!.find((draft) => draft.path === CONTROLLER)!.content;
+    };
+
+    files[DECORATOR] = "export function operationOf(workflow: Type<WorkflowRun>) {}\n";
+    try {
+      const controller = await create();
+      expect(controller).toContain(
+        '@ApiOperation(operationOf(PrevenirLeTransporteurWorkflow))\n  @Post("/prevenir-le-transporteur")',
+      );
+      expect(controller).toContain(
+        'import { operationOf } from "#src/workflows/workflow.decorator";',
+      );
+    } finally {
+      delete files[DECORATOR];
+    }
+
+    // A project made before operationOf: no import of what it does not serve.
+    drafts.clear();
+    expect(await create()).not.toContain("ApiOperation");
+  });
+
   // A route of a resource (`/chantiers/:id/terminer`) was refused on Créer: its parameter had to be
   // written by hand in the workflow and its controller (test of 2026-12-13, J34).
   it("takes a parameter of its path as a field of its input, which its route reads in the path (J34)", async () => {

@@ -419,7 +419,7 @@ describe("generate", () => {
     expect(source).toContain("async run(input: Input)");
   });
 
-  it("gives a route its label and its documentation, and the decorator of its workflow the documentation", () => {
+  it("gives the decorator of a workflow its documentation, which its route reads there, not a copy", () => {
     const documents = boutique();
     const create = byId(documents.workflows, "create-order");
     create.label = "Créer une commande";
@@ -429,12 +429,16 @@ describe("generate", () => {
     const controller = contentOf(files, `${ORDERS}/orders.controller.ts`);
     const workflow = contentOf(files, `${ORDERS}/workflows/create-order.workflow.ts`);
 
-    expect(controller).toContain(
-      '@ApiOperation({ summary: "Créer une commande", description: "# Créer\\n\\nRéserve le **stock**, puis émet `order.created`." })',
-    );
     expect(workflow).toContain(
       'description: "# Créer\\n\\nRéserve le **stock**, puis émet `order.created`.",',
     );
+    // Read when the app starts: what the editor writes in the decorator reaches the OpenAPI.
+    expect(controller).toContain("@ApiOperation(operationOf(CreateOrderWorkflow))");
+    expect(controller).toContain(
+      'import { operationOf } from "#src/workflows/workflow.decorator";',
+    );
+    expect(controller).not.toContain("Réserve le **stock**");
+    expect(controller).not.toContain("Créer une commande");
   });
 
   it("files a workflow and the routes of a module under the path of that module", () => {
@@ -445,17 +449,6 @@ describe("generate", () => {
     expect(controller).toContain('@ApiTags("orders")\n@Controller()');
     // Its module is where its file is, and the NestJS module that declares it: the decorator names none.
     expect(ship).not.toContain("module:");
-  });
-
-  it("gives a route with neither label nor documentation no operation", () => {
-    const documents = boutique();
-    const create = byId(documents.workflows, "create-order");
-    delete create.label;
-    delete create.description;
-
-    const controller = contentOf(generate(documents).files, `${ORDERS}/orders.controller.ts`);
-
-    expect(controller).not.toContain("@ApiOperation");
   });
 
   it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {

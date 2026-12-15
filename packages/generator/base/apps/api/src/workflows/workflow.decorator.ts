@@ -1,4 +1,4 @@
-import { applyDecorators, Injectable } from "@nestjs/common";
+import { applyDecorators, Injectable, type Type } from "@nestjs/common";
 import { DiscoveryService } from "@nestjs/core";
 import type { EventDefinition, WorkflowTrigger } from "@repo/workflow";
 import type { z } from "zod";
@@ -59,6 +59,24 @@ export const WorkflowMetadata = DiscoveryService.createDecorator<WorkflowOptions
  */
 export function Workflow(options: WorkflowOptions) {
   return applyDecorators(Injectable(), WorkflowMetadata(options));
+}
+
+/**
+ * The label and the documentation of the route of a workflow, as its decorator says them when the
+ * app starts: `@ApiOperation(operationOf(CreateOrderWorkflow))`. Read there, not copied into the
+ * controller, so that what the editor writes in the decorator reaches the OpenAPI of the route.
+ */
+export function operationOf(workflow: Type<WorkflowRun>): {
+  summary?: string;
+  description?: string;
+} {
+  const options = Reflect.getMetadata(WorkflowMetadata.KEY, workflow) as
+    | WorkflowOptions
+    | undefined;
+  return {
+    ...(options?.name === undefined ? {} : { summary: options.name }),
+    ...(options?.description === undefined ? {} : { description: options.description }),
+  };
 }
 
 /** The events a module declares, with `WorkflowsModule.forFeature`. */

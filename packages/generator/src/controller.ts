@@ -188,14 +188,11 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
     const merged: string[] = [];
     const decorators: string[] = [];
 
-    // What the route is for, in its OpenAPI: its label in a line, its documentation under it.
-    const operation = [
-      ...(workflow.label ? [`summary: ${json(workflow.label)}`] : []),
-      ...(workflow.description ? [`description: ${json(workflow.description)}`] : []),
-    ];
-    if (operation.length > 0) {
-      decorators.push(`@${swagger("ApiOperation")}({ ${operation.join(", ")} })`);
-    }
+    // What the route is for, in its OpenAPI: its label in a line, its documentation under it,
+    // read in the decorator of its workflow when the app starts, where the editor changes them.
+    decorators.push(
+      `@${swagger("ApiOperation")}(${imports.add("#src/workflows/workflow.decorator", "operationOf")}(${workflowName}))`,
+    );
 
     function parameter(decorator: string, variable: string, suffix: string, schema: string) {
       const id = `${camel}${suffix}`;

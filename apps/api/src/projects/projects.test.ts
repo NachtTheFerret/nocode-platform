@@ -9710,6 +9710,8 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     const refused = answered(await merge(41), 409);
     expect(refused.problem).toBe("host_refused");
     expect(refused.message).toContain("Merge commits are not allowed on this repository.");
+    // GitHub's own words, apart, for the console to show as they are.
+    expect(refused.said).toBe("Merge commits are not allowed on this repository.");
     expect(remote().branches.get("main")).toBe(main);
     expect(pulls[0]!.state).toBe("open");
 
@@ -9746,6 +9748,7 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
     expect(forbidden.body).toMatchObject({
       problem: "host_forbidden",
       message: "GitHub refused the request: Resource not accessible by personal access token",
+      said: "Resource not accessible by personal access token",
     });
     forced = undefined;
     reachable = false;

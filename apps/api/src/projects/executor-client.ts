@@ -37,6 +37,8 @@ export class ExecutorError extends Error {
     message: string,
     /** The files a merge conflicts in. */
     readonly paths?: string[],
+    /** What a host said when it refused, in its own words: the console shows them as they are. */
+    readonly said?: string,
   ) {
     super(message);
     this.name = "ExecutorError";
@@ -57,6 +59,7 @@ export class ExecutorErrorFilter implements ExceptionFilter {
       problem: error.problem,
       message: error.message,
       ...(error.paths ? { paths: error.paths } : {}),
+      ...(error.said ? { said: error.said } : {}),
     });
   }
 }

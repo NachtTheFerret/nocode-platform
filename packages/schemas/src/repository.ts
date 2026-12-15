@@ -319,6 +319,11 @@ export const repositoryErrorSchema = z.object({
   message: z.string(),
   /** The files a merge conflicts in (`merge_conflict`). */
   paths: z.array(z.string()).optional(),
+  /**
+   * What the host said when it refused (`host_forbidden`, `host_refused`), in its own words, to be
+   * shown as they are (ADR 0029).
+   */
+  said: z.string().optional(),
 });
 
 export type Repository = z.infer<typeof repositorySchema>;

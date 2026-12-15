@@ -186,7 +186,6 @@
     "version": "la version de l'outil",
     "ofProject": "{{branch}} (votre version)",
     "ofTool": "La version de l'outil aujourd'hui",
-    "lockfile": "Des paquets changent de version : après l'ouverture de la demande, lancez « pnpm install » sur sa branche et commitez pnpm-lock.yaml. Sans cela, ses vérifications échouent.",
     "save": "Ouvrir la demande de fusion",
     "saving": "Ouverture…",
     "moved": "{{branch}} a changé entre-temps : la comparaison est refaite. Vos choix tiennent pour les fichiers restés les mêmes ; vérifiez les autres.",

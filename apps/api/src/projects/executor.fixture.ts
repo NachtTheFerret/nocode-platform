@@ -59,6 +59,7 @@ const STEPS = {
   checks: ["checkout", "install", "checks"],
   dev: ["checkout", "install", "build", "database", "migrate", "start"],
   migrations: ["checkout", "install", "generate", "commit"],
+  lockfile: ["checkout", "lock", "commit"],
 } satisfies Record<Job["kind"], Job["steps"][number]["name"][]>;
 
 /**
@@ -1104,6 +1105,22 @@ export class FakeExecutor implements Public<ExecutorClient> {
     // As the real one: the answers it runs drizzle-kit with, on the job.
     if (input.hints) job.hints = input.hints;
     return job;
+  }
+
+  async startLockfile(
+    projectId: string,
+    input: {
+      branch: string;
+      message: string;
+      author: { name: string; email: string };
+      token?: string | undefined;
+    },
+  ) {
+    this.record("startLockfile", projectId, input.token);
+    if (this.workspace(projectId).branches.get(input.branch) === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${input.branch}`);
+    }
+    return this.queue(projectId, "lockfile", input.branch);
   }
 
   async describeDev(projectId: string): Promise<ExecutorDev> {

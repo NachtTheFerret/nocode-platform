@@ -23,6 +23,7 @@ import {
   readRepositoryFile,
   saveDraft,
   startChecks,
+  startLockfile,
   startMigrations,
   useListDrafts,
   useListJobs,
@@ -47,9 +48,26 @@ import { withValueForRows } from "#src/lib/migration-values";
 import { cn } from "#src/lib/utils";
 
 export const STEP_NAMES = wordsOf<Job["steps"][number]["name"]>(
-  ["checkout", "install", "checks", "build", "database", "migrate", "start", "generate", "commit"],
+  [
+    "checkout",
+    "install",
+    "checks",
+    "build",
+    "database",
+    "migrate",
+    "start",
+    "generate",
+    "lock",
+    "commit",
+  ],
   (step) => i18n.t(`checks:steps.${step}`),
 );
+
+/** A step of a job in words: what is committed is not the same for each kind of job. */
+const stepName = (job: Job, step: Job["steps"][number]["name"]) =>
+  job.kind === "lockfile" && step === "commit"
+    ? i18n.t("checks:packages.commit")
+    : STEP_NAMES[step];
 
 const STEP_STATES = wordsOf<Job["steps"][number]["status"]>(
   ["pending", "running", "passed", "failed", "skipped"],
@@ -88,7 +106,7 @@ function failedText(job: Job) {
 /** The step a job failed at, as a sentence ends with it. */
 function failedStepOf(job: Job) {
   const failed = job.steps.find((step) => step.status === "failed");
-  return failed && STEP_NAMES[failed.name].toLowerCase();
+  return failed && stepName(job, failed.name).toLowerCase();
 }
 
 /** A job that has not ended yet: its page reads it again. */
@@ -145,7 +163,7 @@ export function JobDialog({
                 t={t}
                 i18nKey={step.exitCode ? "job.stepWithCode" : "job.step"}
                 values={{
-                  step: STEP_NAMES[step.name],
+                  step: stepName(job, step.name),
                   state: STEP_STATES[step.status],
                   code: String(step.exitCode),
                 }}
@@ -232,7 +250,10 @@ function JobBadge({
 
 /** The step a job is at, as a sentence ends with it. */
 const stepAt = (job: Job) =>
-  STEP_NAMES[job.steps.find((step) => step.status === "running")?.name ?? "checkout"].toLowerCase();
+  stepName(
+    job,
+    job.steps.find((step) => step.status === "running")?.name ?? "checkout",
+  ).toLowerCase();
 
 /**
  * The checks of the branch, the CI of the tool (ADR 0019), in the header of the editor: the
@@ -725,6 +746,115 @@ export function migrationRefusal(job: Job) {
   }
   return [...generate.output.matchAll(/Rename or create\s+\S+\s+(.+?)\s{2,}(\S+)/g)].map(
     ([, kind, entity]) => thingNamed(kind!, schemaName([entity!])),
+  );
+}
+
+/**
+ * The lockfile of the branch, which the tool writes and commits after a commit that changed a
+ * package.json, in the header of the editor while it is written and when it could not be: until it
+ * is, every install refuses the branch, its checks and Dev with it, and what they say of it sends
+ * to a terminal. Nothing once it is written.
+ */
+export function LockfileStatus({ projectId, branch }: { projectId: string; branch: string }) {
+  const { t } = useTranslation("checks");
+  const jobs = useListJobs(
+    projectId,
+    { branch, kind: "lockfile" },
+    {
+      query: {
+        refetchInterval: (query) => (running(query.state.data?.jobs[0]) ? 2000 : false),
+      },
+    },
+  );
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const latest = jobs.data?.jobs[0];
+  // A read that fails says nothing: the checks beside read the same route, and say it.
+  if (latest === undefined || latest.status === "passed") return null;
+
+  const runAgain = async () => {
+    setFailure(undefined);
+    setStarting(true);
+    try {
+      await startLockfile(projectId, { branch });
+      await queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
+    } catch (error) {
+      setFailure(repositoryRefusal(error));
+    } finally {
+      setStarting(false);
+    }
+  };
+  const busy = running(latest);
+  const message = busy ? t("packages.runningAt", { step: stepAt(latest) }) : t("packages.outdated");
+  return (
+    <>
+      <JobBadge
+        tone={busy ? "neutral" : "danger"}
+        icon={
+          busy ? <LoaderCircle aria-hidden className="animate-spin" /> : <CircleX aria-hidden />
+        }
+        word={busy ? t("packages.running") : t("packages.failed")}
+        message={message}
+        label={t("packages.ofBranch", { branch })}
+        open={shown}
+        onOpenChange={setShown}
+        trigger={trigger}
+        className="w-80"
+      >
+        <p>{message}</p>
+        {!busy && <p className="text-muted-foreground">{t("packages.why")}</p>}
+        <div className="flex gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-1.5 text-xs"
+            aria-label={t("packages.details")}
+            onClick={() => {
+              setShown(false);
+              setOpen(true);
+            }}
+          >
+            {t("details")}
+          </Button>
+          {!busy && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-xs"
+              aria-label={t("packages.runAgain")}
+              disabled={starting}
+              onClick={() => void runAgain()}
+            >
+              <Play aria-hidden /> {t("runAgain")}
+            </Button>
+          )}
+        </div>
+        {failure !== undefined && <p className="text-destructive">{failure}</p>}
+      </JobBadge>
+      {busy && (
+        <span role="status" className="sr-only">
+          {message}
+        </span>
+      )}
+      <JobDialog
+        job={latest}
+        open={open}
+        onOpenChange={setOpen}
+        finalFocus={trigger}
+        title={
+          <Trans
+            t={t}
+            i18nKey="packages.ofCode"
+            values={{ branch }}
+            components={{ code: <code className="font-mono" /> }}
+          />
+        }
+      />
+    </>
   );
 }
 

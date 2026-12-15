@@ -558,6 +558,20 @@ export class RepositoryService {
     });
   }
 
+  /**
+   * Writes the lockfile of a branch from its manifests, and commits it by the tool, in the
+   * background: every install of the executor refuses a branch whose lockfile is behind.
+   */
+  async startLockfile(projectId: string, branch: string, message: string) {
+    const row = await this.existing(projectId);
+    return this.executor.startLockfile(projectId, {
+      branch,
+      message,
+      author: PLATFORM_AUTHOR,
+      token: this.token(row),
+    });
+  }
+
   async createBranch(projectId: string, body: z.output<typeof newBranchSchema>) {
     const row = await this.existing(projectId);
     return this.executor.createBranch(projectId, { ...body, token: this.token(row) });

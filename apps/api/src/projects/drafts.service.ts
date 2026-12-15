@@ -16,6 +16,7 @@ import {
   type saveDraftSchema,
   type saveDraftsSchema,
   type startChecksSchema,
+  type startLockfileSchema,
   type startMigrationsSchema,
 } from "@repo/schemas";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -807,11 +808,32 @@ export class DraftsService {
       migrationMessage(body.hints),
       body.hints,
     );
-    inBackground(this.logger, `Checks of ${projectId} on ${body.branch} not started`, () =>
-      this.executor.startChecks(projectId, body.branch),
-    );
-    this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
+    this.checkAndDeploy(projectId, body.branch);
     return job;
+  }
+
+  /**
+   * Writes the lockfile of a branch again, after a registry that did not answer, then its checks and
+   * Dev, as after the commit that asked for it. Not on a protected branch either.
+   */
+  async lock(projectId: string, { branch }: z.output<typeof startLockfileSchema>) {
+    await this.repositories.existing(projectId);
+    await this.branchCommits.refuseProtected(projectId, branch);
+    const job = await this.repositories.startLockfile(
+      projectId,
+      branch,
+      "chore: versions des paquets",
+    );
+    this.checkAndDeploy(projectId, branch);
+    return job;
+  }
+
+  /** The checks of a branch and Dev, after a job that commits on it: the executor runs them next. */
+  private checkAndDeploy(projectId: string, branch: string) {
+    inBackground(this.logger, `Checks of ${projectId} on ${branch} not started`, () =>
+      this.executor.startChecks(projectId, branch),
+    );
+    this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch }));
   }
 }
 

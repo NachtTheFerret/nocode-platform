@@ -54,9 +54,9 @@ texte.
 
 ## Conséquences
 
-- **Le fichier de verrouillage** (`pnpm-lock.yaml`) n'est pas refait par l'outil : quand des paquets
-  changent, la fenêtre dit de lancer `pnpm install` sur la branche, et de commiter le verrou. Le refaire
-  demanderait d'installer avant tout commit, ce que l'exécuteur ne fait qu'aux vérifications.
+- **Le fichier de verrouillage** (`pnpm-lock.yaml`) suit les paquets : comme après tout commit de
+  l'outil qui change un `package.json`, l'exécuteur le refait sur la branche de la mise à jour et le
+  commite, avant ses vérifications.
 - **Une migration** des tables du moteur est écrite comme après tout commit qui change une table.
 - **Une application ajoutée après la dernière mise à jour** n'a pas de base à elle. Elle est déduite
   d'une application qui y était : deux changements de l'outil aux mêmes lignes peuvent donner un faux

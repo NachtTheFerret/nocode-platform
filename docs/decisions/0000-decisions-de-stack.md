@@ -1,6 +1,6 @@
 # Template monorepo — décisions de stack
 
-Nov 2, 2026 · @Wilfried Mainvielle
+Nov 2, 2026
 
 Le document de départ. Les ADR suivants en précisent ou en remplacent des points (scripts sans
 `tsx`, infra en CI, services des fonctionnalités, mises à jour par `pnpm features`) : en cas

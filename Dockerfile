@@ -67,6 +67,7 @@ COPY --from=build /prod/executor/package.json /app/executor/
 COPY --from=build /prod/executor/node_modules /app/executor/node_modules
 COPY --from=build /repo/apps/executor/dist /app/executor/dist
 COPY --from=build /repo/apps/web/dist /srv
+COPY LICENSE LICENSING.md /app/
 COPY apps/web/Caddyfile /etc/caddy/Caddyfile
 # Node runs the supervisor as it is: it has no dependency.
 COPY apps/supervisor/package.json /app/supervisor/

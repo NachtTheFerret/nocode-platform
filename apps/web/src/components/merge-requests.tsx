@@ -607,6 +607,7 @@ const METHODS: Record<NonNullable<MergeRequest["merge"]>["method"], (target: str
   fast_forward: (target) => `${target} a avancé jusqu'à la source`,
   merge_commit: () => "un commit de fusion",
   created: (target) => `la branche ${target} a été créée à son commit`,
+  host: () => "par son hébergeur",
 };
 
 function MergeRequestDetails({

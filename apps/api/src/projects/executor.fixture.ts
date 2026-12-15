@@ -570,6 +570,39 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
+  /**
+   * A merge commit the host of `url` makes (ADR 0029: GitHub's « Merge pull request »), as the
+   * tool's own: on the remote's target alone, which a fetch then takes.
+   */
+  hostMergeCommit(projectId: string, url: string, source: string, target: string, subject: string) {
+    const workspace = this.workspace(projectId);
+    const remote = this.remotes.get(url)!;
+    const sourceHead = remote.branches.get(source)!;
+    const targetHead = remote.branches.get(target)!;
+    const merge = this.mergeOf(workspace, sourceHead, targetHead);
+    if (merge.state !== "merge" && merge.state !== "fast_forward") {
+      throw new Error(`No merge commit of branches in state ${merge.state}`);
+    }
+    const commit = sha();
+    workspace.trees.set(
+      commit,
+      merge.state === "merge" ? merge.tree : (workspace.trees.get(sourceHead) ?? new Map()),
+    );
+    this.history.set(commit, {
+      parents: [targetHead, sourceHead],
+      subject,
+      author: { name: "GitHub", email: "noreply@github.com" },
+      date: new Date().toISOString(),
+    });
+    remote.branches.set(target, commit);
+    return commit;
+  }
+
+  /** Whether `commit` reaches `ancestor`: what a host reads to see a request merged. */
+  reaches(commit: string, ancestor: string) {
+    return this.ancestors(commit).includes(ancestor);
+  }
+
   /** The jobs started, by project, the latest first: queued, as the real one returns them. */
   readonly jobsOf = new Map<string, Job[]>();
 

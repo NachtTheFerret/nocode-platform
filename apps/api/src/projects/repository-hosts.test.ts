@@ -18,6 +18,20 @@ describe("the calls of the platform to a host", () => {
     } else if (request.url === "/large") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ version: "x".repeat(100 * 1024) }));
+    } else if (request.url === "/echo") {
+      // What it was sent, given back: the method, the type and the body.
+      let body = "";
+      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      request.on("end", () => {
+        response.writeHead(201, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            method: request.method,
+            type: request.headers["content-type"],
+            body: JSON.parse(body),
+          }),
+        );
+      });
     } else if (request.url === "/api/v1/version") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ version: "1.25.1" }));
@@ -48,6 +62,25 @@ describe("the calls of the platform to a host", () => {
   afterAll(async () => {
     await Promise.all(clients.map((client) => client.onApplicationShutdown()));
     server.close();
+  });
+
+  it("sends a call with its method and a JSON body, and reads an answer up to the size asked", async () => {
+    const client = clientOf("any");
+    const echoed = await client.send(
+      "POST",
+      new URL("/echo", origin),
+      { authorization: "Bearer jeton" },
+      { title: "Les commandes" },
+    );
+    expect(echoed.status).toBe(201);
+    expect(JSON.parse(echoed.text!)).toEqual({
+      method: "POST",
+      type: "application/json",
+      body: { title: "Les commandes" },
+    });
+    // Over the 64 KiB of a version, within the size a list of requests is given.
+    const large = await client.send("GET", new URL("/large", origin), {}, undefined, 1024 * 1024);
+    expect(large.text?.length).toBeGreaterThan(100 * 1024);
   });
 
   it("follows no redirect, and reads no answer over 64 KiB", async () => {

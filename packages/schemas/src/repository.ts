@@ -298,6 +298,17 @@ export const REPOSITORY_PROBLEMS = [
   "merge_request_closed",
   /** The host of the repository has merge requests of its own, which the tool does not keep. */
   "host_requests",
+  /**
+   * The host refused the token its requests: a token that may push but not open or merge them, a
+   * limit of calls reached, a repository it does not show to this token.
+   */
+  "host_forbidden",
+  /** The host refused to open or merge a request: its message, as it gave it. */
+  "host_refused",
+  /** The host has no target branch: a request into it waits until it is made. */
+  "target_absent",
+  /** A request from a branch of another repository (a fork): the tool has not its branch. */
+  "fork_request",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);
@@ -988,14 +999,19 @@ export const mergeRequestSchema = z.object({
   createdAt: datetime,
   mergedAt: datetime.nullable(),
   closedAt: datetime.nullable(),
-  /** Who merged it, and how its target moved; null until it is merged. */
+  /**
+   * Who merged it, and how its target moved; null until it is merged. `host`: merged by its host,
+   * by a button of its own, which may squash or rebase. A login there has no e-mail.
+   */
   merge: z
     .object({
       by: z.object({ name: z.string(), email: z.string() }),
       commit: z.string(),
-      method: z.enum(["fast_forward", "merge_commit", "created"]),
+      method: z.enum(["fast_forward", "merge_commit", "created", "host"]),
     })
     .nullable(),
+  /** Its page at its host, for a request the host keeps. */
+  url: z.string().optional(),
 });
 
 /** The open ones first, then the others, each the newest first. */

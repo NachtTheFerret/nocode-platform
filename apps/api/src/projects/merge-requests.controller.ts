@@ -60,12 +60,22 @@ const OnTheRequests = (withNumber = false) =>
       description: "The executor does not answer, or refuses the platform",
       standardSchema: error,
     }),
+    ApiConflictResponse({
+      description:
+        "The host keeps requests the tool does not mirror yet, or the request is closed or comes from a fork",
+      standardSchema: error,
+    }),
+    ApiBadGatewayResponse({
+      description: "The host of the remote refused the token or the call, or could not be asked",
+      standardSchema: error,
+    }),
   );
 
 /**
- * The merge requests the tool keeps (ADR 0029): of a project without a remote, or whose remote is
- * a git server with none. A request brings a branch into another; a promotion is one, from the
- * branch of an environment to that of the next.
+ * The merge requests of a project (ADR 0029): kept by the tool for a project without a remote, or
+ * whose remote is a git server with none; GitHub's pull requests for a repository there. A request
+ * brings a branch into another; a promotion is one, from the branch of an environment to that of
+ * the next.
  */
 @ApiTags("projects")
 @UseFilters(ExecutorErrorFilter)

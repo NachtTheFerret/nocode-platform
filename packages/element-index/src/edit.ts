@@ -166,7 +166,12 @@ export type WorkflowEdit =
   | { kind: "workflow-name"; workflow: number; name: string }
   | { kind: "workflow-description"; workflow: number; description: string }
   | { kind: "workflow-rollback"; workflow: number; rollbackOnFailure: boolean }
-  | { kind: "workflow-event"; workflow: number; event: Imported };
+  | { kind: "workflow-event"; workflow: number; event: Imported }
+  /**
+   * An event its code emits or waits for, added to what its decorator declares (K21), after those
+   * there. Refused when the list is written otherwise than as one of events.
+   */
+  | { kind: "workflow-declares"; workflow: number; field: "emits" | "waits"; event: string };
 
 /**
  * A value as the editor gives it (V3-valeur): a reference to a name the code has where the value
@@ -342,6 +347,7 @@ function make(writer: Writer, edit: Edit) {
     case "workflow-description":
     case "workflow-rollback":
     case "workflow-event":
+    case "workflow-declares":
       editWorkflowSetting(writer, edit);
       break;
     case "constraints":

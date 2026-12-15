@@ -131,6 +131,31 @@ describe("what a workflow's decorator declares it emits and waits for", () => {
     expect(removed).toContain('@Workflow({ slug: "pay-order", trigger: { type: "manual" } })');
   });
 
+  it("declares an event the code has and its decorator lacks, when asked (K21)", () => {
+    const declare = { kind: "workflow-declares", workflow: 0 } as const;
+    const emits = edited(PAY_ORDER, { ...declare, field: "emits", event: "order.paid" });
+    expect(emits).toContain('trigger: { type: "manual" }, emits: ["order.paid"] })');
+    // After those there, each as it is written.
+    const beside = edited(
+      PAY_ORDER.replace(
+        'trigger: { type: "manual" } })',
+        'trigger: { type: "manual" }, waits: [orderLostEvent.name, "order.sent"] })',
+      ),
+      { ...declare, field: "waits", event: "order.delivered" },
+    );
+    expect(beside).toContain('waits: [orderLostEvent.name, "order.sent", "order.delivered"] })');
+    const inCode = PAY_ORDER.replace(
+      'trigger: { type: "manual" } })',
+      'trigger: { type: "manual" }, emits: EMITTED })',
+    );
+    expect(
+      editWorkflow(PATH, inCode, { ...declare, field: "emits", event: "order.paid" }, elements),
+    ).toEqual({
+      refused:
+        "Ce que ce workflow déclare dans emits est écrit en code : ajoutez-y order.paid dans la vue Code.",
+    });
+  });
+
   it("leaves a declaration written in code, and one it cannot name, as they are", () => {
     const inCode = PAY_ORDER.replace(
       'trigger: { type: "manual" } })',

@@ -18,6 +18,7 @@ import {
   closeMergeRequest,
   createMergeRequest,
   createRepositoryBranch,
+  getCheckMergeRequestMigrationsQueryKey,
   getCompareMergeRequestQueryKey,
   getGetMergeRequestQueryKey,
   getGetRepositoryQueryKey,
@@ -25,6 +26,7 @@ import {
   getListJobsQueryKey,
   mergeMergeRequest,
   startChecks,
+  useCheckMergeRequestMigrations,
   useCompareMergeRequest,
   useGetMergeRequest,
   useGetRepository,
@@ -36,6 +38,7 @@ import type {
   BranchComparison,
   Job,
   MergeRequest,
+  MigrationCheck,
   Project,
   Repository,
 } from "#src/api/generated/api.schemas";
@@ -821,11 +824,18 @@ function OpenRequest({
   const host = hostName ?? "l'hébergeur";
   const read = comparison.data;
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
+  const migrations = useMigrationCheck(project, request, read);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         {read !== undefined && MERGEABLE.has(read.state) ? (
-          <MergeButton project={project} request={request} comparison={read} checks={checks.job} />
+          <MergeButton
+            project={project}
+            request={request}
+            comparison={read}
+            checks={checks.job}
+            migrations={migrations.data}
+          />
         ) : (
           <Button disabled>
             <GitMerge aria-hidden /> Fusionner
@@ -864,13 +874,21 @@ function OpenRequest({
                   ))}
                 </ul>
               )}
+              {migrations.data !== undefined && (
+                <FailingMigration check={migrations.data} target={request.target} />
+              )}
             </div>
             <PageTabs
               label="Ce que la fusion apporte"
               value={tab}
               onChange={onTab}
               tabs={[
-                ...comparisonTabs(project, compared, compared.source.name),
+                ...comparisonTabs(
+                  project,
+                  compared,
+                  compared.source.name,
+                  <MigrationCheckLine query={migrations} target={request.target} />,
+                ),
                 {
                   value: "checks",
                   label: "Vérifications",
@@ -1152,11 +1170,15 @@ const FILE_STATUS: Record<BranchComparison["files"]["items"][number]["status"], 
   renamed: "Renommé",
 };
 
-/** What a merge brings, or brought. `branch`: the one that has its files, where they open. */
+/**
+ * What a merge brings, or brought. `branch`: the one that has its files, where they open.
+ * `migrationCheck`: what is known of its migrations, above them.
+ */
 function comparisonTabs(
   project: Project,
   compared: BranchComparison,
   branch: string,
+  migrationCheck?: ReactNode,
 ): PageTab<MergeRequestTab>[] {
   return [
     {
@@ -1217,32 +1239,35 @@ function comparisonTabs(
         compared.migrations.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucune migration que la cible n'ait pas.</p>
         ) : (
-          <ul className="flex flex-col divide-y rounded-xl border bg-card">
-            {compared.migrations.map((migration) => (
-              <li key={migration.path} className="flex flex-col gap-1 px-4 py-2.5 text-sm">
-                <Link
-                  {...projectEditorLink(project.slug, { branch, path: migration.path })}
-                  className={cn("font-mono break-all", textLink)}
-                >
-                  {migration.path}
-                </Link>
-                {migration.unread === true && (
-                  <p className="text-muted-foreground">
-                    Trop grande pour être lue : ouvrez-la avant de fusionner.
-                  </p>
-                )}
-                {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
-                {migration.unread !== true && (
-                  <MigrationSql
-                    project={project}
-                    compared={compared}
-                    branch={branch}
-                    path={migration.path}
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
+          <>
+            {migrationCheck}
+            <ul className="flex flex-col divide-y rounded-xl border bg-card">
+              {compared.migrations.map((migration) => (
+                <li key={migration.path} className="flex flex-col gap-1 px-4 py-2.5 text-sm">
+                  <Link
+                    {...projectEditorLink(project.slug, { branch, path: migration.path })}
+                    className={cn("font-mono break-all", textLink)}
+                  >
+                    {migration.path}
+                  </Link>
+                  {migration.unread === true && (
+                    <p className="text-muted-foreground">
+                      Trop grande pour être lue : ouvrez-la avant de fusionner.
+                    </p>
+                  )}
+                  {migration.warnings.length > 0 && <Warnings warnings={migration.warnings} />}
+                  {migration.unread !== true && (
+                    <MigrationSql
+                      project={project}
+                      compared={compared}
+                      branch={branch}
+                      path={migration.path}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
         ),
     },
   ];
@@ -1288,6 +1313,88 @@ function MigrationSql({
       {file.data.content?.trimEnd()}
     </pre>
   );
+}
+
+/**
+ * Whether the migrations of a request apply once merged (K29): replayed by the server on an empty
+ * database, for a merge that brings some and can be made. Never the reason a merge is refused.
+ */
+function useMigrationCheck(project: Project, request: MergeRequest, compared?: BranchComparison) {
+  return useCheckMergeRequestMigrations(project.id, request.number, {
+    query: {
+      enabled:
+        compared !== undefined && MERGEABLE.has(compared.state) && compared.migrations.length > 0,
+      // Of the two commits compared: a branch that moved is checked again.
+      queryKey: [
+        ...getCheckMergeRequestMigrationsQueryKey(project.id, request.number),
+        compared?.source.head,
+        compared?.target.head,
+      ],
+      // Seconds of work, and an executor with no Postgres for Dev answers the same each time.
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+  });
+}
+
+/** The migration that will not apply, if the replay found one: before the merge, and as it is made. */
+function FailingMigration({ check, target }: { check: MigrationCheck; target: string }) {
+  if (check.state !== "failed") return null;
+  const path = <code className="font-mono break-all">{check.path}</code>;
+  return check.on === "new" ? (
+    <p className="text-sm text-destructive">
+      La migration {path} s'applique à la base de {target}, mais pas à une base neuve, où les dates
+      les rangent autrement : « {check.message} ». Corrigez-la sur la source avant de fusionner.
+    </p>
+  ) : (
+    <p className="text-sm text-destructive">
+      La migration {path} ne s'appliquera pas à la base de {target} : « {check.message} ».
+      Corrigez-la sur la source avant de fusionner : le déploiement échouerait.
+    </p>
+  );
+}
+
+/** What the replay of the migrations of a request said, above their list. */
+function MigrationCheckLine({
+  query,
+  target,
+}: {
+  query: ReturnType<typeof useMigrationCheck>;
+  target: string;
+}) {
+  const check = query.data;
+  if (check === undefined) {
+    if (query.isError) {
+      return (
+        <p className="text-sm text-muted-foreground">
+          Elles n'ont pas pu être vérifiées. {repositoryRefusal(query.error)}
+        </p>
+      );
+    }
+    return query.fetchStatus === "idle" ? null : (
+      <p role="status" className="text-sm text-muted-foreground">
+        Rejeu sur une base vide…
+      </p>
+    );
+  }
+  switch (check.state) {
+    case "passed":
+      return (
+        <p className="text-sm">
+          Rejouées sur une base vide après celles de {target}, elles s'appliquent toutes.
+        </p>
+      );
+    case "unknown":
+      return (
+        <p className="text-sm text-muted-foreground">
+          Elles n'ont pas pu être vérifiées : le rejeu s'arrête à{" "}
+          <code className="font-mono break-all">{check.path}</code>, « {check.message} ».
+        </p>
+      );
+    default:
+      // A failure is said above the tabs; none to check leaves their list empty.
+      return null;
+  }
 }
 
 type Warning = BranchComparison["migrations"][number]["warnings"][number];
@@ -1351,12 +1458,15 @@ function MergeButton({
   request,
   comparison,
   checks,
+  migrations,
 }: {
   project: Project;
   request: MergeRequest;
   comparison: BranchComparison;
   /** The checks of the head of the source, if they ran. */
   checks: Job | undefined;
+  /** What the replay of its migrations said, once it did. */
+  migrations: MigrationCheck | undefined;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
@@ -1458,6 +1568,9 @@ function MergeButton({
               Les vérifications de {request.source} échouent sur ce commit : voyez l'onglet
               Vérifications.
             </p>
+          )}
+          {migrations !== undefined && (
+            <FailingMigration check={migrations} target={request.target} />
           )}
           {(warnings.length > 0 || unread.length > 0) && (
             <div className="flex flex-col gap-1 text-sm">

@@ -477,8 +477,9 @@ accepté de le dire ainsi.
   (`select({ id: ordersTable.id })`), dans l'ordre de la table ; « Tout » revient à `select()`.
   Une lecture garde un champ au moins : « Aucun » décoche tout sans rien écrire, jusqu'à ce qu'on
   en coche un. Des colonnes écrites autrement (sous un autre nom, calculées, étalées) restent à la
-  vue Code. Ce que rend une écriture (`returning({ … })`) n'a pas encore ses cases : elles
-  viennent ensuite.
+  vue Code. Une écriture qui rend ses lignes (`returning()`) a de même ses « Champs rendus » :
+  toutes par défaut, chacune sous son nom (`returning({ id: ordersTable.id })`) une fois
+  décochées ; une écriture qui ne rend rien n'en a pas.
 - **Lancer un workflow depuis le menu d'ajout** (V3-ajouter-etape) : « Appels » propose « Lancer
   un workflow », et « Workflows du projet » chaque workflow de l'application qui démarre sur un de
   ses événements, en un clic. « Lancer sans attendre » revient à émettre un événement : l'élément

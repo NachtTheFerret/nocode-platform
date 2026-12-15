@@ -2274,6 +2274,7 @@ function NoRowSettings({
  */
 function KeptFields({
   many,
+  write: writes = false,
   kept,
   columns,
   types,
@@ -2284,6 +2285,11 @@ function KeptFields({
 }: {
   /** A read of rows: each of them has these columns. */
   many: boolean;
+  /**
+   * A write that gives its rows back (`returning`, « Champs rendus »): the same boxes, written in
+   * its `returning` (ADR 0019).
+   */
+  write?: boolean;
   kept: DbOperation["kept"];
   /** The columns of its table, as the index knows them: none when it does not. */
   columns: readonly string[];
@@ -2310,7 +2316,9 @@ function KeptFields({
   if (kept && "code" in kept) {
     return (
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Champs gardés</span>
+        <span className="text-xs font-medium text-muted-foreground">
+          {writes ? "Champs rendus" : "Champs gardés"}
+        </span>
         <InCode code={kept.code} then="Modifiez-les dans la vue Code." />
       </div>
     );
@@ -2361,7 +2369,7 @@ function KeptFields({
     >
       <div className="flex items-center gap-2">
         <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-          Champs gardés
+          {writes ? "Champs rendus" : "Champs gardés"}
         </span>
         {!readOnly && shown.length > 0 && (
           <span className="ml-auto flex items-center gap-1">
@@ -2415,6 +2423,8 @@ function KeptFields({
             {many ? "Chaque ligne" : "Une ligne"} :{" "}
             <code className="font-mono text-foreground">{`{ ${shape.join(", ")} }`}</code>
           </>
+        ) : writes ? (
+          "Aucun champ coché : cochez ceux à rendre. L'écriture ne change pas avant."
         ) : (
           "Aucun champ coché : cochez ceux à garder. La lecture ne change pas avant."
         )}
@@ -2595,6 +2605,20 @@ function DatabaseValues({
             ? "Elle rend leur nombre : 0 quand aucune ligne ne remplit ses conditions."
             : "Elle rend le total de la colonne : 0 quand aucune ligne ne remplit ses conditions."}
         </p>
+      )}
+      {database.returned !== undefined && (
+        <KeptFields
+          key={part.at}
+          many={database.operation !== "insert"}
+          write
+          kept={database.returned === "all" ? undefined : database.returned}
+          columns={columns}
+          types={types}
+          part={part}
+          readOnly={readOnly}
+          disabled={disabled}
+          onEdit={onEdit}
+        />
       )}
       {(database.operation === "read" || database.operation === "list") && (
         <KeptFields

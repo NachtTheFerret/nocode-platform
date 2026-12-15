@@ -4395,6 +4395,39 @@ return orderRow;`);
     expect(formats).toHaveLength(2);
   });
 
+  it("gives back the fields of a write checked in its drawer, in its returning (« Champs rendus »)", async () => {
+    chargeOrder = STOCK.replace(
+      'await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));',
+      'const rows = await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId)).returning();\n    return rows;',
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark / }).click();
+    const drawer = screen.getByRole("complementary", { name: /^mark · / });
+    const returned = drawer.getByRole("group", { name: "Champs rendus" });
+    // All of them, as `returning()` gives back.
+    for (const column of ["id", "status", "total_cents"]) {
+      await expect
+        .element(returned.getByRole("checkbox", { name: new RegExp(`^${column}`) }))
+        .toBeChecked();
+    }
+    await returned.getByRole("checkbox", { name: /^total_cents/ }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toMatch(/\.returning\(\{\s*id: ordersTable\.id,\s*status: ordersTable\.status,?\s*\}\)/);
+    await returned.getByRole("button", { name: "Tout" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain(".returning()");
+    // A write that gives nothing back has no such boxes.
+    expect(drawer.getByRole("group", { name: "Champs gardés" }).elements()).toHaveLength(0);
+  });
+
+  it("has no « Champs rendus » for a write that gives nothing back", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark / }).click();
+    const drawer = screen.getByRole("complementary", { name: /^mark · / });
+    await expect.element(drawer.getByText("orders", { exact: true })).toBeVisible();
+    expect(drawer.getByRole("group", { name: "Champs rendus" }).elements()).toHaveLength(0);
+  });
+
   it("unchecks every field with « Aucun », and writes nothing before one is checked", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();

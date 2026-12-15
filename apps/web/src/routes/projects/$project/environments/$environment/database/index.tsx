@@ -111,7 +111,8 @@ function WithTables({
       return (
         <p className="text-sm text-muted-foreground">
           Le projet ne donne pas ses tables : il sert la révision {revision} de l'API
-          d'administration. Régénérez-le pour la révision 6.
+          d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour
+          avoir la révision 6.
         </p>
       );
     }

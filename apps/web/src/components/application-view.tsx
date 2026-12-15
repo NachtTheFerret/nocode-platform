@@ -358,7 +358,7 @@ export function ApplicationView({
             <p className="text-sm text-muted-foreground">
               {described
                 ? "Elle ne décrit aucun workflow."
-                : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
+                : "Elle ne décrit pas ses workflows : mettez à jour le code de l'outil, dans les réglages du projet, pour les voir ici."}
             </p>
           ) : (
             <>

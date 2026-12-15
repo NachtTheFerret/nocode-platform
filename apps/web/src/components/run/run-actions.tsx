@@ -373,8 +373,8 @@ export function ActionsUnavailable({
   if (older !== undefined) {
     return (
       <p className="text-sm text-muted-foreground">
-        {older} n'a pas encore les actions sur les runs : régénérez le projet pour la révision{" "}
-        {ACTIONS_REVISION} de son API d'administration.
+        {older} n'a pas encore les actions sur les runs : mettez à jour le code de l'outil, dans les
+        réglages du projet, pour avoir la révision {ACTIONS_REVISION} de son API d'administration.
       </p>
     );
   }

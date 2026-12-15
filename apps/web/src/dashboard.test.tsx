@@ -589,7 +589,7 @@ describe("the dashboard of an environment", () => {
       )
       .toBeVisible();
     expect(screen.getByText(/Aucune API ne répond/).elements()).toEqual([]);
-    expect(screen.getByText(/Régénérez le projet/).elements()).toEqual([]);
+    expect(screen.getByText(/Mettez à jour le code de l'outil/).elements()).toEqual([]);
   });
 
   it("asks to regenerate only an API that does not describe its workflows: before revision 2", async () => {
@@ -606,7 +606,9 @@ describe("the dashboard of an environment", () => {
       .element(
         screen
           .getByRole("region", { name: "Applications" })
-          .getByText(/Régénérez le projet pour la révision 2/),
+          .getByText(
+            /Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 2/,
+          ),
       )
       .toBeVisible();
   });

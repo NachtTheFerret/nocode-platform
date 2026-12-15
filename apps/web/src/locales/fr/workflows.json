@@ -11,7 +11,7 @@
     "show": "Ce qu'il a fait"
   },
   "noAnswer": "Aucune API ne répond dans {{name}} : ses workflows ne se lisent pas.",
-  "undescribed": "Les API de {{name}} ne décrivent pas leurs workflows : régénérez le projet pour la révision {{needed}} de l'API d'administration, et voir à quelle application chacun appartient et ce qui le déclenche.",
+  "undescribed": "Les API de {{name}} ne décrivent pas leurs workflows : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}} de l'API d'administration, et voir à quelle application chacun appartient et ce qui le déclenche.",
   "applicationUndescribed": "{{name}} (aucun workflow décrit)",
   "applicationUnknown": "{{name}} (aucune application de ce nom)",
   "shown_one": "{{count, number}} workflow affiché",

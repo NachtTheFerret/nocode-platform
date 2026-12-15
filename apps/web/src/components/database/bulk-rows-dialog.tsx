@@ -179,8 +179,8 @@ export function BulkRowsDialog({
       ) : (
         <Dialog.Description className="text-sm">
           L'API de ce projet sert la révision {revision} de l'API d'administration, qui ajoute une
-          ligne à la fois. Régénérez le projet pour la révision {RELATIONS_REVISION} pour en ajouter
-          plusieurs ensemble.
+          ligne à la fois. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir
+          la révision {RELATIONS_REVISION} et en ajouter plusieurs ensemble.
         </Dialog.Description>
       )}
       {failure !== undefined && (

@@ -78,7 +78,7 @@ export function retiringOf(
     if (up.revision < UNFINISHED_REVISION) {
       waiting.push({
         name: environment.name,
-        why: "ne compte pas encore ses runs par version : régénérez son code",
+        why: "ne compte pas encore ses runs par version : mettez à jour le code de l'outil, dans les réglages du projet",
       });
       continue;
     }

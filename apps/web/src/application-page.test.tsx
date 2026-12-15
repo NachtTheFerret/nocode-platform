@@ -367,7 +367,7 @@ describe("the page of an application", () => {
     await expect
       .element(
         screen.getByText(
-          "Cette API ne sert pas la documentation de ses routes (/docs-json) : régénérez le projet.",
+          "Cette API ne sert pas la documentation de ses routes (/docs-json) : mettez à jour le code de l'outil, dans les réglages du projet.",
         ),
       )
       .toBeVisible();
@@ -385,7 +385,7 @@ describe("the page of an application", () => {
     await expect
       .element(section.getByRole("alert"))
       .toMatchTextContent(/Les descriptions des API n'ont pas pu se lire/);
-    expect(section.getByText(/régénérez le projet/).elements()).toEqual([]);
+    expect(section.getByText(/mettez à jour le code de l'outil/).elements()).toEqual([]);
     await expect.element(screen.getByRole("tab", { name: "Workflows", exact: true })).toBeVisible();
   });
 

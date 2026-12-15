@@ -1,3 +1,4 @@
+import type { EnvironmentProblem } from "@repo/schemas";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Settings } from "lucide-react";
 
@@ -21,10 +22,9 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { sentenceLink } from "#src/components/ui/text-link";
-import { lastUpOf, staleHealth, unverified } from "#src/lib/environment";
+import { lacksKey, lastUpOf, problemSaid, staleHealth, unverified } from "#src/lib/environment";
 import { environmentSettingsLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { lastLocalHealth } from "#src/lib/local/relay";
-import { PROBLEM } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
 // In `$environment/index.tsx` and not `$environment.tsx`: a route file whose name starts with
@@ -81,8 +81,8 @@ function EnvironmentPage() {
     unread === undefined
       ? undefined
       : data?.applications.find((application) => application.state !== "up");
-  // Where a refused key or a wrong address is mended.
-  const toSettings = (
+  // Where a refused key or a wrong address is mended; not Dev's, which are the tool's.
+  const toSettings = environment.deployedByTool ? undefined : (
     <Link {...environmentSettingsLink(ids)} className={buttonVariants({ variant: "ghost" })}>
       Ouvrir les réglages
     </Link>
@@ -141,7 +141,11 @@ function EnvironmentPage() {
         {hidden ? null : !data ? (
           health.isError ? (
             <LoadError onRetry={health.refetch} actions={toSettings}>
-              {unverified()}.
+              {!lacksKey(project, environment)
+                ? `${unverified()}.`
+                : environment.deployedByTool
+                  ? `L'outil n'a plus la clé de ${environment.name}, sans laquelle rien ne s'y lit. « Redéployer », ci-dessus, en refait une.`
+                  : `L'outil n'a pas la clé de ${environment.name}. Donnez-la dans ses réglages.`}
             </LoadError>
           ) : (
             <Loading>Vérification de l'environnement…</Loading>
@@ -171,7 +175,9 @@ function EnvironmentPage() {
                 actions={toSettings}
               >
                 {/* No API down: they answer, their runs do not read. */}
-                {first ? PROBLEM[first.state as keyof typeof PROBLEM] : "Les runs ne se lisent pas"}
+                {first
+                  ? problemSaid(first.state as EnvironmentProblem, environment)
+                  : "Les runs ne se lisent pas"}
               </LoadError>
             )}
             <HealthBand ids={ids} health={data} />

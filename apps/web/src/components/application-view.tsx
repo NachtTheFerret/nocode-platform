@@ -21,11 +21,10 @@ import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
-import { staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
+import { problemSaid, staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
-import { PROBLEM } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 import { currentVersionOf, httpTriggerOf, workflowGroups } from "#src/lib/workflow-rows";
 
@@ -222,14 +221,16 @@ export function ApplicationView({
           onRetry={health.refetch}
           detail={mine.message}
           actions={
-            <Link {...settings} className={buttonVariants({ variant: "ghost" })}>
-              {mine.state === "refused"
-                ? `Remplacer la clé ${ofName(application.name)}`
-                : "Ouvrir les réglages"}
-            </Link>
+            environment.deployedByTool ? undefined : (
+              <Link {...settings} className={buttonVariants({ variant: "ghost" })}>
+                {mine.state === "refused"
+                  ? `Remplacer la clé ${ofName(application.name)}`
+                  : "Ouvrir les réglages"}
+              </Link>
+            )
           }
         >
-          {PROBLEM[mine.state]}
+          {problemSaid(mine.state, environment)}
         </LoadError>
       </>
     );

@@ -1,4 +1,4 @@
-import type { EnvironmentState } from "@repo/schemas";
+import type { EnvironmentProblem, EnvironmentState } from "@repo/schemas";
 
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { i18n } from "#src/i18n/i18n";
@@ -14,6 +14,42 @@ interface Check {
 }
 
 export const unverified = () => i18n.t("environments:health.unverified");
+
+/**
+ * Whether the platform reads the environment (Local is read by the browser) and keeps no key for
+ * one of its APIs: nothing reads there until it has one. Dev's is the tool's to make, at a deploy;
+ * another's is given in its settings.
+ */
+export function lacksKey(
+  project: Pick<Project, "applications">,
+  environment: Pick<Project["environments"][number], "readByBrowser" | "deployments">,
+) {
+  return (
+    !environment.readByBrowser &&
+    environment.deployments.some(
+      (deployment) =>
+        deployment.keySetAt === null &&
+        project.applications.some(
+          (application) =>
+            application.id === deployment.applicationId && application.type === "api",
+        ),
+    )
+  );
+}
+
+/**
+ * The problem of an API of an environment, in words. In Dev the key is the tool's: refused, the
+ * application still runs with the one before, until its deploy starts it again; nobody has
+ * another to give.
+ */
+export function problemSaid(
+  problem: EnvironmentProblem,
+  environment: Pick<Project["environments"][number], "name" | "deployedByTool"> | undefined,
+) {
+  return problem === "refused" && environment?.deployedByTool
+    ? i18n.t("environments:health.keyOnItsWay", { name: environment.name })
+    : PROBLEM[problem];
+}
 
 /** Over the data of a page whose check of its environment could not be read again. */
 export const staleHealth = () => i18n.t("environments:health.stale");

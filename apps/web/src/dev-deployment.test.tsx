@@ -13,7 +13,7 @@ import {
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
-import type { DevState, Job, Project } from "#src/api/generated/api.schemas";
+import type { DevState, EnvironmentHealth, Job, Project } from "#src/api/generated/api.schemas";
 import { engine, health, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
@@ -295,6 +295,93 @@ describe("the code Dev runs", () => {
     await expect.element(card.getByText("aaaaaaa")).toBeVisible();
     await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeEnabled();
     expect(card.getByRole("alert").elements()).toEqual([]);
+  });
+
+  // A Dev whose key was lost said only « L'outil n'a pas pu vérifier cet environnement », with
+  // settings that had nothing to set (test of 2026-12-15, K1).
+  it("says no key is kept, and what gives one: a deploy of Dev, the settings of another (K1)", async () => {
+    const production = boutique.environments.find((each) => each.slug === "production")!;
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            environments: boutique.environments.map((each) =>
+              each.id === production.id
+                ? {
+                    ...each,
+                    deployments: each.deployments.map((one) => ({ ...one, keySetAt: null })),
+                  }
+                : each,
+            ),
+          },
+        ],
+      }),
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+        HttpResponse.json({ statusCode: 404, message: "No key is kept" }, { status: 404 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+    const alert = main.getByRole("alert");
+    await expect
+      .element(alert)
+      .toMatchTextContent(
+        /L'outil n'a plus la clé de Dev, sans laquelle rien ne s'y lit\. « Redéployer », ci-dessus, en refait une\./,
+      );
+    expect(alert.getByRole("link", { name: "Ouvrir les réglages" }).query()).toBeNull();
+
+    await screen.router.navigate({ to: `/projects/boutique/environments/${production.slug}` });
+    await expect
+      .element(alert)
+      .toMatchTextContent(
+        new RegExp(
+          `L'outil n'a pas la clé de ${production.name}\\. Donnez-la dans ses réglages\\.`,
+        ),
+      );
+    await expect.element(alert.getByRole("link", { name: "Ouvrir les réglages" })).toBeVisible();
+  });
+
+  // Under « Dernier déploiement réussi », « Clé refusée : vérifiez la clé ADMIN_API_KEY », and a
+  // link to replace a key nobody but the tool has; green by itself 15 s later (test of 2026-12-15,
+  // K3).
+  it("never asks to replace the key the tool keeps, and reads Dev again once it is deployed (K3)", async () => {
+    const refused: EnvironmentHealth = {
+      ...health,
+      applications: health.applications.map((each) => ({
+        applicationId: each.applicationId,
+        state: "refused",
+        message: "The key was refused",
+        self: null,
+        revision: null,
+        http: null,
+        figures: null,
+      })),
+      environment: { state: "unread", message: "No API answers" },
+    };
+    let state: DevState = { ...failed, job: deploy("running", [step("start", "running")]) };
+    let deployed = false;
+    worker.use(
+      getReadDevMockHandler(() => state),
+      getReadEnvironmentHealthMockHandler(() => (deployed ? health : refused)),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+    await expect
+      .element(main.getByRole("alert"))
+      .toMatchTextContent(/Dev n'a pas encore la clé que l'outil garde pour lui/);
+    expect(main.getByText(/vérifiez la clé ADMIN_API_KEY/).query()).toBeNull();
+    expect(main.getByRole("link", { name: /Remplacer la clé/ }).query()).toBeNull();
+    expect(main.getByRole("link", { name: "Ouvrir les réglages" }).query()).toBeNull();
+
+    // Its deploy ends: its health is read at once, not at its next turn, 10 s after the last. The
+    // clock of the polling goes on by itself too: well under these 10 s, or this proves nothing.
+    deployed = true;
+    state = { ...failed, job: deploy("passed", [step("start", "passed")]) };
+    clock.advance(2000);
+    await expect.element(main.getByRole("alert"), { timeout: 3000 }).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("region", { name: "Santé" })).toBeVisible();
   });
 
   it("shows nothing of it in an environment the tool does not deploy", async () => {

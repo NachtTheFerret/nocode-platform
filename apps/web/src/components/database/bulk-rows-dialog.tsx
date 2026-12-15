@@ -1,14 +1,15 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { ListPlus } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
-import { MAX_BULK_ROWS, readBulkRows } from "#src/components/database/bulk-rows";
+import { readBulkRows, ROWS_PER_REQUEST, rowsLeft } from "#src/components/database/bulk-rows";
 import { RELATIONS_REVISION } from "#src/components/database/relations";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Textarea } from "#src/components/ui/textarea";
-import { countOf } from "#src/lib/format";
+import { countOf, formatCount } from "#src/lib/format";
+import { useHoldUnload } from "#src/lib/hold-unload";
 import { cn } from "#src/lib/utils";
 
 /** The rows the preview shows; the others are counted. */
@@ -26,7 +27,8 @@ function said(value: unknown) {
 /**
  * « Ajouter des lignes » to a table at once (gardening test of 2026-12-13, J11): a list in JSON,
  * or rows copied from a spreadsheet or a CSV, read as they are pasted and shown before anything
- * is sent; then sent together, all added or none (revision 15).
+ * is sent; then sent together, all added or none (revision 15). More than 100 go by the hundred
+ * (K18), in their order, until one is refused: those in leave the field, which keeps the others.
  */
 export function BulkRowsDialog({
   table,
@@ -34,18 +36,28 @@ export function BulkRowsDialog({
   open,
   onOpenChange,
   onAdd,
+  onAdded,
 }: {
   table: AdminTablesTablesItem;
   /** The revision of the admin API: before 15 it adds a row at a time. */
   revision: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Settles once they are added, or rejects with what to say. */
-  onAdd: (rows: Record<string, unknown>[]) => Promise<void>;
+  /**
+   * Adds 100 rows at most, after `before` others of the same paste: settles once they are added,
+   * or rejects with what to say.
+   */
+  onAdd: (rows: Record<string, unknown>[], before: number) => Promise<void>;
+  /** Called once none is sent any more, with how many were added. */
+  onAdded: (added: number) => void;
 }) {
   const id = useId();
   const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
+  /** The rows being sent: how many, and how many are in already. */
+  const [sending, setSending] = useState<{ total: number; added: number }>();
+  /** Asked to stop once the rows on their way are in. */
+  const [stopping, setStopping] = useState(false);
+  const stop = useRef(false);
   const [failure, setFailure] = useState<string>();
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -58,26 +70,56 @@ export function BulkRowsDialog({
   const reading = useMemo(() => readBulkRows(text, table), [text, table]);
   const ready = reading !== undefined && !("error" in reading) ? reading : undefined;
   const able = revision >= RELATIONS_REVISION;
+  const byPackets = sending !== undefined && sending.total > ROWS_PER_REQUEST;
+  // Left halfway, the first rows would be in and nobody would know how many.
+  useHoldUnload(byPackets);
+  // The table gone with its page, its next rows are not sent.
+  useEffect(
+    () => () => {
+      stop.current = true;
+    },
+    [],
+  );
 
   const add = async () => {
     if (!ready) return;
-    setSending(true);
+    const { rows } = ready;
+    stop.current = false;
+    setStopping(false);
     setFailure(undefined);
-    try {
-      await onAdd(ready.rows);
-      onOpenChange(false);
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSending(false);
+    let added = 0;
+    let said: string | undefined;
+    while (added < rows.length && !stop.current) {
+      setSending({ total: rows.length, added });
+      const packet = rows.slice(added, added + ROWS_PER_REQUEST);
+      try {
+        await onAdd(packet, added);
+      } catch (error) {
+        said = error instanceof Error ? error.message : String(error);
+        break;
+      }
+      added += packet.length;
     }
+    setSending(undefined);
+    onAdded(added);
+    if (added === rows.length) {
+      onOpenChange(false);
+      return;
+    }
+    const left = rows.length - added;
+    said ??= left === 1 ? "L'autre y reste." : `Les ${formatCount(left)} autres y restent.`;
+    if (added > 0) {
+      setText(rowsLeft(text, added));
+      said = `${formatCount(added)} lignes sont ajoutées et ne sont plus dans le champ. ${said}`;
+    }
+    setFailure(said);
   };
 
   return (
     <DialogShell
       open={open}
       onOpenChange={(next) => {
-        if (!sending) onOpenChange(next);
+        if (sending === undefined) onOpenChange(next);
       }}
       className="flex max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),48rem)] flex-col gap-3 overflow-y-auto p-5"
     >
@@ -89,8 +131,10 @@ export function BulkRowsDialog({
           <Dialog.Description className="text-sm text-muted-foreground">
             Collez une liste JSON d'objets, ou des lignes copiées d'un tableur ou d'un CSV, les noms
             des colonnes en première ligne. Une colonne absente ou une cellule vide prend sa valeur
-            par défaut. Une date s'écrit 2026-12-05 ou 05/12/2026 (jour, mois, année).{" "}
-            {MAX_BULK_ROWS} lignes au plus, ajoutées toutes ou aucune.
+            par défaut. Une date s'écrit 2026-12-05 ou 05/12/2026 (jour, mois, année). Jusqu'à{" "}
+            {ROWS_PER_REQUEST} lignes, elles sont ajoutées toutes ou aucune. Au-delà, elles partent
+            par paquets de {ROWS_PER_REQUEST}, dans l'ordre : l'ajout s'arrête au premier paquet
+            refusé, et les lignes des paquets d'avant restent dans la table.
           </Dialog.Description>
           <label htmlFor={id} className="sr-only">
             Lignes à ajouter
@@ -100,7 +144,7 @@ export function BulkRowsDialog({
             value={text}
             rows={8}
             spellCheck={false}
-            disabled={sending}
+            disabled={sending !== undefined}
             aria-invalid={reading !== undefined && "error" in reading}
             aria-describedby={`${id}-read`}
             placeholder={`${table.columns.map((column) => column.name).join("\t")}\n…`}
@@ -120,13 +164,15 @@ export function BulkRowsDialog({
                 : "text-muted-foreground",
             )}
           >
-            {reading === undefined
-              ? "Rien de collé."
-              : "error" in reading
-                ? reading.error
-                : `${countOf(reading.rows.length, "ligne lue", "lignes lues")} en ${
-                    reading.format === "json" ? "JSON" : "CSV"
-                  }, à ajouter telles que ci-dessous.`}
+            {byPackets
+              ? `${countOf(sending.added, "ligne ajoutée", "lignes ajoutées")} sur ${formatCount(sending.total)}…`
+              : reading === undefined
+                ? "Rien de collé."
+                : "error" in reading
+                  ? reading.error
+                  : `${countOf(reading.rows.length, "ligne lue", "lignes lues")} en ${
+                      reading.format === "json" ? "JSON" : "CSV"
+                    }, à ajouter telles que ci-dessous.`}
           </p>
           {ready?.converted && (
             <p className="text-sm text-muted-foreground">
@@ -189,16 +235,29 @@ export function BulkRowsDialog({
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
-        <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-          {able ? "Annuler" : "Fermer"}
-        </Dialog.Close>
+        {byPackets ? (
+          <Button
+            variant="ghost"
+            disabled={stopping}
+            onClick={() => {
+              stop.current = true;
+              setStopping(true);
+            }}
+          >
+            {stopping ? "Arrêt…" : "Arrêter"}
+          </Button>
+        ) : (
+          <Dialog.Close render={<Button variant="ghost" />} disabled={sending !== undefined}>
+            {able ? "Annuler" : "Fermer"}
+          </Dialog.Close>
+        )}
         {able && (
-          <Button disabled={!ready || sending} onClick={() => void add()}>
+          <Button disabled={!ready || sending !== undefined} onClick={() => void add()}>
             <ListPlus aria-hidden />{" "}
             {sending
               ? "Ajout…"
               : ready
-                ? `Ajouter ${ready.rows.length === 1 ? "la ligne" : `les ${ready.rows.length} lignes`}`
+                ? `Ajouter ${ready.rows.length === 1 ? "la ligne" : `les ${formatCount(ready.rows.length)} lignes`}`
                 : "Ajouter les lignes"}
           </Button>
         )}

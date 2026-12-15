@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
-import { readBulkRows } from "#src/components/database/bulk-rows";
+import { readBulkRows, rowsLeft } from "#src/components/database/bulk-rows";
 
 const column = (name: string, type = "text") => ({
   name,
@@ -178,12 +178,33 @@ describe("rows pasted to be added together", () => {
     });
   });
 
-  it("takes 100 rows at once, and refuses more", () => {
+  it("takes 10,000 rows, and refuses more (K18)", () => {
     const rows = (count: number) =>
       `nom\n${Array.from({ length: count }, (_, index) => `n${index}`).join("\n")}`;
-    expect(readBulkRows(rows(100), clients)).toMatchObject({ format: "csv" });
-    expect(readBulkRows(rows(101), clients)).toEqual({
-      error: "100 lignes au plus à la fois : 101 sont collées.",
+    expect(readBulkRows(rows(10_000), clients)).toMatchObject({ format: "csv" });
+    const refused = readBulkRows(rows(10_001), clients);
+    expect(refused).toEqual({
+      error: expect.stringMatching(/^10\s000 lignes au plus à la fois : 10\s001 sont collées\.$/),
     });
+  });
+
+  it.each([
+    ["a spreadsheet", 'nom\ttaux\nAnne\t31\n"Léa ""L"""\t\n"deux\tmots\nici"\t7\n'],
+    ["a CSV", 'nom,taux\nAnne,31\n"Léa ""L""",\n"deux,mots\nici",7\n'],
+    ["a JSON", JSON.stringify([{ nom: "Anne", taux: 31 }, { nom: 'Léa "L"' }, { taux: null }])],
+  ])("gives the rows of %s that are left, to be read the same (K18)", (_, text) => {
+    const read = (pasted: string) => {
+      const reading = readBulkRows(pasted, clients);
+      if (!reading || "error" in reading) throw new Error(reading?.error ?? "Nothing read");
+      return reading;
+    };
+    expect(read(text).rows).toHaveLength(3);
+    expect(read(rowsLeft(text, 1))).toEqual({ ...read(text), rows: read(text).rows.slice(1) });
+  });
+
+  it("gives the rows left as they were pasted, not as they are sent (K18)", () => {
+    expect(rowsLeft("debut;budget\n05/12/2026;1200,50\n\n06/12/2026;3,5\n", 1)).toBe(
+      "debut;budget\n06/12/2026;3,5\n",
+    );
   });
 });

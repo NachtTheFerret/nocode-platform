@@ -1,3 +1,4 @@
+import { formatCount } from "#src/lib/format";
 import { frenchPostgres, type WrittenTable } from "#src/lib/postgres-words";
 import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
 
@@ -16,9 +17,16 @@ function messageOf(error: unknown) {
  * in French for the common ones (they came in English, test of 2026-12-13), why the
  * data is read only here, a row gone. A write without an answer may have been made: sent again, it
  * could be made twice, so the page says to read the table first.
+ *
+ * Rows added by the hundred (K18) give `sending`: those added `before` these, which stay.
  */
-export function writeFailure(error: unknown, table?: WrittenTable) {
+export function writeFailure(
+  error: unknown,
+  table?: WrittenTable,
+  sending: { before: number; count: number } = { before: 0, count: 0 },
+) {
   const status = statusOf(error);
+  const { before, count } = sending;
   if (status === 400) {
     const message = messageOf(error);
     if (message === "") return "Le projet refuse ces valeurs.";
@@ -26,7 +34,10 @@ export function writeFailure(error: unknown, table?: WrittenTable) {
     const numbered = /^Row (\d+): ([\s\S]*)$/.exec(message);
     if (numbered) {
       const [, row, why] = numbered as unknown as [string, string, string];
-      return `Le projet refuse la ligne ${row} : ${frenchPostgres(why, table) ?? why} Aucune ligne n'est ajoutée.`;
+      const said = frenchPostgres(why, table) ?? why;
+      return before === 0
+        ? `Le projet refuse la ligne ${row} : ${said} Aucune ligne n'est ajoutée.`
+        : `Le projet refuse la ligne ${formatCount(before + Number(row))}, la ${row} de celles qui restent : ${said}`;
     }
     return `Le projet refuse : ${frenchPostgres(message, table) ?? message}`;
   }
@@ -39,6 +50,12 @@ export function writeFailure(error: unknown, table?: WrittenTable) {
     return "Cette ligne n'est plus là, ou sa table : relisez la table.";
   }
   const problem = problemOf(error);
+  if (before > 0 && answerLost(error)) {
+    const why = problem ? PROBLEM[problem] : "L'outil n'a pas répondu";
+    return `${why}. ${
+      count === 1 ? "La suivante a pu l'être" : `Les ${count} suivantes ont pu l'être`
+    } aussi : relisez la table avant de recommencer.`;
+  }
   if (problem === "unreachable") {
     return `${PROBLEM.unreachable}. L'écriture a pu se faire : relisez la table avant de recommencer.`;
   }

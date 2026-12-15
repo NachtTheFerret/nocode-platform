@@ -37,11 +37,14 @@ branches ne se marchent pas dessus.
 - Un commit dit sur quel commit il a été préparé (`parent`) : si la branche a bougé depuis, 409,
   et rien n'est écrit. Il ne change que les fichiers qu'il nomme : un fichier à la place d'un
   dossier, qui l'effacerait, est refusé.
-- Un push refusé (le dépôt distant a bougé) remet la branche où elle était : 409, à refaire
-  après un `fetch`. L'espace ne garde jamais un commit que le dépôt distant n'a pas.
+- Un commit part d'abord sur le dépôt distant, puis sa branche avance dans l'espace. Un push
+  refusé (le dépôt distant a bougé) la laisse où elle est : 409, à refaire après un `fetch`.
+  L'espace ne montre jamais un commit que le dépôt distant n'a pas.
 - Les dépôts distants sont en `https`, sans identifiants dans l'adresse : le jeton passe à
   chaque requête, et seule la commande git qui en a besoin le voit (`GIT_ASKPASS`).
-- Un projet fait une action à la fois ; deux projets ne s'attendent pas.
+- Un projet fait une action à la fois (un commit, une branche, une fusion, un `fetch`), et se lit
+  pendant ce temps : ouvrir un fichier n'attend pas un dépôt distant lent. Sa création et sa
+  suppression se font seules. Deux projets ne s'attendent pas.
 - `DELETE workspace` arrête d'abord tout ce que le projet fait tourner (la commande de son
   travail, ses serveurs de langage, son Dev, puis tout processus de son utilisateur) : il
   n'attend pas la fin d'une étape longue, et les étapes suivantes sont sautées.

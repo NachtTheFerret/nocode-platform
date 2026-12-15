@@ -76,6 +76,7 @@ export function projectUser(projectId: string) {
  */
 export class Isolation {
   private readonly accounts = new Map<string, Account>();
+  private readonly making = new Map<string, Promise<Account>>();
 
   constructor(
     readonly enabled: boolean,
@@ -96,6 +97,16 @@ export class Isolation {
     if (!this.enabled) return undefined;
     const known = this.accounts.get(projectId);
     if (known) return known;
+    // Shared by the actions that come together: each would make the user, and all but one fail.
+    let making = this.making.get(projectId);
+    if (!making) {
+      making = this.make(projectId, home).finally(() => this.making.delete(projectId));
+      this.making.set(projectId, making);
+    }
+    return making;
+  }
+
+  private async make(projectId: string, home: string): Promise<Account> {
     const user = projectUser(projectId);
     const options = { cwd: "/", timeoutMs: 30_000 };
     const id = async (flag: "-u" | "-g") =>

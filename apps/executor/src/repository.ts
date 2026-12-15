@@ -143,6 +143,12 @@ export type TreeEntry = {
   size: number | null;
 };
 
+/**
+ * What has to take a commit before a branch moves to it: the remote, by a push. It fails when the
+ * remote does not, and the branch stays where it is: nobody has read there a commit that is gone.
+ */
+export type Publish = (branch: string, commit: string) => Promise<void>;
+
 const ZERO = "0".repeat(40);
 
 /** The paths of changes, each checked: none twice. */
@@ -232,16 +238,33 @@ export class Repository {
     }
   }
 
-  private async requireHead(branch: string) {
+  async requireHead(branch: string) {
     const head = await this.head(branch);
     if (!head) throw new NotFound(`No branch ${branch}`);
     return head;
   }
 
-  async createBranch(name: string, from: string) {
+  /**
+   * Moves a branch to a commit, from the one it was read at (null: it was not there). One that
+   * moved meanwhile, or a name git has no place for (`a/b` beside `a`), is a CommandError. To be
+   * published first, the move is tried and dropped before: what git refuses never leaves.
+   */
+  private async move(branch: string, commit: string, from: string | null, publish?: Publish) {
+    const ref = `refs/heads/${branchName(branch)}`;
+    const old = from ?? ZERO;
+    if (publish) {
+      await this.git(["update-ref", "--stdin"], {
+        input: `start\nupdate ${ref} ${commit} ${old}\nprepare\nabort\n`,
+      });
+      await publish(branch, commit);
+    }
+    await this.git(["update-ref", ref, commit, old]);
+  }
+
+  async createBranch(name: string, from: string, publish?: Publish) {
     const head = await this.requireHead(from);
     try {
-      await this.git(["update-ref", `refs/heads/${branchName(name)}`, head, ZERO]);
+      await this.move(name, head, null, publish);
     } catch (error) {
       if (error instanceof CommandError)
         throw new Conflict(`The branch ${name} already exists`, "branch_exists");
@@ -322,25 +345,24 @@ export class Repository {
   }
 
   /**
-   * The element files of a branch, known by their suffix (`.workflow.ts`…), and its NestJS modules,
+   * The element files of a commit, known by their suffix (`.workflow.ts`…), and its NestJS modules,
    * as text: what the element index reads.
    */
-  elementSources(branch: string, limits: { files: number; bytes: number }) {
-    return this.textFiles(branch, isIndexSource, limits);
+  elementSources(commit: string, limits: { files: number; bytes: number }) {
+    return this.textFiles(commit, isIndexSource, limits);
   }
 
   /**
-   * The files of a branch that `keep` keeps, as text, never under `node_modules`. Read in one
+   * The files of a commit that `keep` keeps, as text, never under `node_modules`. Read in one
    * `git cat-file --batch`; a file over `limits.bytes`, one that is not UTF-8, and those past
    * `limits.files`, or past `limits.total` bytes in all, are left out.
    */
   async textFiles(
-    branch: string,
+    commit: string,
     keep: (path: string) => boolean,
     limits: { files: number; bytes: number; total?: number },
   ) {
-    const head = await this.requireHead(branch);
-    const { stdout } = await this.git(["ls-tree", "-r", "-z", "--long", head], {
+    const { stdout } = await this.git(["ls-tree", "-r", "-z", "--long", objectId(commit)], {
       maxOutput: 64 * 1024 * 1024,
     });
     const listed = stdout
@@ -389,7 +411,7 @@ export class Repository {
         }
       }
     }
-    return { head, files, truncated: truncated || files.length < kept.length };
+    return { files, truncated: truncated || files.length < kept.length };
   }
 
   /**
@@ -589,10 +611,9 @@ export class Repository {
    * `git cat-file --batch-command`, asked one question at a time: the head of the branch; what
    * the path names in that commit, and its size; then the bytes of a blob no larger than
    * `maxBytes`, so a larger one is never read. Each question names what the one before
-   * answered, so the three answers come from one commit even if the branch moves meanwhile. The
-   * executor itself never moves it then: its every action on a project, a commit or a fetch as
-   * a read, waits for the one before it (`Locks`). The project's own code could, its user owning
-   * the repository in the image; the answers hold all the same.
+   * answered, so the three answers come from one commit even if the branch moves meanwhile: a
+   * read waits for no commit nor fetch of the executor (`Locks`), and the project's own code
+   * could move it too, its user owning the repository in the image.
    */
   async readFile(branch: string, path: string, maxBytes: number, commit?: string) {
     const { bytes, ...blob } = await this.readBlob(branch, path, maxBytes, commit);
@@ -678,7 +699,7 @@ export class Repository {
    * moves only if it still points to that head: a branch that moved meanwhile is a conflict, and
    * nothing is written.
    */
-  async commit(input: CommitInput) {
+  async commit(input: CommitInput, publish?: Publish) {
     const branch = branchName(input.branch);
     const parent = input.parent === null ? null : objectId(input.parent);
     if (input.changes.length === 0) throw new InvalidRequest("Nothing to commit");
@@ -709,7 +730,7 @@ export class Repository {
       .toString()
       .trim();
     try {
-      await this.git(["update-ref", `refs/heads/${branch}`, commit, parent ?? ZERO]);
+      await this.move(branch, commit, parent, publish);
     } catch (error) {
       if (error instanceof CommandError) {
         throw new Conflict(`The branch ${branch} moved`, "branch_moved");
@@ -846,15 +867,6 @@ export class Repository {
     return modes;
   }
 
-  /** Puts a branch back where it was, after a push the remote refused. */
-  async moveBack(branch: string, from: string, to: string | null) {
-    await this.git(
-      to === null
-        ? ["update-ref", "-d", `refs/heads/${branchName(branch)}`, from]
-        : ["update-ref", `refs/heads/${branchName(branch)}`, to, from],
-    );
-  }
-
   async remoteUrl() {
     try {
       return (await this.git(["config", "--get", "remote.origin.url"])).stdout.toString().trim();
@@ -871,14 +883,10 @@ export class Repository {
     );
   }
 
-  async unsetRemote() {
-    if ((await this.remoteUrl()) !== null) await this.git(["remote", "remove", "origin"]);
-  }
-
-  /** Whether the remote has no branch at all. */
-  async remoteIsEmpty(auth: RemoteAuth) {
+  /** Whether the repository at an address has no branch at all. */
+  async remoteIsEmpty(url: string, auth: RemoteAuth) {
     try {
-      const { stdout } = await this.git(["ls-remote", "--heads", "origin"], { env: authEnv(auth) });
+      const { stdout } = await this.git(["ls-remote", "--heads", url], { env: authEnv(auth) });
       return stdout.toString().trim() === "";
     } catch (error) {
       remoteFailure(error);
@@ -1112,10 +1120,10 @@ export class Repository {
     }
   }
 
-  /** Pushes every branch to an empty remote, when a project links its remote. */
-  async pushAll(auth: RemoteAuth) {
+  /** Pushes every branch to the empty repository at an address, when a project links it. */
+  async pushAll(url: string, auth: RemoteAuth) {
     try {
-      await this.git(["push", "origin", "refs/heads/*:refs/heads/*"], {
+      await this.git(["push", url, "refs/heads/*:refs/heads/*"], {
         env: authEnv(auth),
       });
     } catch (error) {
@@ -1169,7 +1177,7 @@ export class Repository {
    * both branches keep the same commits. Refused, with nothing written, when either branch moved
    * from the heads expected, when the merge conflicts, or brings nothing.
    */
-  async mergeBranches(input: MergeInput) {
+  async mergeBranches(input: MergeInput, publish?: Publish) {
     const source = branchName(input.source);
     const target = branchName(input.target);
     if (source === target) throw new InvalidRequest("A branch cannot be merged into itself");
@@ -1238,7 +1246,7 @@ export class Repository {
     }
     // Moved only from the head it was read at: a concurrent change of the target wins.
     try {
-      await this.git(["update-ref", `refs/heads/${target}`, commit, targetHead ?? ZERO]);
+      await this.move(target, commit, targetHead, publish);
     } catch (error) {
       if (error instanceof CommandError) {
         throw new Conflict(`The branch ${target} moved`, "branch_moved");

@@ -1,11 +1,12 @@
 // The form of a table in the editor (gardening test of 2026-12-14, J3): its columns with their type
 // in words, whether a row may leave them empty and what they take by default; a column made
 // optional or required, taken off, added with the row of « Nouvelle table », or renamed by
-// TypeScript with the code that reads it. Its code is a switch away. TypeScript is a fake that
-// renames the words of the texts it knows.
+// TypeScript with the code that reads it; a column constrained in its popover, as a field of an
+// input is (J23). Its code is a switch away. TypeScript is a fake that renames the words of the
+// texts it knows.
 import "./styles.css";
 import { HttpResponse, http, ws } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
@@ -25,6 +26,8 @@ const SOON = { timeout: 5000 };
 
 const CHANTIERS = "packages/db/src/tables/chantiers.table.ts";
 const CLIENTS = "packages/db/src/tables/clients.table.ts";
+/** A table whose columns are constrained (J23), one rule of the code among its checks. */
+const HEURES = "packages/db/src/tables/heures.table.ts";
 /** Code that reads a column of chantiers. */
 const REPORT = "apps/api/src/chantiers/report.ts";
 
@@ -53,6 +56,24 @@ export const clientsTable = snakeCase.table("clients", {
   id: uuid().primaryKey().default(sql\`uuidv7()\`),
   nom: text().notNull(),
 });
+`,
+  [HEURES]: `import { sql } from "drizzle-orm";
+import { check, date, numeric, snakeCase, text, uuid } from "drizzle-orm/pg-core";
+
+export const heuresTable = snakeCase.table(
+  "heures",
+  {
+    id: uuid().primaryKey().default(sql\`uuidv7()\`),
+    heures: numeric({ mode: "number" }).notNull(),
+    code: text(),
+    jour: date({ mode: "string" }),
+    tags: text().array(),
+  },
+  (table) => [
+    check("code_max_length", sql\`char_length(\${table.code}) <= 10\`),
+    check("heures_bornees", sql\`\${table.heures} between 0 and 24\`),
+  ],
+);
 `,
   [REPORT]: `import { chantiersTable } from "@repo/db";
 
@@ -183,11 +204,29 @@ const server = lsp.addEventListener("connection", ({ client }) => {
 /** The drafts the fake API keeps, and the texts the formatter was given after each edit. */
 const drafts = new Map<string, string>();
 const formats: string[] = [];
+/** While set, the formatter answers once it settles: an edit still on its way. */
+let held: Promise<void> | undefined;
+let formatRequests = 0;
+
+/** Holds the formatter's answers until the release it gives, or the end of the test. */
+function holdFormat() {
+  let release = () => {};
+  held = new Promise((resolve) => {
+    release = resolve;
+  });
+  onTestFinished(release);
+  return () => {
+    held = undefined;
+    release();
+  };
+}
 
 beforeEach(() => {
   opened.clear();
   drafts.clear();
   formats.length = 0;
+  held = undefined;
+  formatRequests = 0;
   asked.length = 0;
   starting = false;
 });
@@ -225,6 +264,8 @@ mockApi(
     return new HttpResponse(null, { status: 204 });
   }),
   http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    formatRequests += 1;
+    await held;
     const body = (await request.json()) as { content: string };
     formats.push(body.content);
     return HttpResponse.json({ content: body.content });
@@ -426,5 +467,118 @@ describe("the form of a table", () => {
     await expect
       .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
       .toContain("nom: text().notNull(),");
+  });
+});
+
+const heuresEditor = `/projects/boutique/editor?path=${encodeURIComponent(HEURES)}`;
+
+/** The chips of a column's constraints, in its row. */
+const chipsOf = (table: Element, name: string) => {
+  const row = [...table.querySelectorAll("tbody tr")].find(
+    (each) => each.querySelector<HTMLInputElement>("th input")?.value === name,
+  );
+  return [...(row?.querySelectorAll("li") ?? [])].map((chip) => chip.textContent);
+};
+
+// Gardening test of 2026-12-13, J23: nothing kept the hours of a row from being negative. The
+// constraints of a field (G3), on a column, written as checks of its table, which the database
+// meets at every write.
+describe("the constraints of a column", () => {
+  it("bounds a number and makes it unique from its popover, written as checks of its table", async () => {
+    const screen = await renderApp(heuresEditor);
+    const columns = screen.getByRole("table", { name: "Colonnes de heures" });
+    await columns.getByRole("button", { name: "Contraintes de heures" }).click(SOON);
+    const popover = screen.getByRole("dialog", { name: "Contraintes · heures" });
+    await popover.getByRole("textbox", { name: "Minimum" }).fill("0");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('check("heures_min", sql`${table.heures} >= 0`)');
+    await popover.getByRole("textbox", { name: "Multiple de" }).fill("0,25");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('check("heures_multiple_of", sql`${table.heures} % 0.25 = 0`)');
+    await popover.getByRole("checkbox", { name: "Sans doublon" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('heures: numeric({ mode: "number" }).notNull().unique(),');
+    // The check of the code stays as it is, the bound written before too.
+    expect(formats.at(-1)).toContain("between 0 and 24");
+    expect(formats.at(-1)).toContain('check("heures_min"');
+    await expect
+      .poll(() => chipsOf(columns.element(), "heures"), SOON)
+      .toEqual(["≥ 0", "multiple de 0,25", "sans doublon"]);
+  });
+
+  // The first one still on its way when the second is typed: composed from the column before the
+  // first, the second keeps it (J24 of a field, on a column).
+  it("keeps two bounds typed one after the other", async () => {
+    const screen = await renderApp(heuresEditor);
+    const columns = screen.getByRole("table", { name: "Colonnes de heures" });
+    await columns.getByRole("button", { name: "Contraintes de heures" }).click(SOON);
+    const popover = screen.getByRole("dialog", { name: "Contraintes · heures" });
+    const release = holdFormat();
+    await popover.getByRole("textbox", { name: "Minimum" }).fill("0");
+    await popover.getByRole("textbox", { name: "Maximum" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    await popover.getByRole("textbox", { name: "Maximum" }).fill("12");
+    await userEvent.keyboard("{Tab}");
+    release();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('check("heures_max", sql`${table.heures} <= 12`)');
+    expect(formats.at(-1)).toContain('check("heures_min", sql`${table.heures} >= 0`)');
+    await expect.poll(() => chipsOf(columns.element(), "heures"), SOON).toEqual(["≥ 0", "≤ 12"]);
+  });
+
+  it("offers each column what its type takes, and lists the checks of the code apart", async () => {
+    const screen = await renderApp(heuresEditor);
+    const columns = screen.getByRole("table", { name: "Colonnes de heures" });
+    await expect.element(columns, SOON).toBeVisible();
+    // Read from its check: the length of a text.
+    expect(chipsOf(columns.element(), "code")).toEqual(["10 car. max."]);
+    await columns.getByRole("button", { name: "Contraintes de code" }).click();
+    const code = screen.getByRole("dialog", { name: "Contraintes · code" });
+    await expect.element(code.getByRole("textbox", { name: "Longueur max." })).toHaveValue("10");
+    await expect.element(code.getByRole("textbox", { name: "Motif" })).toBeVisible();
+    expect(code.getByRole("textbox", { name: "Minimum" }).query()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+
+    await columns.getByRole("button", { name: "Contraintes de jour" }).click();
+    const jour = screen.getByRole("dialog", { name: "Contraintes · jour" });
+    await expect.element(jour.getByRole("textbox", { name: "Après" })).toBeVisible();
+    await expect.element(jour.getByRole("textbox", { name: "Avant" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    // A list counts its elements, and is not « Sans doublon », which a field's list means.
+    await columns.getByRole("button", { name: "Contraintes de tags" }).click();
+    const tags = screen.getByRole("dialog", { name: "Contraintes · tags" });
+    await expect.element(tags.getByRole("textbox", { name: "Éléments min." })).toBeVisible();
+    expect(tags.getByRole("checkbox", { name: "Sans doublon" }).query()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+
+    // The key stays to the code.
+    expect(columns.getByRole("button", { name: "Contraintes de id" }).query()).toBeNull();
+    const rules = screen.getByRole("list", { name: "Règles écrites dans le code" });
+    await expect
+      .element(rules.getByRole("listitem"))
+      .toHaveTextContent('check("heures_bornees", sql`${table.heures} between 0 and 24`)');
+  });
+
+  it("says under its field what the database cannot take, and writes nothing", async () => {
+    const screen = await renderApp(heuresEditor);
+    const columns = screen.getByRole("table", { name: "Colonnes de heures" });
+    await columns.getByRole("button", { name: "Contraintes de code" }).click(SOON);
+    const code = screen.getByRole("dialog", { name: "Contraintes · code" });
+    await code.getByRole("textbox", { name: "Motif" }).fill("/^[A-Z]+$/g");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        code.getByText("Seul le drapeau i (sans tenir compte de la casse) passe dans la base."),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formats).toEqual([]);
   });
 });

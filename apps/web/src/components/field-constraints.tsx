@@ -62,17 +62,18 @@ const formatLabel = (format: string | undefined) =>
   FORMATS.find(([, each]) => each === format)?.[0] ?? format ?? "Aucun";
 
 /** A number as typed, a comma for its decimals too: NaN, which the writer refuses, if it is none. */
-const numberTyped = (text: string) => (text === "" ? undefined : Number(text.replace(",", ".")));
+export const numberTyped = (text: string) =>
+  text === "" ? undefined : Number(text.replace(",", "."));
 
 /** A count as typed: NaN, which the writer refuses, if it is no whole number. */
-const countTyped = (text: string) => (text === "" ? undefined : integer(text));
+export const countTyped = (text: string) => (text === "" ? undefined : integer(text));
 
 /** The pattern as code: what is typed without its slashes gets them. */
-const patternTyped = (text: string) =>
+export const patternTyped = (text: string) =>
   text === "" ? undefined : text.startsWith("/") ? text : `/${text}/`;
 
 /** The constraints without `key`, then with `value` for it when there is one. */
-function withValue<Key extends keyof FieldConstraints>(
+export function withValue<Key extends keyof FieldConstraints>(
   constraints: FieldConstraints,
   key: Key,
   value: FieldConstraints[Key] | undefined,
@@ -82,7 +83,7 @@ function withValue<Key extends keyof FieldConstraints>(
 }
 
 /** The constraints with `value` for `key` of their list; without the list when it has none left. */
-function withItem<Key extends keyof NonNullable<FieldConstraints["items"]>>(
+export function withItem<Key extends keyof NonNullable<FieldConstraints["items"]>>(
   constraints: FieldConstraints,
   key: Key,
   value: NonNullable<FieldConstraints["items"]>[Key] | undefined,
@@ -93,7 +94,7 @@ function withItem<Key extends keyof NonNullable<FieldConstraints["items"]>>(
 }
 
 /** A constraint that is there or not (« Entier »): a checkbox, written when it changes. */
-function CheckboxSetting({
+export function CheckboxSetting({
   label,
   checked,
   disabled,
@@ -215,7 +216,7 @@ function Values({
 }
 
 /** Two bounds side by side: « Minimum » and « Maximum », of a value, a length, a list. */
-function Bounds({ children }: { children: ReactNode }) {
+export function Bounds({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-2 gap-2">{children}</div>;
 }
 

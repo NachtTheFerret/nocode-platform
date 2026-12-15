@@ -73,7 +73,7 @@ export interface Chip {
 }
 
 /** « 3–80 car. », « 2 éléments min. »: a range, or the one bound there is. */
-function range(min: number | undefined, max: number | undefined, one: string, many: string) {
+export function range(min: number | undefined, max: number | undefined, one: string, many: string) {
   if (min !== undefined && max !== undefined) {
     return min === max
       ? countOf(min, one, many)
@@ -126,7 +126,7 @@ export function chipsOf(field: SchemaField): Chip[] {
 }
 
 /** The constraints as a list: none drawn when there is none. */
-function Chips({ chips }: { chips: readonly Chip[] }) {
+export function Chips({ chips }: { chips: readonly Chip[] }) {
   if (chips.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-1">

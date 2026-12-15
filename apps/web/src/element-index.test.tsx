@@ -511,6 +511,154 @@ describe("a version kept beside its workflow", () => {
     index = indexed;
   });
 
+  // Its 4 runs were never told of, neither here nor at the commit (test of 2026-12-15, K22).
+  it("says in « Supprimer » the runs its code is needed by, or the environments that do not answer (K22)", async () => {
+    index = withKept;
+    worker.use(
+      ...answering({ [local!.id]: 1, [production!.id]: 4 }),
+      ...deletable,
+      http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path") ?? "";
+        const next = KEPT.slice(path === "" ? 0 : path.length + 1).split("/");
+        return HttpResponse.json({
+          branch: "main",
+          path,
+          entries: KEPT.startsWith(path)
+            ? [
+                {
+                  name: next[0],
+                  path: path === "" ? next[0] : `${path}/${next[0]}`,
+                  type: next.length > 1 ? "folder" : "file",
+                  size: next.length > 1 ? null : 10,
+                },
+              ]
+            : [],
+        });
+      }),
+    );
+    /** « Supprimer » in the menu of its row, `apps` being open from the start. */
+    const askDeletion = async (page: Awaited<ReturnType<typeof renderApp>>) => {
+      for (const folder of ["api", "src", "orders"]) {
+        await page.getByRole("treeitem", { name: folder, exact: true }).click();
+      }
+      const row = page.getByRole("treeitem", { name: "ship-order.v1.workflow.ts" });
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Supprimer/ }).click();
+    };
+    const screen = await renderApp(editor);
+    await askDeletion(screen);
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Supprimer ship-order.v1.workflow.ts ?",
+    });
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "1 run de Local et 4 runs de Production utilisent encore la v1 de ship-order : sans ce fichier, ils seront bloqués.",
+      );
+    await expect
+      .element(dialog.getByRole("button", { name: "Supprimer quand même" }))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Garder le fichier" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await screen.unmount();
+
+    worker.use(...answering({ [local!.id]: "down", [production!.id]: 0 }));
+    const again = await renderApp(editor);
+    await askDeletion(again);
+    await expect
+      .element(
+        again.getByText(
+          "L'outil ne sait pas si des runs l'utilisent encore : Local ne répond pas.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(again.getByRole("button", { name: "Annuler" })).toBeVisible();
+    index = indexed;
+  });
+
+  it("says at the commit the runs left without their code, and nothing when the file only moves (K22)", async () => {
+    index = withKept;
+    const modulePath = "apps/api/src/orders/orders.module.ts";
+    const moved = "apps/api/src/billing/ship-order.v1.workflow.ts";
+    const code = `@Workflow({ slug: "ship-order", version: 1, trigger: { type: "event", event: "order.created" } })
+export class ShipOrderWorkflowV1 {
+  async run() {}
+}
+`;
+    const drafts = new Map<string, { kind: string; content: string | null }>([
+      [KEPT, { kind: "deleted", content: null }],
+      [modulePath, { kind: "modified", content: "export class OrdersModule {}\n" }],
+    ]);
+    index = {
+      ...withKept,
+      elements: withKept.elements.map((element) =>
+        element.path === KEPT && element.kind === "workflow"
+          ? { ...element, modules: [modulePath] }
+          : element,
+      ),
+    };
+    const draftOf = (path: string) => ({
+      branch: "main",
+      path,
+      content: drafts.get(path)!.content,
+      encoding: "utf-8",
+      base: HEAD,
+      baseSha: null,
+      updatedAt: "2026-12-14T10:00:00.000Z",
+      savedBy: null,
+    });
+    worker.use(
+      ...answering({ [local!.id]: 0, [production!.id]: 4 }),
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          drafts: [...drafts].map(([path, { kind }]) => ({
+            path,
+            kind,
+            encoding: "utf-8",
+            base: HEAD,
+            baseSha: null,
+            updatedAt: "2026-12-14T10:00:00.000Z",
+            savedBy: null,
+            stale: false,
+            conflicted: false,
+          })),
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        return drafts.has(path)
+          ? HttpResponse.json(draftOf(path))
+          : HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 2", exact: true }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect
+      .element(dialog.getByRole("list", { name: "Runs sans leur code" }))
+      .toHaveTextContent(
+        "ship-order.v1.workflow.ts est supprimé, et 4 runs de Production utilisent encore la v1 de ship-order : sans ce fichier, ils seront bloqués. Pour le garder, abandonnez son changement et celui de orders.module.ts.",
+      );
+    await expect
+      .element(dialog.getByRole("button", { name: "Commiter 2 fichiers quand même" }))
+      .toBeVisible();
+    await screen.unmount();
+
+    // Moved, its code is still there.
+    drafts.set(moved, { kind: "added", content: code });
+    const again = await renderApp(editor);
+    await again.getByRole("button", { name: "Changements · 3", exact: true }).click();
+    const after = again.getByRole("dialog", { name: "Changements sur main" });
+    await expect
+      .element(after.getByRole("button", { name: "Commiter 3 fichiers", exact: true }))
+      .toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(after.getByRole("list", { name: "Runs sans leur code" }).query()).toBeNull();
+    index = indexed;
+  });
+
   it("drains while runs use it, and waits for an environment that does not answer", async () => {
     index = withKept;
     worker.use(...answering({ [local!.id]: 0, [production!.id]: 2 }));

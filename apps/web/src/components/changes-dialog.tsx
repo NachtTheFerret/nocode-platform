@@ -29,9 +29,11 @@ import {
 import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { DiffTable } from "#src/components/diff-table";
 import { FormError } from "#src/components/form";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { LoadError } from "#src/components/load-state";
 import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { RunsLeftSaid, useEnvironmentReadings } from "#src/components/runs-left";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -46,6 +48,7 @@ import { fileName, folderOf } from "#src/lib/files";
 import { countOf, sizeOf } from "#src/lib/format";
 import { versionsHelpLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
+import { runsLeftOf } from "#src/lib/retiring";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
@@ -248,12 +251,41 @@ export function ChangesDialog({
     const raise = versionRaise({ path: draft.path, before: found.before, after: found.after });
     return raise ? [{ ...raise, path: draft.path, before: found.before }] : [];
   });
-  // The modules of the branch's workflows: where a kept version is listed.
+  const deletes = checked.some((draft) => draft.kind === "deleted");
+  // The modules of the branch's workflows: where a kept version is listed. And the code of the
+  // versions its files hold, for those deleted.
   const elementIndex = useReadElementIndex(
     project.id,
     { branch },
-    { query: { enabled: open && raises.length > 0, staleTime: 30_000 } },
+    { query: { enabled: open && (raises.length > 0 || deletes), staleTime: 30_000 } },
   );
+  const after = useIndexWithDrafts(project.id, branch, { enabled: open && deletes }).data;
+  // The versions of durable workflows this commit leaves without code: a file only moved has it at
+  // its new place.
+  const dropped = (elementIndex.data?.elements ?? []).flatMap((element) => {
+    if (element.kind !== "workflow" || element.trigger?.type === "http") return [];
+    const { path, slug, version } = element;
+    const goes = checked.some((draft) => draft.kind === "deleted" && draft.path === path);
+    const stays = after?.elements.some(
+      (other) => other.kind === "workflow" && other.slug === slug && other.version === version,
+    );
+    // Its deletion took it out of its module too: both are given up together.
+    const undeclared = (element.modules ?? []).filter((module) =>
+      drafts.drafts.some((draft) => draft.path === module),
+    );
+    return goes && stays === false && slug !== undefined
+      ? [{ path, slug, version, undeclared }]
+      : [];
+  });
+  const readings = useEnvironmentReadings(
+    project.id,
+    project.environments,
+    open && dropped.length > 0,
+  );
+  const stranded = dropped.flatMap((code) => {
+    const left = runsLeftOf(code.slug, code.version, readings);
+    return left.length > 0 ? [{ ...code, left }] : [];
+  });
 
   /**
    * Writes, as drafts, what each raise keeps: the old code, the new number, the module. Gives the
@@ -613,6 +645,20 @@ export function ChangesDialog({
             </p>
           </div>
         )}
+        {stranded.length > 0 && (
+          <ul
+            aria-label="Runs sans leur code"
+            className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm"
+          >
+            {stranded.map(({ path, undeclared, ...said }) => (
+              <li key={path}>
+                <span className="font-medium">{fileName(path)}</span> est supprimé, et{" "}
+                <RunsLeftSaid {...said} /> Pour le garder, abandonnez son changement
+                {undeclared.length > 0 && ` et celui de ${names.format(undeclared.map(fileName))}`}.
+              </li>
+            ))}
+          </ul>
+        )}
         {missing.length > 0 && (
           <div className="flex flex-col gap-1 rounded-lg bg-status-failed/12 px-3 py-2 text-sm">
             <ul aria-label="Fichiers qui manquent" className="flex flex-col gap-1">
@@ -660,7 +706,7 @@ export function ChangesDialog({
             <GitCommitHorizontal aria-hidden />
             {sending
               ? "Commit…"
-              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length > 0 || missing.length > 0 ? " quand même" : ""}`}
+              : `Commiter ${countOf(checked.length, "fichier")}${flagged.length + missing.length + stranded.length > 0 ? " quand même" : ""}`}
           </Button>
         </div>
       </form>

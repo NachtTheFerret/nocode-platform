@@ -11,6 +11,29 @@ export interface EnvironmentReading {
   workflows: { data?: AdminWorkflows | undefined; isError: boolean };
 }
 
+/** An environment whose unfinished runs still use a version, and how many. */
+export interface RunsLeft {
+  name: string;
+  unfinished: number;
+}
+
+/** The environments whose unfinished runs use version `version` of the workflow `slug`. */
+export function runsLeftOf(
+  slug: string,
+  version: number,
+  environments: readonly EnvironmentReading[],
+): RunsLeft[] {
+  return environments.flatMap(({ name, workflows }) => {
+    const unfinished = unfinishedOf(workflows.data, slug, version);
+    return unfinished > 0 ? [{ name, unfinished }] : [];
+  });
+}
+
+const unfinishedOf = (read: AdminWorkflows | undefined, slug: string, version: number) =>
+  read?.workflows
+    .find((workflow) => workflow.slug === slug)
+    ?.versions.find((candidate) => candidate.version === version)?.unfinished ?? 0;
+
 /** Whether a version kept beside its workflow can be retired, and why not. */
 export type Retiring =
   /** No unfinished run uses it, in every environment the tool reads. */
@@ -67,10 +90,7 @@ export function retiringOf(
       reading = true;
       continue;
     }
-    const kept = workflows.data.workflows
-      .find((workflow) => workflow.slug === slug)
-      ?.versions.find((candidate) => candidate.version === version);
-    if ((kept?.unfinished ?? 0) > 0) draining = true;
+    if (unfinishedOf(workflows.data, slug, version) > 0) draining = true;
   }
   // Runs on it somewhere: it drains whatever the others say.
   if (draining) return { kind: "draining" };

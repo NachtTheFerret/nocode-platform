@@ -1316,6 +1316,88 @@ describe("the repository of a project", () => {
     await expect.element(section.getByLabelText("Nouveau jeton")).not.toBeInTheDocument();
   });
 
+  it("says what serves the remote, and where its merge requests are made (ADR 0029)", async () => {
+    const hostOf = (host: NonNullable<Repository["remote"]>["host"]) => ({
+      ...linkedRepository,
+      remote: { ...linkedRepository.remote!, host },
+    });
+    let repository = hostOf({ kind: "github", chosen: false });
+    worker.use(http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)));
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    const host = section.getByRole("definition").filter({ hasText: /^GitHub ·/ });
+    await expect
+      .element(host)
+      .toHaveTextContent("GitHub · reconnu Ses demandes de fusion se font sur GitHub.");
+    await screen.unmount();
+
+    repository = hostOf({ kind: "git", chosen: true });
+    const again = await renderApp(repositoryTab);
+    const git = again.getByRole("definition").filter({ hasText: /^Serveur git/ });
+    await expect
+      .element(git)
+      .toHaveTextContent(
+        "Serveur git sans interface · choisi L'outil tient ses demandes de fusion, puis pousse la branche fusionnée.",
+      );
+    await again.unmount();
+
+    // Not reached at the link: recognized at its first merge request, or by hand.
+    repository = hostOf(null);
+    const unknown = await renderApp(repositoryTab);
+    await expect
+      .element(
+        unknown.getByText("Pas encore reconnu : il le sera à sa première demande de fusion."),
+      )
+      .toBeVisible();
+  });
+
+  it("corrects the host by hand, and recognizes it again from the address (ADR 0029)", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      repositoryOf(linkedRepository),
+      http.put("*/projects/:projectId/repository/host", async ({ request }) => {
+        const body = (await request.json()) as { host: string };
+        sent.push(body);
+        return body.host === "auto"
+          ? HttpResponse.json(
+              { statusCode: 502, problem: "remote_unreachable", message: "unreachable" },
+              { status: 502 },
+            )
+          : HttpResponse.json({
+              ...linkedRepository,
+              remote: { ...linkedRepository.remote!, host: { kind: body.host, chosen: true } },
+            });
+      }),
+    );
+    const screen = await renderApp(repositoryTab);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section.getByRole("button", { name: "Corriger l'hébergeur" }).click();
+    const choice = section.getByRole("combobox", { name: "Hébergeur" });
+    await expect.element(choice).toHaveValue("github");
+    await choice.selectOptions("GitLab");
+    await section.getByRole("button", { name: "Enregistrer l'hébergeur" }).click();
+
+    const gitlab = "GitLab · choisi Ses demandes de fusion se font sur GitLab.";
+    await expect
+      .element(section.getByRole("definition").filter({ hasText: /^GitLab ·/ }))
+      .toHaveTextContent(gitlab);
+    await expect.element(choice).not.toBeInTheDocument();
+
+    await section.getByRole("button", { name: "Corriger l'hébergeur" }).click();
+    await section
+      .getByRole("combobox", { name: "Hébergeur" })
+      .selectOptions("Le reconnaître depuis l'adresse");
+    await section.getByRole("button", { name: "Enregistrer l'hébergeur" }).click();
+    await expect
+      .element(section.getByRole("alert"))
+      .toHaveTextContent("Le dépôt distant ne répond pas : vérifiez son adresse.");
+    // Refused: the choice stays as it was.
+    await expect
+      .element(section.getByRole("definition").filter({ hasText: /^GitLab ·/ }))
+      .toHaveTextContent(gitlab);
+    expect(sent).toEqual([{ host: "gitlab" }, { host: "auto" }]);
+  });
+
   it("sets the convention of the titles of commits, and refuses a regular expression that does not read (ADR 0020)", async () => {
     const sent: unknown[] = [];
     worker.use(
@@ -1474,5 +1556,68 @@ describe("the branches of the environments", () => {
     await expect
       .element(table.getByRole("link", { name: "Modifier Production" }))
       .toHaveAttribute("href", "/projects/boutique/environments/production/settings");
+  });
+
+  it("says which branch the repository does not have, made by the first promotion (ADR 0029)", async () => {
+    const production = boutique.environments.find(
+      (environment) => environment.slug === "production",
+    )!;
+    const withBranches = {
+      ...boutique,
+      environments: [
+        ...boutique.environments.map((environment) =>
+          environment.slug === "production"
+            ? { ...environment, branch: "main", protected: true }
+            : { ...environment, branch: "dev" },
+        ),
+        {
+          ...production,
+          id: "01a2779a-9615-7593-806a-c15dbea57c00",
+          slug: "staging",
+          name: "Staging",
+          branch: "staging",
+          protected: true,
+        },
+      ],
+    };
+    const branches = (...names: string[]) =>
+      names.map((name) => ({ name, head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }));
+    let repository: Repository = {
+      ...localRepository,
+      workspace: { defaultBranch: "main", branches: branches("main", "dev") },
+    };
+    worker.use(
+      getListProjectsMockHandler({ projects: [withBranches] }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+    );
+    const screen = await renderApp(repositoryTab);
+    const table = screen.getByRole("table", { name: "Branches des environnements" });
+    const branchOf = (screen: { getByRole: typeof table.getByRole }, name: string) =>
+      screen
+        .getByRole("table", { name: "Branches des environnements" })
+        .getByRole("row")
+        .filter({ hasText: name })
+        .getByRole("cell")
+        .nth(1);
+    await expect
+      .element(branchOf(screen, "Staging"))
+      .toHaveTextContent("staging absente : créée à la première promotion");
+    await expect.element(table.getByRole("row", { name: /Production main oui/ })).toBeVisible();
+    expect(table.getByText(/absente/).elements()).toHaveLength(1);
+    await screen.unmount();
+
+    // A host with merge requests of its own: the tool promotes nothing there, until its mirror.
+    repository = { ...linkedRepository, workspace: repository.workspace };
+    const linked = await renderApp(repositoryTab);
+    await expect.element(branchOf(linked, "Staging")).toHaveTextContent("staging absente du dépôt");
+    await linked.unmount();
+
+    // The executor does not answer: what the repository has is not known, nothing is said.
+    repository = { ...localRepository, workspace: null };
+    const down = await renderApp(repositoryTab);
+    await expect
+      .element(down.getByText("Le serveur d'exécution ne répond pas", { exact: false }))
+      .toBeVisible();
+    expect(down.getByText(/absente/).query()).toBeNull();
   });
 });

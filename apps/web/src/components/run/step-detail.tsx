@@ -294,7 +294,7 @@ function StepBlocks({
             <>
               <dt className="text-muted-foreground">Abandonne</dt>
               <dd>
-                <Time value={data.wakeAt} className="whitespace-normal" />
+                <Time value={data.wakeAt} mayBeAhead className="whitespace-normal" />
               </dd>
               <dt className="text-muted-foreground">Émission reçue</dt>
               <dd>pas encore</dd>

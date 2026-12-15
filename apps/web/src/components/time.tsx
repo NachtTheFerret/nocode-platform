@@ -5,9 +5,18 @@ import { cn } from "#src/lib/utils";
 /**
  * A date as the viewer chose to read it, relative or absolute; its full value, local and UTC to
  * the millisecond, in its tooltip and its `dateTime`. On one line, unless `className` lets it wrap
- * (`whitespace-normal`: between the date and the hour, in a narrow fact).
+ * (`whitespace-normal`: between the date and the hour, in a narrow fact). A date is past, whatever
+ * the clock of the server says, unless it `mayBeAhead`: a wake-up, a lease.
  */
-export function Time({ value, className }: { value: string | null; className?: string }) {
+export function Time({
+  value,
+  className,
+  mayBeAhead = false,
+}: {
+  value: string | null;
+  className?: string;
+  mayBeAhead?: boolean;
+}) {
   // Only what a date reads by: a column resized or the live mode turned off draws no date again.
   const dates = usePreference((preferences) => preferences.dates);
   const timeZone = usePreference((preferences) => preferences.timeZone);
@@ -15,7 +24,7 @@ export function Time({ value, className }: { value: string | null; className?: s
   if (value === null) {
     return <span className="text-muted-foreground">—</span>;
   }
-  const { shown, title } = describe(value, { dates, timeZone }, now);
+  const { shown, title } = describe(value, { dates, timeZone }, now, { mayBeAhead });
   return (
     <time dateTime={value} title={title} className={cn("whitespace-nowrap", className)}>
       {shown}

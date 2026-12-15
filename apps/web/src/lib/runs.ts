@@ -10,7 +10,7 @@ import { i18n } from "#src/i18n/i18n";
 import { wordsOf } from "#src/i18n/words";
 import { causeWords } from "#src/lib/error-causes";
 import { plural } from "#src/lib/format";
-import { absolute, ago } from "#src/lib/time";
+import { absolute, ago, fromNow } from "#src/lib/time";
 
 // The words of the runs, in French, in one place: the statuses, the problems of an environment,
 // why a run is where it is.
@@ -262,7 +262,7 @@ export function diagnosis(
         const why = open.error?.message;
         return {
           tone: "neutral",
-          text: `Prochain essai de l'étape ${open.key}${run.wakeAt ? ` ${ago(run.wakeAt, now)} (essai ${next}, à ${at(run.wakeAt)})` : ` (essai ${next})`} : l'essai ${open.attempts} a échoué${why ? `, ${why}` : ""}.`,
+          text: `Prochain essai de l'étape ${open.key}${run.wakeAt ? ` ${fromNow(run.wakeAt, now)} (essai ${next}, à ${at(run.wakeAt)})` : ` (essai ${next})`} : l'essai ${open.attempts} a échoué${why ? `, ${why}` : ""}.`,
         };
       }
       return late(run.wakeAt)
@@ -272,12 +272,12 @@ export function diagnosis(
           }
         : {
             tone: "neutral",
-            text: `Dort${open ? ` (étape ${open.key})` : ""} jusqu'au ${run.wakeAt ? `${at(run.wakeAt)}, ${ago(run.wakeAt, now)}` : "—"}.`,
+            text: `Dort${open ? ` (étape ${open.key})` : ""} jusqu'au ${run.wakeAt ? `${at(run.wakeAt)}, ${fromNow(run.wakeAt, now)}` : "—"}.`,
           };
     case "waiting":
       return {
         tone: "warning",
-        text: `Attend un événement${open ? ` (étape ${open.key})` : ""}${run.wakeAt ? ` ; abandonne le ${at(run.wakeAt)}, ${ago(run.wakeAt, now)}, et continue alors avec null` : ""}.`,
+        text: `Attend un événement${open ? ` (étape ${open.key})` : ""}${run.wakeAt ? ` ; abandonne le ${at(run.wakeAt)}, ${fromNow(run.wakeAt, now)}, et continue alors avec null` : ""}.`,
       };
     case "paused":
       return { tone: "warning", text: "En pause : il continue quand on le reprend." };

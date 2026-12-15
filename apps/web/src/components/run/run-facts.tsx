@@ -117,7 +117,7 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
             )}
         </Fact>
         <Fact label="Prochain réveil">
-          <Time value={run.wakeAt} className="whitespace-normal" />
+          <Time value={run.wakeAt} mayBeAhead className="whitespace-normal" />
         </Fact>
         <Fact label="Déclenché par">
           {/* « Relancer avec la même entrée » made it: the run it comes from (revision 17, J38). */}
@@ -165,7 +165,7 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
           {run.leaseOwner ? (
             <>
               <LongValue value={run.leaseOwner} label="Copier le worker" /> ·{" "}
-              <Time value={run.leaseUntil} className="whitespace-normal" />
+              <Time value={run.leaseUntil} mayBeAhead className="whitespace-normal" />
             </>
           ) : (
             muted("—")

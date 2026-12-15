@@ -92,7 +92,7 @@ export const RUN_COLUMNS = helper.columns([
     id: "wakeAt",
     size: 150,
     meta: { label: "Prochain réveil" },
-    cell: (info) => <Time value={info.getValue()} />,
+    cell: (info) => <Time value={info.getValue()} mayBeAhead />,
   }),
 ]);
 

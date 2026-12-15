@@ -106,7 +106,7 @@ export function RunCards({
                 </span>
                 {asleep && (
                   <span>
-                    réveil <Time value={run.wakeAt} />
+                    réveil <Time value={run.wakeAt} mayBeAhead />
                   </span>
                 )}
                 <code className="font-mono">{shortId(run.id)}</code>

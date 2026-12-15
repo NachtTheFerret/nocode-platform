@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
@@ -15,7 +15,8 @@ import { runCommand } from "#src/command";
 import { appEnv, ENV } from "#src/env";
 
 // Comparing and merging two branches of a project (ADR 0029, step 1): what a merge request
-// shows before it merges, and the merge itself, in the bare repository.
+// shows before it merges, and the merge itself, in the bare repository; and deleting a branch,
+// once merged or not (K32).
 
 const SECRET = "ab".repeat(32);
 const author = { name: "Ada", email: "ada@example.com" };
@@ -144,6 +145,23 @@ function inRepository(id: string, args: string[]) {
 }
 
 const MIGRATION = "packages/db/migrations/20261215120000_heures/migration.sql";
+
+/** A bare repository standing for a git server, with `main` holding `files`. */
+async function server(name: string, files: Record<string, string>) {
+  const origin = join(root, `${name}.git`);
+  const work = join(root, `${name}-work`);
+  await git(root, ["init", "--bare", "--initial-branch=main", origin]);
+  await git(root, ["init", "--initial-branch=main", work]);
+  await git(work, ["remote", "add", "origin", origin]);
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(work, path, ".."), { recursive: true });
+    await writeFile(join(work, path), content);
+  }
+  await git(work, ["add", "-A"]);
+  await git(work, ["commit", "-m", "Start"]);
+  await git(work, ["push", "origin", "main"]);
+  return { origin, work };
+}
 
 describe("the comparison of two branches", { timeout: 20_000 }, () => {
   it("lists what a merge would bring: the commits, the files from the common ancestor, the migrations the target lacks", async () => {
@@ -452,23 +470,6 @@ describe("the merge of two branches", { timeout: 20_000 }, () => {
 });
 
 describe("the merge of two branches of a project with a remote", { timeout: 20_000 }, () => {
-  /** A bare repository standing for a git server, with `main` holding `files`. */
-  async function server(name: string, files: Record<string, string>) {
-    const origin = join(root, `${name}.git`);
-    const work = join(root, `${name}-work`);
-    await git(root, ["init", "--bare", "--initial-branch=main", origin]);
-    await git(root, ["init", "--initial-branch=main", work]);
-    await git(work, ["remote", "add", "origin", origin]);
-    for (const [path, content] of Object.entries(files)) {
-      await mkdir(join(work, path, ".."), { recursive: true });
-      await writeFile(join(work, path), content);
-    }
-    await git(work, ["add", "-A"]);
-    await git(work, ["commit", "-m", "Start"]);
-    await git(work, ["push", "origin", "main"]);
-    return { origin, work };
-  }
-
   it("pushes the target it moved, and a target it created", async () => {
     const { origin } = await server(`pushed-${randomUUID()}`, { "a.ts": "a\n", "b.ts": "b\n" });
     const id = await project({}, origin);
@@ -545,5 +546,131 @@ describe("the merge of two branches of a project with a remote", { timeout: 20_0
       previous: fetched,
       pushed: true,
     });
+  });
+});
+
+describe("the deletion of a branch (K32)", { timeout: 20_000 }, () => {
+  /** Deletes a branch at the head expected, the one it has now unless given. */
+  async function remove(id: string, name: string, more: object = {}) {
+    const expected = await head(id, name);
+    const response = await api("post", `/v1/projects/${id}/branch-deletions`).send({
+      name,
+      expected,
+      ...more,
+    });
+    return response;
+  }
+
+  const own = (id: string, name: string) =>
+    api("get", `/v1/projects/${id}/own-commits`).query({ branch: name });
+
+  it("deletes a merged branch, whose commits the target keeps", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "feature/note", "main");
+    const commit = await change(id, "feature/note", undefined, { "b.ts": "b\n" });
+    answered(await merge(id, "feature/note", "main"), 201);
+
+    const { body } = await own(id, "feature/note").expect(200);
+    expect(body).toEqual({ branch: "feature/note", head: commit, total: 0, items: [] });
+    expect(answered(await remove(id, "feature/note"), 200)).toEqual({
+      name: "feature/note",
+      head: commit,
+      pushed: false,
+    });
+    expect(await head(id, "feature/note")).toBeNull();
+    expect(await head(id, "main")).toBe(commit);
+  });
+
+  it("lists the commits no other branch has, and deletes such a branch only when told so", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "essai", "main");
+    const first = await change(id, "essai", undefined, { "b.ts": "b\n" }, "First try");
+    await branch(id, "suite", "essai");
+    const second = await change(id, "essai", undefined, { "c.ts": "c\n" }, "Second try");
+
+    // `suite` has the first: only the second would be lost.
+    const { body } = await own(id, "essai").expect(200);
+    expect(body).toMatchObject({ head: second, total: 1 });
+    expect(body.items).toEqual([expect.objectContaining({ sha: second, subject: "Second try" })]);
+
+    expect(answered(await remove(id, "essai"), 409).code).toBe("branch_not_merged");
+    expect(await head(id, "essai")).toBe(second);
+    answered(await remove(id, "essai", { unmerged: true }), 200);
+    expect(await head(id, "essai")).toBeNull();
+    expect(await head(id, "suite")).toBe(first);
+  });
+
+  it("refuses the default branch, a branch that moved since it was read, and one that is not there", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "essai", "main");
+    const before = await head(id, "essai");
+    expect(answered(await remove(id, "main"), 409).code).toBe("default_branch");
+
+    const after = await change(id, "essai", undefined, { "b.ts": "b\n" });
+    expect(
+      answered(await remove(id, "essai", { expected: before, unmerged: true }), 409).code,
+    ).toBe("branch_moved");
+    expect(await head(id, "essai")).toBe(after);
+
+    answered(await remove(id, "absente", { expected: after }), 404);
+    await own(id, "absente").expect(404);
+    answered(await remove(id, "../main", { expected: after }), 400);
+  });
+
+  it("removes the folders its checks ran in, those of another branch kept", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await branch(id, "feature/note", "main");
+    const home = join(root, "workspaces", id);
+    const its = ["work/feature~note", "work-drafts/feature~note"];
+    for (const folder of [...its, "work/main"]) {
+      await mkdir(join(home, folder, "node_modules"), { recursive: true });
+      await writeFile(join(home, `${folder}~.index`), "");
+    }
+
+    answered(await remove(id, "feature/note"), 200);
+    await vi.waitFor(async () =>
+      expect([
+        ...(await readdir(join(home, "work"))),
+        ...(await readdir(join(home, "work-drafts"))),
+      ]).toEqual(["main", "main~.index"]),
+    );
+  });
+
+  it("deletes it on the server first, and keeps it when the server refuses or has it elsewhere", async () => {
+    const { origin, work } = await server(`deleted-${randomUUID()}`, { "a.ts": "a\n" });
+    const at = (name: string) =>
+      git(root, [
+        `--git-dir=${origin}`,
+        "for-each-ref",
+        "--format=%(objectname)",
+        `refs/heads/${name}`,
+      ]);
+    const id = await project({}, origin);
+    await branch(id, "fini", "main");
+    await branch(id, "garde", "main");
+    await branch(id, "bouge", "main");
+
+    expect(answered(await remove(id, "fini"), 200).pushed).toBe(true);
+    expect(await at("fini")).toBe("");
+    // A fetch does not bring it back.
+    await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
+    expect(await head(id, "fini")).toBeNull();
+
+    // A commit pushed there since the tool read it: never lost.
+    await git(work, ["fetch", "origin"]);
+    await git(work, ["switch", "bouge"]);
+    await writeFile(join(work, "b.ts"), "b\n");
+    await git(work, ["add", "-A"]);
+    await git(work, ["commit", "-m", "Meanwhile"]);
+    await git(work, ["push", "origin", "bouge"]);
+    expect(answered(await remove(id, "bouge"), 409).code).toBe("remote_moved");
+    expect(await head(id, "bouge")).not.toBeNull();
+    expect(await at("bouge")).toBe(await git(work, ["rev-parse", "HEAD"]));
+
+    await git(root, [`--git-dir=${origin}`, "config", "receive.denyDeletes", "true"]);
+    const refused = answered(await remove(id, "garde"), 502);
+    expect(refused.reason).toBe("refused");
+    expect(await head(id, "garde")).not.toBeNull();
+    expect(await at("garde")).toBe(await head(id, "garde"));
   });
 });

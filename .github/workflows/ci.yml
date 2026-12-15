@@ -28,7 +28,8 @@ jobs:
 
       # As pnpm bootstrap does, with the values of the examples, which agree with each other:
       # the API writes with app_rw, the bot reads with app_ro.
-      - name: Create the .env files
+      - &env-files
+        name: Create the .env files
         run: |
           for example in $(git ls-files '*.env.example'); do
             cp "$example" "${example%.example}"
@@ -54,20 +55,19 @@ jobs:
           exit 1
 
       # Compose rather than job services: Postgres needs our image with the role script.
-      - name: Start the infrastructure
+      - &infrastructure
+        name: Start the infrastructure
         run: pnpm infra:up
 
-      - &chromium-cache
-        uses: actions/cache@v6
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           # playwright install then downloads only a browser that changed.
           restore-keys: playwright-${{ runner.os }}-
 
-      # Used by the Browser Mode tests of apps/web and by apps/e2e.
-      - &chromium
-        name: Install Chromium
+      # Used by the Browser Mode tests of apps/web.
+      - name: Install Chromium
         run: pnpm --filter @repo/web exec playwright install --with-deps chromium
 
       # The full check of AGENTS.md, as it runs on a machine: the format, then every task, not
@@ -76,8 +76,40 @@ jobs:
       - name: Full check (format, lint, typecheck, test and build)
         run: pnpm check
 
+  # Every page of the console in Chromium, WebKit and Firefox (apps/e2e/README.md): over an hour on
+  # one of these machines, so each of several runs its part of the tests.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # A part that fails does not stop the others: one run says all that fails.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-pnpm
+
+      - *env-files
+
+      - *infrastructure
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: playwright-e2e-${{ runner.os }}-
+
+      - name: Install Chromium, WebKit and Firefox
+        run: pnpm --filter @repo/e2e exec playwright install --with-deps chromium webkit firefox
+
+      # That of the tests, which the e2e writes in.
+      - name: Migrate the database
+        run: pnpm --filter @repo/db db:migrate:test
+
       - name: End-to-end tests
-        run: pnpm turbo run e2e
+        run: pnpm turbo run e2e -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
 
   # The quick start of the README on a fresh clone: pnpm bootstrap writes the .env files with
   # secrets of its own, starts the infrastructure and migrates. Nothing comes from the job.

@@ -455,6 +455,58 @@ describe("a merge request (ADR 0029)", () => {
     await expect.element(screen.getByText("orders.note")).toBeVisible();
   });
 
+  it("offers to delete the branch a request merged, never an environment's (K32)", async () => {
+    const merged = (source: string, target: string) =>
+      request(3, {
+        source,
+        target,
+        state: "merged",
+        mergedAt: "2026-12-15T09:00:00.000Z",
+        merge: { by: ADA, commit: DEV_HEAD, method: "fast_forward" },
+      });
+    let shown = merged("feature/panier", "dev");
+    const sent: unknown[] = [];
+    let branches = repository.workspace!.branches;
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({ ...repository, workspace: { defaultBranch: "main", branches } }),
+      ),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(shown)),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+      http.get("*/projects/:projectId/repository/branches/deletion", () =>
+        HttpResponse.json({
+          branch: "feature/panier",
+          head: FEATURE_HEAD,
+          commits: { total: 0, items: [] },
+          drafts: 0,
+          requests: [],
+        }),
+      ),
+      http.post("*/projects/:projectId/repository/branches/delete", async ({ request: asked }) => {
+        sent.push(await asked.json());
+        branches = branches.filter((branch) => branch.name !== "feature/panier");
+        return HttpResponse.json({ name: "feature/panier", head: FEATURE_HEAD, pushed: false });
+      }),
+    );
+    const screen = await renderApp(PAGE);
+    const button = screen.getByRole("button", { name: "Supprimer la branche feature/panier" });
+    await button.click();
+    const dialog = screen.getByRole("alertdialog");
+    await dialog.getByRole("button", { name: "Supprimer la branche" }).click();
+    // The dialog hides what is behind it: gone first, then nothing is offered any more.
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(button).not.toBeInTheDocument();
+    expect(sent).toEqual([{ name: "feature/panier", expected: FEATURE_HEAD, unmerged: false }]);
+    await screen.unmount();
+
+    shown = merged("dev", "staging");
+    const ofDev = await renderApp(PAGE);
+    await expect.element(ofDev.getByText("feat: les commandes")).toBeVisible();
+    expect(ofDev.getByRole("button", { name: /^Supprimer la branche/ }).query()).toBeNull();
+  });
+
   it("says why what a merged request brought cannot be read any more (K28)", async () => {
     const merged = request(3, {
       state: "merged",

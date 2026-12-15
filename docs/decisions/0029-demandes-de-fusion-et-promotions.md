@@ -104,6 +104,21 @@ L'exécuteur fusionne sans extraire les fichiers, dans le dépôt nu :
 - **Une cible absente est créée** au commit de la source. Une première promotion vers `staging` fait
   ainsi la branche qui manquait.
 
+### Supprimer une branche
+
+Ajouté le 15 décembre 2026 (K32 du troisième test de jardinage, choix du propriétaire). Une branche
+de travail fusionnée restait dans les listes, et dans l'outil rien ne la supprimait. Sa suppression
+est proposée sur la page de la demande qui l'a fusionnée, et dans Réglages → Dépôt :
+
+- **Jamais la branche d'un environnement,** ni la branche par défaut, ni celle qu'une demande ouverte
+  utilise.
+- **Sur le dépôt distant aussi, et d'abord là-bas.** Il est la référence : une branche supprimée
+  seulement dans l'outil reviendrait à la récupération suivante. Elle n'y est supprimée que si elle
+  est au commit lu (`--force-with-lease`).
+- **Ce qui se perdrait est dit avant.** Quand une autre branche a tous ses commits, une confirmation
+  suffit. Sinon, l'outil liste les commits qu'elle seule a, et demande de taper son nom.
+- **Ses brouillons restent,** comme ceux de toute branche disparue (ADR 0019).
+
 ### Avec un hébergeur : de vraies demandes, reflétées
 
 L'outil reflète les demandes de ces hébergeurs, chacun avec son API :

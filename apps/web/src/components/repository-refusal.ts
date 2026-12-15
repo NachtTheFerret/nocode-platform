@@ -1,0 +1,70 @@
+import { errorMessage } from "#src/components/form";
+import { i18n } from "#src/i18n/i18n";
+
+/** Why the server refused an action on the repository, in the words of the page. */
+export function repositoryRefusal(error: unknown) {
+  const failed = error as Error & {
+    status?: number;
+    info?: { problem?: string; said?: string };
+  };
+  const said = failed.info?.said;
+  switch (failed.info?.problem) {
+    case "executor_unavailable":
+      return i18n.t("repository:refusal.executorUnavailable");
+    case "remote_auth":
+      return i18n.t("repository:refusal.remoteAuth");
+    case "remote_unreachable":
+      return i18n.t("repository:refusal.remoteUnavailable");
+    case "remote_failed":
+      return i18n.t("repository:refusal.remoteRejected");
+    case "remote_moved":
+      return i18n.t("repository:refusal.remoteMoved");
+    case "remote_not_empty":
+      return i18n.t("repository:refusal.notEmpty");
+    case "has_remote":
+      return i18n.t("repository:refusal.remoteLinked");
+    case "no_remote":
+      return i18n.t("repository:refusal.noRemote");
+    case "workspace_exists":
+      return i18n.t("repository:refusal.repositoryExists");
+    case "branch_exists":
+      return i18n.t("repository:refusal.branchExists");
+    case "branch_moved":
+      return i18n.t("repository:refusal.branchMoved");
+    case "not_found":
+      return i18n.t("repository:refusal.notFound");
+    case "branch_protected":
+      return i18n.t("repository:refusal.protected");
+    case "file_exists":
+      return i18n.t("repository:refusal.fileExists");
+    case "draft_changed":
+      return i18n.t("repository:refusal.draftMoved");
+    case "dev_unavailable":
+      return i18n.t("repository:refusal.devUnavailable");
+    case "host_forbidden":
+      // A token without the right, or the limit of calls reached: the host's words tell which.
+      return said
+        ? i18n.t("repository:refusal.forbiddenSaying", { said })
+        : i18n.t("repository:refusal.forbidden");
+    case "host_refused":
+      return said
+        ? i18n.t("repository:refusal.refusedSaying", { said })
+        : i18n.t("repository:refusal.refused");
+    case "target_absent":
+      return i18n.t("repository:refusal.targetAbsent");
+    case "default_branch":
+      return i18n.t("repository:refusal.defaultBranch");
+    case "branch_of_environment":
+      return i18n.t("repository:refusal.environmentBranch");
+    case "branch_in_request":
+      return i18n.t("repository:refusal.requestBranch");
+    case "branch_not_merged":
+      return i18n.t("repository:refusal.notMerged");
+    case "remote_refused":
+      return i18n.t("repository:refusal.remoteRefused");
+    case "fork_request":
+      return i18n.t("repository:refusal.forkRequest");
+    default:
+      return errorMessage(failed);
+  }
+}

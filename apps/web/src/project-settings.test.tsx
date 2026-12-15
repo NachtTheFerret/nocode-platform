@@ -10,7 +10,12 @@ import {
   getReadApplicationsMockHandler,
   getRenameProjectMockHandler,
 } from "#src/api/generated/api.msw";
-import type { ApplicationsRead, Project, Repository } from "#src/api/generated/api.schemas";
+import type {
+  ApplicationsRead,
+  BranchDeletion,
+  Project,
+  Repository,
+} from "#src/api/generated/api.schemas";
 import { getPreferences } from "#src/lib/preferences";
 import {
   linkedRepository,
@@ -1561,6 +1566,176 @@ describe("the repository of a project", () => {
       .element(section.getByRole("textbox", { name: "Nouvelle branche" }))
       .toHaveValue("");
     expect(sent).toEqual([{ name: "feature/commandes", from: "main" }]);
+  });
+
+  describe("deleting a branch (K32)", () => {
+    const FEATURE = "2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c";
+    const MAIN = localRepository.workspace!.branches[0]!;
+    const withBranches = (repository: Repository, ...names: string[]): Repository => ({
+      ...repository,
+      workspace: {
+        defaultBranch: "main",
+        branches: [MAIN, ...names.map((name) => ({ name, head: FEATURE }))],
+      },
+    });
+    const deletion = (more: Partial<BranchDeletion> = {}): BranchDeletion => ({
+      branch: "feature/orders",
+      head: FEATURE,
+      commits: { total: 0, items: [] },
+      drafts: 0,
+      requests: [],
+      ...more,
+    });
+    const commit = (subject: string) => ({
+      sha: FEATURE,
+      parents: [],
+      author: { name: "Ada", email: "ada@example.com" },
+      date: "2026-12-15T07:00:00.000Z",
+      subject,
+    });
+
+    /** Serves a repository with `feature/orders` and `dev`, the branch of Local, and its deletion. */
+    function serve(repository: Repository, answer: BranchDeletion) {
+      const sent: unknown[] = [];
+      let there = withBranches(repository, "dev", "feature/orders");
+      worker.use(
+        getListProjectsMockHandler({
+          projects: [
+            {
+              ...project,
+              environments: [
+                { ...project.environments[0]!, branch: "dev" },
+                { ...project.environments[1]!, branch: null },
+              ],
+            },
+          ],
+        }),
+        http.get("*/projects/:projectId/repository", () => HttpResponse.json(there)),
+        http.get("*/projects/:projectId/repository/branches/deletion", ({ request }) =>
+          new URL(request.url).searchParams.get("branch") === "feature/orders"
+            ? HttpResponse.json(answer)
+            : HttpResponse.json({}, { status: 404 }),
+        ),
+        http.post("*/projects/:projectId/repository/branches/delete", async ({ request }) => {
+          sent.push(await request.json());
+          there = withBranches(repository, "dev");
+          return HttpResponse.json({
+            name: "feature/orders",
+            head: FEATURE,
+            pushed: repository.remote !== null,
+          });
+        }),
+      );
+      return sent;
+    }
+
+    it("deletes a merged one on a plain yes, the default branch and an environment's kept", async () => {
+      const sent = serve(localRepository, deletion());
+      const screen = await renderApp(repositoryTab);
+      const list = screen
+        .getByRole("region", { name: "Dépôt" })
+        .getByRole("list", { name: "Branches", exact: true });
+      const button = list.getByRole("button", { name: "Supprimer la branche feature/orders" });
+      await expect.element(button).toBeVisible();
+      expect(list.getByRole("button", { name: /^Supprimer la branche/ }).elements()).toHaveLength(
+        1,
+      );
+      await button.click();
+
+      const dialog = screen.getByRole("alertdialog", {
+        name: "Supprimer la branche feature/orders ?",
+      });
+      await expect
+        .element(dialog.getByText("Rien ne se perd : ses commits sont tous sur une autre branche."))
+        .toBeVisible();
+      expect(dialog.getByRole("textbox").query()).toBeNull();
+      // It has no remote: nothing is said of one.
+      expect(dialog.getByText(/dépôt distant/).query()).toBeNull();
+      await dialog.getByRole("button", { name: "Supprimer la branche" }).click();
+
+      await expect.element(list.getByText("feature/orders")).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("heading", { name: "Branches", exact: true }))
+        .toHaveFocus();
+      expect(sent).toEqual([{ name: "feature/orders", expected: FEATURE, unmerged: false }]);
+    });
+
+    it("asks the name of one whose commits would be lost, and says its drafts and the remote", async () => {
+      const sent = serve(
+        linkedRepository,
+        deletion({
+          commits: { total: 3, items: [commit("feat: les commandes"), commit("feat: le panier")] },
+          drafts: 2,
+        }),
+      );
+      const screen = await renderApp(repositoryTab);
+      await screen.getByRole("button", { name: "Supprimer la branche feature/orders" }).click();
+      const dialog = screen.getByRole("alertdialog");
+      await expect
+        .element(
+          dialog.getByText("3 commits ne sont sur aucune autre branche : ils seront perdus."),
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByText("feat: les commandes")).toBeVisible();
+      await expect.element(dialog.getByText("Et 1 de plus.")).toBeVisible();
+      await expect
+        .element(
+          dialog.getByText(
+            "2 brouillons y sont gardés : l'éditeur propose ensuite de les déplacer vers une autre branche, ou de les abandonner.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(dialog.getByText("Elle est supprimée du dépôt distant aussi."))
+        .toBeVisible();
+
+      const confirm = dialog.getByRole("button", { name: "Supprimer la branche" });
+      await expect.element(confirm).toBeDisabled();
+      await dialog.getByRole("textbox", { name: /tapez le nom de la branche/ }).fill("feature");
+      await expect.element(confirm).toBeDisabled();
+      await dialog
+        .getByRole("textbox", { name: /tapez le nom de la branche/ })
+        .fill("feature/orders");
+      await confirm.click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(sent).toEqual([{ name: "feature/orders", expected: FEATURE, unmerged: true }]);
+    });
+
+    it("sends to the open merge request that uses it, and says why the server refused", async () => {
+      serve(localRepository, deletion({ requests: [4] }));
+      const used = await renderApp(repositoryTab);
+      await used.getByRole("button", { name: "Supprimer la branche feature/orders" }).click();
+      await expect
+        .element(
+          used.getByText(
+            "La demande de fusion #4 est ouverte sur cette branche : fusionnez-la ou fermez-la d'abord.",
+          ),
+        )
+        .toBeVisible();
+      expect(
+        used.getByRole("alertdialog").getByRole("button", { name: "Supprimer la branche" }).query(),
+      ).toBeNull();
+      await used.unmount();
+
+      serve(linkedRepository, deletion());
+      worker.use(
+        http.post("*/projects/:projectId/repository/branches/delete", () =>
+          HttpResponse.json(
+            { statusCode: 502, problem: "remote_refused", message: "pre-receive hook declined" },
+            { status: 502 },
+          ),
+        ),
+      );
+      const refused = await renderApp(repositoryTab);
+      await refused.getByRole("button", { name: "Supprimer la branche feature/orders" }).click();
+      const dialog = refused.getByRole("alertdialog");
+      await dialog.getByRole("button", { name: "Supprimer la branche" }).click();
+      await expect
+        .element(dialog.getByRole("alert"))
+        .toHaveTextContent(
+          "Le dépôt distant a refusé : ses règles (une protection, un hook) disent pourquoi. Rien n'a changé.",
+        );
+    });
   });
 
   it("lines « Créer la branche » up with the fields beside it", async () => {

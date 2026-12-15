@@ -28,7 +28,12 @@
     "draftMoved": "Le brouillon a été enregistré ailleurs entre-temps (un autre onglet, ou une autre personne) : recommencez.",
     "devUnavailable": "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.",
     "targetAbsent": "La cible n'existe pas chez l'hébergeur : une demande a besoin d'une branche cible. Créez-la d'abord.",
-    "forkRequest": "Cette demande vient d'un fork, la branche d'un autre dépôt : elle se relit et se fusionne chez l'hébergeur."
+    "forkRequest": "Cette demande vient d'un fork, la branche d'un autre dépôt : elle se relit et se fusionne chez l'hébergeur.",
+    "defaultBranch": "La branche par défaut ne se supprime pas : le dépôt part d'elle.",
+    "environmentBranch": "Un environnement suit cette branche : changez d'abord la branche de l'environnement.",
+    "requestBranch": "Une demande de fusion est ouverte sur cette branche : fusionnez-la ou fermez-la d'abord.",
+    "notMerged": "La branche a reçu un commit qu'aucune autre n'a : relisez ce qu'elle contient avant de la supprimer.",
+    "remoteRefused": "Le dépôt distant a refusé : ses règles (une protection, un hook) disent pourquoi. Rien n'a changé."
   },
   "remote": {
     "urlOptional": "Adresse du dépôt<optional> (facultatif)</optional>",
@@ -84,7 +89,30 @@
     "downloadHint": "Télécharger le code de {{name}} (.zip), sans les changements pas encore commités",
     "new": "Nouvelle branche",
     "from": "Partir de",
-    "create": "Créer la branche"
+    "create": "Créer la branche",
+    "delete": "Supprimer la branche",
+    "deleteNamed": "Supprimer la branche {{name}}",
+    "deletion": {
+      "title": "Supprimer la branche {{name}} ?",
+      "reading": "Lecture de ce qu'elle contient…",
+      "unreadable": "Ce qu'elle contient n'a pas pu se lire. {{reason}}",
+      "nothingLost": "Rien ne se perd : ses commits sont tous sur une autre branche.",
+      "commitsLost_one": "{{count, number}} commit n'est sur aucune autre branche : il sera perdu.",
+      "commitsLost_many": "{{count, number}} commits ne sont sur aucune autre branche : ils seront perdus.",
+      "commitsLost_other": "{{count, number}} commits ne sont sur aucune autre branche : ils seront perdus.",
+      "more_one": "Et {{count, number}} de plus.",
+      "more_many": "Et {{count, number}} de plus.",
+      "more_other": "Et {{count, number}} de plus.",
+      "drafts_one": "{{count, number}} brouillon y est gardé : l'éditeur propose ensuite de le déplacer vers une autre branche, ou de l'abandonner.",
+      "drafts_many": "{{count, number}} brouillons y sont gardés : l'éditeur propose ensuite de les déplacer vers une autre branche, ou de les abandonner.",
+      "drafts_other": "{{count, number}} brouillons y sont gardés : l'éditeur propose ensuite de les déplacer vers une autre branche, ou de les abandonner.",
+      "remote": "Elle est supprimée du dépôt distant aussi.",
+      "inRequest_one": "La demande de fusion {{requests}} est ouverte sur cette branche : fusionnez-la ou fermez-la d'abord.",
+      "inRequest_many": "Les demandes de fusion {{requests}} sont ouvertes sur cette branche : fusionnez-les ou fermez-les d'abord.",
+      "inRequest_other": "Les demandes de fusion {{requests}} sont ouvertes sur cette branche : fusionnez-les ou fermez-les d'abord.",
+      "type": "Pour confirmer, tapez le nom de la branche : <b>{{name}}</b>",
+      "deleting": "Suppression…"
+    }
   },
   "convention": {
     "kinds": {

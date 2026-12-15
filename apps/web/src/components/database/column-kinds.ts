@@ -168,6 +168,55 @@ export function typedOf(kind: ClockKind, typed: string): string {
   return kind === "instant" ? new Date(typed).toISOString() : typed;
 }
 
+/** A date, maybe its time, as French writes it: `05/12/2026`, `5.12.2026 14:30`. */
+const FRENCH = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
+
+/** Whether a day is in its month, and an hour in its day. */
+function exists([, year, month, day, hours = "0", minutes = "0", seconds = "0"]: RegExpExecArray) {
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  return (
+    date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day) &&
+    Number(hours) < 24 &&
+    Number(minutes) < 60 &&
+    Number(seconds) < 60
+  );
+}
+
+/** How far this browser is from UTC at a date and time with no zone: `+01:00`. */
+function offsetAt(local: string) {
+  const minutes = -new Date(local).getTimezoneOffset();
+  const size = Math.abs(minutes);
+  return `${minutes < 0 ? "-" : "+"}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
+}
+
+/**
+ * A date pasted in a column, as Postgres reads it whatever its settings: `05/12/2026` is the 5th of
+ * December, which Postgres took for the 12th of May. A moment with no zone is at the hour of this
+ * browser, as the form of a row enters it. Undefined for a text that is neither ISO nor French.
+ */
+export function pastedDateOf(kind: Exclude<ClockKind, "time">, text: string): string | undefined {
+  const typed = text.trim();
+  if (/^-?infinity$/i.test(typed)) return typed;
+  const french = FRENCH.exec(typed);
+  let iso = typed;
+  if (french) {
+    const [, day, , month, year, hours, minutes, seconds] = french;
+    iso = `${year}-${pad(Number(month))}-${pad(Number(day))}`;
+    if (hours !== undefined && kind !== "date") {
+      iso += `T${pad(Number(hours))}:${minutes}${seconds === undefined ? "" : `:${seconds}`}`;
+    }
+  }
+  const written = WRITTEN.exec(iso);
+  if (!written || !exists(written)) return undefined;
+  const [, year, month, day, hours = "00", minutes = "00", , , zone] = written;
+  if (kind !== "instant" || zone !== undefined) return iso;
+  const date = `${year}-${month}-${day}`;
+  const time = written[4] === undefined ? "00:00" : iso.slice(date.length + 1);
+  return `${date}T${time}${offsetAt(`${date}T${hours}:${minutes}`)}`;
+}
+
 /** The hour the moments are read at in this browser: `Europe/Paris`. */
 export function browserZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;

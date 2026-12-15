@@ -5277,7 +5277,11 @@ ${shape}
       .poll(() => formats.at(-1), SOON)
       .toContain('gift: z.boolean().refine((gift) => gift, "Un cadeau seulement"),');
     await expect.element(fields.getByText("code : refine"), SOON).toBeVisible();
+    // Read again, the message is what the code says: Échap closes the popover. Before, it would put
+    // the message back.
+    await expect.poll(() => saves.at(-1), SOON).toContain('"Un cadeau seulement"');
     await userEvent.keyboard("{Escape}");
+    await expect.element(popover).not.toBeInTheDocument();
 
     // On all the fields: under the table, after the schema.
     const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble" });

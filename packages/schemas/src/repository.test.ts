@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { branchNameSchema, commitConventionSchema, commitTitleProblem } from "./index";
+import {
+  branchNameSchema,
+  commitConventionSchema,
+  commitTitleProblem,
+  createRepositorySchema,
+  FIXED_ENVIRONMENTS,
+} from "./index";
 
 describe("branchNameSchema", () => {
   it("takes the branch names of a project", () => {
@@ -36,6 +42,34 @@ describe("branchNameSchema", () => {
   it("says why in French", () => {
     const result = branchNameSchema.safeParse("a.lock/b");
     expect(result.error?.issues[0]?.message).toMatch(/« \.lock »/);
+  });
+});
+
+describe("createRepositorySchema", () => {
+  // Production, protected, followed it too: the editor of the new project was read only, and
+  // nothing said why (test of 2026-12-15, L7).
+  it("refuses as the main branch one the other environments of a new project follow, and says which", () => {
+    const others = FIXED_ENVIRONMENTS.filter((environment) => environment.slug !== "production");
+    for (const { branch, name } of others) {
+      const result = createRepositorySchema.safeParse({ start: "empty", defaultBranch: branch });
+      expect(result.error?.issues, branch).toHaveLength(1);
+      expect(result.error?.issues[0]).toMatchObject({ path: ["defaultBranch"] });
+      expect(result.error?.issues[0]?.message).toContain(`« ${branch} »`);
+      expect(result.error?.issues[0]?.message).toContain(name);
+    }
+    for (const branch of ["main", "trunk", "develop", "dev/main"]) {
+      const body = { start: "empty", defaultBranch: branch };
+      expect(createRepositorySchema.safeParse(body).success, branch).toBe(true);
+    }
+  });
+
+  it("says nothing of the branch of a repository that exists, which keeps its own", () => {
+    const body = {
+      start: "remote",
+      defaultBranch: "dev",
+      remote: { url: "https://github.com/equipe/boutique.git" },
+    };
+    expect(createRepositorySchema.safeParse(body).success).toBe(true);
   });
 });
 

@@ -1189,7 +1189,7 @@ describe("the repository of a project", () => {
     const screen = await renderApp(repositoryTab);
     const section = screen.getByRole("region", { name: "Dépôt" });
     await expect.element(section.getByText("Ce projet n'a pas encore de dépôt.")).toBeVisible();
-    await section.getByRole("textbox", { name: "Branche principale" }).fill("dev");
+    await section.getByRole("textbox", { name: "Branche principale" }).fill("trunk");
     await section.getByRole("button", { name: "Créer le dépôt" }).click();
 
     await expect
@@ -1205,7 +1205,7 @@ describe("the repository of a project", () => {
           .getByRole("link", { name: /^Sans dépôt distant : / }),
       )
       .toBeVisible();
-    expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
+    expect(sent).toEqual([{ start: "empty", defaultBranch: "trunk" }]);
   });
 
   it("offers the code of each branch as a zip while the project has no remote", async () => {

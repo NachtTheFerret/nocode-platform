@@ -58,6 +58,16 @@ export const remoteSchema = z.object({
 });
 
 /**
+ * The branches a new project works on, and who follows each (`FIXED_ENVIRONMENTS`, which a test
+ * holds to this): never its main branch, that Production follows. Protected, Production would
+ * leave the editor of the new project read only (test of 2026-12-15, L7).
+ */
+const WORKING_BRANCHES: ReadonlyMap<string, string> = new Map([
+  ["dev", "de Local et de Dev"],
+  ["staging", "de Staging"],
+]);
+
+/**
  * How a project gets its repository: `empty`, a new monorepo committed by the platform, pushed to
  * `remote` if one is given (it must be empty); `remote`, the repository at `remote` as it is.
  */
@@ -71,6 +81,13 @@ export const createRepositorySchema = z
   .refine((body) => body.start === "empty" || body.remote !== undefined, {
     message: "Adresse du dépôt requise",
     path: ["remote"],
+  })
+  .refine((body) => body.start === "remote" || !WORKING_BRANCHES.has(body.defaultBranch), {
+    error: ({ input }) => {
+      const { defaultBranch } = input as { defaultBranch: string };
+      return `« ${defaultBranch} » est déjà la branche ${WORKING_BRANCHES.get(defaultBranch)} : Production, protégée, la rendrait en lecture seule. Choisissez-en une autre, « main » par exemple.`;
+    },
+    path: ["defaultBranch"],
   });
 
 export const replaceTokenSchema = z.object({ token: repositoryTokenSchema });

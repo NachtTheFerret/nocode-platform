@@ -3429,15 +3429,15 @@ describe("the repository of a project", () => {
     await api().get(`/projects/${id}/repository/files`).query({ branch: "main" }).expect(404);
     await api()
       .put(`/projects/${id}/repository`)
-      .send({ start: "empty", defaultBranch: "dev" })
+      .send({ start: "empty", defaultBranch: "trunk" })
       .expect(201);
 
     const { body } = await api()
       .get(`/projects/${id}/repository/files`)
-      .query({ branch: "dev" })
+      .query({ branch: "trunk" })
       .expect(200);
 
-    expect(body).toMatchObject({ branch: "dev", truncated: false });
+    expect(body).toMatchObject({ branch: "trunk", truncated: false });
     expect(body.paths).toContain("package.json");
     expect(body.paths).toEqual(body.paths.toSorted());
     await api().get(`/projects/${id}/repository/files`).query({ branch: "" }).expect(400);
@@ -3447,18 +3447,20 @@ describe("the repository of a project", () => {
     const id = await newProject();
     const { body } = await api()
       .put(`/projects/${id}/repository`)
-      .send({ start: "empty", defaultBranch: "dev" })
+      .send({ start: "empty", defaultBranch: "trunk" })
       .expect(201);
     expect(body).toMatchObject({
       remote: null,
       fetchedAt: null,
-      workspace: { defaultBranch: "dev" },
+      workspace: { defaultBranch: "trunk" },
     });
-    expect(body.workspace.branches.map((branch: { name: string }) => branch.name)).toEqual(["dev"]);
+    expect(body.workspace.branches.map((branch: { name: string }) => branch.name)).toEqual([
+      "trunk",
+    ]);
 
     const [commit] = executor.commits;
     expect(commit).toMatchObject({
-      branch: "dev",
+      branch: "trunk",
       parent: null,
       message: STARTER_MESSAGE,
       author: PLATFORM_AUTHOR,
@@ -3685,6 +3687,34 @@ describe("the repository of a project", () => {
       .send({ start: "empty", defaultBranch: "trunk" })
       .expect(201);
     expect((await branches(set)).production).toBe("release");
+  });
+
+  it("never has Production, protected, follow the branch Dev or Staging follows (test of 2026-12-15, L7)", async () => {
+    const typed = await newProject();
+    await api()
+      .put(`/projects/${typed}/repository`)
+      .send({ start: "empty", defaultBranch: "dev" })
+      .expect(400);
+    expect(executor.workspaces.has(typed)).toBe(false);
+
+    // A repository that exists has the default branch it has: Production waits for its own.
+    for (const branch of ["dev", "staging"]) {
+      executor.remotes.set(REMOTE, {
+        defaultBranch: branch,
+        branches: new Map([[branch, "a".repeat(40)]]),
+        token: TOKEN,
+      });
+      const id = await newProject();
+      const made = await api()
+        .put(`/projects/${id}/repository`)
+        .send({ start: "remote", remote: { url: REMOTE, token: TOKEN } })
+        .expect(201);
+      expect(made.body.workspace.defaultBranch).toBe(branch);
+      const { body } = await api().get("/projects").expect(200);
+      const { environments } = body.projects.find((item: { id: string }) => item.id === id);
+      const production = environments.find((item: { slug: string }) => item.slug === "production");
+      expect(production.branch, branch).toBe("main");
+    }
   });
 
   it("starts again after a workspace that a crash left without its row", async () => {

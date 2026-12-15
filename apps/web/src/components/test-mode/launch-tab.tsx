@@ -113,8 +113,11 @@ function JsonField({
   );
 }
 
-/** What a route answered to a request of the test mode. */
-function RouteAnswer({ answer }: { answer: TestAnswer }) {
+/**
+ * What a route answered to a request of the test mode. `before`: the request has changed since, so
+ * that this one is greyed, still there to read (why a body was refused, while it is corrected).
+ */
+function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }) {
   let body = answer.body;
   if (answer.contentType?.includes("json")) {
     try {
@@ -124,22 +127,35 @@ function RouteAnswer({ answer }: { answer: TestAnswer }) {
     }
   }
   return (
-    <section aria-label="Réponse de la route" className="flex flex-col gap-1.5 text-sm">
+    <section
+      aria-label={before ? "Réponse à la requête d'avant" : "Réponse de la route"}
+      className="flex flex-col gap-1.5 text-sm"
+    >
       <p role="status">
         <span
           className={cn(
             "font-medium",
-            answer.status < 400 ? "text-status-completed" : "text-destructive",
+            before
+              ? "text-muted-foreground"
+              : answer.status < 400
+                ? "text-status-completed"
+                : "text-destructive",
           )}
         >
           HTTP {answer.status}
         </span>{" "}
         <span className="text-muted-foreground">
           · {answer.ms} ms{answer.truncated ? " · coupée à 1 Mo" : ""}
+          {before ? " · à la requête d'avant" : ""}
         </span>
       </p>
       {body !== "" ? (
-        <pre className="max-h-60 overflow-auto rounded-lg border bg-muted/30 p-2.5 font-mono text-xs leading-relaxed">
+        <pre
+          className={cn(
+            "max-h-60 overflow-auto rounded-lg border bg-muted/30 p-2.5 font-mono text-xs leading-relaxed",
+            before && "text-muted-foreground",
+          )}
+        >
           {body}
         </pre>
       ) : (
@@ -332,9 +348,11 @@ function RequestLaunch({
   const [typed, setTyped] = useKept<string | undefined>(kept, `${keep}:body`, () => undefined);
   const text = typed ?? (example === undefined ? "" : pretty(example));
   const request = useTestAction(tested, LAUNCH_FAILED);
-  const [answer, setAnswer] = useState<TestAnswer>();
   const json = parsed(text);
   const withBody = method !== "GET" && method !== "DELETE";
+  // What the request is now, to tell whether the answer shown is its own.
+  const asked = `${method} ${sentPath}${withBody ? ` ${text}` : ""}`;
+  const [answer, setAnswer] = useState<{ asked: string; is: TestAnswer }>();
   const send = () => {
     if (withBody && !json.ok) return;
     if (empty.length > 0) {
@@ -343,13 +361,17 @@ function RequestLaunch({
     }
     void request.run(workflow.api, async () => {
       setAnswer(undefined);
-      setAnswer(
-        await sendTestRequest(tested.projectId, tested.environmentId, workflow.api.applicationId, {
+      const is = await sendTestRequest(
+        tested.projectId,
+        tested.environmentId,
+        workflow.api.applicationId,
+        {
           method,
           path: sentPath,
           ...(withBody && json.ok && json.value !== undefined ? { body: json.value } : {}),
-        }),
+        },
       );
+      setAnswer({ asked, is });
       onLaunched();
     });
   };
@@ -431,7 +453,7 @@ function RequestLaunch({
         </Button>
       </div>
       <FormError message={request.failure} />
-      {answer && <RouteAnswer answer={answer} />}
+      {answer && <RouteAnswer answer={answer.is} before={answer.asked !== asked} />}
     </div>
   );
 }

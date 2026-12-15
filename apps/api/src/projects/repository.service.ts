@@ -30,7 +30,7 @@ import type {
   remoteSchema,
 } from "@repo/schemas";
 import { FIXED_ENVIRONMENTS, REPOSITORY_HOSTS } from "@repo/schemas";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import type { FormatConfig } from "oxfmt";
 import type { z } from "zod";
 
@@ -325,16 +325,29 @@ export class RepositoryService {
           .returning();
         // Production follows the main branch the repository starts on, the one typed or the
         // remote's own, not `main` whatever it is (J7). A branch set in its form before stays.
-        await tx
-          .update(environmentsTable)
-          .set({ branch: workspace.defaultBranch })
+        // Not a remote's own that another environment follows, such as `dev`: protected,
+        // Production would make the branch of the work read only (L7).
+        const others = await tx
+          .select({ branch: environmentsTable.branch })
+          .from(environmentsTable)
           .where(
             and(
               eq(environmentsTable.projectId, projectId),
-              eq(environmentsTable.slug, "production"),
-              eq(environmentsTable.branch, PRODUCTION_BRANCH),
+              ne(environmentsTable.slug, "production"),
             ),
           );
+        if (!others.some((other) => other.branch === workspace.defaultBranch)) {
+          await tx
+            .update(environmentsTable)
+            .set({ branch: workspace.defaultBranch })
+            .where(
+              and(
+                eq(environmentsTable.projectId, projectId),
+                eq(environmentsTable.slug, "production"),
+                eq(environmentsTable.branch, PRODUCTION_BRANCH),
+              ),
+            );
+        }
         return made!;
       });
       if (body.start === "empty") {

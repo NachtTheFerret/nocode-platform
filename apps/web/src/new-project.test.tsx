@@ -162,6 +162,22 @@ describe("a new project", () => {
       );
   });
 
+  it("refuses dev as the main branch, says why, and sends nothing (L7)", async () => {
+    const sent = serveCreation();
+    const screen = await renderApp("/projects/new");
+    await screen.getByRole("textbox", { name: "Nom du projet" }).fill("Potager");
+    const branch = screen.getByRole("textbox", { name: "Branche principale" });
+    await branch.fill("dev");
+    await screen.getByRole("button", { name: "Créer le projet" }).click();
+
+    await expect.element(branch).toHaveAttribute("aria-invalid", "true");
+    await expect.element(branch).toHaveFocus();
+    await expect
+      .element(screen.getByText(/« dev » est déjà la branche de Local et de Dev/))
+      .toBeVisible();
+    expect(sent.order).toEqual([]);
+  });
+
   it("says what is wrong under each field, the focus on the first, and sends nothing", async () => {
     const sent = serveCreation();
     const screen = await renderApp("/projects/new");

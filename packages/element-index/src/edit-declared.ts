@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { setProperty } from "./edit-options";
-import { quoted, type Writer } from "./edit-writer";
+import { quoted, refuse, type Writer } from "./edit-writer";
 import { importsOf, settingOf, workflowsIn } from "./read-file";
 import { eventNamer, type KnownElement, resolveWorkflow } from "./resolve";
 import { children, sourceOf } from "./syntax";
@@ -50,6 +50,28 @@ export function syncDeclared(writer: Writer, after: string, elements: readonly K
       );
     }
   }
+}
+
+/** Adds an event to what the decorator of a workflow declares in `field`, after those there. */
+export function declareEvent(
+  writer: Writer,
+  workflow: Writer["workflows"][number],
+  field: "emits" | "waits",
+  event: string,
+) {
+  const { object } = workflow;
+  const declared =
+    object?.name === "ObjectExpression" && workflow.indexed.form !== "define"
+      ? // Its other events keep their words: which they are changes nothing here.
+        declaredList(writer, object, field, () => undefined)
+      : undefined;
+  if (object === undefined || declared === undefined) {
+    refuse(
+      `Ce que ce workflow déclare dans ${field} est écrit en code : ajoutez-y ${event} dans la vue Code.`,
+    );
+  }
+  const items = [...declared.map((item) => item.text), quoted(event)];
+  setProperty(writer, object, field, `[${items.join(", ")}]`, keep);
 }
 
 /** An event of the list, as written; with no name when the index does not know its definition. */

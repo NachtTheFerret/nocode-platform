@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { WorkflowEdit } from "./edit";
+import { declareEvent } from "./edit-declared";
 import { swapImport } from "./edit-imports";
 import { visibleNames } from "./edit-names";
 import { setProperty } from "./edit-options";
@@ -67,6 +68,9 @@ export function editWorkflowSetting(writer: Writer, edit: WorkflowEdit) {
       return;
     case "workflow-event":
       setEvent(writer, workflow, settings, edit.event);
+      return;
+    case "workflow-declares":
+      declareEvent(writer, workflow, edit.field, edit.event);
       return;
   }
 }

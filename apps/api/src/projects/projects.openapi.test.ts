@@ -108,6 +108,7 @@ describe("the document of the routes of the projects", () => {
       compareMergeRequest: drafts("200", "409", "502"),
       mergeMergeRequest: drafts("200", "409", "502"),
       closeMergeRequest: drafts("200", "409", "502"),
+      checkMergeRequestMigrations: drafts("200", "409", "502"),
       setCommitConvention: repository("200"),
       fetchRepository: repository("200", "409"),
       createRepositoryBranch: repository("201", "409"),

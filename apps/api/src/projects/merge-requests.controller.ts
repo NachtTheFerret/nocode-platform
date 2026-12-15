@@ -27,6 +27,7 @@ import {
   mergeRequestParamsSchema,
   mergeRequestSchema,
   mergeRequestsSchema,
+  migrationCheckSchema,
   newMergeRequestSchema,
   repositoryErrorSchema,
 } from "@repo/schemas";
@@ -136,6 +137,26 @@ export class MergeRequestsController {
     { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
   ) {
     return this.requests.compare(projectId, number);
+  }
+
+  /**
+   * Whether its migrations apply once merged, replayed on an empty database of the Postgres of Dev:
+   * a warning, which refuses no merge. 503 `dev_unavailable` without one.
+   */
+  @Get(":number/migration-check")
+  @OnTheRequests(true)
+  @SerializeOptions({ schema: migrationCheckSchema })
+  @ApiOkResponse({ standardSchema: migrationCheckSchema.meta({ id: "MigrationCheck" }) })
+  @ApiConflictResponse({
+    description:
+      "The request is not open or comes from a fork, its branches have no commit in common, or the host refuses",
+    standardSchema: error,
+  })
+  checkMergeRequestMigrations(
+    @Param({ schema: mergeRequestParamsSchema })
+    { projectId, number }: z.output<typeof mergeRequestParamsSchema>,
+  ) {
+    return this.requests.checkMigrations(projectId, number);
   }
 
   /** A fast-forward, else a merge commit; then the target pushed when there is a remote. */

@@ -1024,6 +1024,20 @@ export const branchComparisonSchema = z.object({
   ),
 });
 
+/**
+ * Whether the migrations apply once the request is merged, replayed on an empty database (K29):
+ * `failed` names the first that does not, and what Postgres said. `on: "target"`: on a database of
+ * the target; `new`: only on a new database, where the dates order them otherwise. `unknown`: those
+ * of the target do not replay themselves, one was not read, or they take too long. `none`: the
+ * merge brings no migration.
+ */
+export const migrationCheckSchema = z.object({
+  state: z.enum(["none", "passed", "failed", "unknown"]),
+  on: z.enum(["target", "new"]).optional(),
+  path: z.string().optional(),
+  message: z.string().optional(),
+});
+
 export const mergeRequestStateSchema = z.enum(["open", "merged", "closed"]);
 
 /** A merge request the tool keeps (ADR 0029): of a project without a remote, or a git server's. */
@@ -1082,6 +1096,7 @@ export const mergeRequestParamsSchema = z.object({
   number: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
+export type MigrationCheck = z.infer<typeof migrationCheckSchema>;
 export type BranchDeletion = z.infer<typeof branchDeletionSchema>;
 export type BranchComparison = z.infer<typeof branchComparisonSchema>;
 export type MergeRequest = z.infer<typeof mergeRequestSchema>;

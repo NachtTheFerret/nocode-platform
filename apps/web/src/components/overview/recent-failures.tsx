@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { CircleX } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { useListEnvironmentRuns } from "#src/api/generated/api";
 import type { AdminRuns, AdminRunsRunsItem } from "#src/api/generated/api.schemas";
@@ -45,6 +46,7 @@ function ghostOf(state: UpState): AdminRuns {
  * on its page), when it failed.
  */
 export function RecentFailures({ ids, state }: { ids: EnvironmentPlace; state: UpState }) {
+  const { t } = useTranslation("dashboard");
   const runs = useListEnvironmentRuns(
     ids.projectId,
     ids.environmentId,
@@ -52,14 +54,14 @@ export function RecentFailures({ ids, state }: { ids: EnvironmentPlace; state: U
     { query: environmentQuery },
   );
   return (
-    <Panel title="Derniers échecs" icon={CircleX}>
+    <Panel title={t("recent.title")} icon={CircleX}>
       <StaleNotice query={runs} className="px-4 pt-3">
-        Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+        {t("recent.stale")}
       </StaleNotice>
-      <PanelQuery query={runs} loading="Chargement des échecs…" ghost={ghostOf(state)}>
+      <PanelQuery query={runs} loading={t("recent.loading")} ghost={ghostOf(state)}>
         {(data) =>
           data.runs.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground">Aucun run échoué.</p>
+            <p className="p-4 text-sm text-muted-foreground">{t("recent.none")}</p>
           ) : (
             <ul className="[&>li+li]:border-t">
               {data.runs.map((run) => (
@@ -80,6 +82,7 @@ export function RecentFailures({ ids, state }: { ids: EnvironmentPlace; state: U
  * narrow one, the error goes under the workflow.
  */
 function FailureLine({ ids, run }: { ids: EnvironmentPlace; run: AdminRunsRunsItem }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   // The lines drawn while the list loads have no run to read.
   const ghost = run.id.startsWith("ghost-");
   const detail = useRun(ghost ? "" : ids.projectId, ids.environmentId, run.id);
@@ -96,12 +99,12 @@ function FailureLine({ ids, run }: { ids: EnvironmentPlace; run: AdminRunsRunsIt
           {step && (
             <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
               <span aria-hidden>› </span>
-              <span className="sr-only">, à l'étape </span>
+              <span className="sr-only">{t("recent.atStep")} </span>
               {step.key}
             </span>
           )}
           {/* Out of the error's box, which holds the error alone (and its title). */}
-          {message && <span className="sr-only"> : </span>}
+          {message && <span className="sr-only">{t("common:afterLabel", { text: "" })}</span>}
         </span>
         {/* Last on its own line while the row is narrow, past the icon; between the workflow and
             the time when it is wide, cut to the room it has. */}

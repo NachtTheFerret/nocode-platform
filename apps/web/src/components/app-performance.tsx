@@ -1,6 +1,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { Cpu, Gauge, type LucideIcon, MemoryStick, Waypoints } from "lucide-react";
 import { useId, useMemo, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import { useReadApplicationMetrics } from "#src/api/generated/api";
 import type { AdminMetrics } from "#src/api/generated/api.schemas";
@@ -12,7 +13,8 @@ import { Key } from "#src/components/overview/run-charts";
 import { Panel, PanelQuery } from "#src/components/panel";
 import { Time } from "#src/components/time";
 import { Segmented } from "#src/components/ui/segmented";
-import { countOf, formatCount, formatMs, shortId } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { formatCount, formatMs, formatTenths, shortId } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
@@ -20,17 +22,13 @@ import { cn } from "#src/lib/utils";
 /** The revision of the admin API that measures the app and keeps the end of its log (ADR 0027). */
 export const MEASURES_REVISION = 9;
 
-/** The windows an app measures itself over, with their words. */
-export const MEASURE_WINDOWS = {
-  "1h": { label: "1 h", words: "la dernière heure", bucket: "minute", column: "Par minute" },
-  "24h": { label: "24 h", words: "les dernières 24 h", bucket: "heure", column: "Par heure" },
-} as const;
-export type MeasureWindow = keyof typeof MEASURE_WINDOWS;
+/** The windows an app measures itself over: by the minute, then by the hour. */
+const MEASURE_WINDOWS = ["1h", "24h"] as const;
+export type MeasureWindow = (typeof MEASURE_WINDOWS)[number];
 
-const tenths = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
-const megabytes = (value: number) => `${tenths.format(value)} Mo`;
-const share = (value: number) => `${tenths.format(value)} %`;
-const delay = (value: number) => `${tenths.format(value)} ms`;
+const megabytes = (value: number) => i18n.t("units.megabytes", { value: formatTenths(value) });
+const share = (value: number) => i18n.t("units.percent", { value: formatTenths(value) });
+const delay = (value: number) => `${formatTenths(value)} ms`;
 
 /** Whether an API of this revision measures itself and keeps the end of its log. */
 export const measures = (revision: number | null | undefined) =>
@@ -44,14 +42,15 @@ export function WindowChoice({
   value: MeasureWindow;
   onChange: (value: MeasureWindow) => void;
 }) {
+  const { t } = useTranslation("monitoring");
   return (
     <Segmented
-      label="Période des mesures"
+      label={t("window.label")}
       size="sm"
       value={value}
-      options={(Object.keys(MEASURE_WINDOWS) as MeasureWindow[]).map((window) => ({
+      options={MEASURE_WINDOWS.map((window) => ({
         value: window,
-        label: MEASURE_WINDOWS[window].label,
+        label: t(`window.names.${window}`),
       }))}
       onChange={onChange}
     />
@@ -66,12 +65,12 @@ export function NotMeasured({
 }: {
   name: string;
   revision: number | null;
-  what: "ses mesures" | "ses journaux";
+  what: "measures" | "logs";
 }) {
+  const { t } = useTranslation("monitoring");
   return (
     <p className="text-sm text-muted-foreground">
-      {name} ne donne pas {what} : elle sert la révision {revision ?? "?"} de l'API
-      d'administration. Régénérez le projet pour la révision {MEASURES_REVISION}.
+      {t(`outdated.${what}`, { name, revision: revision ?? "?", needed: MEASURES_REVISION })}
     </p>
   );
 }
@@ -91,12 +90,13 @@ export function PerformanceTab({
   applicationId: string;
   revision: number | null;
 }) {
+  const { t } = useTranslation("monitoring");
   const [span, setSpan] = useState<MeasureWindow>("1h");
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <h2 id={headingId} className="sr-only">
-        Performances
+        {t("performance.title")}
       </h2>
       {measures(revision) ? (
         <>
@@ -106,7 +106,7 @@ export function PerformanceTab({
           <Performance place={place} applicationId={applicationId} span={span} />
         </>
       ) : (
-        <NotMeasured name={name} revision={revision} what="ses mesures" />
+        <NotMeasured name={name} revision={revision} what="measures" />
       )}
     </section>
   );
@@ -127,6 +127,7 @@ export function Performance({
   applicationId: string;
   span: MeasureWindow;
 }) {
+  const { t } = useTranslation("monitoring");
   const metrics = useReadApplicationMetrics(
     place.projectId,
     place.environmentId,
@@ -136,10 +137,8 @@ export function Performance({
   );
   return (
     <div className="flex flex-col gap-4">
-      <StaleNotice query={metrics}>
-        Les mesures n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
-      </StaleNotice>
-      <PanelQuery query={metrics} loading="Lecture des mesures…" ghost={NO_METRICS}>
+      <StaleNotice query={metrics}>{t("performance.stale")}</StaleNotice>
+      <PanelQuery query={metrics} loading={t("performance.loading")} ghost={NO_METRICS}>
         {(data) => <Measures data={data} />}
       </PanelQuery>
     </div>
@@ -168,6 +167,7 @@ const NO_METRICS: AdminMetrics = {
 };
 
 function Measures({ data }: { data: AdminMetrics }) {
+  const { t } = useTranslation("monitoring");
   const labels = useBucketLabels(data);
   const { process } = data;
   const percents = useMemo(
@@ -177,36 +177,48 @@ function Measures({ data }: { data: AdminMetrics }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xs text-muted-foreground">
-        Instance <code className="font-mono">{shortId(data.instance.id)}</code>, démarrée{" "}
-        <Time value={data.startedAt} />. Les mesures sont gardées en mémoire par l'API : elles
-        repartent de zéro à chaque démarrage.
+        <Trans
+          t={t}
+          i18nKey="performance.instance"
+          values={{ id: shortId(data.instance.id) }}
+          components={{
+            code: <code className="font-mono" />,
+            date: <Time value={data.startedAt} />,
+          }}
+        />
       </p>
       <div className="grid gap-4 lg:grid-cols-3">
         <ProcessPanel
-          title="Mémoire"
+          title={t("performance.memory")}
           icon={MemoryStick}
           labels={labels}
           format={megabytes}
           lines={[
-            { name: "Totale (RSS)", values: process.rss, now: process.current.rss },
-            { name: "Tas JavaScript", values: process.heapUsed, now: process.current.heapUsed },
+            { name: t("performance.memoryTotal"), values: process.rss, now: process.current.rss },
+            {
+              name: t("performance.memoryHeap"),
+              values: process.heapUsed,
+              now: process.current.heapUsed,
+            },
           ]}
         />
         <ProcessPanel
-          title="Processeur"
+          title={t("performance.cpu")}
           icon={Cpu}
           labels={labels}
           format={share}
-          lines={[{ name: "D'un cœur", values: percents, now: process.current.cpu * 100 }]}
+          lines={[
+            { name: t("performance.ofACore"), values: percents, now: process.current.cpu * 100 },
+          ]}
         />
         <ProcessPanel
-          title="Boucle d'événements"
+          title={t("performance.eventLoop")}
           icon={Gauge}
           labels={labels}
           format={delay}
           lines={[
             {
-              name: "Retard médian",
+              name: t("performance.medianDelay"),
               values: process.eventLoopP50,
               now: process.current.eventLoopP50,
             },
@@ -214,7 +226,7 @@ function Measures({ data }: { data: AdminMetrics }) {
           ]}
         />
       </div>
-      <Panel level={3} title="Routes" icon={Waypoints}>
+      <Panel level={3} title={t("performance.routes")} icon={Waypoints}>
         <Routes data={data} />
       </Panel>
     </div>
@@ -245,6 +257,7 @@ function ProcessPanel({
   format: (value: number) => string;
   lines: { name: string; values: (number | null)[]; now: number }[];
 }) {
+  const { t } = useTranslation("monitoring");
   const theme = useChartTheme();
   const option = useMemo<ChartOption>(
     () => ({
@@ -260,9 +273,10 @@ function ProcessPanel({
             const value = values[index];
             return value === null || value === undefined ? [] : [`${name} ${format(value)}`];
           });
-          return [`<b>${labels[index]}</b>`, ...(values.length > 0 ? values : ["pas mesuré"])].join(
-            " · ",
-          );
+          return [
+            `<b>${labels[index]}</b>`,
+            ...(values.length > 0 ? values : [t("performance.notMeasured")]),
+          ].join(" · ");
         },
       },
       series: lines.map(({ name, values }, index) => {
@@ -287,7 +301,7 @@ function ProcessPanel({
         };
       }),
     }),
-    [theme, labels, lines, format],
+    [theme, labels, lines, format, t],
   );
   const said = lines.map(({ name, now }) => `${name} ${format(now)}`).join(", ");
   return (
@@ -301,7 +315,11 @@ function ProcessPanel({
             </Key>
           ))}
         </ul>
-        <Chart option={option} label={`${title}, maintenant : ${said}.`} className="h-36" />
+        <Chart
+          option={option}
+          label={t("performance.now", { title, values: said })}
+          className="h-36"
+        />
       </div>
     </Panel>
   );
@@ -322,7 +340,8 @@ const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
  * course over the window, its errors, its durations. The requests that matched no route after.
  */
 function Routes({ data }: { data: AdminMetrics }) {
-  const { words, bucket, column } = MEASURE_WINDOWS[data.window];
+  const { t } = useTranslation("monitoring");
+  const { window } = data;
   const rows = data.routes.map((route) => ({
     ...route,
     total: sum(route.requests),
@@ -335,26 +354,26 @@ function Routes({ data }: { data: AdminMetrics }) {
   return (
     <>
       {rows.length === 0 ? (
-        <p className="p-4 text-sm text-muted-foreground">Aucune requête sur {words}.</p>
+        <p className="p-4 text-sm text-muted-foreground">{t(`performance.noRequest.${window}`)}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b">
               <tr>
                 <th scope="col" className={HEAD}>
-                  Route
+                  {t("performance.route")}
                 </th>
                 <th scope="col" className={cn(HEAD, "text-right")}>
-                  Requêtes
+                  {t("performance.requestsColumn")}
                 </th>
                 <th scope="col" className={cn(HEAD, CURVE)}>
-                  {column}
+                  {t(`window.buckets.${window}`)}
                 </th>
                 <th scope="col" className={cn(HEAD, "text-right")}>
-                  <abbr title="Erreurs du client : requête refusée">4xx</abbr>
+                  <abbr title={t("performance.clientErrors")}>4xx</abbr>
                 </th>
                 <th scope="col" className={cn(HEAD, "text-right")}>
-                  <abbr title="Erreurs du serveur">5xx</abbr>
+                  <abbr title={t("performance.serverErrors")}>5xx</abbr>
                 </th>
                 <th scope="col" className={cn(HEAD, WIDE, "text-right")}>
                   p50
@@ -386,7 +405,10 @@ function Routes({ data }: { data: AdminMetrics }) {
                         values={row.requests}
                         max={top}
                         tone="neutral"
-                        label={`${countOf(row.total, "requête")} sur ${words}, au plus ${formatCount(peak)} en une ${bucket}`}
+                        label={t(`performance.requests.${window}`, {
+                          count: row.total,
+                          peak: formatCount(peak),
+                        })}
                       />
                     </td>
                     <td className={cn(CELL, "text-right tabular-nums")}>
@@ -426,7 +448,7 @@ function Routes({ data }: { data: AdminMetrics }) {
       )}
       {unmatched > 0 && (
         <p className="border-t px-4 py-3 text-sm text-muted-foreground">
-          {countOf(unmatched, "requête")} sur {words} à une adresse qu'aucune route ne sert.
+          {t(`performance.unmatched.${window}`, { count: unmatched })}
         </p>
       )}
     </>

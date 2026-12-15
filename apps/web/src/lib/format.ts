@@ -1,4 +1,4 @@
-import { shownLanguage } from "#src/i18n/i18n";
+import { i18n, shownLanguage } from "#src/i18n/i18n";
 import type { Language } from "#src/i18n/languages";
 
 // Numbers, plurals, sizes, durations and ids as the console writes them, in one place.
@@ -27,6 +27,11 @@ export function formatCount(n: number) {
   return counts().format(n);
 }
 
+/** « 12,3 »: to the tenth, as it shows. */
+export function formatTenths(n: number) {
+  return tenths().format(n);
+}
+
 /**
  * The form of a word for `n`: plural from 2, as French writes « 0 run », « 1 run », « 2 runs ».
  * Not Intl.PluralRules, which gives « many » for 1 000 000 in French.
@@ -51,7 +56,9 @@ export function listOf(items: string[]) {
 
 /** « 812 o », « 4,2 ko »: never « 0 ko » for a value that has bytes. */
 export function sizeOf(bytes: number) {
-  return bytes < 1000 ? `${formatCount(bytes)} o` : `${tenths().format(bytes / 1000)} ko`;
+  return bytes < 1000
+    ? i18n.t("units.bytes", { value: formatCount(bytes) })
+    : i18n.t("units.kilobytes", { value: formatTenths(bytes / 1000) });
 }
 
 /** « 40 ms », « 1,2 s », « 3 min », « 1 h 5 min ». */

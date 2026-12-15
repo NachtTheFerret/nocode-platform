@@ -144,5 +144,6 @@
       "type": "To confirm, type the application name: <b>{{name}}</b>",
       "field": "Application name"
     }
-  }
+  },
+  "breadcrumb": "Breadcrumb"
 }

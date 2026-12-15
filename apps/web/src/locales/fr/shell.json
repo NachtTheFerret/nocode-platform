@@ -146,5 +146,6 @@
       "type": "Pour confirmer, tapez le nom de l'application : <b>{{name}}</b>",
       "field": "Nom de l'application"
     }
-  }
+  },
+  "breadcrumb": "Fil d'Ariane"
 }

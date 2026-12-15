@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRunStats } from "#src/api/generated/api.schemas";
 import type { ChartOption, ChartTheme } from "#src/components/charts/chart";
@@ -10,12 +11,15 @@ export function useBucketLabels(
   data: { buckets: (string | null)[]; bucket: AdminRunStats["bucket"] | "1m" } | undefined,
 ) {
   const timeZone = usePreference((preferences) => preferences.timeZone);
+  // Written again when the language changes.
+  const { language } = useTranslation().i18n;
   return useMemo(
     () =>
       data?.buckets.map((start) =>
         start === null ? "" : bucketLabel(start, data.bucket, timeZone),
       ) ?? [],
-    [data, timeZone],
+    // oxlint-disable-next-line react/exhaustive-deps -- `bucketLabel` writes in the language shown
+    [data, timeZone, language],
   );
 }
 

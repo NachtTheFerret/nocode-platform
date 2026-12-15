@@ -13,6 +13,7 @@ import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
 import { i18n } from "#src/i18n/i18n";
+import { perLanguage } from "#src/lib/format";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
@@ -211,8 +212,12 @@ export function useConnectionTests() {
 }
 
 /** « 02/11/2026 », the day a key was sealed. */
-const day = (iso: string) =>
-  new Intl.DateTimeFormat("fr-FR", { dateStyle: "short" }).format(new Date(iso));
+const days = perLanguage(
+  // The month in letters in English, whose readers do not agree on which number it is.
+  (language) =>
+    new Intl.DateTimeFormat(language, { dateStyle: language === "en" ? "medium" : "short" }),
+);
+const day = (iso: string) => days().format(new Date(iso));
 
 /**
  * The key the APIs of an environment share (ADR 0022), in its form: the one the tool keeps, said

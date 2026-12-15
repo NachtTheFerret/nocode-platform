@@ -1,0 +1,136 @@
+{
+  "intro": "The applications of {{name}}, read again every {{seconds}} seconds, and its runs of the last 24 hours, every minute.",
+  "window": {
+    "names": {
+      "1h": "1 h",
+      "24h": "24 h"
+    },
+    "buckets": {
+      "1h": "Per minute",
+      "24h": "Per hour"
+    },
+    "label": "Measurement period"
+  },
+  "outdated": {
+    "measures": "{{name}} gives no measurements: it serves revision {{revision}} of the admin API. Regenerate the project for revision {{needed}}.",
+    "logs": "{{name}} gives no logs: it serves revision {{revision}} of the admin API. Regenerate the project for revision {{needed}}."
+  },
+  "noApi": {
+    "measures": "No API deployed: nothing to measure.",
+    "logs": "No API deployed: no logs to read.",
+    "runs": "No API deployed: no runs to count."
+  },
+  "down": {
+    "measures": "{{name}} is not responding: its measurements cannot be read.",
+    "logs": "{{name}} is not responding: its logs cannot be read.",
+    "runs": "No API is responding: the runs cannot be read."
+  },
+  "applications": {
+    "noInstance": "no instance running",
+    "instances_one": "{{count, number}} instance running",
+    "instances_other": "{{count, number}} instances running",
+    "revision": "Revision {{revision}} of the admin API",
+    "none": "The project has no applications.",
+    "checked": "Checked",
+    "application": "Application",
+    "addAddressOf": "Add the address of {{name}}",
+    "addAddress": "Add its address"
+  },
+  "now": {
+    "unfinishedRuns_one": "{{count, number}} unfinished run",
+    "unfinishedRuns_other": "{{count, number}} unfinished runs",
+    "lateRuns_one": "{{count, number}} late run",
+    "lateRuns_other": "{{count, number}} late runs",
+    "title": "Right now",
+    "unfinished": "Unfinished",
+    "late": "Late",
+    "lateUnknown": "Unknown: the project does not count its late runs",
+    "lastFailure": "Last failure",
+    "noFailure": "None"
+  },
+  "failures": {
+    "of_one": "{{count, number}} failure of {{workflow}} in 24 h",
+    "of_other": "{{count, number}} failures of {{workflow}} in 24 h",
+    "title": "Failures per workflow, 24 h",
+    "stale": "The failures could not be refreshed: they are shown as they were.",
+    "loading": "Reading the failures…",
+    "noRun": "No runs started in 24 h.",
+    "launched": "Started",
+    "failed": "Failed",
+    "rate": "Failure rate"
+  },
+  "performance": {
+    "instance": "Instance <code>{{id}}</code>, started <date/>. The API keeps the measurements in memory: they start again from zero at each start.",
+    "memoryTotal": "Total (RSS)",
+    "memoryHeap": "JavaScript heap",
+    "notMeasured": "not measured",
+    "noRequest": {
+      "1h": "No requests over the last hour.",
+      "24h": "No requests over the last 24 hours."
+    },
+    "requests": {
+      "1h_one": "{{count, number}} request over the last hour, at most {{peak}} in one minute",
+      "1h_other": "{{count, number}} requests over the last hour, at most {{peak}} in one minute",
+      "24h_one": "{{count, number}} request over the last 24 hours, at most {{peak}} in one hour",
+      "24h_other": "{{count, number}} requests over the last 24 hours, at most {{peak}} in one hour"
+    },
+    "unmatched": {
+      "1h_one": "{{count, number}} request over the last hour to an address that no route serves.",
+      "1h_other": "{{count, number}} requests over the last hour to an address that no route serves.",
+      "24h_one": "{{count, number}} request over the last 24 hours to an address that no route serves.",
+      "24h_other": "{{count, number}} requests over the last 24 hours to an address that no route serves."
+    },
+    "title": "Performance",
+    "stale": "The measurements could not be refreshed: they are shown as they were.",
+    "loading": "Reading the measurements…",
+    "memory": "Memory",
+    "cpu": "Processor",
+    "ofACore": "Share of one core",
+    "eventLoop": "Event loop",
+    "medianDelay": "Median delay",
+    "routes": "Routes",
+    "now": "{{title}}, now: {{values}}.",
+    "route": "Route",
+    "requestsColumn": "Requests",
+    "clientErrors": "Client errors: request refused",
+    "serverErrors": "Server errors"
+  },
+  "logs": {
+    "title": "Logs",
+    "titleOf": "Logs of {{name}}",
+    "shown_one": "{{count, number}} line, the most recent.",
+    "shown_other": "{{count, number}} lines, the most recent.",
+    "shownFiltered_one": "{{count, number}} line, the most recent that match the filters.",
+    "shownFiltered_other": "{{count, number}} lines, the most recent that match the filters.",
+    "kept": "The API keeps its last lines in memory, up to {{lines}} or {{size}}. Its host keeps all its output.",
+    "keptSome": "The API keeps its last lines in memory, up to {{lines}} or {{size}}: the oldest are no longer there. Its host keeps all its output.",
+    "levels": {
+      "all": "All",
+      "debug": "debug and above",
+      "info": "info and above",
+      "warn": "warn and above",
+      "error": "error and above",
+      "fatal": "fatal"
+    },
+    "level": "Level",
+    "search": "Search in the lines",
+    "request": "Request {{id}}",
+    "run": "Run {{id}}",
+    "stale": "The log could not be refreshed: it is shown as it was.",
+    "loading": "Reading the log…",
+    "removeFilter": "Remove the filter {{filter}}",
+    "noMatch": "No line matches the filters.",
+    "empty": "No lines written.",
+    "time": "Time",
+    "message": "Message",
+    "truncated": "(cut)",
+    "onlyRequest": "Only the lines of this request",
+    "onlyRun": "Only the lines of run {{id}}",
+    "itsLines": "its lines"
+  },
+  "runs": {
+    "title": "Runs per hour, 24 h"
+  },
+  "checkingApi": "Checking the API…",
+  "opening": "Opening Monitoring…"
+}

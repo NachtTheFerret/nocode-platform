@@ -35,7 +35,8 @@
   "loading": {
     "projects": "Loading projects…",
     "default": "Loading…",
-    "project": "Loading project…"
+    "project": "Loading project…",
+    "runs": "Reading the runs…"
   },
   "failed": {
     "projects": "Projects could not be loaded.",
@@ -58,7 +59,10 @@
     "project": "Project",
     "environment": "Environment",
     "error": "Error",
-    "warning": "Warning"
+    "warning": "Warning",
+    "workflow": "Workflow",
+    "api": "API",
+    "step": "Step"
   },
   "technicalDetail": "Technical details: <code>{{detail}}</code>",
   "copy": {
@@ -72,7 +76,8 @@
   "sortBy": "Sort by {{label}}",
   "stale": {
     "projects": "The projects could not be refreshed: they are shown as they were.",
-    "project": "The project could not be refreshed: it is shown as it was."
+    "project": "The project could not be refreshed: it is shown as it was.",
+    "runs": "The runs could not be refreshed: they are shown as they were."
   },
   "fields": {
     "group": "Group",
@@ -81,7 +86,10 @@
     "type": "Type",
     "description": "Description",
     "actions": "Actions",
-    "branch": "Branch"
+    "branch": "Branch",
+    "state": "State",
+    "address": "Address",
+    "detail": "Detail"
   },
   "groupNamed": "Group {{name}}",
   "noGroup": "No group",
@@ -110,9 +118,40 @@
     "function_one": "{{count, number}} function",
     "function_other": "{{count, number}} functions",
     "environment_one": "{{count, number}} environment",
-    "environment_other": "{{count, number}} environments"
+    "environment_other": "{{count, number}} environments",
+    "run_one": "{{count, number}} run",
+    "run_other": "{{count, number}} runs"
   },
   "yes": "yes",
   "no": "no",
-  "checking": "Checking…"
+  "checking": "Checking…",
+  "units": {
+    "bytes": "{{value}} B",
+    "kilobytes": "{{value}} kB",
+    "megabytes": "{{value}} MB",
+    "percent": "{{value}}%"
+  },
+  "statsWithout_one": "Without {{names}}, hidden from the statistics.",
+  "statsWithout_other": "Without {{names}}, hidden from the statistics.",
+  "checkingEnvironment": "Checking the environment…",
+  "clock": {
+    "hour": "{{hour}}:00",
+    "minute": "{{hour}}:{{minute}}"
+  },
+  "runCounts": {
+    "completed_one": "{{count, number}} completed",
+    "completed_other": "{{count, number}} completed",
+    "failed_one": "{{count, number}} failed",
+    "failed_other": "{{count, number}} failed",
+    "cancelled_one": "{{count, number}} cancelled",
+    "cancelled_other": "{{count, number}} cancelled",
+    "unfinished_one": "{{count, number}} in progress",
+    "unfinished_other": "{{count, number}} in progress"
+  },
+  "live": {
+    "stop": "Read again every {{seconds}} s: click to stop",
+    "start": "Stopped: click to read again every {{seconds}} s",
+    "on": "Live · {{seconds}} s",
+    "off": "Live off"
+  }
 }

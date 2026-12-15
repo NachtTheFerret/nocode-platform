@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import { useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
@@ -8,7 +9,7 @@ import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { Time } from "#src/components/time";
 import { activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
-import { countOf, formatCount, ofName } from "#src/lib/format";
+import { formatCount } from "#src/lib/format";
 import { NONE_HIDDEN, useHiddenStats } from "#src/lib/hidden-stats";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { sumPerBucket } from "#src/lib/stats";
@@ -95,6 +96,7 @@ export function ApplicationRuns({
   /** The runs by the hour could not be read. */
   failed: boolean;
 }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const recent = figures?.recent ?? null;
   const workflow = day?.workflows.join(",");
   const done = day?.completed.reduce((sum, n) => sum + n, 0) ?? 0;
@@ -108,33 +110,35 @@ export function ApplicationRuns({
             completed={day.completed}
             failed={day.failed}
             buckets={day.labels}
-            label={`Runs ${ofName(name)} par heure sur 24 h : ${countOf(done, "terminé", "terminés")}, ${countOf(lost, "échoué", "échoués")}.`}
+            label={t("application.byHour", {
+              name,
+              completed: t("common:runCounts.completed", { count: done }),
+              failed: t("common:runCounts.failed", { count: lost }),
+            })}
           />
         ) : (
-          failed && (
-            <p className="text-xs text-muted-foreground">
-              Ses runs par heure n'ont pas pu se lire.
-            </p>
-          )
+          failed && <p className="text-xs text-muted-foreground">{t("application.unread")}</p>
         )}
       </div>
-      <ul aria-label={`Runs ${ofName(name)}`} className="flex flex-wrap gap-1.5">
+      <ul aria-label={t("application.runs", { name })} className="flex flex-wrap gap-1.5">
         <Pill
           count={figures?.active ?? null}
-          words={() => "en cours"}
-          tail={`, runs ${ofName(name)}`}
+          word="active"
+          name={name}
           link={workflow && day && runsLink(ids, { workflow, status: day.active })}
         />
         <Pill
           count={recent?.runs ?? null}
-          words={(n) => (n > 1 ? "lancés" : "lancé")}
-          tail={` en ${recent?.hours ?? 24} h, runs ${ofName(name)}`}
+          word="started"
+          name={name}
+          hours={recent?.hours}
           link={workflow && runsLink(ids, { workflow, since: `${recent?.hours ?? 24}h` })}
         />
         <Pill
           count={recent?.failed ?? null}
-          words={(n) => (n > 1 ? "échecs" : "échec")}
-          tail={` en ${recent?.hours ?? 24} h ${ofName(name)}`}
+          word="failed"
+          name={name}
+          hours={recent?.hours}
           link={
             workflow &&
             runsLink(ids, { workflow, status: "failed", since: `${recent?.hours ?? 24}h` })
@@ -144,7 +148,7 @@ export function ApplicationRuns({
       </ul>
       {figures?.lastFailedAt && (
         <p className="text-xs text-muted-foreground">
-          Dernier échec <Time value={figures.lastFailedAt} />
+          {t("application.lastFailure")} <Time value={figures.lastFailedAt} />
         </p>
       )}
     </div>
@@ -157,18 +161,21 @@ export function ApplicationRuns({
  */
 function Pill({
   count,
-  words,
-  tail,
+  word,
+  name,
+  hours = 24,
   link,
   failure = false,
 }: {
   count: number | null;
-  words: (n: number) => string;
-  /** What its name says after what it shows, for a screen reader: « en 24 h, runs de l'API ». */
-  tail: string;
+  word: "active" | "started" | "failed";
+  /** The application, and the hours the count covers: its link says them to a screen reader. */
+  name: string;
+  hours?: number;
   link: ReturnType<typeof runsLink> | undefined | "";
   failure?: boolean;
 }) {
+  const { t } = useTranslation("dashboard");
   const pill = "inline-flex items-baseline gap-1 rounded-full border px-2.5 py-0.5 text-xs";
   const value = (
     <>
@@ -180,7 +187,9 @@ function Pill({
       >
         {count === null ? "—" : formatCount(count)}
       </span>
-      <span className="text-muted-foreground">{words(count ?? 2)}</span>
+      <span className="text-muted-foreground">
+        {t(`application.words.${word}`, { count: count ?? 2 })}
+      </span>
     </>
   );
   return (
@@ -188,7 +197,7 @@ function Pill({
       {count !== null && count > 0 && link ? (
         <Link
           {...link}
-          aria-label={`${formatCount(count)} ${words(count)}${tail}`}
+          aria-label={t(`application.links.${word}`, { count, name, hours })}
           className={cn(
             pill,
             "hit-area hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",

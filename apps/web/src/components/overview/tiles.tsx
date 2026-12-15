@@ -1,9 +1,10 @@
 import { Timer } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
-import { formatCount, plural } from "#src/lib/format";
+import { formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /** An environment whose runs its reader read: their counts, as the project counted them. */
@@ -45,43 +46,58 @@ function Tile({
  * row as tall as the tallest, which a hint makes taller.
  */
 export function Tiles({ state }: { state: UpState }) {
+  const { t } = useTranslation("dashboard");
   const count = (status: string) => state.runs[status] ?? 0;
   return (
     <dl className="grid auto-rows-fr grid-cols-2 gap-3 @2xl/page:grid-cols-3 @6xl/page:grid-cols-6">
       <Tile
-        label="En cours"
+        label={t("tiles.running")}
         value={count("running")}
         icon={<RunStatusIcon status="running" />}
         tone={count("running") ? STATUS_TEXT.running : undefined}
       />
-      <Tile label="En file" value={count("pending")} icon={<RunStatusIcon status="pending" />} />
       <Tile
-        label="Dormants"
+        label={t("tiles.queued")}
+        value={count("pending")}
+        icon={<RunStatusIcon status="pending" />}
+      />
+      <Tile
+        label={t("tiles.dormant")}
         value={count("sleeping") + count("waiting")}
         icon={<RunStatusIcon status="waiting" />}
-        hint={`${formatCount(count("waiting"))} en attente, ${formatCount(count("sleeping"))} en sommeil`}
+        hint={t("tiles.dormantHint", {
+          waiting: formatCount(count("waiting")),
+          sleeping: formatCount(count("sleeping")),
+        })}
       />
       {count("blocked") ? (
         <Tile
-          label="En pause ou bloqués"
+          label={t("tiles.pausedOrBlocked")}
           value={count("paused") + count("blocked")}
           icon={<RunStatusIcon status="blocked" />}
           tone={STATUS_TEXT.blocked}
-          hint={`${formatCount(count("blocked"))} ${plural(count("blocked"), "bloqué")} : version absente, ${formatCount(count("paused"))} en pause`}
+          hint={t("tiles.blockedHint", {
+            count: count("blocked"),
+            paused: formatCount(count("paused")),
+          })}
         />
       ) : (
-        <Tile label="En pause" value={count("paused")} icon={<RunStatusIcon status="paused" />} />
+        <Tile
+          label={t("tiles.paused")}
+          value={count("paused")}
+          icon={<RunStatusIcon status="paused" />}
+        />
       )}
       {state.recent ? (
         <>
           <Tile
-            label={`Échoués en ${state.recent.hours}\u00a0h`}
+            label={t("tiles.failedIn", { hours: state.recent.hours })}
             value={state.recent.failed}
             icon={<RunStatusIcon status="failed" />}
             tone={state.recent.failed ? STATUS_TEXT.failed : undefined}
           />
           <Tile
-            label={`Lancés en ${state.recent.hours}\u00a0h`}
+            label={t("tiles.startedIn", { hours: state.recent.hours })}
             value={state.recent.runs}
             icon={<Timer aria-hidden className="size-4 shrink-0" />}
           />
@@ -89,12 +105,12 @@ export function Tiles({ state }: { state: UpState }) {
       ) : (
         <>
           <Tile
-            label="Échoués, depuis le début"
+            label={t("tiles.failed")}
             value={count("failed")}
             icon={<RunStatusIcon status="failed" />}
           />
           <Tile
-            label="Terminés, depuis le début"
+            label={t("tiles.completed")}
             value={count("completed")}
             icon={<RunStatusIcon status="completed" />}
           />

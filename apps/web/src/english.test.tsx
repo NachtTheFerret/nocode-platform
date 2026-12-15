@@ -3,14 +3,22 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import {
+  getListEnvironmentWorkflowsMockHandler,
+  getListHiddenStatsMockHandler,
   getListProjectsMockHandler,
+  getReadApplicationLogsMockHandler,
+  getReadApplicationMetricsMockHandler,
+  getReadEnvironmentDurationStatsMockHandler,
+  getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentRunStatsMockHandler,
+  getReadEnvironmentStepStatsMockHandler,
 } from "#src/api/generated/api.msw";
-import type { Environment } from "#src/api/generated/api.schemas";
+import type { Environment, EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { showLanguage } from "#src/i18n/i18n";
 import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
-import { healthFrom, linkedRepository, project, up } from "#src/test-fixtures";
+import { healthFrom, linkedRepository, project, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // Each page moved to the files of texts, opened in English: nothing of it is left in French, its
@@ -21,6 +29,122 @@ const worker = mockApi(
   getReadEnvironmentHealthMockHandler(healthFrom(up)),
 );
 
+/** An environment that counts its runs, measures its API and keeps its log (revision 9). */
+const FROM = "2026-11-10T12:00:00.000Z";
+const TO = "2026-11-10T13:00:00.000Z";
+const span = { from: FROM, to: TO, bucket: "1h" as const, buckets: [FROM] };
+const percentiles = { p50: 1000, p95: 2000, p99: 3000 };
+const curves = { p50: [1000], p95: [2000], p99: [3000] };
+const line = { time: FROM, level: "warn" as const, message: "slow", text: "{}", runId: null };
+const counted = healthFrom({
+  ...up,
+  revision: 9,
+  runs: { running: 2, waiting: 1, blocked: 2, paused: 1, failed: 3 },
+});
+const counting = () =>
+  worker.use(
+    getReadEnvironmentHealthMockHandler({
+      ...counted,
+      environment: {
+        ...(counted.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>),
+        overdue: { runs: 2, oldest: FROM, workflows: [] },
+        lastFailedAt: FROM,
+      },
+    }),
+    getListEnvironmentWorkflowsMockHandler(workflows),
+    getListHiddenStatsMockHandler({ workflows: ["ship-order"] }),
+    getReadEnvironmentRunStatsMockHandler({
+      ...span,
+      workflows: [
+        { slug: "fulfill-order", completed: [5], failed: [3], cancelled: [1], unfinished: [2] },
+      ],
+    }),
+    getReadEnvironmentDurationStatsMockHandler({
+      ...span,
+      runs: [5],
+      total: curves,
+      active: curves,
+      overall: { runs: 5, total: percentiles, active: percentiles },
+    }),
+    getReadEnvironmentStepStatsMockHandler({
+      from: FROM,
+      to: TO,
+      steps: [
+        {
+          workflow: "fulfill-order",
+          step: "reserve",
+          count: 5,
+          runs: 5,
+          max: 3000,
+          ...percentiles,
+        },
+      ],
+    }),
+    getReadEnvironmentErrorStatsMockHandler({
+      ...span,
+      failed: 3,
+      groups: 2,
+      errors: [
+        {
+          workflow: "fulfill-order",
+          step: "reserve",
+          name: "Error",
+          message: "Out of stock",
+          runs: 2,
+          first: FROM,
+          last: FROM,
+          series: [2],
+        },
+      ],
+    }),
+    getReadApplicationMetricsMockHandler({
+      instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+      now: TO,
+      startedAt: FROM,
+      window: "1h",
+      bucket: "1m",
+      buckets: [FROM],
+      from: FROM,
+      durationBounds: [5, 10],
+      process: {
+        rss: [180],
+        heapUsed: [60],
+        cpu: [0.1],
+        eventLoopP50: [1],
+        eventLoopP99: [2],
+        current: { rss: 180, heapUsed: 60, cpu: 0.1, eventLoopP50: 1, eventLoopP99: 2 },
+      },
+      routes: [
+        {
+          method: "POST",
+          route: "/orders",
+          requests: [4],
+          clientErrors: [1],
+          serverErrors: [1],
+          p95: [30],
+          durations: { p50: 20, p95: 30, p99: 40 },
+        },
+      ],
+      unmatched: [2],
+    }),
+    getReadApplicationLogsMockHandler({
+      instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+      lines: [
+        { ...line, seq: 2, traceId: "4bf92f3577b34da6a3ce929d0e0e4736", truncated: true },
+        {
+          ...line,
+          seq: 3,
+          traceId: null,
+          runId: "0198f0b2-0000-7000-8000-0000000000aa",
+          truncated: false,
+        },
+      ],
+      first: 2,
+      last: 3,
+      limits: { lines: 2000, bytes: 1_048_576, line: 8192 },
+    }),
+  );
+
 /** What the project of the tests says itself, in the language of its author. */
 const DATA = [
   project.name,
@@ -29,19 +153,19 @@ const DATA = [
 ];
 
 const FRENCH =
-  /[àâçèéêëîïôùûœ]|\s[:;?!](?:\s|$)|\b(?:aucune?|ce|cette|dans|de|des|du|et|la|le|les|leurs?|nouveau|nouvelle|ou|par|pas|pour|projets?|ses|son|sur|un|une|vers|vos|vous)\b/i;
+  /[àâçèéêëîïôùûœ]|\s[:;?!](?:\s|$)|\b(?:[cdjlmnst]|qu)['’][a-zà-ÿ]|\b(?:aucune?|ce|cette|dans|de|des|du|et|la|le|les|leurs?|nouveau|nouvelle|ou|par|pas|pour|projets?|ses|son|sur|un|une|vers|vos|vous)\b/i;
 
 /** Every text of the page and of the names, tooltips and hints of its elements, in French. */
-function frenchOnPage() {
+function frenchOnPage(root: Element = document.body) {
   const texts: string[] = [];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const parent = walker.currentNode.parentElement;
     if (parent && !parent.closest("script, style, code, pre")) {
       texts.push(walker.currentNode.textContent ?? "");
     }
   }
-  for (const element of document.body.querySelectorAll("*")) {
+  for (const element of root.querySelectorAll("*")) {
     for (const name of ["aria-label", "title", "placeholder", "alt", "aria-description"]) {
       texts.push(element.getAttribute(name) ?? "");
     }
@@ -53,7 +177,7 @@ function frenchOnPage() {
 
 const [local, production] = project.environments as [Environment, Environment];
 
-const PAGES = [
+const PAGES: { path: string; heading: string; region?: string; given?: () => void }[] = [
   { path: "/", heading: "Projects" },
   { path: "/projects/new", heading: "New project" },
   { path: `/projects/${project.slug}`, heading: project.name },
@@ -71,15 +195,32 @@ const PAGES = [
     path: `/projects/${project.slug}/environments/${production.slug}/settings`,
     heading: `Edit environment ${production.name}`,
   },
+  {
+    path: `/projects/${project.slug}/environments/${local.slug}/monitoring`,
+    heading: "Monitoring",
+  },
+  {
+    path: `/projects/${project.slug}/environments/${local.slug}/monitoring`,
+    heading: "Monitoring",
+    given: counting,
+  },
+  // Its charts alone: the rest of the dashboard is not moved yet.
+  {
+    path: `/projects/${project.slug}/environments/${local.slug}`,
+    heading: "Tableau de bord",
+    region: "Charts",
+    given: counting,
+  },
   { path: "/settings", heading: "Settings" },
 ];
 
 describe("in English", () => {
-  for (const { path, heading } of PAGES) {
-    it(`${path} says nothing in French`, async () => {
+  for (const { path, heading, region, given } of PAGES) {
+    it(`${path}${region ? `, ${region}` : ""}${given ? ", counting its runs" : ""}, says nothing in French`, async () => {
       worker.use(
         http.get("*/projects/:projectId/repository", () => HttpResponse.json(linkedRepository)),
       );
+      given?.();
       const { getByRole, queryClient } = await renderApp(path);
       await expect.element(getByRole("heading", { level: 1 })).toBeVisible();
       // All it reads is there: what comes late has its texts too.
@@ -93,7 +234,10 @@ describe("in English", () => {
       await showLanguage("en");
       await expect.element(getByRole("heading", { level: 1, name: heading })).toBeVisible();
 
-      await expect.poll(() => frenchOnPage().filter((text) => text !== "Français")).toEqual([]);
+      const root = region
+        ? (getByRole("region", { name: region, exact: true }).element() as Element)
+        : undefined;
+      await expect.poll(() => frenchOnPage(root).filter((text) => text !== "Français")).toEqual([]);
     });
   }
 });

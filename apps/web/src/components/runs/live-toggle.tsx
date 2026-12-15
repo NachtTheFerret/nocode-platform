@@ -1,4 +1,5 @@
 import { Pause, Radio } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "#src/components/ui/button";
 import { type Preferences, setPreferences, usePreference } from "#src/lib/preferences";
@@ -16,17 +17,14 @@ let resume: Pace = 5;
  * heading on a phone. `reading`: whether this page is read live now (only the first page is).
  */
 export function LiveToggle({ reading }: { reading: boolean }) {
+  const { t } = useTranslation("common");
   const pace = usePreference((preferences) => preferences.live);
   return (
     <Button
       variant="ghost"
       size="sm"
       aria-pressed={pace > 0}
-      title={
-        pace > 0
-          ? `Relue toutes les ${pace} s : cliquer pour arrêter`
-          : `Arrêté : cliquer pour relire toutes les ${resume} s`
-      }
+      title={pace > 0 ? t("live.stop", { seconds: pace }) : t("live.start", { seconds: resume })}
       onClick={() => {
         if (pace > 0) {
           resume = pace as Pace;
@@ -36,7 +34,7 @@ export function LiveToggle({ reading }: { reading: boolean }) {
       className={reading ? "text-status-completed" : undefined}
     >
       {pace > 0 ? <Radio aria-hidden /> : <Pause aria-hidden />}
-      {pace > 0 ? `Direct · ${pace} s` : "Direct arrêté"}
+      {pace > 0 ? t("live.on", { seconds: pace }) : t("live.off")}
     </Button>
   );
 }

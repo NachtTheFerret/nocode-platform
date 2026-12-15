@@ -1,0 +1,152 @@
+{
+  "periods": {
+    "1h": "1 h",
+    "24h": "24 h",
+    "7j": "7 d",
+    "30j": "30 d"
+  },
+  "over": {
+    "1h": "over the last hour",
+    "24h": "over the last 24 hours",
+    "7j": "over the last 7 days",
+    "30j": "over the last 30 days"
+  },
+  "notCounted": "The project does not count its runs over time: it serves revision {{revision}} of the admin API. Regenerate it for revision {{needed}}.",
+  "launches": {
+    "started_one": "{{count, number}} started",
+    "started_other": "{{count, number}} started",
+    "none": "No runs started {{period}}.",
+    "summary_one": "Runs started {{period}}: {{count, number}} run, of which {{statuses}}. Busiest: {{busiest}}.",
+    "summary_other": "Runs started {{period}}: {{count, number}} runs, of which {{statuses}}. Busiest: {{busiest}}.",
+    "legend": {
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "unfinished": "In progress or waiting"
+    },
+    "title": "Runs started",
+    "stale": "The runs started could not be refreshed: they are shown as they were.",
+    "loading": "Reading the runs started…"
+  },
+  "durations": {
+    "noneInBucket": "no completed runs",
+    "runs_one": "{{count, number}} completed run",
+    "runs_other": "{{count, number}} completed runs",
+    "none": "No runs completed {{period}}.",
+    "summary": {
+      "active": "Active duration of the runs completed {{period}}: {{values}}.",
+      "total": "Total duration of the runs completed {{period}}: {{values}}."
+    },
+    "hints": {
+      "active": "Active: without the waits and the sleeps",
+      "total": "Total: from the start of the run to its end"
+    },
+    "title": "Duration",
+    "stale": "The durations could not be refreshed: they are shown as they were.",
+    "counted": "Duration counted",
+    "active": "Active",
+    "total": "Total",
+    "loading": "Reading the durations…"
+  },
+  "steps": {
+    "none": "No code step ran {{period}}.",
+    "title": "Slowest steps",
+    "stale": "The steps could not be refreshed: they are shown as they were.",
+    "loading": "Reading the steps…"
+  },
+  "errors": {
+    "perBucket": {
+      "5m": "Per 5 min",
+      "1h": "Per hour",
+      "1d": "Per day"
+    },
+    "noPeak": {
+      "5m": "Per 5 min, no failures",
+      "1h": "Per hour, no failures",
+      "1d": "Per day, no failures"
+    },
+    "peak": {
+      "5m": "Per 5 min, most at {{at}}: {{runs}}",
+      "1h": "Per hour, most at {{at}}: {{runs}}",
+      "1d": "Per day, most on {{at}}: {{runs}}"
+    },
+    "none": "No runs failed {{period}}.",
+    "runs_one": "{{count, number}} failed run",
+    "runs_other": "{{count, number}} failed runs",
+    "groups_one": "{{count, number}} group",
+    "groups_other": "{{count, number}} groups",
+    "count": "{{runs}} in {{groups}}.",
+    "title": "Grouped errors",
+    "stale": "The errors could not be refreshed: they are shown as they were.",
+    "loading": "Reading the errors…",
+    "message": "Message",
+    "number": "Count",
+    "last": "Latest",
+    "seeRuns": "See these runs",
+    "countCut_one": "{{runs}} in {{groups}}: the most frequent one.",
+    "countCut_other": "{{runs}} in {{groups}}: the {{count, number}} most frequent."
+  },
+  "application": {
+    "runs": "Runs of {{name}}",
+    "byHour": "Runs of {{name}} per hour over 24 h: {{completed}}, {{failed}}.",
+    "words": {
+      "active_one": "in progress",
+      "active_other": "in progress",
+      "started_one": "started",
+      "started_other": "started",
+      "failed_one": "failure",
+      "failed_other": "failures"
+    },
+    "links": {
+      "active_one": "{{count, number}} in progress, runs of {{name}}",
+      "active_other": "{{count, number}} in progress, runs of {{name}}",
+      "started_one": "{{count, number}} started in {{hours}} h, runs of {{name}}",
+      "started_other": "{{count, number}} started in {{hours}} h, runs of {{name}}",
+      "failed_one": "{{count, number}} failure in {{hours}} h of {{name}}",
+      "failed_other": "{{count, number}} failures in {{hours}} h of {{name}}"
+    },
+    "unread": "Its runs per hour could not be read.",
+    "lastFailure": "Last failure"
+  },
+  "engine": {
+    "outdated": "The project does not give the state of its engine: it serves revision {{revision}} of the admin API. Regenerate it for revision {{needed}}.",
+    "oldest": "the oldest {{ago}}",
+    "lateWakeUps": "Late wake-ups (more than {{seconds}} s)",
+    "due": "due {{ago}}",
+    "expired_one": "{{count, number}} expired",
+    "expired_other": "{{count, number}} expired",
+    "title": "Engine",
+    "stale": "The engine could not be refreshed: it is shown as it was.",
+    "loading": "Reading the engine…",
+    "outbox": "Emissions to deliver",
+    "late": "late",
+    "leases": "Current leases",
+    "openWaits": "Open waits",
+    "workers": "Workers holding a run"
+  },
+  "tiles": {
+    "dormantHint": "{{waiting}} waiting, {{sleeping}} sleeping",
+    "blockedHint_one": "{{count, number}} blocked: version missing, {{paused}} paused",
+    "blockedHint_other": "{{count, number}} blocked: version missing, {{paused}} paused",
+    "failedIn": "Failed in {{hours}} h",
+    "startedIn": "Started in {{hours}} h",
+    "running": "Running",
+    "queued": "Queued",
+    "dormant": "Dormant",
+    "pausedOrBlocked": "Paused or blocked",
+    "paused": "Paused",
+    "failed": "Failed, since the start",
+    "completed": "Completed, since the start"
+  },
+  "recent": {
+    "atStep": ", at step",
+    "title": "Latest failures",
+    "stale": "The failures could not be refreshed: they are shown as they were.",
+    "loading": "Loading the failures…",
+    "none": "No failed runs."
+  },
+  "charts": "Charts",
+  "period": "Period",
+  "allWorkflows": "all",
+  "allHidden": "All its workflows are hidden from the statistics."
+}

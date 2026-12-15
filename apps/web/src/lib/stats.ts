@@ -1,5 +1,6 @@
 import type { StatBucket } from "@repo/schemas";
 
+import { i18n, shownLanguage } from "#src/i18n/i18n";
 import type { Preferences } from "#src/lib/preferences";
 
 // The windows of the charts (ADR 0026): the period the viewer picks, its buckets, where they start
@@ -12,10 +13,6 @@ interface Period {
   bucket: StatBucket;
   /** How many buckets the window holds, the one now falls in last. */
   count: number;
-  /** As the toolbar writes it. */
-  label: string;
-  /** As a sentence says it: « sur les dernières 24 h ». */
-  words: string;
 }
 
 /**
@@ -23,10 +20,10 @@ interface Period {
  * Seven days by the hour would make 168, too thin to point at one.
  */
 export const PERIODS: Record<StatPeriod, Period> = {
-  "1h": { bucket: "5m", count: 12, label: "1 h", words: "la dernière heure" },
-  "24h": { bucket: "1h", count: 24, label: "24 h", words: "les dernières 24 h" },
-  "7j": { bucket: "1d", count: 7, label: "7 j", words: "les 7 derniers jours" },
-  "30j": { bucket: "1d", count: 30, label: "30 j", words: "les 30 derniers jours" },
+  "1h": { bucket: "5m", count: 12 },
+  "24h": { bucket: "1h", count: 24 },
+  "7j": { bucket: "1d", count: 7 },
+  "30j": { bucket: "1d", count: 30 },
 };
 
 /**
@@ -64,10 +61,11 @@ export function windowStart(period: StatPeriod, now: number, timeZone: Preferenc
 const formats = new Map<string, Intl.DateTimeFormat>();
 
 function format(options: Intl.DateTimeFormatOptions) {
-  const key = JSON.stringify(options);
+  const language = shownLanguage();
+  const key = JSON.stringify([language, options]);
   let found = formats.get(key);
   if (!found) {
-    found = new Intl.DateTimeFormat("fr", options);
+    found = new Intl.DateTimeFormat(language, options);
     formats.set(key, found);
   }
   return found;
@@ -78,7 +76,7 @@ const HALF_DAY_MS = 12 * 60 * 60_000;
 
 /**
  * What the axis writes under a bucket: « 14 h 05 » by 5 minutes, « 14 h » by the hour, « 12 déc. »
- * by the day. A day bucket lasts 24 hours from local midnight: past a change of summer time, it
+ * by the day; « 14:05 », « 14:00 », « Dec 12 » in English. A day bucket lasts 24 hours from local midnight: past a change of summer time, it
  * starts at 23 h or 1 h, so it is read at its middle, which stays on its day.
  */
 export function bucketLabel(
@@ -96,7 +94,9 @@ export function bucketLabel(
     .formatToParts(at)
     .reduce<Record<string, string>>((all, part) => ({ ...all, [part.type]: part.value }), {});
   const hour = String(Number(parts.hour));
-  return bucket === "1h" ? `${hour} h` : `${hour} h ${parts.minute}`;
+  return bucket === "1h"
+    ? i18n.t("clock.hour", { hour })
+    : i18n.t("clock.minute", { hour, minute: parts.minute });
 }
 
 /** The values of each bucket, added up over several series of the same buckets. */

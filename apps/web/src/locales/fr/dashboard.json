@@ -1,0 +1,166 @@
+{
+  "periods": {
+    "1h": "1 h",
+    "24h": "24 h",
+    "7j": "7 j",
+    "30j": "30 j"
+  },
+  "over": {
+    "1h": "sur la dernière heure",
+    "24h": "sur les dernières 24 h",
+    "7j": "sur les 7 derniers jours",
+    "30j": "sur les 30 derniers jours"
+  },
+  "notCounted": "Le projet ne compte pas ses runs dans le temps : il sert la révision {{revision}} de l'API d'administration. Régénérez-le pour la révision {{needed}}.",
+  "launches": {
+    "started_one": "{{count, number}} lancé",
+    "started_many": "{{count, number}} lancés",
+    "started_other": "{{count, number}} lancés",
+    "none": "Aucun run lancé {{period}}.",
+    "summary_one": "Lancements {{period}} : {{count, number}} run, dont {{statuses}}. Le plus de lancements : {{busiest}}.",
+    "summary_many": "Lancements {{period}} : {{count, number}} runs, dont {{statuses}}. Le plus de lancements : {{busiest}}.",
+    "summary_other": "Lancements {{period}} : {{count, number}} runs, dont {{statuses}}. Le plus de lancements : {{busiest}}.",
+    "legend": {
+      "completed": "Terminés",
+      "failed": "Échoués",
+      "cancelled": "Annulés",
+      "unfinished": "En cours ou en attente"
+    },
+    "title": "Lancements",
+    "stale": "Les lancements n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "loading": "Lecture des lancements…"
+  },
+  "durations": {
+    "noneInBucket": "aucun run terminé",
+    "runs_one": "{{count, number}} run terminé",
+    "runs_many": "{{count, number}} runs terminés",
+    "runs_other": "{{count, number}} runs terminés",
+    "none": "Aucun run terminé {{period}}.",
+    "summary": {
+      "active": "Durée active des runs terminés {{period}} : {{values}}.",
+      "total": "Durée totale des runs terminés {{period}} : {{values}}."
+    },
+    "hints": {
+      "active": "Active : sans les attentes ni les sommeils",
+      "total": "Totale : du lancement à la fin du run"
+    },
+    "title": "Durée",
+    "stale": "Les durées n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+    "counted": "Durée comptée",
+    "active": "Active",
+    "total": "Totale",
+    "loading": "Lecture des durées…"
+  },
+  "steps": {
+    "none": "Aucune étape de code n'a tourné {{period}}.",
+    "title": "Étapes les plus lentes",
+    "stale": "Les étapes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+    "loading": "Lecture des étapes…"
+  },
+  "errors": {
+    "perBucket": {
+      "5m": "Par 5 min",
+      "1h": "Par heure",
+      "1d": "Par jour"
+    },
+    "noPeak": {
+      "5m": "Par 5 min, aucun échec",
+      "1h": "Par heure, aucun échec",
+      "1d": "Par jour, aucun échec"
+    },
+    "peak": {
+      "5m": "Par 5 min, le plus à {{at}} : {{runs}}",
+      "1h": "Par heure, le plus à {{at}} : {{runs}}",
+      "1d": "Par jour, le plus le {{at}} : {{runs}}"
+    },
+    "none": "Aucun run échoué {{period}}.",
+    "runs_one": "{{count, number}} run échoué",
+    "runs_many": "{{count, number}} runs échoués",
+    "runs_other": "{{count, number}} runs échoués",
+    "groups_one": "{{count, number}} groupe",
+    "groups_many": "{{count, number}} groupes",
+    "groups_other": "{{count, number}} groupes",
+    "count": "{{runs}} en {{groups}}.",
+    "title": "Erreurs regroupées",
+    "stale": "Les erreurs n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+    "loading": "Lecture des erreurs…",
+    "message": "Message",
+    "number": "Nombre",
+    "last": "Dernière",
+    "seeRuns": "Voir ces runs",
+    "countCut_one": "{{runs}} en {{groups}} : le plus nombreux.",
+    "countCut_other": "{{runs}} en {{groups}} : les {{count, number}} plus nombreux.",
+    "countCut_many": "{{runs}} en {{groups}} : les {{count, number}} plus nombreux."
+  },
+  "application": {
+    "runs": "Runs {{name, of}}",
+    "byHour": "Runs {{name, of}} par heure sur 24 h : {{completed}}, {{failed}}.",
+    "words": {
+      "active_one": "en cours",
+      "active_many": "en cours",
+      "active_other": "en cours",
+      "started_one": "lancé",
+      "started_many": "lancés",
+      "started_other": "lancés",
+      "failed_one": "échec",
+      "failed_many": "échecs",
+      "failed_other": "échecs"
+    },
+    "links": {
+      "active_one": "{{count, number}} en cours, runs {{name, of}}",
+      "active_many": "{{count, number}} en cours, runs {{name, of}}",
+      "active_other": "{{count, number}} en cours, runs {{name, of}}",
+      "started_one": "{{count, number}} lancé en {{hours}} h, runs {{name, of}}",
+      "started_many": "{{count, number}} lancés en {{hours}} h, runs {{name, of}}",
+      "started_other": "{{count, number}} lancés en {{hours}} h, runs {{name, of}}",
+      "failed_one": "{{count, number}} échec en {{hours}} h {{name, of}}",
+      "failed_many": "{{count, number}} échecs en {{hours}} h {{name, of}}",
+      "failed_other": "{{count, number}} échecs en {{hours}} h {{name, of}}"
+    },
+    "unread": "Ses runs par heure n'ont pas pu se lire.",
+    "lastFailure": "Dernier échec"
+  },
+  "engine": {
+    "outdated": "Le projet ne donne pas l'état de son moteur : il sert la révision {{revision}} de l'API d'administration. Régénérez-le pour la révision {{needed}}.",
+    "oldest": "la plus vieille {{ago}}",
+    "lateWakeUps": "Réveils en retard (plus de {{seconds}} s)",
+    "due": "dû {{ago}}",
+    "expired_one": "{{count, number}} expiré",
+    "expired_many": "{{count, number}} expirés",
+    "expired_other": "{{count, number}} expirés",
+    "title": "Moteur",
+    "stale": "Le moteur n'a pas pu être relu : il est montré tel qu'il était.",
+    "loading": "Lecture du moteur…",
+    "outbox": "Émissions à distribuer",
+    "late": "en retard",
+    "leases": "Baux en cours",
+    "openWaits": "Attentes ouvertes",
+    "workers": "Workers qui tiennent un run"
+  },
+  "tiles": {
+    "dormantHint": "{{waiting}} en attente, {{sleeping}} en sommeil",
+    "blockedHint_one": "{{count, number}} bloqué : version absente, {{paused}} en pause",
+    "blockedHint_many": "{{count, number}} bloqués : version absente, {{paused}} en pause",
+    "blockedHint_other": "{{count, number}} bloqués : version absente, {{paused}} en pause",
+    "failedIn": "Échoués en {{hours}} h",
+    "startedIn": "Lancés en {{hours}} h",
+    "running": "En cours",
+    "queued": "En file",
+    "dormant": "Dormants",
+    "pausedOrBlocked": "En pause ou bloqués",
+    "paused": "En pause",
+    "failed": "Échoués, depuis le début",
+    "completed": "Terminés, depuis le début"
+  },
+  "recent": {
+    "atStep": ", à l'étape",
+    "title": "Derniers échecs",
+    "stale": "Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "loading": "Chargement des échecs…",
+    "none": "Aucun run échoué."
+  },
+  "charts": "Graphiques",
+  "period": "Période",
+  "allWorkflows": "tous",
+  "allHidden": "Tous ses workflows sont masqués des statistiques."
+}

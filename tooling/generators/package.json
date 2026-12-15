@@ -1,6 +1,7 @@
 {
   "name": "@repo/generators",
   "private": true,
+  "license": "AGPL-3.0-only",
   "scripts": {
     "lint": "oxlint",
     "typecheck": "tsc --noEmit"

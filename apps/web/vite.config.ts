@@ -48,6 +48,8 @@ export default defineConfig({
     // browser test, which then holds two copies of React).
     entries: ["index.html", "src/**/*.{ts,tsx}"],
   },
+  // The licences of the bundled libraries ask to go with their code: served as /licenses.md.
+  build: { license: { fileName: "licenses.md" } },
   server: { proxy },
   preview: { proxy },
   test: {

@@ -10,7 +10,7 @@ import type { DevState, Job, Project, Repository } from "#src/api/generated/api.
 import { keyLabel, KEYMAP } from "#src/lib/keymap";
 import { getPreferences, PREFERENCES_KEY } from "#src/lib/preferences";
 import { linkedRepository, project as fixture } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
 const SHA = "a".repeat(40);
@@ -433,6 +433,36 @@ describe("the state on the home of the editor", () => {
       .element(state.getByText("Déploiement en cours : installation (pnpm install)"))
       .toBeVisible();
     await expect.element(state.getByText("En cours : vérifications (types, lint)")).toBeVisible();
+  });
+
+  // A commit whose application does not start: with its file open, the checks and the migration
+  // were green, and nothing said Dev still ran the code before (test of 2026-12-15, K11).
+  it("says in the header, a file open, that Dev's deploy failed, and nothing once it passes (K11)", async () => {
+    dev = deployed(job("dev", "failed", [step("build", "passed"), step("start", "failed")]));
+    checks = [job("checks", "passed", [step("checks", "passed")])];
+    const clock = pollingClock();
+    const screen = await renderApp(`${editor}?branch=main&path=${encodeURIComponent(ORDER)}`);
+    const header = screen.getByRole("group", { name: "État de la branche main" });
+    const badge = header.getByRole("button", {
+      name: "Déploiement de Dev en échec : démarrage des applications",
+    });
+    await expect.element(badge, SOON).toHaveTextContent("Déploiement de Dev en échec");
+    await badge.click();
+    const said = screen.getByRole("dialog", { name: "Déploiement de Dev" });
+    await expect.element(said.getByText(/Dev fait tourner le code d'avant\./)).toBeVisible();
+    await expect
+      .element(said.getByRole("link", { name: "Ouvrir Dev" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/dev");
+    await said.getByRole("button", { name: "Voir le détail" }).click();
+    const detail = screen.getByRole("dialog", { name: "Déploiement de main" });
+    await expect.element(detail).toBeVisible();
+    await detail.getByRole("button", { name: "Fermer" }).click();
+
+    // Deployed again, and passed: the checks alone stay.
+    dev = deployed(job("dev", "passed", [step("start", "passed")]));
+    clock.advance(15_000);
+    await expect.element(badge, SOON).not.toBeInTheDocument();
+    await expect.element(header.getByRole("button")).toHaveAccessibleName("Vérifications réussies");
   });
 
   it("says when Dev is not deployed yet, nor the branch checked", async () => {

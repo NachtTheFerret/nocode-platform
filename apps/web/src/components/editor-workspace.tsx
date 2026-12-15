@@ -23,7 +23,7 @@ import {
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
-import { ChecksStatus, MigrationsStatus } from "#src/components/checks-status";
+import { ChecksStatus, DevStatus, MigrationsStatus } from "#src/components/checks-status";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
@@ -284,6 +284,10 @@ export function EditorWorkspace({
     : undefined;
   const paneSaysIt = Boolean(path) && !test && drafts.data === undefined;
   const creationRefused = drafts.data === undefined || protectedBy !== undefined;
+  // Dev, when it runs this branch: each commit deploys it.
+  const devHere = project.environments.find(
+    (environment) => environment.deployedByTool && (environment.branch ?? "dev") === branch,
+  );
 
   // An empty file, as a draft that creates it from the head the drafts were read at: the API
   // refuses it if the branch, or a draft, has it since.
@@ -457,6 +461,7 @@ export function EditorWorkspace({
           >
             <ChecksStatus projectId={project.id} branch={branch} />
             <MigrationsStatus projectId={project.id} branch={branch} onOpen={onOpen} />
+            {devHere && <DevStatus project={project} environment={devHere} />}
           </div>,
           statusSlot,
         )}

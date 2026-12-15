@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   CircleCheck,
   CircleX,
@@ -24,8 +25,9 @@ import {
   startMigrations,
   useListDrafts,
   useListJobs,
+  useReadDev,
 } from "#src/api/generated/api";
-import type { Job } from "#src/api/generated/api.schemas";
+import type { Job, Project } from "#src/api/generated/api.schemas";
 import { Loading } from "#src/components/load-state";
 import { badgeClassName, type Tone } from "#src/components/project-status";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -35,7 +37,9 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
+import { textLink } from "#src/components/ui/text-link";
 import { withoutAnsi } from "#src/lib/ansi";
+import { overviewLink } from "#src/lib/links";
 import { withValueForRows } from "#src/lib/migration-values";
 import { cn } from "#src/lib/utils";
 
@@ -410,6 +414,97 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
           }
         />
       )}
+    </>
+  );
+}
+
+/**
+ * The deploy of Dev (ADR 0020) that a commit of its branch starts, in the header of the editor
+ * when it fails, and while it runs: with a file open, the checks and the migration of a commit
+ * were green when its application did not start. Nothing when it passed: Dev runs the code.
+ */
+export function DevStatus({
+  project,
+  environment,
+}: {
+  project: Pick<Project, "id" | "slug">;
+  environment: Pick<Project["environments"][number], "id" | "slug" | "name">;
+}) {
+  const dev = useReadDev(project.id, environment.id, {
+    query: {
+      refetchInterval: (query) => (running(query.state.data?.job) ? 2000 : 15_000),
+    },
+  });
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const job = dev.data?.job ?? undefined;
+  // A read that fails says nothing here: the home of the editor and the page of Dev say it.
+  if (job === undefined || job.status === "passed") return null;
+  const failedStep = job.steps.find((step) => step.status === "failed");
+  const message = running(job)
+    ? `Déploiement de ${environment.name} en cours : ${stepAt(job)}`
+    : `Déploiement de ${environment.name} en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`;
+  return (
+    <>
+      <JobBadge
+        tone={running(job) ? "neutral" : "danger"}
+        icon={
+          running(job) ? (
+            <LoaderCircle aria-hidden className="animate-spin" />
+          ) : (
+            <CircleX aria-hidden />
+          )
+        }
+        word={
+          running(job)
+            ? `Déploiement de ${environment.name} en cours`
+            : `Déploiement de ${environment.name} en échec`
+        }
+        message={message}
+        label={`Déploiement de ${environment.name}`}
+        open={shown}
+        onOpenChange={setShown}
+        trigger={trigger}
+        className="w-80"
+      >
+        <p>
+          {message}.
+          {!running(job) &&
+            dev.data?.commit != null &&
+            ` ${environment.name} fait tourner le code d'avant.`}
+        </p>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-1.5 text-xs"
+            onClick={() => {
+              setShown(false);
+              setOpen(true);
+            }}
+          >
+            Voir le détail
+          </Button>
+          <Link
+            {...overviewLink({ project: project.slug, environment: environment.slug })}
+            className={cn("px-1.5", textLink)}
+          >
+            Ouvrir {environment.name}
+          </Link>
+        </div>
+      </JobBadge>
+      <JobDialog
+        job={job}
+        open={open}
+        onOpenChange={setOpen}
+        finalFocus={trigger}
+        title={
+          <>
+            Déploiement de <code className="font-mono">{job.branch}</code>
+          </>
+        }
+      />
     </>
   );
 }

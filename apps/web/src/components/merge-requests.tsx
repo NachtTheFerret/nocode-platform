@@ -28,6 +28,7 @@ import {
   useGetRepository,
   useListJobs,
   useListMergeRequests,
+  useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type {
   BranchComparison,
@@ -37,7 +38,8 @@ import type {
   Repository,
 } from "#src/api/generated/api.schemas";
 import { JobDialog, running, STEP_NAMES, WARNING_TEXT } from "#src/components/checks-status";
-import { QueryState, StateBlock } from "#src/components/load-state";
+import { DiffTable } from "#src/components/diff-table";
+import { LoadError, QueryState, StateBlock } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import {
   HOST_NAMES,
@@ -53,7 +55,9 @@ import { Input } from "#src/components/ui/input";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
+import { diffLines } from "#src/lib/diff";
 import { fieldErrors } from "#src/lib/field-errors";
+import { sizeOf } from "#src/lib/format";
 import { mergeRequestLink, projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
@@ -869,6 +873,120 @@ function SourceChecks({
   );
 }
 
+type ComparedFile = BranchComparison["files"]["items"][number];
+
+/** A file the merge brings: opened in the editor, its changes shown under it on demand. */
+function FileRow({
+  project,
+  compared,
+  file,
+}: {
+  project: Project;
+  compared: BranchComparison;
+  file: ComparedFile;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="flex flex-col gap-2 px-4 py-2 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="w-20 shrink-0 text-muted-foreground">{FILE_STATUS[file.status]}</span>{" "}
+        {file.status === "deleted" ? (
+          <span className="min-w-0 font-mono break-all">{file.path}</span>
+        ) : (
+          // Opened as the source has it, in the editor.
+          <Link
+            {...projectEditorLink(project.slug, { branch: compared.source.name, path: file.path })}
+            className={cn("min-w-0 font-mono break-all", textLink)}
+          >
+            {file.path}
+          </Link>
+        )}
+        {file.from !== undefined && (
+          <span className="text-muted-foreground">
+            depuis <span className="font-mono break-all">{file.from}</span>
+          </span>
+        )}{" "}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          aria-expanded={open}
+          aria-controls={`${id}-changes`}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Masquer" : "Changements"}
+          <span className="sr-only"> de {file.path}</span>
+        </Button>
+      </div>
+      <div id={`${id}-changes`} hidden={!open}>
+        {open && <FileChanges projectId={project.id} compared={compared} file={file} />}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * What a file becomes from the commit the merge starts from (the last in common, or the target's
+ * head when there is none, or nothing for an absent target: as the executor lists the files) to
+ * the head of the source. Read at those commits: their text never changes, so read once.
+ */
+function FileChanges({
+  projectId,
+  compared,
+  file,
+}: {
+  projectId: string;
+  compared: BranchComparison;
+  file: ComparedFile;
+}) {
+  const from = compared.base ?? compared.target.head;
+  const branch = compared.source.name;
+  const readBefore = file.status !== "added" && from !== null;
+  const readAfter = file.status !== "deleted";
+  const before = useReadRepositoryFile(
+    projectId,
+    { branch, path: file.from ?? file.path, commit: from ?? undefined },
+    { query: { enabled: readBefore, staleTime: Infinity } },
+  );
+  const after = useReadRepositoryFile(
+    projectId,
+    { branch, path: file.path, commit: compared.source.head },
+    { query: { enabled: readAfter, staleTime: Infinity } },
+  );
+  const reads = [...(readBefore ? [before] : []), ...(readAfter ? [after] : [])];
+  const binary = reads.find((read) => read.data?.encoding === "binary")?.data;
+  const ready = reads.every((read) => read.data !== undefined);
+  const beforeText = readBefore ? (before.data?.content ?? "") : "";
+  const afterText = readAfter ? (after.data?.content ?? "") : "";
+  // Made once per pair of texts: the React Compiler keeps it while they stay the same.
+  const lines = ready && binary === undefined ? diffLines(beforeText, afterText) : undefined;
+  const failed = reads.find((read) => read.data === undefined && read.isError);
+  if (failed) {
+    return (
+      <LoadError onRetry={() => void failed.refetch()}>
+        Les changements de ce fichier n'ont pas pu se lire. {repositoryRefusal(failed.error)}
+      </LoadError>
+    );
+  }
+  if (!ready) return <p className="text-muted-foreground">Lecture des changements…</p>;
+  if (binary) {
+    return <p>Fichier binaire ({sizeOf(binary.size)}) : ses changements ne se montrent pas ici.</p>;
+  }
+  if (lines === null || lines === undefined) {
+    return <p>Trop de changements pour les montrer ici.</p>;
+  }
+  return (
+    <div className="max-h-[32rem] overflow-auto rounded-lg border font-mono text-xs leading-5">
+      <DiffTable
+        path={file.path}
+        compared={{ before: beforeText, after: afterText }}
+        lines={lines}
+      />
+    </div>
+  );
+}
+
 /** « et 12 de plus » under a list cut by the executor. */
 function More({ shown, total }: { shown: number; total: number }) {
   return total > shown ? (
@@ -925,27 +1043,7 @@ function comparisonTabs(project: Project, compared: BranchComparison): PageTab<M
           <>
             <ul className="flex flex-col divide-y rounded-xl border bg-card">
               {compared.files.items.map((file) => (
-                <li key={file.path} className="flex flex-wrap gap-x-2 px-4 py-2 text-sm">
-                  <span className="w-20 shrink-0 text-muted-foreground">
-                    {FILE_STATUS[file.status]}
-                  </span>{" "}
-                  {file.status === "deleted" ? (
-                    <span className="min-w-0 font-mono break-all">{file.path}</span>
-                  ) : (
-                    // Opened as the source has it, in the editor.
-                    <Link
-                      {...projectEditorLink(project.slug, { branch: source, path: file.path })}
-                      className={cn("min-w-0 font-mono break-all", textLink)}
-                    >
-                      {file.path}
-                    </Link>
-                  )}
-                  {file.from !== undefined && (
-                    <span className="text-muted-foreground">
-                      depuis <span className="font-mono break-all">{file.from}</span>
-                    </span>
-                  )}
-                </li>
+                <FileRow key={file.path} project={project} compared={compared} file={file} />
               ))}
             </ul>
             <More shown={compared.files.items.length} total={compared.files.total} />

@@ -389,7 +389,7 @@ describe("a merge request (ADR 0029)", () => {
       );
     await expect
       .element(screen.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "old.ts" }))
-      .toHaveTextContent("Supprimé apps/api/src/old.ts");
+      .toHaveTextContent("Supprimé apps/api/src/old.ts Changements de apps/api/src/old.ts");
     expect(
       screen.getByRole("tabpanel").getByRole("link", { name: "apps/api/src/old.ts" }).query(),
     ).toBeNull();
@@ -776,5 +776,174 @@ describe("the promotion of an environment (ADR 0029)", () => {
       .element(dev.getByRole("heading", { name: "Tableau de bord", level: 1 }))
       .toBeVisible();
     expect(dev.getByRole("region", { name: "Promotion" }).query()).toBeNull();
+  });
+});
+
+describe("the changes of a merge request's files (ADR 0029)", () => {
+  /** The files of the repository at each commit, by path. */
+  const FILES: Record<string, Record<string, string>> = {
+    [MAIN_HEAD]: {
+      "README.md": "# Boutique\n",
+      "apps/api/src/old.ts": "export const old = 1;\n",
+      "apps/api/src/basket.ts": "export const basket = [];\n",
+    },
+    [DEV_HEAD]: {
+      "README.md": "# Boutique\n\nLes commandes.\n",
+      "apps/api/src/orders.ts": "export const orders = [];\n",
+      "apps/api/src/cart.ts": "export const cart = [];\n",
+    },
+  };
+  const merging = comparison({
+    target: { name: "staging", head: MAIN_HEAD },
+    base: MAIN_HEAD,
+    state: "fast_forward",
+    files: {
+      total: 4,
+      items: [
+        { path: "README.md", status: "modified" },
+        { path: "apps/api/src/orders.ts", status: "added" },
+        { path: "apps/api/src/old.ts", status: "deleted" },
+        { path: "apps/api/src/cart.ts", status: "renamed", from: "apps/api/src/basket.ts" },
+      ],
+    },
+  });
+
+  it("shows what each file becomes, from the last commit in common to the source's head", async () => {
+    const reads: string[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(merging),
+      ),
+      http.get("*/projects/:projectId/repository/file", ({ request: asked }) => {
+        const query = new URL(asked.url).searchParams;
+        const [path, commit] = [query.get("path")!, query.get("commit")!];
+        reads.push(`${query.get("branch")} ${path} ${commit.slice(0, 4)}`);
+        const content = FILES[commit]?.[path];
+        if (content === undefined) {
+          return HttpResponse.json({ problem: "not_found", message: "" }, { status: 404 });
+        }
+        return HttpResponse.json({
+          branch: "dev",
+          path,
+          sha: "0".repeat(40),
+          size: content.length,
+          commit,
+          encoding: "utf-8",
+          content,
+        });
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/merge-requests/3?tab=files");
+    const panel = screen.getByRole("tabpanel");
+
+    const readme = panel.getByRole("button", { name: "Changements de README.md" });
+    await expect.element(readme).toHaveAttribute("aria-expanded", "false");
+    expect(reads).toEqual([]);
+    await readme.click();
+    const diff = panel.getByRole("table", { name: "Différences de README.md" });
+    await expect.element(diff).toMatchTextContent(/# Boutique/);
+    await expect.element(diff).toMatchTextContent(/ajoutée\s*Les commandes\./);
+    await expect
+      .element(panel.getByRole("button", { name: "Masquer de README.md" }))
+      .toHaveAttribute("aria-expanded", "true");
+    expect(reads).toEqual(["dev README.md 1a2b", "dev README.md aa11"]);
+
+    // Added: nothing to read before it. Deleted: nothing after it. Renamed: read where it was.
+    reads.length = 0;
+    await panel.getByRole("button", { name: "Changements de apps/api/src/orders.ts" }).click();
+    await expect
+      .element(panel.getByRole("table", { name: "Différences de apps/api/src/orders.ts" }))
+      .toMatchTextContent(/ajoutée\s*export const orders = \[\];/);
+    await panel.getByRole("button", { name: "Changements de apps/api/src/old.ts" }).click();
+    await expect
+      .element(panel.getByRole("table", { name: "Différences de apps/api/src/old.ts" }))
+      .toMatchTextContent(/retirée\s*export const old = 1;/);
+    await panel.getByRole("button", { name: "Changements de apps/api/src/cart.ts" }).click();
+    const renamed = panel.getByRole("table", { name: "Différences de apps/api/src/cart.ts" });
+    await expect.element(renamed).toMatchTextContent(/retirée\s*export const basket = \[\];/);
+    await expect.element(renamed).toMatchTextContent(/ajoutée\s*export const cart = \[\];/);
+    expect(reads.sort()).toEqual(
+      [
+        "dev apps/api/src/orders.ts aa11",
+        "dev apps/api/src/old.ts 1a2b",
+        "dev apps/api/src/basket.ts 1a2b",
+        "dev apps/api/src/cart.ts aa11",
+      ].sort(),
+    );
+
+    // Hidden, then shown again: read once, their text does not change.
+    await panel.getByRole("button", { name: "Masquer de README.md" }).click();
+    await expect.element(diff).not.toBeInTheDocument();
+    await panel.getByRole("button", { name: "Changements de README.md" }).click();
+    await expect.element(diff).toBeVisible();
+    expect(reads.filter((read) => read.includes("README"))).toEqual([]);
+  });
+
+  it("says a binary file, and a file that does not read, which it reads again", async () => {
+    let refused = true;
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(
+          comparison({
+            files: {
+              total: 2,
+              items: [
+                { path: "logo.png", status: "added" },
+                { path: "apps/api/src/orders.ts", status: "added" },
+              ],
+            },
+          }),
+        ),
+      ),
+      http.get("*/projects/:projectId/repository/file", ({ request: asked }) => {
+        const path = new URL(asked.url).searchParams.get("path")!;
+        if (path === "logo.png") {
+          return HttpResponse.json({
+            branch: "dev",
+            path,
+            sha: "0".repeat(40),
+            size: 2048,
+            commit: DEV_HEAD,
+            encoding: "binary",
+            content: null,
+          });
+        }
+        if (refused) {
+          return HttpResponse.json(
+            { problem: "executor_unavailable", message: "" },
+            { status: 502 },
+          );
+        }
+        return HttpResponse.json({
+          branch: "dev",
+          path,
+          sha: "0".repeat(40),
+          size: 26,
+          commit: DEV_HEAD,
+          encoding: "utf-8",
+          content: "export const orders = [];\n",
+        });
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/merge-requests/3?tab=files");
+    const panel = screen.getByRole("tabpanel");
+    await panel.getByRole("button", { name: "Changements de logo.png" }).click();
+    await expect
+      .element(
+        panel.getByText(/^Fichier binaire \(.+\) : ses changements ne se montrent pas ici\.$/),
+      )
+      .toBeVisible();
+
+    await panel.getByRole("button", { name: "Changements de apps/api/src/orders.ts" }).click();
+    await expect
+      .element(panel.getByText(/Les changements de ce fichier n'ont pas pu se lire\./))
+      .toBeVisible();
+    refused = false;
+    await panel.getByRole("button", { name: "Réessayer" }).click();
+    await expect
+      .element(panel.getByRole("table", { name: "Différences de apps/api/src/orders.ts" }))
+      .toMatchTextContent(/export const orders = \[\];/);
   });
 });

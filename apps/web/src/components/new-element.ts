@@ -73,10 +73,18 @@ function foldersUpToSource(folder: string) {
 }
 
 /**
+ * The folders under the source of an application that hold code the generator provides, where
+ * nobody puts an element of theirs. `workflows` is not one of them: it holds the engine of the
+ * application, and is a natural place for a workflow all the same.
+ */
+const PROVIDED_FOLDERS: ReadonlySet<string> = new Set(["admin", "health"]);
+
+/**
  * The folders a new element can be put in, from where its window opened: the source of the
  * application of `folder`, the folders right under it, those only drafts make included, and
- * `folder`, in the order of the tree. None outside an application. Opened from the home of the
- * editor, the window was in the source with no way out of it (test of 2026-12-13, J27).
+ * `folder`, in the order of the tree. None outside an application. Those the tool provides are not
+ * offered, unless the window opened on one. Opened from the home of the editor, the window was in
+ * the source with no way out of it (test of 2026-12-13, J27).
  */
 export function useSourceFolders({
   projectId,
@@ -109,7 +117,8 @@ export function useSourceFolders({
       return slash === -1 ? [] : [`${source}/${rest.slice(0, slash)}`];
     }),
   ];
-  return [...new Set([source, folder, ...under])].toSorted();
+  const own = under.filter((path) => !PROVIDED_FOLDERS.has(fileName(path)));
+  return [...new Set([source, folder, ...own])].toSorted();
 }
 
 /**

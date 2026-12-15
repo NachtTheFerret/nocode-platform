@@ -29,6 +29,7 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { fileName } from "#src/lib/files";
+import { wordsOf } from "#src/lib/type-words";
 import { cn } from "#src/lib/utils";
 
 // « Nouvelle table » (mockup V3-nouvel-element, lot 8 of the big test): its file where the
@@ -41,7 +42,7 @@ function OwnColumn({ name, type, role }: { name: string; type: string; role: str
   return (
     <div className={cn(COLUMN_GRID, "px-3 text-sm")}>
       <code className="font-mono">{name}</code>
-      <code className="font-mono text-muted-foreground">{type}</code>
+      <span className="text-muted-foreground">{type}</span>
       <span className="col-span-2 text-xs text-muted-foreground">{role}</span>
     </div>
   );
@@ -238,8 +239,8 @@ export function NewTableDialog({
             onRowsChange={setRows}
             // A column just added has no name yet: said at the next « Créer », not at once.
             onAdd={() => setTried(false)}
-            before={<OwnColumn name="id" type="uuid" role="clé" />}
-            after={<OwnColumn name="created_at" type="datetime" role="à la création" />}
+            before={<OwnColumn name="id" type={wordsOf("uuid")} role="clé" />}
+            after={<OwnColumn name="created_at" type={wordsOf("datetime")} role="à la création" />}
           />
           {/* Its file once it has a name: « tables/.table.ts » said nothing (J6). */}
           {schema.data && nameValid && (

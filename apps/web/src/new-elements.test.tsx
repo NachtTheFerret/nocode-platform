@@ -601,7 +601,7 @@ describe("a new table", () => {
     // Its key and its date, there from the start; the columns typed go between them.
     const columns = dialog.getByRole("group", { name: "Colonnes" });
     await expect.element(columns).toMatchTextContent(/id\s*uuid\s*clé/);
-    await expect.element(columns).toMatchTextContent(/created_at\s*datetime\s*à la création/);
+    await expect.element(columns).toMatchTextContent(/created_at\s*date et heure\s*à la création/);
     await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
     await expect
       .element(columns.getByRole("textbox", { name: "Nom de la colonne 1" }))

@@ -827,6 +827,85 @@ describe("the test mode of the editor", () => {
       .toBe(true);
   });
 
+  // Only the events that start a workflow could be emitted: a run that waits for another could not
+  // be answered (test of 2026-12-15, K24).
+  it("emits the event a run waits for, from its schema and what the run asks of it (K24)", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    indexed = boutiqueCode;
+    const wait = {
+      key: "wait:order.created",
+      kind: "wait",
+      status: "pending",
+      attempts: 0,
+      wakeAt: "2026-11-17T09:00:00.000Z",
+      startedAt: "2026-11-10T10:00:00.000Z",
+      finishedAt: null,
+      error: null,
+    };
+    const waiting = { ...sleeping, status: "waiting", steps: [...run.steps, wait] };
+    worker.use(
+      http.get(`${ADMIN}/runs`, () => HttpResponse.json({ runs: [waiting], next: null })),
+      http.get(`${ADMIN}/runs/:runId`, () => HttpResponse.json(waiting)),
+      http.get(`${ADMIN}/runs/:runId/steps/:key`, ({ params }) =>
+        HttpResponse.json(
+          params.key === wait.key
+            ? {
+                ...wait,
+                input: null,
+                output: null,
+                event: "order.created",
+                match: { order_id: "o-7" },
+                matchedOccurrenceId: null,
+              }
+            : {
+                ...run.steps[0],
+                input: null,
+                output: null,
+                event: null,
+                match: null,
+                matchedOccurrenceId: null,
+              },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+    await screen.getByRole("row", { name: /wait:order\.created/ }).click();
+    const answer = screen.getByRole("region", { name: "Émettre order.created" });
+    await expect
+      .element(answer.getByLabelText("Contenu de order.created"))
+      .toHaveValue(
+        JSON.stringify(
+          { order_id: "o-7", quantity: 1, paid: true, status: "new", lines: [{ sku: "texte" }] },
+          null,
+          2,
+        ),
+      );
+    await answer.getByRole("button", { name: "Émettre order.created" }).click();
+    await expect
+      .poll(() => asked.filter((call) => call.method === "POST" && call.path === "events"))
+      .toEqual([
+        {
+          method: "POST",
+          path: "events",
+          body: {
+            event: "order.created",
+            payload: {
+              order_id: "o-7",
+              quantity: 1,
+              paid: true,
+              status: "new",
+              lines: [{ sku: "texte" }],
+            },
+          },
+        },
+      ]);
+
+    // A step that waits for nothing has nothing to emit.
+    await screen.getByRole("table", { name: "Étapes du run" }).getByRole("row").nth(1).click();
+    await expect.element(screen.getByRole("tab", { name: "Étape reserve" })).toBeVisible();
+    await expect.poll(() => answer.query()).toBeNull();
+  });
+
   // « Avancer le temps » answered 404, « No run of a workflow of this app », with the run in sight
   // under it (test of 2026-12-15, K23).
   it("says the code of a run's version is gone, in place of moving it on in time (K23)", async () => {

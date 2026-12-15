@@ -12,7 +12,7 @@ import {
   useListTestEmissions,
   useReadEnvironmentPlan,
 } from "#src/api/generated/api";
-import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
+import type { AdminRun, Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
 import { QueryState, StaleNotice, StateBlock } from "#src/components/load-state";
 import { useLocalKey } from "#src/components/local-link";
@@ -23,17 +23,23 @@ import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
 import { useRunVersion } from "#src/components/run/use-run-version";
 import { useSidebarPlace } from "#src/components/sidebar-place";
 import { RunStatusPill } from "#src/components/status";
-import { LaunchTab, type TestWorkflow } from "#src/components/test-mode/launch-tab";
+import {
+  emit,
+  JsonLaunch,
+  LaunchTab,
+  type TestWorkflow,
+} from "#src/components/test-mode/launch-tab";
 import { TestDock } from "#src/components/test-mode/test-dock";
 import { useTestAction } from "#src/components/test-mode/use-test-action";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
+import { exampleOfFields, matching } from "#src/lib/json-schema";
 import { overviewLink, placeOf, runLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { usePreference } from "#src/lib/preferences";
 import { actionsOf } from "#src/lib/run-actions";
-import { useRun } from "#src/lib/run-queries";
+import { useRun, useStep } from "#src/lib/run-queries";
 import { isFinal, problemOf } from "#src/lib/runs";
 import {
   closedText,
@@ -315,14 +321,17 @@ function Tested({
   }
 
   const listed = runs.data?.runs ?? [];
-  // Nothing chosen: the newest run, the one just started once it is there.
-  const showNewest = () => {
-    setChosenRun(undefined);
-    setChosenStep(undefined);
+  const readEagerly = () => {
     setEager(true);
     setLaunches((count) => count + 1);
     void runs.refetch();
     void emissions.refetch();
+  };
+  // Nothing chosen: the newest run, the one just started once it is there.
+  const showNewest = () => {
+    setChosenRun(undefined);
+    setChosenStep(undefined);
+    readEagerly();
   };
   const inRequest = workflows.some((workflow) => workflow.inRequest);
   const runId = chosenRun ?? listed[0]?.id;
@@ -430,7 +439,19 @@ function Tested({
               label: chosenStep ? `Étape ${chosenStep}` : "Étape",
               content:
                 runId && chosenStep ? (
-                  <TestStep tested={tested} runId={runId} stepKey={chosenStep} />
+                  <TestStep
+                    tested={tested}
+                    runId={runId}
+                    stepKey={chosenStep}
+                    appOf={appOf}
+                    eventFields={source.eventFields}
+                    kept={kept}
+                    onEmitted={() => {
+                      // The run answered stays shown: the same event may start another, newer.
+                      setChosenRun(runId);
+                      readEagerly();
+                    }}
+                  />
                 ) : (
                   <p className={PLACEHOLDER}>
                     Choisissez une étape du run pour voir ce sur quoi elle a travaillé.
@@ -562,30 +583,103 @@ function TestRun({
   );
 }
 
-/** The step chosen in the run, in the drawer: what it worked on, gave, or why it failed. */
-function TestStep({
-  tested,
-  runId,
-  stepKey,
-}: {
+interface TestStepProps {
   tested: TestedEnvironment;
   runId: string;
   stepKey: string;
-}) {
+  appOf: (workflow: string) => TestedApi | undefined;
+  /** The fields of each event, by name, as the index of the branch reads them. */
+  eventFields: ReadonlyMap<string, readonly SchemaField[]> | undefined;
+  /** What was typed for each launch, and for each wait. */
+  kept: Map<string, unknown>;
+  onEmitted: () => void;
+}
+
+/**
+ * The step chosen in the run, in the drawer: what it worked on, gave, or why it failed; and, while
+ * it waits for an event, what emits it.
+ */
+function TestStep(props: TestStepProps) {
+  const { tested, runId, stepKey } = props;
   const run = useRun(tested.projectId, tested.environmentId, runId);
   const now = useEngineNow(run.data?.now);
   if (!run.data) {
     return <p className={PLACEHOLDER}>Chargement du run…</p>;
   }
   return (
-    <StepDetail
-      key={runId}
-      projectId={tested.projectId}
-      environmentId={tested.environmentId}
-      runId={runId}
-      stepKey={stepKey}
-      run={run.data}
-      now={now}
-    />
+    <div className="flex flex-col gap-6">
+      <StepDetail
+        key={runId}
+        projectId={tested.projectId}
+        environmentId={tested.environmentId}
+        runId={runId}
+        stepKey={stepKey}
+        run={run.data}
+        now={now}
+      />
+      <AwaitedEvent key={`${runId}:${stepKey}`} {...props} run={run.data} />
+    </div>
+  );
+}
+
+/**
+ * « Émettre », on a step that waits for an event: only the events that start a workflow could be
+ * emitted, and the test of a wait was its deadline alone (test of 2026-12-15, K24). Nothing on any
+ * other step, nor on a run no app takes any more.
+ */
+function AwaitedEvent({
+  tested,
+  runId,
+  stepKey,
+  run,
+  appOf,
+  eventFields,
+  kept,
+  onEmitted,
+}: TestStepProps & { run: AdminRun }) {
+  const summary = run.steps.find((candidate) => candidate.key === stepKey);
+  // The step as `StepDetail` reads it: the same query, read once.
+  const { step } = useStep({ ...tested, runId }, stepKey, summary, run.status);
+  const { absent } = useRunVersion(tested, run);
+  const api = appOf(run.workflow);
+  const read = step.isPlaceholderData ? undefined : step.data;
+  if (
+    api === undefined ||
+    absent ||
+    isFinal(run.status) ||
+    summary?.status !== "pending" ||
+    read?.event == null
+  ) {
+    return null;
+  }
+  const { event } = read;
+  const fields = eventFields?.get(event) ?? [];
+  return (
+    <section aria-label={`Émettre ${event}`}>
+      <JsonLaunch
+        tested={tested}
+        api={api}
+        intro={
+          <>
+            Émet l'événement que ce run attend. Tout autre run qui attend le même, et tout workflow
+            qu'il déclenche, le reçoivent aussi.
+          </>
+        }
+        label={`Contenu de ${event}`}
+        description="Le schéma de l'événement le vérifie à l'envoi. Ce run ne le reçoit que s'il contient ce qui est attendu."
+        start={{
+          value: matching(exampleOfFields(fields), read.match ?? undefined),
+          description:
+            fields.length > 0
+              ? `Un exemple tiré du schéma de ${event}, avec ce que ce run attend : complétez-le de vos valeurs.`
+              : "Ce que ce run attend : ajoutez-y le reste du contenu.",
+        }}
+        kept={kept}
+        keep={`${tested.environmentId}\u0000wait:${runId}:${stepKey}`}
+        action={`Émettre ${event}`}
+        send={(payload) => emit(tested, api, event, payload)}
+        onLaunched={onEmitted}
+      />
+    </section>
   );
 }

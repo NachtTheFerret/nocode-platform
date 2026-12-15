@@ -220,15 +220,30 @@ export const versionSourceSchema = z.object({
 
 export type VersionSource = z.infer<typeof versionSourceSchema>;
 
+/**
+ * A column a query of an old version of a workflow reads or writes (step 9 of the conception):
+ * the table form refuses to remove it while that version is in the code.
+ */
+export const oldVersionColumnSchema = z.object({
+  slug: z.string(),
+  version: z.number().int(),
+  path: z.string(),
+  table: z.string(),
+  column: z.string(),
+});
+
 export const elementIndexSchema = z.object({
   branch: z.string(),
   /** The commit it was read at. */
   head: z.string(),
   elements: z.array(indexedElementSchema),
   problems: z.array(indexProblemSchema),
+  /** The columns the old versions of the workflows use, read where the outlines are. */
+  oldVersionColumns: z.array(oldVersionColumnSchema).default([]),
   /** Some element files were left out: too many, or too large. */
   truncated: z.boolean(),
 });
 
 export type ElementIndex = z.output<typeof elementIndexSchema>;
+export type OldVersionColumn = z.output<typeof oldVersionColumnSchema>;
 export type IndexedElementSummary = z.output<typeof indexedElementSchema>;

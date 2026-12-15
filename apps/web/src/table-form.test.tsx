@@ -85,6 +85,7 @@ const at = (line: number) => ({ from: line * 10, to: line * 10 + 5, line, endLin
 const index: ElementIndex = {
   branch: "main",
   head: HEAD,
+  oldVersionColumns: [],
   truncated: false,
   problems: [],
   elements: [
@@ -240,7 +241,7 @@ const draftBody = (path: string, content: string) => ({
   updatedAt: "2026-12-14T10:00:00.000Z",
 });
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   server,
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
@@ -362,6 +363,35 @@ describe("the form of a table", () => {
     await expect
       .poll(() => rowsOf(columns.element()).map(([name]) => name), SOON)
       .toEqual(["id", "nom", "adresse", "statut", "client_id", "created_at"]);
+  });
+
+  it("refuses to take off a column an old version of a workflow still uses (step 9)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        HttpResponse.json({
+          ...index,
+          oldVersionColumns: [
+            {
+              slug: "close-chantier",
+              version: 1,
+              path: "apps/api/src/chantiers/workflows/close-chantier.v1.workflow.ts",
+              table: "chantiers",
+              column: "urgent",
+            },
+          ],
+        }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    const written = formats.length;
+    await columns.getByRole("button", { name: "Retirer la colonne urgent" }).click(SOON);
+
+    await expect
+      .element(screen.getByText(/^La version 1 de close-chantier utilise la colonne urgent/), SOON)
+      .toBeVisible();
+    expect(formats).toHaveLength(written);
+    expect(rowsOf(columns.element()).map(([name]) => name)).toContain("urgent");
   });
 
   it("adds a column with the row of « Nouvelle table », before the date, and says what it refuses", async () => {

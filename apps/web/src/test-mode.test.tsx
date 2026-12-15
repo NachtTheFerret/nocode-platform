@@ -146,6 +146,7 @@ const noElement: ElementIndex = {
   head: "a".repeat(40),
   elements: [],
   problems: [],
+  oldVersionColumns: [],
   truncated: false,
 };
 
@@ -272,6 +273,7 @@ const worker = mockApi(
         status: 201,
         contentType: "application/json; charset=utf-8",
         body: '{"id":"order-1"}',
+        oldVersionColumns: [],
         truncated: false,
         ms: 12,
       });

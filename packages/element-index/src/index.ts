@@ -105,6 +105,14 @@ export {
   type VersionStart,
   versionStarts,
 } from "./keep-version";
+export {
+  columnsGoneForOldVersions,
+  columnsOf,
+  type OldVersionUse,
+  oldVersionUses,
+  oldVersionsUsing,
+  versionsSaid,
+} from "./old-versions";
 export { combine, indexProject, resolveImport, withDrafts } from "./project";
 export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";

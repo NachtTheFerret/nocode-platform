@@ -49,6 +49,7 @@ export const orders = snakeCase.table("orders", {
 let index: ElementIndex | "failed" = {
   branch: "main",
   head: HEAD,
+  oldVersionColumns: [],
   truncated: false,
   elements: [
     {
@@ -482,6 +483,7 @@ describe("a version kept beside its workflow", () => {
         head: HEAD,
         files: [],
         total: 0,
+        oldVersionColumns: [],
         truncated: false,
         partial: false,
         timedOut: false,

@@ -132,12 +132,14 @@ describe("the text and the targets", () => {
 
 describe("a long word", () => {
   it("never squeezes a column of a table below its longest word", async () => {
+    // Narrower than its words in any font, that of the console or the one shown until it comes: no
+    // column has room to spare. No hyphen, where a word may be cut.
     const screen = await render(
-      <div style={{ width: 200 }}>
+      <div style={{ width: 100 }}>
         <table>
           <tbody>
             <tr>
-              <td>fulfill-order</td>
+              <td>fulfillment</td>
               <td>Déclencheur</td>
               <td>12345</td>
             </tr>
@@ -158,7 +160,8 @@ describe("a long word", () => {
     const screen = await render(<p style={{ width: 120 }}>{"x".repeat(80)}</p>);
 
     const paragraph = screen.container.querySelector("p")!;
-    expect(paragraph.scrollWidth).toBeLessThanOrEqual(120);
+    // A pixel more at most: Chrome rounds the letters of a line on Linux. Unwrapped, over 600.
+    expect(paragraph.scrollWidth).toBeLessThanOrEqual(120 + 1);
   });
 
   it("keeps the scroll bar of the page in its place", () => {

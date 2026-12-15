@@ -114,6 +114,52 @@
       "deleting": "Suppression…"
     }
   },
+  "conflicts": {
+    "open": "Régler les conflits",
+    "title": "Régler les conflits entre {{source}} et {{target}}",
+    "description": "Pour chaque fichier changé des deux côtés, gardez une version ou écrivez le texte. Vos choix s'enregistrent en un commit sur {{source}}, qui reçoit aussi le reste de {{target}} ; {{target}} ne change pas avant la fusion.",
+    "protected": "{{source}} est la branche de {{environment}}, protégée : l'outil n'y écrit pas. Créez une branche à partir de {{source}}, ouvrez sa demande vers {{target}}, et réglez-y les conflits.",
+    "reading": "Lecture des conflits…",
+    "unreadable": "Les conflits n'ont pas pu se lire. {{reason}}",
+    "fileUnreadable": "Ce fichier n'a pas pu se lire. {{reason}}",
+    "none": "Plus aucun conflit : fermez cette fenêtre pour fusionner.",
+    "files": "Conflits à régler",
+    "root": "racine du dépôt",
+    "choice": "Que garder de {{path}}",
+    "keep": "Garder {{branch}}",
+    "deleteAs": "Supprimer, comme {{branch}}",
+    "write": "Écrire le texte",
+    "writeHint": "Les deux versions se suivent, chacune entre ses marques : d'abord {{source}}, puis {{target}}. Gardez ce qu'il faut, et retirez les lignes de marques (<<<<<<<, =======, >>>>>>>).",
+    "editorLoading": "Chargement de l'éditeur…",
+    "ofSource": "{{branch}} (la source)",
+    "ofTarget": "{{branch}} (la cible)",
+    "deletedBy": "Ce fichier y est supprimé.",
+    "binary": "Fichier binaire, ou trop gros : il ne se montre pas ici.",
+    "tooLarge": "Trop de changements pour les montrer ici.",
+    "kind": {
+      "modified": "Modifié des deux côtés",
+      "added": "Ajouté des deux côtés",
+      "deleted": "Supprimé par {{by}}, modifié par {{other}}"
+    },
+    "status": {
+      "none": "À régler",
+      "marks": "Marques à retirer",
+      "text": "Texte écrit",
+      "kept": "Comme {{branch}}",
+      "deleted": "Supprimé, comme {{branch}}",
+      "elsewhere": "À régler hors de l'outil"
+    },
+    "elsewhere_one": "{{files}} ne se règle pas ici : un dossier a pris la place d'un fichier, ou le fichier a été renommé des deux côtés. Changez-le sur l'une des deux branches, puis revenez.",
+    "elsewhere_many": "{{files}} ne se règlent pas ici : un dossier a pris la place d'un fichier, ou le fichier a été renommé des deux côtés. Changez-les sur l'une des deux branches, puis revenez.",
+    "elsewhere_other": "{{files}} ne se règlent pas ici : un dossier a pris la place d'un fichier, ou le fichier a été renommé des deux côtés. Changez-les sur l'une des deux branches, puis revenez.",
+    "author": "Auteur",
+    "email": "E-mail de l'auteur",
+    "progress": "Réglés : {{done, number}} sur {{total, number}}",
+    "save": "Enregistrer sur {{source}}",
+    "saving": "Enregistrement…",
+    "moved": "Une des branches a changé entre-temps : les conflits ont été relus. Vos choix tiennent pour les fichiers restés les mêmes ; vérifiez les autres.",
+    "left": "Des fichiers sont encore en conflit, ou gardent des marques : rien n'est enregistré."
+  },
   "convention": {
     "kinds": {
       "none": "Aucune",

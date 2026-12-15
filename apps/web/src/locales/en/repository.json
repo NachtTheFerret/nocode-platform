@@ -110,6 +110,51 @@
       "deleting": "Deleting…"
     }
   },
+  "conflicts": {
+    "open": "Resolve conflicts",
+    "title": "Resolve the conflicts between {{source}} and {{target}}",
+    "description": "For each file changed on both sides, keep one version or write the text. Your choices are saved as one commit on {{source}}, which also gets the rest of {{target}}; {{target}} does not change before the merge.",
+    "protected": "{{source}} is the branch of {{environment}}, which is protected: the tool does not write to it. Create a branch from {{source}}, open its request to {{target}}, and resolve the conflicts there.",
+    "reading": "Reading the conflicts…",
+    "unreadable": "The conflicts could not be read. {{reason}}",
+    "fileUnreadable": "This file could not be read. {{reason}}",
+    "none": "No conflict left: close this window to merge.",
+    "files": "Conflicts to resolve",
+    "root": "repository root",
+    "choice": "What to keep of {{path}}",
+    "keep": "Keep {{branch}}",
+    "deleteAs": "Delete, like {{branch}}",
+    "write": "Write the text",
+    "writeHint": "The two versions follow each other, each between its marks: first {{source}}, then {{target}}. Keep what is needed, and remove the lines of marks (<<<<<<<, =======, >>>>>>>).",
+    "editorLoading": "Loading the editor…",
+    "ofSource": "{{branch}} (the source)",
+    "ofTarget": "{{branch}} (the target)",
+    "deletedBy": "This file is deleted there.",
+    "binary": "Binary file, or too large: it is not shown here.",
+    "tooLarge": "Too many changes to show here.",
+    "kind": {
+      "modified": "Changed on both sides",
+      "added": "Added on both sides",
+      "deleted": "Deleted by {{by}}, changed by {{other}}"
+    },
+    "status": {
+      "none": "To resolve",
+      "marks": "Marks to remove",
+      "text": "Text written",
+      "kept": "Like {{branch}}",
+      "deleted": "Deleted, like {{branch}}",
+      "elsewhere": "To resolve outside the tool"
+    },
+    "elsewhere_one": "{{files}} cannot be resolved here: a folder took the place of a file, or the file was renamed on both sides. Change it on one of the two branches, then come back.",
+    "elsewhere_other": "{{files}} cannot be resolved here: a folder took the place of a file, or the file was renamed on both sides. Change them on one of the two branches, then come back.",
+    "author": "Author",
+    "email": "Author's email",
+    "progress": "Resolved: {{done, number}} of {{total, number}}",
+    "save": "Save on {{source}}",
+    "saving": "Saving…",
+    "moved": "One of the branches changed in the meantime: the conflicts were read again. Your choices hold for the files that stayed the same; check the others.",
+    "left": "Some files are still in conflict, or still have marks: nothing is saved."
+  },
   "convention": {
     "kinds": {
       "none": "None",

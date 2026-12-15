@@ -7,6 +7,8 @@ import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type {
   BranchComparison,
   Job,
+  MergeConflict,
+  MergeConflicts,
   MergeRequest,
   Project,
   Repository,
@@ -786,6 +788,211 @@ describe("a merge request (ADR 0029)", () => {
     const conflict = await renderApp(`${PAGE}?tab=migrations`);
     await expect.element(conflict.getByText("orders.note")).toBeVisible();
     expect(asked).toBe(0);
+  });
+
+  describe("settling conflicts (K27)", () => {
+    const ORDERS = "apps/api/src/orders.ts";
+    const OLD = "apps/api/src/old.ts";
+    const LOGO = "apps/web/public/logo.png";
+    const TEXTS: Record<string, Omit<MergeConflict, "path">> = {
+      [ORDERS]: {
+        base: "export const rate = 1;\n",
+        source: "export const rate = 2;\n",
+        target: "export const rate = 3;\n",
+        merged:
+          "<<<<<<< dev\nexport const rate = 2;\n=======\nexport const rate = 3;\n>>>>>>> staging\n",
+      },
+      [OLD]: { base: "old\n", source: "old, kept\n", target: null, merged: null },
+      [LOGO]: { base: null, source: null, target: null, merged: null },
+    };
+    const inConflict = (more: Partial<MergeConflicts> = {}): MergeConflicts => ({
+      source: { name: "dev", head: DEV_HEAD },
+      target: { name: "staging", head: MAIN_HEAD },
+      files: [
+        {
+          path: ORDERS,
+          base: "text",
+          source: "text",
+          target: "text",
+          settles: true,
+          revision: "1",
+        },
+        { path: OLD, base: "text", source: "text", target: "absent", settles: true, revision: "1" },
+        {
+          path: LOGO,
+          base: "binary",
+          source: "binary",
+          target: "binary",
+          settles: true,
+          revision: "1",
+        },
+      ],
+      ...more,
+    });
+
+    /** The page of a request in conflict, until it is settled; what was sent to settle it. */
+    function serve(found: () => MergeConflicts, answer?: () => Response | undefined) {
+      let settled = false;
+      const sent: unknown[] = [];
+      worker.use(
+        http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+        http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+          HttpResponse.json(
+            comparison({
+              target: { name: "staging", head: MAIN_HEAD },
+              base: MAIN_HEAD,
+              state: settled ? "fast_forward" : "conflicts",
+              conflicts: settled ? [] : found().files.map((file) => file.path),
+            }),
+          ),
+        ),
+        http.get("*/projects/:projectId/merge-requests/3/conflicts", () =>
+          HttpResponse.json(found()),
+        ),
+        http.get("*/projects/:projectId/merge-requests/3/conflicts/file", ({ request: asked }) => {
+          const path = new URL(asked.url).searchParams.get("path")!;
+          return HttpResponse.json({ path, ...TEXTS[path]! });
+        }),
+        http.post(
+          "*/projects/:projectId/merge-requests/3/conflicts",
+          async ({ request: asked }) => {
+            sent.push(await asked.json());
+            const refusal = answer?.();
+            if (refusal) return refusal;
+            settled = true;
+            return HttpResponse.json({ branch: "dev", commit: FEATURE_HEAD }, { status: 201 });
+          },
+        ),
+      );
+      return sent;
+    }
+
+    it("shows both versions of each file, keeps one or a text written, and saves them on the source", async () => {
+      const sent = serve(() => inConflict());
+      setPreferences({ author: ADA });
+      const screen = await renderApp(PAGE, { keepPreferences: true });
+      await screen.getByRole("button", { name: "Régler les conflits" }).click();
+      const dialog = screen.getByRole("dialog", {
+        name: "Régler les conflits entre dev et staging",
+      });
+      const files = dialog.getByRole("list", { name: "Conflits à régler" });
+      await expect.element(files).toMatchTextContent(/Supprimé par staging, modifié par dev/);
+      const save = dialog.getByRole("button", { name: "Enregistrer sur dev" });
+      await expect.element(save).toBeDisabled();
+
+      // The two versions, each from the commit the branches come from.
+      await expect
+        .element(dialog.getByRole("region", { name: "dev (la source)" }))
+        .toMatchTextContent(/export const rate = 2;/);
+      await expect
+        .element(dialog.getByRole("region", { name: "staging (la cible)" }))
+        .toMatchTextContent(/export const rate = 3;/);
+
+      // Written by hand: not settled while git's marks are in it.
+      await dialog.getByRole("button", { name: "Écrire le texte" }).click();
+      const editor = dialog.getByRole("textbox", { name: ORDERS });
+      await expect.element(editor).toMatchTextContent(/<<<<<<< dev/);
+      await expect.element(files).toMatchTextContent(/Marques à retirer/);
+      await editor.click();
+      await userEvent.keyboard("{Control>}a{/Control}export const rate = 5;");
+      await expect.element(files).toMatchTextContent(/Texte écrit/);
+      // Another version looked at: the text is there to come back to.
+      await dialog.getByRole("button", { name: "Garder staging" }).click();
+      await expect.element(files).toMatchTextContent(/Comme staging/);
+      await dialog.getByRole("button", { name: "Écrire le texte" }).click();
+      await expect.element(editor).toMatchTextContent(/export const rate = 5;/);
+
+      await files.getByRole("button", { name: /^old\.ts/ }).click();
+      await expect.element(dialog.getByText("Ce fichier y est supprimé.")).toBeVisible();
+      await dialog.getByRole("button", { name: "Supprimer, comme staging" }).click();
+      await expect.element(files).toMatchTextContent(/Supprimé, comme staging/);
+
+      await files.getByRole("button", { name: /^logo\.png/ }).click();
+      await expect
+        .element(
+          dialog.getByText("Fichier binaire, ou trop gros : il ne se montre pas ici.").first(),
+        )
+        .toBeVisible();
+      expect(dialog.getByRole("button", { name: "Écrire le texte" }).query()).toBeNull();
+      await expect.element(dialog.getByText("Réglés : 2 sur 3")).toBeVisible();
+      // Closed by mistake: the choices are there when it opens again.
+      await dialog.getByRole("button", { name: "Fermer" }).click();
+      await screen.getByRole("button", { name: "Régler les conflits" }).click();
+      await expect.element(dialog.getByText("Réglés : 2 sur 3")).toBeVisible();
+      await files.getByRole("button", { name: /^logo\.png/ }).click();
+      await dialog.getByRole("button", { name: "Garder dev" }).click();
+      await save.click();
+
+      await expect
+        .element(screen.getByRole("button", { name: "Fusionner", exact: true }))
+        .toBeEnabled();
+      expect(screen.getByRole("button", { name: "Régler les conflits" }).query()).toBeNull();
+      expect(sent).toEqual([
+        {
+          expected: { source: DEV_HEAD, target: MAIN_HEAD },
+          author: ADA,
+          files: [
+            { path: ORDERS, content: "export const rate = 5;" },
+            { path: OLD, keep: "target" },
+            { path: LOGO, keep: "source" },
+          ],
+        },
+      ]);
+    });
+
+    it("keeps the choices of the files that stayed the same when a branch moves, and asks the others again", async () => {
+      let moved = false;
+      const [orders, old] = inConflict().files;
+      serve(
+        () => inConflict({ files: [{ ...orders!, revision: moved ? "2" : "1" }, old!] }),
+        () => {
+          if (moved) return undefined;
+          moved = true;
+          return refused(409, "branch_moved");
+        },
+      );
+      setPreferences({ author: ADA });
+      const screen = await renderApp(PAGE, { keepPreferences: true });
+      await screen.getByRole("button", { name: "Régler les conflits" }).click();
+      const dialog = screen.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Garder dev" }).click();
+      await dialog.getByRole("button", { name: /^old\.ts/ }).click();
+      await dialog.getByRole("button", { name: "Garder dev" }).click();
+      const save = dialog.getByRole("button", { name: "Enregistrer sur dev" });
+      await save.click();
+      await expect
+        .element(dialog.getByRole("alert"))
+        .toMatchTextContent(/Une des branches a changé entre-temps/);
+      await expect.element(dialog.getByText("Réglés : 1 sur 2")).toBeVisible();
+      await expect.element(save).toBeDisabled();
+    });
+
+    it("says the conflicts that are not of one file, and the branch of a protected environment", async () => {
+      const [orders] = inConflict().files;
+      serve(() => inConflict({ files: [{ ...orders!, settles: false }] }));
+      const screen = await renderApp(PAGE);
+      await screen.getByRole("button", { name: "Régler les conflits" }).click();
+      const dialog = screen.getByRole("dialog");
+      await expect
+        .element(dialog.getByText(/^apps\/api\/src\/orders\.ts ne se règle pas ici/))
+        .toBeVisible();
+      expect(dialog.getByRole("button", { name: "Garder dev" }).query()).toBeNull();
+      await expect
+        .element(dialog.getByRole("button", { name: "Enregistrer sur dev" }))
+        .toBeDisabled();
+      await screen.unmount();
+
+      worker.use(
+        http.get("*/projects/:projectId/merge-requests/3", () =>
+          HttpResponse.json(request(3, { source: "staging", target: "main" })),
+        ),
+      );
+      const protectedOne = await renderApp(PAGE);
+      await expect
+        .element(protectedOne.getByText(/^staging est la branche de Staging, protégée/))
+        .toBeVisible();
+      expect(protectedOne.getByRole("button", { name: "Régler les conflits" }).query()).toBeNull();
+    });
   });
 
   it("says a request the project does not have", async () => {

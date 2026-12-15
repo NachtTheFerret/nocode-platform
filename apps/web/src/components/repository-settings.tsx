@@ -37,6 +37,7 @@ import { FormError } from "#src/components/form";
 import { QueryState } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-refusal";
 import { Time } from "#src/components/time";
+import { ToolCodeSection } from "#src/components/tool-code";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -507,7 +508,10 @@ function RepositoryDetails({
           </Button>
         </div>
       ) : (
-        <Branches project={project} repository={repository} workspace={repository.workspace} />
+        <>
+          <Branches project={project} repository={repository} workspace={repository.workspace} />
+          <ToolCodeSection project={project} workspace={repository.workspace} />
+        </>
       )}
       <CommitConventionSetting
         project={project}

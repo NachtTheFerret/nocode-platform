@@ -155,6 +155,37 @@
     "moved": "One of the branches changed in the meantime: the conflicts were read again. Your choices hold for the files that stayed the same; check the others.",
     "left": "Some files are still in conflict, or still have marks: nothing is saved."
   },
+  "toolCode": {
+    "title": "Code of the tool",
+    "hint": "The tool wrote the workflow engine, the admin API and the configuration of the project. When they evolve, a merge request brings the new code and keeps your changes.",
+    "open": "Update the code of the tool",
+    "description": "The tool compares what it had written, what it writes today and what you made of it. The result goes to a branch of its own, with a merge request to review: nothing changes before.",
+    "branch": "Branch to update",
+    "reading": "Comparing with today's code…",
+    "unreadable": "The code of the tool could not be compared. {{reason}}",
+    "upToDate": "The code of the tool is up to date on {{branch}}.",
+    "foreign": "The tool did not write the code of {{branch}}: the repository existed before it was linked. The tool does not know what comes from it there, and does not update it.",
+    "waiting": "An update of {{branch}} is already waiting: <request>request #{{number}}</request>. Merge it, or close it to make another.",
+    "files_one": "{{count, number}} file changes without a conflict",
+    "files_other": "{{count, number}} files change without a conflict",
+    "status": {
+      "added": "added",
+      "modified": "changed",
+      "deleted": "deleted",
+      "renamed": "renamed"
+    },
+    "conflicts_one": "You changed this file, and so did the tool: keep one version, or write the text.",
+    "conflicts_other": "You changed these {{count, number}} files, and so did the tool: for each, keep one version, or write the text.",
+    "version": "the tool's version",
+    "ofProject": "{{branch}} (your version)",
+    "ofTool": "The tool's version today",
+    "lockfile": "Some packages change version: once the request is open, run “pnpm install” on its branch and commit pnpm-lock.yaml. Without it, its checks fail.",
+    "save": "Open the merge request",
+    "saving": "Opening…",
+    "moved": "{{branch}} changed in the meantime: the comparison was made again. Your choices hold for the files that stayed the same; check the others.",
+    "notOpened": "The branch {{branch}} is ready, but its merge request could not be opened. {{reason}} Open it yourself from the merge requests.",
+    "toRequests": "See the merge requests"
+  },
   "convention": {
     "kinds": {
       "none": "None",

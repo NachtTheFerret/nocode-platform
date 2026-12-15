@@ -396,7 +396,7 @@ export function BranchMenu({
         onOpenChange={setCreating}
         project={project}
         names={names}
-        from={names.includes(workspace.defaultBranch) ? workspace.defaultBranch : branch}
+        from={startOf(project, workspace, names) ?? branch}
         onCreated={(name, goTo) => {
           if (goTo) onBranch(name);
         }}
@@ -404,6 +404,15 @@ export function BranchMenu({
       />
     </>
   );
+}
+
+/**
+ * The branch a new one starts from: that of Dev, where the work is, or else the default one. A
+ * project the tool made has only the code it started with on its default branch, Production's.
+ */
+function startOf(project: Project, workspace: Workspace, names: string[]) {
+  const dev = project.environments.find((environment) => environment.slug === "dev")?.branch;
+  return [dev, workspace.defaultBranch].find((name) => name != null && names.includes(name));
 }
 
 /**

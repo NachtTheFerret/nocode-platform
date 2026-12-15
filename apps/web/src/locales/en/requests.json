@@ -40,6 +40,7 @@
     "action": "Merge",
     "warnings": "The migrations it brings may affect the rows:",
     "merging": "Merging…",
+    "moved": "One of the branches has just changed: the page has read them again, check before you merge.",
     "typeAll": "The button becomes active once the name is typed in full.",
     "type": "Type {{name}}.",
     "typeCapitals_one": "Type {{name}}, with its capital letter.",
@@ -57,7 +58,11 @@
     "sourceGone": "The branch {{branch}} no longer exists: the request can only be closed.",
     "fork": "This request comes from a fork: {{branch}} is the branch of another repository, which the tool does not have. Review it and merge it on {{host}}.",
     "conflicts": "Files in conflict",
-    "label": "What the merge brings"
+    "label": "What the merge brings",
+    "writing": {
+      "migrations": "The tool is updating the migrations of {{branch}}: the page will refresh on its own.",
+      "lockfile": "The tool is updating the package versions of {{branch}}: the page will refresh on its own."
+    }
   },
   "checks": {
     "title": "Checks",

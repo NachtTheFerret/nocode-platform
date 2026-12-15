@@ -652,6 +652,95 @@ describe("a merge request (ADR 0029)", () => {
       .toMatchTextContent(/un commit de fusion · cc11dd2/);
   });
 
+  it("reads the branches again once the tool committed the migration of the source, and says it meanwhile (M1)", async () => {
+    const AFTER_HEAD = "ee11ff22aa33bb44cc55dd66ee77ff88aa99bb00";
+    const migration = "packages/db/migrations/20261216080000_tool/migration.sql";
+    const job = (kind: Job["kind"], more: Partial<Job>): Job => ({
+      id: `0198f0b2-0000-7000-8000-0000000000${kind === "checks" ? "f1" : "f2"}`,
+      kind,
+      branch: "tool-update",
+      commit: null,
+      status: "queued",
+      createdAt: "2026-12-16T08:00:00.000Z",
+      startedAt: null,
+      endedAt: null,
+      steps: [],
+      ...more,
+    });
+    // The request opens on the commit of the update; its migration is being written.
+    let head = FEATURE_HEAD;
+    let jobs = [job("checks", {}), job("migrations", { status: "running" })];
+    const merged: unknown[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({
+          ...repository,
+          workspace: {
+            defaultBranch: "main",
+            branches: [
+              { name: "dev", head: DEV_HEAD },
+              { name: "tool-update", head },
+            ],
+          },
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs })),
+      http.get("*/projects/:projectId/merge-requests/4", () =>
+        HttpResponse.json(request(4, { source: "tool-update", target: "dev" })),
+      ),
+      http.get("*/projects/:projectId/merge-requests/4/comparison", () =>
+        HttpResponse.json(
+          comparison({
+            source: { name: "tool-update", head },
+            target: { name: "dev", head: DEV_HEAD },
+            base: DEV_HEAD,
+            state: "fast_forward",
+            migrations: head === AFTER_HEAD ? [{ path: migration, warnings: [] }] : [],
+          }),
+        ),
+      ),
+      http.post("*/projects/:projectId/merge-requests/4/merge", async ({ request: posted }) => {
+        merged.push(await posted.json());
+        return refused(409, "remote_refused");
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/merge-requests/4", {
+      keepPreferences: true,
+    });
+    const writing = screen.getByText(
+      "L'outil met à jour les migrations de tool-update : la page se relira toute seule.",
+    );
+    await expect.element(writing).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: "Migrations 0" })).toBeVisible();
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = screen.getByRole("dialog", { name: "Fusionner tool-update dans dev ?" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.getByRole("alert").query()).toBeNull();
+
+    head = AFTER_HEAD;
+    jobs = [
+      job("checks", { status: "running", commit: AFTER_HEAD }),
+      job("migrations", { status: "passed", commit: FEATURE_HEAD }),
+    ];
+
+    // Said where the merge is confirmed, which then takes the branches as they are read now.
+    await expect
+      .element(dialog.getByRole("alert"), { timeout: 8000 })
+      .toHaveTextContent(
+        "Une des branches vient de changer : la page les a relues, vérifiez avant de fusionner.",
+      );
+    await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect.element(dialog.getByRole("alert")).toMatchTextContent(/refusé/);
+    expect(merged).toEqual([{ expected: { source: AFTER_HEAD, target: DEV_HEAD }, author: ADA }]);
+    await dialog.getByRole("button", { name: "Retour" }).click();
+
+    await expect.element(screen.getByRole("tab", { name: "Migrations 1" })).toBeVisible();
+    await expect.element(writing).not.toBeInTheDocument();
+    await screen.getByRole("tab", { name: "Vérifications" }).click();
+    await expect.element(screen.getByText(/^Vérification de ee11ff2 en cours/)).toBeVisible();
+  });
+
   it("cannot merge a conflict or what the target already has, and closes", async () => {
     let state: BranchComparison["state"] = "conflicts";
     let read = request(3);

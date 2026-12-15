@@ -38,7 +38,8 @@ This is the default. Change the branch of an environment in its settings. The br
 
 A merge request brings a branch into another. Before you merge, its page shows the commits, the
 files, the checks, and the migrations, which it tries on an empty database. Conflicts can be settled
-there.
+there. The page refreshes on its own when a branch changes, for example while the tool still writes
+the migration of the last commit.
 
 A **promotion** is a merge request from the branch of one environment to that of the next. It
 deploys nothing by itself: your hosting does, as it follows the branch.

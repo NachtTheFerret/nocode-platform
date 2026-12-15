@@ -4786,8 +4786,9 @@ export const parcelsTable = snakeCase.table("parcels", {
     // oxfmt overflowed its native stack on these, which stopped the whole API; the last one got
     // past a guard that measured the nesting with another parser. Where the stack is large enough
     // (Linux gives a process more than Windows), oxfmt formats them instead: either way, the API
-    // keeps answering.
-    it("refuses code too nested to format, and keeps answering", async () => {
+    // keeps answering. Where it overflows, a Linux that hands the memory of a stopped process to a
+    // program (as Ubuntu and WSL do) takes about 4 s to tell that it stopped, each time.
+    it("refuses code too nested to format, and keeps answering", { timeout: 30_000 }, async () => {
       const id = await newProject();
       await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
 

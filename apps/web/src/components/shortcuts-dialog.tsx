@@ -76,7 +76,7 @@ export function ShortcutsDialog({
             t={t}
             i18nKey="shortcuts.off"
             components={{
-              link: (
+              to: (
                 <Link to="/settings" className={sentenceLink} onClick={() => onOpenChange(false)} />
               ),
             }}

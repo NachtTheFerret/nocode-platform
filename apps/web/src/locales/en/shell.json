@@ -77,7 +77,7 @@
   "shortcuts": {
     "then": "then",
     "title": "Keyboard shortcuts",
-    "off": "Single-key shortcuts are turned off in <link>settings</link>.",
+    "off": "Single-key shortcuts are turned off in <to>settings</to>.",
     "failed": "The shortcuts could not be loaded.",
     "groups": {
       "everywhere": "Everywhere",

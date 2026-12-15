@@ -82,6 +82,37 @@ describe("the texts", () => {
 const formatsIn = (text: string) =>
   [...text.matchAll(/\{\{\s*\w+\s*,\s*(\w+)/g)].map((match) => match[1]!);
 
+/** The elements a text places: `<link>`, `<when/>`, without their values. */
+const elementsIn = (text: string) =>
+  [...text.matchAll(/<([a-z]\w*)\s*\/?>/gi)].map((match) => match[1]!);
+
+describe("the elements placed in a text", () => {
+  it("are those of the English one in every language", () => {
+    for (const [part, words] of Object.entries(SOURCE_WORDS)) {
+      const english = new Map(textsOf(words));
+      for (const language of LANGUAGE_CODES) {
+        for (const [key, text] of textsOf(files[`../locales/${language}/${part}.json`])) {
+          // A plural form English has not is read beside its « other ».
+          const source = english.get(key) ?? english.get(key.replace(PLURAL, "_other")) ?? "";
+          expect(sorted(elementsIn(text)), `${language} ${part}:${key}`).toEqual(
+            sorted(elementsIn(source)),
+          );
+        }
+      }
+    }
+  });
+
+  it("have no name HTML keeps for an element without content: it would lose its words", () => {
+    const empty = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+    const lost = Object.entries(files).flatMap(([path, words]) =>
+      textsOf(words)
+        .filter(([, text]) => elementsIn(text).some((name) => empty.test(name)))
+        .map(([key]) => `${path} ${key}`),
+    );
+    expect(lost).toEqual([]);
+  });
+});
+
 describe("the formats of the values", () => {
   it("are all known: i18next writes the value as it is for one it does not know", () => {
     const asked = new Set(

@@ -78,7 +78,7 @@
   "shortcuts": {
     "then": "puis",
     "title": "Raccourcis clavier",
-    "off": "Les raccourcis à une touche sont désactivés dans les <link>réglages</link>.",
+    "off": "Les raccourcis à une touche sont désactivés dans les <to>réglages</to>.",
     "failed": "Les raccourcis n'ont pas pu se charger.",
     "groups": {
       "everywhere": "Partout",

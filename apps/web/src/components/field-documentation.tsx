@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import type { SchemaField } from "@repo/element-index";
 import { FileText } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { useCommit } from "#src/components/organigram/part-settings";
 import { FieldError } from "#src/components/ui/field";
@@ -45,8 +46,9 @@ export function DocumentationButton({
   disabled: boolean;
   onDescribe?: Describe | undefined;
 }) {
+  const { t } = useTranslation("fields");
   const name = `${field.parent === undefined ? "" : `${field.parent}.`}${field.name}`;
-  const label = `Documentation de ${name}`;
+  const label = t("documentation.of", { name });
   const text = field.description === undefined ? "" : plain(field.description);
   return (
     <PopoverRoot>
@@ -54,7 +56,7 @@ export function DocumentationButton({
         render={
           <IconButton
             label={label}
-            title={text === "" ? label : `${label} : ${summary(text)}`}
+            title={text === "" ? label : t("documentation.summary", { name, text: summary(text) })}
             className={cn(
               "size-6 shrink-0",
               documented(field) ? "text-foreground" : "text-muted-foreground",
@@ -65,12 +67,17 @@ export function DocumentationButton({
         }
       />
       <PopoverPopup
-        label={`Documentation · ${name}`}
+        label={t("documentation.title", { name })}
         align="end"
         className="flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-2 p-3"
       >
         <h3 className="text-sm font-semibold">
-          Documentation · <span className="font-mono">{name}</span>
+          <Trans
+            t={t}
+            i18nKey="documentation.titleOf"
+            values={{ name }}
+            components={{ name: <span className="font-mono" /> }}
+          />
         </h3>
         {field.descriptionCode !== undefined ? (
           // A constant, a template with values: the code gives it, the popover does not write it.
@@ -78,9 +85,7 @@ export function DocumentationButton({
             <code className="rounded-md border bg-muted/50 px-2 py-1 font-mono text-xs break-all">
               {field.descriptionCode}
             </code>
-            <p className="text-xs text-muted-foreground">
-              Écrite en code : elle se change dans la vue Code.
-            </p>
+            <p className="text-xs text-muted-foreground">{t("documentation.inCode")}</p>
           </>
         ) : onDescribe ? (
           <DocumentationField
@@ -90,7 +95,7 @@ export function DocumentationButton({
             onDescribe={onDescribe}
           />
         ) : text === "" ? (
-          <p className="text-sm text-muted-foreground">Pas encore de documentation.</p>
+          <p className="text-sm text-muted-foreground">{t("documentation.none")}</p>
         ) : (
           <p className="text-sm break-words whitespace-pre-wrap">{text}</p>
         )}
@@ -114,6 +119,7 @@ function DocumentationField({
   disabled: boolean;
   onDescribe: Describe;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const current = field.description ?? "";
   const [draft, setDraft] = useState(current);
@@ -132,7 +138,7 @@ function DocumentationField({
         value={draft}
         rows={4}
         spellCheck
-        placeholder={disabled ? undefined : "Ce que ce champ contient, pour qui l'envoie"}
+        placeholder={disabled ? undefined : t("documentation.example")}
         {...fieldProps(id, !disabled)}
         // Read only in a file that is: its text still reads and copies.
         readOnly={disabled || busy}
@@ -156,7 +162,7 @@ function DocumentationField({
       />
       {!disabled && (
         <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          Entrée l'écrit, Maj+Entrée va à la ligne. Vide, elle est retirée.
+          {t("documentation.hint")}
         </p>
       )}
       <FieldError id={`${id}-error`} className="text-xs">

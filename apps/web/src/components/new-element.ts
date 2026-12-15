@@ -1,5 +1,6 @@
 import { isEngineModule, type WrittenFile } from "@repo/element-index";
 import { type QueryClient, useQueries, useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 
 import {
   formatRepositoryFile,
@@ -12,6 +13,7 @@ import {
 } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { i18n } from "#src/i18n/i18n";
 import { draftQueue } from "#src/lib/draft-queue";
 import { fileName, folderOf } from "#src/lib/files";
 
@@ -141,6 +143,7 @@ export function useNearestModule({
   open: boolean;
   nothing: string;
 }) {
+  const { t } = useTranslation("creating");
   const { root, folders } = foldersUpToSource(folder);
   const trees = useQueries({
     queries: folders.map((path) =>
@@ -196,15 +199,15 @@ export function useNearestModule({
   // What stops it wherever it goes in this folder: said at once.
   const placeProblem =
     root === undefined
-      ? "Choisissez dans l'explorateur un dossier d'une application : apps/<application>/src, ou un dossier en dessous."
+      ? t("place.chooseFolder")
       : treesFailed
-        ? "Les dossiers au-dessus de celui-ci n'ont pas pu se lire : rouvrez la fenêtre."
+        ? t("place.aboveNotRead")
         : treesRead && modulePath === undefined
-          ? `Aucun module NestJS dans ${folder} ni au-dessus, jusqu'à ${root} : ${nothing}.`
+          ? t("place.noModule", { folder, root, nothing })
           : module.isError
-            ? `${modulePath} n'a pas pu se lire : ${repositoryRefusal(module.error)}`
+            ? t("place.notRead", { path: modulePath, reason: repositoryRefusal(module.error) })
             : module.data === null
-              ? `${modulePath} ne se lit pas : un brouillon le supprime, ou ce n'est pas du texte.`
+              ? t("place.notText", { path: modulePath })
               : undefined;
   return {
     /** The source of its application: `apps/api/src`. */
@@ -231,7 +234,7 @@ export async function settledFile(
   const queue = draftQueue(projectId, branch, path);
   await queue.idle();
   if (queue.unsaved()) {
-    return { failure: `Le brouillon de ${path} n'est pas enregistré : rien n'est créé avant.` };
+    return { failure: i18n.t("creating:unsaved", { path }) };
   }
   return { shown: await readShown(projectId, branch, path) };
 }

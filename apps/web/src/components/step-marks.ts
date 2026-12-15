@@ -31,6 +31,7 @@ import {
   keyOfCondition,
   nodeId,
 } from "#src/components/organigram/outline-words";
+import { i18n } from "#src/i18n/i18n";
 
 // The marks of the steps in the code of a workflow (P9 A of the big test, in place of the frames of
 // V2-code): the icon of each part `run` calls in a narrow gutter, on its first line, and nothing
@@ -335,7 +336,7 @@ function cardOf(view: EditorView, mark: StepMark) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "cm-step-card-open";
-    button.textContent = "Ouvrir dans le tiroir";
+    button.textContent = i18n.t("fields:openInDrawer");
     button.addEventListener("click", () => {
       keepCard(view);
       if (view.state.field(cardField, false)) view.dispatch({ effects: setCard.of(null) });

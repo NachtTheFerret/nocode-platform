@@ -20,6 +20,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Globe, Workflow, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
@@ -39,7 +40,9 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
 import { fileName, folderOf } from "#src/lib/files";
+import { listOf } from "#src/lib/format";
 
 // « Nouveau workflow » (mockup V3-nouvel-element, lot 8 of the big test): its file in a folder of
 // an application, its class in the providers of the nearest module, and, for a request, its route
@@ -48,14 +51,12 @@ import { fileName, folderOf } from "#src/lib/files";
 /** What the parameters of a path become, or how one is written while it has none (J34). */
 function parametersSaid(parameters: string[]) {
   if (parameters.length === 0) {
-    return "Un paramètre s'écrit :nom, entre deux / : /chantiers/:id/terminer.";
+    return i18n.t("creating:workflow.parameterHint");
   }
-  const named = parameters.map((name) => `:${name}`);
-  const list =
-    named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} et ${named.at(-1)}`;
-  return named.length === 1
-    ? `${list} devient un champ texte de l'entrée du workflow, que la route lit dans le chemin.`
-    : `${list} deviennent des champs texte de l'entrée du workflow, que la route lit dans le chemin.`;
+  return i18n.t("creating:workflow.parameters", {
+    count: parameters.length,
+    names: listOf(parameters.map((name) => `:${name}`)),
+  });
 }
 
 /** The name of each code a route may answer, as HTTP gives it. */
@@ -88,6 +89,7 @@ export function NewWorkflowDialog({
   /** Made: the path of its file. */
   onCreated: (path: string) => void;
 }) {
+  const { t } = useTranslation(["creating", "common"]);
   const queryClient = useQueryClient();
   const ids = {
     folder: useId(),
@@ -125,7 +127,7 @@ export function NewWorkflowDialog({
     folder: place,
     drafts,
     open,
-    nothing: "rien ne fournirait le workflow",
+    nothing: t("workflow.nothing"),
   });
   const inApp = (path: string) => app !== undefined && path.startsWith(`${app}/`);
   const workflows = elements.flatMap((element) => (element.kind === "workflow" ? [element] : []));
@@ -182,19 +184,19 @@ export function NewWorkflowDialog({
   // What the fields say wrong: once Créer was asked.
   const problem =
     trigger === "event" && event === undefined
-      ? "Cette application n'a aucun événement : choisissez Requête HTTP."
+      ? t("workflow.noEvent")
       : (checkNewWorkflow(workflow) ??
-        (takenBy ? `Le slug ${slug} est déjà celui de ${takenBy.path}.` : undefined) ??
+        (takenBy ? t("workflow.slugTaken", { slug, path: takenBy.path }) : undefined) ??
         ((entries ?? []).some((entry) => entry.path === file) ||
         drafts.drafts.some((draft) => draft.path === file)
-          ? `${fileName(file)} existe déjà dans ce dossier.`
+          ? t("workflow.fileExists", { file: fileName(file) })
           : undefined) ??
         (routeTakenBy
-          ? `${method} ${routePath} est déjà la route de ${routeTakenBy.slug ?? routeTakenBy.path}${
-              takenPath === routePath
-                ? "."
-                : `, ${takenPath} : pour le serveur, c'est le même chemin, quel que soit le nom de ses paramètres.`
-            }`
+          ? t(takenPath === routePath ? "workflow.routeTaken" : "workflow.sameRoute", {
+              route: `${method} ${routePath}`,
+              owner: routeTakenBy.slug ?? routeTakenBy.path,
+              path: takenPath,
+            })
           : undefined) ??
         (controller && "refused" in controller ? controller.refused : undefined));
 
@@ -227,7 +229,7 @@ export function NewWorkflowDialog({
       }
       const moduleNow = moduleSettled.shown;
       if (!moduleNow) {
-        setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
+        setFailure(t("gone", { path: modulePath }));
         return;
       }
       const place =
@@ -276,7 +278,7 @@ export function NewWorkflowDialog({
       reset();
       onCreated(created.files[0]!.path);
     } catch (error) {
-      setFailure(`Rien n'est créé : ${repositoryRefusal(error)}`);
+      setFailure(t("failed", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -297,12 +299,18 @@ export function NewWorkflowDialog({
       <div className="flex items-start gap-3">
         <Workflow aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <Dialog.Title className="text-base font-semibold">Nouveau workflow</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{t("workflow.title")}</Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Dans{" "}
-            <code className="font-mono break-all">
-              {place === "" ? "la racine du dépôt" : `${place}/`}
-            </code>
+            {place === "" ? (
+              t("inRoot")
+            ) : (
+              <Trans
+                t={t}
+                i18nKey="in"
+                values={{ path: `${place}/` }}
+                components={{ path: <code className="font-mono break-all" /> }}
+              />
+            )}
           </Dialog.Description>
         </div>
       </div>
@@ -312,17 +320,17 @@ export function NewWorkflowDialog({
         className="flex flex-col gap-4"
       >
         <Field>
-          <FieldLabel htmlFor={ids.name}>Nom</FieldLabel>
+          <FieldLabel htmlFor={ids.name}>{t("name")}</FieldLabel>
           <Input
             id={ids.name}
             value={name}
             autoComplete="off"
-            placeholder="Prévenir le transporteur"
+            placeholder={t("workflow.example")}
             onChange={(changed) => setName(changed.target.value)}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor={ids.slug}>Slug</FieldLabel>
+          <FieldLabel htmlFor={ids.slug}>{t("workflow.slug")}</FieldLabel>
           <Input
             id={ids.slug}
             value={slug}
@@ -337,17 +345,17 @@ export function NewWorkflowDialog({
             className="flex flex-wrap justify-between gap-x-3"
           >
             <span>
-              {typedSlug === undefined
-                ? "Tiré du nom ; vous pouvez le changer."
-                : "Les runs et le journal connaissent le workflow par lui."}
+              {typedSlug === undefined ? t("workflow.slugFromName") : t("workflow.slugHint")}
             </span>
             {takenBy ? (
-              <span className="text-destructive">Déjà le slug de {fileName(takenBy.path)}</span>
+              <span className="text-destructive">
+                {t("workflow.slugOf", { file: fileName(takenBy.path) })}
+              </span>
             ) : (
               isSlug(slug) &&
               index.data && (
                 <span className="text-status-success flex items-center gap-1">
-                  <Check aria-hidden className="size-3.5" /> Libre dans le projet
+                  <Check aria-hidden className="size-3.5" /> {t("free")}
                 </span>
               )
             )}
@@ -356,14 +364,14 @@ export function NewWorkflowDialog({
         <div className="flex flex-col gap-2">
           {/* The group says its own name: this one is for the eye. */}
           <span aria-hidden className="text-sm font-medium">
-            Déclencheur
+            {t("workflow.trigger")}
           </span>
           <Segmented
-            label="Déclencheur"
+            label={t("workflow.trigger")}
             value={trigger}
             options={[
-              { value: "http", label: "Requête HTTP", icon: <Globe aria-hidden /> },
-              { value: "event", label: "Événement", icon: <Zap aria-hidden /> },
+              { value: "http", label: t("workflow.request"), icon: <Globe aria-hidden /> },
+              { value: "event", label: t("workflow.event"), icon: <Zap aria-hidden /> },
             ]}
             onChange={setTrigger}
             className="self-start"
@@ -374,7 +382,7 @@ export function NewWorkflowDialog({
           // which it does not scroll.
           <div className="grid grid-cols-[8rem_minmax(0,1fr)_10rem] gap-3">
             <Field>
-              <FieldLabel htmlFor={ids.method}>Méthode</FieldLabel>
+              <FieldLabel htmlFor={ids.method}>{t("workflow.method")}</FieldLabel>
               <Select
                 id={ids.method}
                 value={method}
@@ -389,7 +397,7 @@ export function NewWorkflowDialog({
               </Select>
             </Field>
             <Field>
-              <FieldLabel htmlFor={ids.path}>Chemin</FieldLabel>
+              <FieldLabel htmlFor={ids.path}>{t("workflow.path")}</FieldLabel>
               <Input
                 id={ids.path}
                 value={routePath}
@@ -404,7 +412,7 @@ export function NewWorkflowDialog({
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor={ids.status}>Réponse</FieldLabel>
+              <FieldLabel htmlFor={ids.status}>{t("workflow.response")}</FieldLabel>
               <Select
                 id={ids.status}
                 value={String(status)}
@@ -422,14 +430,14 @@ export function NewWorkflowDialog({
               </Select>
               <FieldDescription id={`${ids.status}-hint`}>
                 {status === 204
-                  ? "Ce que rend le workflow ne part pas."
-                  : `${defaultStatusOf(method)} par défaut pour un ${method}.`}
+                  ? t("workflow.noContent")
+                  : t("workflow.defaultStatus", { status: defaultStatusOf(method), method })}
               </FieldDescription>
             </Field>
           </div>
         ) : (
           <Field>
-            <FieldLabel htmlFor={ids.event}>Événement</FieldLabel>
+            <FieldLabel htmlFor={ids.event}>{t("workflow.event")}</FieldLabel>
             <Select
               id={ids.event}
               value={event?.name ?? ""}
@@ -447,18 +455,18 @@ export function NewWorkflowDialog({
             <FieldDescription id={`${ids.event}-hint`}>
               {event === undefined
                 ? index.data
-                  ? "Cette application n'a aucun événement."
-                  : "Lecture des événements…"
+                  ? t("workflow.noEvents")
+                  : t("workflow.readingEvents")
                 : event.fields.length > 0
-                  ? `Le workflow reçoit la charge de l'événement : ${event.fields.join(", ")}.`
-                  : "Le workflow reçoit la charge de l'événement."}
+                  ? t("workflow.receivesFields", { fields: event.fields.join(", ") })
+                  : t("workflow.receives")}
             </FieldDescription>
           </Field>
         )}
         {/* Beside what it decides: the module that provides the workflow, and serves its route. */}
         {folders.length > 0 && (
           <Field>
-            <FieldLabel htmlFor={ids.folder}>Dossier</FieldLabel>
+            <FieldLabel htmlFor={ids.folder}>{t("workflow.folder")}</FieldLabel>
             <Select
               id={ids.folder}
               value={place}
@@ -480,33 +488,37 @@ export function NewWorkflowDialog({
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">
-              Crée <code className="font-mono">{fileName(file)}</code> et l'ajoute aux providers de{" "}
-              <code className="font-mono">{fileName(modulePath)}</code>.
-              {controller &&
-                !("refused" in controller) &&
-                (controller.listed ? (
-                  <>
-                    {" "}
-                    Sa route va dans <code className="font-mono">{fileName(controller.path)}</code>.
-                  </>
-                ) : (
-                  <>
-                    {" "}
-                    Crée aussi <code className="font-mono">{fileName(controller.path)}</code>, qui
-                    sert sa route, et l'ajoute aux controllers du module.
-                  </>
-                ))}{" "}
-              En brouillon, jusqu'au commit.
+              <Trans
+                t={t}
+                i18nKey="workflow.creates"
+                values={{ file: fileName(file), module: fileName(modulePath) }}
+                components={{
+                  file: <code className="font-mono" />,
+                  module: <code className="font-mono" />,
+                }}
+              />
+              {controller && !("refused" in controller) && (
+                <>
+                  {" "}
+                  <Trans
+                    t={t}
+                    i18nKey={controller.listed ? "workflow.routeIn" : "workflow.newController"}
+                    values={{ file: fileName(controller.path) }}
+                    components={{ file: <code className="font-mono" /> }}
+                  />
+                </>
+              )}{" "}
+              {t("asDraft")}
             </p>
           </div>
         )}
         <FormError message={shown} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || placeProblem !== undefined || !module.data}>
-            {sending ? "Création…" : "Créer"}
+            {sending ? t("common:creating") : t("create")}
           </Button>
         </div>
       </form>

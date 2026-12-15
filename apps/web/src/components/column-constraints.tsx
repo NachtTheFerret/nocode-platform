@@ -6,6 +6,7 @@ import {
   type TableColumn,
 } from "@repo/element-index";
 import { SlidersHorizontal } from "lucide-react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   Bounds,
@@ -20,6 +21,7 @@ import { type Chip, range } from "#src/components/field-table";
 import { SettingField } from "#src/components/organigram/part-settings";
 import { IconButton } from "#src/components/ui/icon-button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
+import { i18n } from "#src/i18n/i18n";
 import { formatCount } from "#src/lib/format";
 
 // The popover « Contraintes · <colonne> » of a table's form (gardening test of 2026-12-13, J23):
@@ -41,7 +43,7 @@ export function columnChipsOf(column: TableColumn): Chip[] {
   const chips: Chip[] = [];
   const { min, max, multipleOf, pattern, after, before, items } = column.constraints ?? {};
   if (constraintKindOf(column) === "text") {
-    const length = range(min?.value, max?.value, "car.", "car.");
+    const length = range(min?.value, max?.value, "characters");
     if (length) chips.push({ label: length });
   } else {
     if (min) chips.push({ label: `${min.exclusive ? ">" : "≥"} ${formatCount(min.value)}` });
@@ -49,11 +51,12 @@ export function columnChipsOf(column: TableColumn): Chip[] {
   }
   if (after !== undefined) chips.push({ label: `≥ ${after}` });
   if (before !== undefined) chips.push({ label: `≤ ${before}` });
-  if (multipleOf !== undefined) chips.push({ label: `multiple de ${formatCount(multipleOf)}` });
-  if (pattern) chips.push({ label: "motif", title: pattern });
-  const count = range(items?.min, items?.max, "élément", "éléments");
+  if (multipleOf !== undefined)
+    chips.push({ label: i18n.t("fields:chips.multipleOf", { value: multipleOf }) });
+  if (pattern) chips.push({ label: i18n.t("fields:chips.pattern"), title: pattern });
+  const count = range(items?.min, items?.max, "items");
   if (count) chips.push({ label: count });
-  if (column.unique) chips.push({ label: "sans doublon" });
+  if (column.unique) chips.push({ label: i18n.t("fields:chips.unique") });
   return chips;
 }
 
@@ -76,6 +79,7 @@ function ColumnConstraintsForm({
   onConstrain: ConstrainColumn;
   onUnique: (unique: boolean) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("fields");
   const keys = new Set(constraintKeysOf(column));
   const kind = constraintKindOf(column);
   // From the column as last read; the writer keeps what changed since (J24).
@@ -107,7 +111,7 @@ function ColumnConstraintsForm({
         <>
           <Bounds>
             <SettingField
-              label="Minimum"
+              label={t("constraints.min")}
               value={min && String(min.value)}
               hint={strict("min")}
               mono
@@ -115,7 +119,7 @@ function ColumnConstraintsForm({
               onCommit={bound("min", numberTyped)}
             />
             <SettingField
-              label="Maximum"
+              label={t("constraints.max")}
               value={max && String(max.value)}
               hint={strict("max")}
               mono
@@ -125,7 +129,7 @@ function ColumnConstraintsForm({
           </Bounds>
           {keys.has("multipleOf") && (
             <SettingField
-              label="Multiple de"
+              label={t("constraints.multipleOf")}
               value={multipleOf === undefined ? undefined : String(multipleOf)}
               mono
               disabled={disabled}
@@ -140,7 +144,7 @@ function ColumnConstraintsForm({
         <>
           <Bounds>
             <SettingField
-              label="Longueur min."
+              label={t("constraints.minLength")}
               value={min && String(min.value)}
               mono
               inputMode="numeric"
@@ -148,7 +152,7 @@ function ColumnConstraintsForm({
               onCommit={bound("min", countTyped)}
             />
             <SettingField
-              label="Longueur max."
+              label={t("constraints.maxLength")}
               value={max && String(max.value)}
               mono
               inputMode="numeric"
@@ -157,7 +161,7 @@ function ColumnConstraintsForm({
             />
           </Bounds>
           <SettingField
-            label="Motif"
+            label={t("constraints.pattern")}
             value={pattern}
             placeholder="/^[A-Z]{3}$/"
             mono
@@ -171,7 +175,7 @@ function ColumnConstraintsForm({
       {kind === "date" && (
         <>
           <SettingField
-            label="Après"
+            label={t("constraints.after")}
             value={after}
             placeholder="2026-01-31"
             mono
@@ -179,7 +183,7 @@ function ColumnConstraintsForm({
             onCommit={date("after")}
           />
           <SettingField
-            label="Avant"
+            label={t("constraints.before")}
             value={before}
             placeholder="2026-12-31"
             mono
@@ -187,13 +191,15 @@ function ColumnConstraintsForm({
             onCommit={date("before")}
           />
           <p className="text-xs text-muted-foreground">
-            Dates incluses.
-            {column.type === "timestamp" && (
-              <>
-                {" "}
-                Un moment s'écrit avec son fuseau :{" "}
-                <span className="font-mono whitespace-nowrap">2026-01-31T09:00:00Z</span>.
-              </>
+            {column.type === "timestamp" ? (
+              <Trans
+                t={t}
+                i18nKey="constraints.datesIncludedZone"
+                values={{ date: "2026-01-31T09:00:00Z" }}
+                components={{ date: <span className="font-mono whitespace-nowrap" /> }}
+              />
+            ) : (
+              t("constraints.datesIncluded")
             )}
           </p>
         </>
@@ -201,7 +207,7 @@ function ColumnConstraintsForm({
       {kind === "list" && (
         <Bounds>
           <SettingField
-            label="Éléments min."
+            label={t("constraints.minItems")}
             value={column.constraints?.items?.min?.toString()}
             mono
             inputMode="numeric"
@@ -209,7 +215,7 @@ function ColumnConstraintsForm({
             onCommit={items("min")}
           />
           <SettingField
-            label="Éléments max."
+            label={t("constraints.maxItems")}
             value={column.constraints?.items?.max?.toString()}
             mono
             inputMode="numeric"
@@ -221,14 +227,12 @@ function ColumnConstraintsForm({
       {!column.array && (
         <div className="flex flex-col gap-0.5">
           <CheckboxSetting
-            label="Sans doublon"
+            label={t("constraints.unique")}
             checked={column.unique === true}
             disabled={disabled}
             onChoose={onUnique}
           />
-          <p className="pl-6 text-xs text-muted-foreground">
-            Deux lignes n'ont jamais la même valeur.
-          </p>
+          <p className="pl-6 text-xs text-muted-foreground">{t("constraints.uniqueRows")}</p>
         </div>
       )}
     </>
@@ -247,21 +251,30 @@ export function ColumnConstraintsButton({
   onConstrain: ConstrainColumn;
   onUnique: (unique: boolean) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("fields");
   return (
     <PopoverRoot>
       <Popover.Trigger
         render={
-          <IconButton label={`Contraintes de ${column.name}`} className="size-6 shrink-0">
+          <IconButton
+            label={t("constraints.of", { name: column.name })}
+            className="size-6 shrink-0"
+          >
             <SlidersHorizontal className="size-3.5" />
           </IconButton>
         }
       />
       <PopoverPopup
-        label={`Contraintes · ${column.name}`}
+        label={t("constraints.title", { name: column.name })}
         className="flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
       >
         <h3 className="text-sm font-semibold">
-          Contraintes · <span className="font-mono">{column.name}</span>
+          <Trans
+            t={t}
+            i18nKey="constraints.titleOf"
+            values={{ name: column.name }}
+            components={{ name: <span className="font-mono" /> }}
+          />
         </h3>
         <ColumnConstraintsForm
           column={column}
@@ -269,10 +282,7 @@ export function ColumnConstraintsButton({
           onConstrain={onConstrain}
           onUnique={onUnique}
         />
-        <p className="text-xs text-muted-foreground">
-          La base les vérifie à chaque écriture : une étape, l'onglet Données ou l'API ne peuvent
-          pas écrire une ligne qui ne les respecte pas.
-        </p>
+        <p className="text-xs text-muted-foreground">{t("constraints.byDatabase")}</p>
       </PopoverPopup>
     </PopoverRoot>
   );

@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, SquareFunction } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
@@ -45,6 +46,7 @@ export function NewFunctionDialog({
   /** Made: the path of its file. */
   onCreated: (path: string) => void;
 }) {
+  const { t } = useTranslation(["creating", "common"]);
   const queryClient = useQueryClient();
   const nameId = useId();
   const [slug, setSlug] = useState("");
@@ -59,7 +61,7 @@ export function NewFunctionDialog({
     folder,
     drafts,
     open,
-    nothing: "rien ne fournirait la fonction",
+    nothing: t("function.nothing"),
   });
 
   const fn: NewFunction = { folder, slug: slug.trim() };
@@ -71,11 +73,11 @@ export function NewFunctionDialog({
   );
   const problem =
     checkNewFunction(fn) ??
-    (takenBy ? `Le nom ${fn.slug} est déjà celui de ${takenBy.path}.` : undefined) ??
+    (takenBy ? t("nameTaken", { name: fn.slug, path: takenBy.path }) : undefined) ??
     ((entries ?? []).some((entry) => entry.path === file) ||
     elements.some((element) => element.path === file) ||
     drafts.drafts.some((draft) => draft.path === file)
-      ? `${fileName(file)} existe déjà.`
+      ? t("fileExists", { file: fileName(file) })
       : undefined);
 
   const reset = () => {
@@ -98,7 +100,7 @@ export function NewFunctionDialog({
         return;
       }
       if (!settled.shown) {
-        setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
+        setFailure(t("gone", { path: modulePath }));
         return;
       }
       const created = createFunction(fn, { path: modulePath, text: settled.shown.text });
@@ -117,7 +119,7 @@ export function NewFunctionDialog({
       reset();
       onCreated(created.files[0]!.path);
     } catch (error) {
-      setFailure(`Rien n'est créé : ${repositoryRefusal(error)}`);
+      setFailure(t("failed", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -138,12 +140,18 @@ export function NewFunctionDialog({
       <div className="flex items-start gap-3">
         <SquareFunction aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <Dialog.Title className="text-base font-semibold">Nouvelle fonction</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{t("function.title")}</Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Dans{" "}
-            <code className="font-mono break-all">
-              {folder === "" ? "la racine du dépôt" : `${folder}/`}
-            </code>
+            {folder === "" ? (
+              t("inRoot")
+            ) : (
+              <Trans
+                t={t}
+                i18nKey="in"
+                values={{ path: `${folder}/` }}
+                components={{ path: <code className="font-mono break-all" /> }}
+              />
+            )}
           </Dialog.Description>
         </div>
       </div>
@@ -153,14 +161,14 @@ export function NewFunctionDialog({
         className="flex flex-col gap-4"
       >
         <Field>
-          <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
+          <FieldLabel htmlFor={nameId}>{t("name")}</FieldLabel>
           <Input
             id={nameId}
             value={slug}
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="calculer-livraison"
+            placeholder={t("function.nameExample")}
             aria-describedby={`${nameId}-hint`}
             onChange={(changed) => setSlug(changed.target.value)}
           />
@@ -169,19 +177,22 @@ export function NewFunctionDialog({
             className="flex flex-wrap justify-between gap-x-3"
           >
             <span>
-              Ses étapes s'appellent{" "}
-              <code className="font-mono">
-                {isSlug(fn.slug) ? fn.slug : "calculer-livraison"}.run
-              </code>{" "}
-              dans les runs.
+              <Trans
+                t={t}
+                i18nKey="function.nameHint"
+                values={{ step: `${isSlug(fn.slug) ? fn.slug : t("function.nameExample")}.run` }}
+                components={{ step: <code className="font-mono" /> }}
+              />
             </span>
             {takenBy ? (
-              <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
+              <span className="text-destructive">
+                {t("nameOf", { file: fileName(takenBy.path) })}
+              </span>
             ) : (
               isSlug(fn.slug) &&
               index.data && (
                 <span className="text-status-success flex items-center gap-1">
-                  <Check aria-hidden className="size-3.5" /> Libre dans le projet
+                  <Check aria-hidden className="size-3.5" /> {t("free")}
                 </span>
               )
             )}
@@ -192,21 +203,28 @@ export function NewFunctionDialog({
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">
-              Crée <code className="font-mono break-all">{file.slice(folder.length + 1)}</code>,
-              avec une première étape <code className="font-mono">run</code>, et l'ajoute aux
-              providers de <code className="font-mono">{fileName(modulePath)}</code>. Ses autres
-              étapes s'écrivent dans le code, en méthodes <code className="font-mono">@Step</code>.
-              En brouillon, jusqu'au commit.
+              <Trans
+                t={t}
+                i18nKey="function.creates"
+                values={{
+                  file: file.slice(folder.length + 1),
+                  module: fileName(modulePath),
+                }}
+                components={{
+                  file: <code className="font-mono break-all" />,
+                  code: <code className="font-mono" />,
+                }}
+              />
             </p>
           </div>
         )}
         <FormError message={shown} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || placeProblem !== undefined || !module.data}>
-            {sending ? "Création…" : "Créer"}
+            {sending ? t("common:creating") : t("create")}
           </Button>
         </div>
       </form>

@@ -2,12 +2,14 @@ import { Tabs } from "@base-ui/react/tabs";
 import type { IndexedEvent } from "@repo/element-index";
 import { Package, Server, Workflow } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { Application } from "#src/api/generated/api.schemas";
 import type { AddRule, EditRule } from "#src/components/code-rules";
 import type { Constrain } from "#src/components/field-constraints";
 import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import { TabList } from "#src/components/ui/page-tabs";
+import { i18n } from "#src/i18n/i18n";
 
 // The form of an event (maquette V3-evenement-table): its description, its payload in the field
 // table of G3, whose constraints change in their popover, and the workflows of the branch that emit
@@ -31,16 +33,26 @@ const RELATIONS: readonly {
   label: string;
   links: (workflow: LinkedWorkflow, event: string) => boolean;
 }[] = [
-  { value: "emits", label: "Émis par", links: (workflow, event) => workflow.emits.includes(event) },
+  {
+    value: "emits",
+    get label() {
+      return i18n.t("fields:event.emittedBy");
+    },
+    links: (workflow, event) => workflow.emits.includes(event),
+  },
   {
     value: "listens",
-    label: "Écouté par",
+    get label() {
+      return i18n.t("fields:event.startedBy");
+    },
     links: (workflow, event) =>
       workflow.trigger.type === "event" && workflow.trigger.event === event,
   },
   {
     value: "waits",
-    label: "Attendu par",
+    get label() {
+      return i18n.t("fields:event.awaitedBy");
+    },
     links: (workflow, event) => workflow.waits.includes(event),
   },
 ];
@@ -68,7 +80,7 @@ function groupsOf(workflows: readonly LinkedWorkflow[], applications: readonly A
       name:
         (app && applications.find((application) => application.slug === slug)?.name) ||
         folder ||
-        "racine du dépôt",
+        i18n.t("fields:event.root"),
       app,
       workflows: [],
     };
@@ -92,8 +104,9 @@ function Linked({
   groups: readonly Group[];
   onOpen?: ((path: string) => void) | undefined;
 }) {
+  const { t } = useTranslation("fields");
   if (groups.length === 0) {
-    return <p className="px-4 py-3 text-sm text-muted-foreground">Aucun workflow</p>;
+    return <p className="px-4 py-3 text-sm text-muted-foreground">{t("event.noWorkflow")}</p>;
   }
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
@@ -112,7 +125,7 @@ function Linked({
                   <>
                     <Workflow aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="shrink-0 font-mono text-sm font-semibold">
-                      {workflow.slug ?? "sans slug"}
+                      {workflow.slug ?? t("event.noSlug")}
                     </span>
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
                       {workflow.path}
@@ -124,7 +137,7 @@ function Linked({
                     {onOpen ? (
                       <button
                         type="button"
-                        title={`Ouvrir ${workflow.path}`}
+                        title={t("event.open", { path: workflow.path })}
                         onClick={() => onOpen(workflow.path)}
                         className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
@@ -174,6 +187,7 @@ export function EventForm({
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   locked?: boolean;
 }) {
+  const { t } = useTranslation("fields");
   const payloadId = useId();
   const [relation, setRelation] = useState<Relation>("emits");
   const { name } = event;
@@ -181,7 +195,8 @@ export function EventForm({
     name === undefined
       ? undefined
       : RELATIONS.map((each) => ({
-          ...each,
+          value: each.value,
+          label: each.label,
           groups: groupsOf(
             workflows.filter((workflow) => each.links(workflow, name)),
             applications,
@@ -192,19 +207,23 @@ export function EventForm({
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Description</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("event.description")}
+          </span>
           <p className="text-sm">
-            {event.description ?? <span className="text-muted-foreground">Aucune description</span>}
+            {event.description ?? (
+              <span className="text-muted-foreground">{t("event.noDescription")}</span>
+            )}
           </p>
         </div>
         <section aria-labelledby={payloadId} className="flex flex-col gap-2">
           <h2 id={payloadId} className="text-sm font-semibold">
-            Charge utile
+            {t("event.payload")}
           </h2>
           {event.schema ? (
             <FieldTable
               shape={event.schema}
-              label="Charge utile"
+              label={t("event.payload")}
               onConstrain={onConstrain}
               onEdit={onField}
               onAdd={onAddField}
@@ -214,17 +233,18 @@ export function EventForm({
             />
           ) : (
             // Not a `z.object` of plain properties: what it holds reads in its code.
-            <p className="text-xs text-muted-foreground">
-              Son schéma ne se lit pas champ par champ : il se lit dans la vue Code.
-            </p>
+            <p className="text-xs text-muted-foreground">{t("event.inCode")}</p>
           )}
         </section>
       </div>
       {linked && (
-        <section aria-label={`Workflows reliés à ${name}`} className="rounded-xl border bg-card">
+        <section
+          aria-label={t("event.workflowsOf", { name })}
+          className="rounded-xl border bg-card"
+        >
           <Tabs.Root value={relation} onValueChange={(next: Relation) => setRelation(next)}>
             <TabList
-              label={`Relations de ${name}`}
+              label={t("event.relationsOf", { name })}
               tabs={linked.map(({ value, label, groups }) => ({
                 value,
                 label,

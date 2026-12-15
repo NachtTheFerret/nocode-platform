@@ -32,4 +32,4 @@ démarrage, car en refaire une perdrait toutes les clés scellées.
 ## Développement
 
 `pnpm --filter @repo/supervisor test` : les secrets, les configurations, la relance et l'arrêt de
-vrais processus Node. Le reste se vérifie dans l'image (`docs/deploiement.md`).
+vrais processus Node. Le reste se vérifie dans l'image (`docs/user/installation.md`).

@@ -210,4 +210,4 @@ ensuite passe après.
   font de vraies bases dans le Postgres et le Valkey de développement.
 - Les `@repo/*` sont bundlés : leurs dépendances externes doivent aussi être déclarées ici
   (voir `docs/decisions/0004-dependances-des-apps-bundlees.md`).
-- Image : celle de l'outil, le `Dockerfile` de la racine (`docs/deploiement.md`).
+- Image : celle de l'outil, le `Dockerfile` de la racine (`docs/user/installation.md`).

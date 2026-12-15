@@ -3796,6 +3796,50 @@ export class ChargeOrderWorkflow {
     );
   });
 
+  it("opens the names on a click, the fields of a route's input with their types, and none of the code's own (K13)", async () => {
+    chargeOrder = STOCK.replace(
+      "@Workflow({",
+      `const LIMIT = 100;
+const chargeInput = z.object({ id: z.uuid(), due: z.iso.date() });
+type Input = z.output<typeof chargeInput>;
+
+@Workflow({`,
+    )
+      .replace('path: "/charge" },\n', 'path: "/charge" },\n  input: chargeInput,\n')
+      .replace('import { eq } from "drizzle-orm";', '$&\nimport { z } from "zod";')
+      .replace("input: { order_id: string }", "input: Input");
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const field = drawer
+      .getByRole("region", { name: "Où" })
+      .getByRole("group", { name: "id =", exact: true })
+      .getByRole("combobox");
+    // A value is there already: a click shows the others, not that one alone.
+    await expect.element(field).toHaveValue("orderId");
+    await field.click();
+    const options = () =>
+      screen
+        .getByRole("listbox")
+        .getByRole("option")
+        .elements()
+        .map((option) => [...option.children].map((part) => part.textContent).join(" "));
+    await expect
+      .poll(options)
+      .toEqual([
+        "orderId string",
+        "input Input",
+        "input.id uuid",
+        "input.due date",
+        "order",
+        "LIMIT",
+      ]);
+    await screen.getByRole("option", { name: /^input\.id/ }).click();
+    // The step did not take the input: it is passed with the value.
+    await expect.poll(() => formats.at(-1), SOON).toContain(".where(eq(ordersTable.id, input.id))");
+    expect(formats.at(-1)).toContain("async mark(orderId: string, input: Input)");
+  });
+
   it("changes the table of a step for another of the project, and refuses one without its columns", async () => {
     const table = (name: string, columns: string[]) => ({
       ...ORDERS,

@@ -66,13 +66,16 @@ import { cn } from "#src/lib/utils";
 // what a wait matches, what an HTTP step sends, what a database step reads and writes. Each value is a reference to a name the code has
 // there, a fixed value, or an expression; the writer checks it and writes it in the code.
 
+/** A name the code has; the whole input with what each of its fields holds, in words. */
+export type OfferedName = ScopeName & { fieldTypes?: Readonly<Record<string, string>> };
+
 /** What the drawer knows of the file around a part, for its values. */
 export interface ValuesContext {
   /**
    * The names the code has at an offset of the text the outline was read in; with `call`, the
    * start of the call of a step written as a method, those `run` has there too, to pass (J13).
    */
-  namesAt: (offset: number, call?: number) => ScopeName[];
+  namesAt: (offset: number, call?: number) => OfferedName[];
   /** The fields of what starts the workflow, when the index knows them: `input.order_id`. */
   inputFields: readonly string[];
   /** The fields of the event a part emits or waits for, when the index knows them. */
@@ -324,7 +327,7 @@ interface SuggestionGroup {
  * the index knows of the whole input first, then those TypeScript gives, once each.
  */
 function referenceGroups(
-  names: readonly ScopeName[],
+  names: readonly OfferedName[],
   inputFields: readonly string[],
   fields: ReadonlyMap<string, readonly string[]>,
 ) {
@@ -341,7 +344,10 @@ function referenceGroups(
     ]) {
       if (listed.has(reference)) continue;
       listed.add(reference);
-      items.push({ value: reference });
+      items.push({
+        value: reference,
+        hint: name.fieldTypes?.[reference.slice(name.name.length + 1)],
+      });
     }
     groups.set(group, items);
   }
@@ -555,7 +561,9 @@ function NamesField({
   const filter = Autocomplete.useFilter();
   const [open, setOpen] = useState(false);
   const highlighted = useRef<Suggestion | undefined>(undefined);
-  const query = value.trim();
+  // Opened over a name already there, the list shows them all: they are looked for, not that one.
+  const [typing, setTyping] = useState(false);
+  const query = typing ? value.trim() : "";
   const shown = useMemo(
     () =>
       groups
@@ -585,7 +593,10 @@ function NamesField({
       filteredItems={shown}
       value={value}
       open={listOpen}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setTyping(false);
+      }}
       openOnInputClick={openOnClick}
       readOnly={input.readOnly}
       itemToStringValue={(item: Suggestion) => item.value}
@@ -593,6 +604,7 @@ function NamesField({
         highlighted.current = item;
       }}
       onValueChange={(next, details) => {
+        setTyping(true);
         onChange(next);
         if (details.reason === "item-press") onPick?.(next);
       }}
@@ -609,6 +621,7 @@ function NamesField({
             if (listOpen) {
               event.preventDefault();
               setOpen(false);
+              setTyping(false);
               return;
             }
           }
@@ -686,7 +699,7 @@ export function ValueEditor({
   expected?: ValueType | undefined;
   /** What the list holds, when the value is one: given as fixed values, they are checked or typed. */
   list?: ListOf | undefined;
-  names: readonly ScopeName[];
+  names: readonly OfferedName[];
   inputFields: readonly string[];
   hint?: ReactNode;
   /** Read only: nothing is written. */
@@ -862,6 +875,7 @@ export function ValueEditor({
           value={drafts.reference}
           placeholder="Choisir une valeur"
           className="font-mono"
+          openOnClick
           onChange={(next) => draft({ reference: next })}
           onPick={(next) => write({ reference: next })}
           onKeyDown={keys}

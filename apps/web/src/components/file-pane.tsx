@@ -2,6 +2,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import {
   constraintsOf,
   declarationGaps,
+  fieldKindOf,
   type IndexedTable,
   type IndexedWorkflow,
   KEPT_VERSION,
@@ -10,6 +11,7 @@ import {
   type OutlineNode,
   tableOf,
   tableReferenceOf,
+  toolNames,
 } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
@@ -142,6 +144,7 @@ import { partAtLine } from "#src/lib/part-at";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { TAB_ID } from "#src/lib/tab-id";
 import { useNow } from "#src/lib/time";
+import { wordsOf } from "#src/lib/type-words";
 import { cn } from "#src/lib/utils";
 
 // The editor comes with the first file opened, in a chunk of its own.
@@ -797,9 +800,24 @@ export function FilePane({
     const eventOf = (event?: string) => events.find((known) => known.name === event);
     const fieldsOf = (event?: string) => eventOf(event)?.fields ?? [];
     const elements = index.data?.elements ?? [];
+    // Those of the event that starts it, else of the schema of its own a route's workflow has.
+    const own = workflow?.kind === "workflow" ? workflow.input : undefined;
+    const input = ((started ? started.schema : own)?.fields ?? []).filter(
+      (field) => field.parent === undefined,
+    );
+    const fieldTypes = Object.fromEntries(
+      input.flatMap((field) => {
+        const kind = fieldKindOf(field);
+        return kind ? [[field.name, field.array ? `${wordsOf(kind)}, liste` : wordsOf(kind)]] : [];
+      }),
+    );
+    const tools = toolNames(outline.text);
     return {
-      namesAt: (offset, call) => namesAt(outline.text, offset, call),
-      inputFields: triggerFields ?? [],
+      namesAt: (offset, call) =>
+        namesAt(outline.text, offset, call)
+          .filter((name) => name.origin !== "module" || !tools.has(name.name))
+          .map((name) => (name.whole ? { ...name, fieldTypes } : name)),
+      inputFields: started ? started.fields : input.map((field) => field.name),
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
       // A field of its own, not one of an object in it: the drawer gives only those.
@@ -863,7 +881,7 @@ export function FilePane({
           showCodeNow.current(line + 1, character);
         },
     };
-  }, [outline, events, triggerFields, expressions, path, index.data, tables]);
+  }, [outline, events, started, workflow, expressions, path, index.data, tables]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
   const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);

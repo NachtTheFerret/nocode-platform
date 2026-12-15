@@ -299,6 +299,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     // work of each project from now on, before any request can queue a job there.
     const devs = await this.devStore.list(this.unreadableDev);
     for (const { projectId, config } of devs) {
+      await this.recallUnwritten(projectId, config);
       void this.locks.run(`${projectId}#work`, () => this.bootDev(projectId, config));
     }
   }
@@ -732,8 +733,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     if (input.hints && input.hints.length > 0) job.hints = input.hints;
     this.board.add(projectId, job);
     const work = this.workFolder(projectId, branch);
-    void this.locks.run(`${projectId}#work`, () =>
-      this.runJob(projectId, job, {
+    void this.locks.run(`${projectId}#work`, async () => {
+      await this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
         install: (live) => this.install(projectId, work, live),
         // Its input is a pipe, never a terminal: drizzle-kit asks nothing. A change it cannot
@@ -758,9 +759,36 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
           return run;
         },
         commit: () => this.commitMigrations(projectId, job, work, input),
-      }),
-    );
+      });
+      await this.keepUnwritten(projectId, job);
+    });
     return job;
+  }
+
+  /** Keeps a migrations job that wrote none for after a restart, when Dev runs its branch. */
+  private async keepUnwritten(projectId: string, job: Job) {
+    try {
+      await this.devStore.update(async () => {
+        const config = await this.devStore.read(projectId);
+        if (config?.branch !== job.branch || job.commit === null) return;
+        await this.devStore.keepUnwritten(projectId, job.status === "failed" ? job : undefined);
+      });
+    } catch (error) {
+      this.logger.warn(`Migrations of ${projectId} not kept: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Puts the job kept before a restart back among those of the project: the editor shows it, with
+   * its questions, and Dev stays held.
+   */
+  private async recallUnwritten(projectId: string, { branch }: DevConfig) {
+    try {
+      const job = await this.devStore.unwritten(projectId);
+      if (job?.branch === branch) this.board.add(projectId, job);
+    } catch (error) {
+      this.logger.warn(`Migrations of ${projectId} not read: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -1184,8 +1212,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    * database does not have, every route of those tables down (test of 2026-12-15, L2 and L4).
    * Read from the last migrations job that ended: one asked for meanwhile has its own deploy after
    * it. Nothing to hold for a Dev that runs nothing yet, one that runs the code of that job
-   * already, or a migration written since by someone else. A restart forgets the jobs, and holds
-   * nothing.
+   * already, or a migration written since by someone else: one more, as a change of those that
+   * were there writes nothing of what is missing (test of 2026-12-15, M4).
    */
   private async heldBack(projectId: string, { branch, commit: running, slot }: DevConfig) {
     const [latest] = this.board
@@ -1200,7 +1228,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       if (head === null) return undefined;
       try {
         if (await repository.isAncestor(failed, running)) return undefined;
-        return (await repository.sameFolder(failed, head, MIGRATIONS)) ? head : undefined;
+        const added = await repository.addedFiles(failed, head, MIGRATIONS);
+        return added.some((path) => path.endsWith("/migration.sql")) ? undefined : head;
       } catch (error) {
         // A commit the repository no longer has, its history rewritten: that job says nothing of it.
         if (error instanceof CommandError && error.reason === "exit") return undefined;

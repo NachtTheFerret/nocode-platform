@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { Job } from "#src/jobs";
 import { Locks } from "#src/locks";
 import { InvalidRequest, PROJECT_ID } from "#src/names";
 
@@ -105,14 +106,17 @@ export class DevStore {
   }
 
   async write(projectId: string, config: DevConfig) {
+    await this.put(this.path(projectId), config);
+  }
+
+  private async put(path: string, value: DevConfig | Job) {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     await chmod(this.dir, 0o700);
-    const path = this.path(projectId);
     // Written aside, then put in place: a stop halfway leaves the old file whole. A name of its
     // own, so that two writes never share the file aside.
     const next = `${path}.${randomBytes(6).toString("hex")}.next`;
     try {
-      await writeFile(next, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      await writeFile(next, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
       await rename(next, path);
     } catch (error) {
       await rm(next, { force: true });
@@ -122,6 +126,32 @@ export class DevStore {
 
   async remove(projectId: string) {
     await rm(this.path(projectId), { force: true });
+    await rm(this.unwrittenPath(projectId), { force: true });
+  }
+
+  private unwrittenPath(projectId: string) {
+    return `${this.path(projectId)}.migrations`;
+  }
+
+  /**
+   * The last migrations job of the branch Dev runs, when it wrote none: kept beside the
+   * configuration, as a restart forgets the jobs, and Dev is held while the migration is missing
+   * (test of 2026-12-15, M4).
+   */
+  async unwritten(projectId: string): Promise<Job | undefined> {
+    try {
+      return JSON.parse(await readFile(this.unwrittenPath(projectId), "utf8")) as Job;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
+  /** Keeps that job, or forgets the one before once a migration is written. */
+  async keepUnwritten(projectId: string, job: Job | undefined) {
+    const path = this.unwrittenPath(projectId);
+    if (job) await this.put(path, job);
+    else await rm(path, { force: true });
   }
 
   /**

@@ -1863,13 +1863,21 @@ export class Repository {
     return exitCode === 0;
   }
 
-  /** Whether a folder holds the same in two commits. */
-  async sameFolder(a: string, b: string, folder: string) {
-    const { exitCode } = await this.git(
-      ["diff", "--quiet", "--no-ext-diff", objectId(a), objectId(b), "--", folder],
-      { accept: (code) => code === 1 },
-    );
-    return exitCode === 0;
+  /** The files a folder has in a commit and had not in another, those only moved left out. */
+  async addedFiles(from: string, to: string, folder: string) {
+    const { stdout } = await this.git([
+      "diff",
+      "--name-only",
+      "--no-ext-diff",
+      "--find-renames",
+      "--diff-filter=A",
+      "-z",
+      objectId(from),
+      objectId(to),
+      "--",
+      repoPath(folder),
+    ]);
+    return stdout.toString().split("\0").filter(Boolean);
   }
 
   /** The best commit two commits share, or null when their histories have none. */

@@ -102,13 +102,24 @@ export function newJob(branch: string, kind: JobKind = "checks"): Job {
   };
 }
 
-/** The jobs of each project, in memory: a restart forgets them, and the next commit runs one. */
+/**
+ * The jobs of each project, in memory: a restart forgets them, and the next commit runs one. The
+ * last migration of a branch that could not be written outlives the jobs after it: Dev is held
+ * while it is so (test of 2026-12-15, M4).
+ */
 export class JobBoard {
   private readonly jobs = new Map<string, Job[]>();
 
   add(projectId: string, job: Job) {
-    const list = [job, ...(this.jobs.get(projectId) ?? [])].slice(0, JOBS_KEPT);
-    this.jobs.set(projectId, list);
+    const list = [job, ...(this.jobs.get(projectId) ?? [])];
+    const unwritten = (kept: Job, at: number) =>
+      kept.kind === "migrations" &&
+      kept.status === "failed" &&
+      !list.slice(0, at).some((later) => later.kind === kept.kind && later.branch === kept.branch);
+    this.jobs.set(
+      projectId,
+      list.filter((kept, at) => at < JOBS_KEPT || unwritten(kept, at)),
+    );
     return job;
   }
 

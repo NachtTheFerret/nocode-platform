@@ -271,6 +271,13 @@ export function guardedLookup(policy: AddressPolicy, lookup: LookupFunction): Lo
 }
 
 /**
+ * The connections open at once to one origin of an environment, as a browser keeps to a host:
+ * many pages reading it at once wait for one, within the 5 s of their call, instead of opening as
+ * many connections (undici has no bound by default).
+ */
+export const ENVIRONMENT_CONNECTIONS = 6;
+
+/**
  * The dispatcher of the calls to environments: one pool of connections kept alive per origin,
  * which connects only where `policy` lets it. Node connects to an IP address as it is written,
  * without a lookup: the connector checks it; a name goes through `guardedLookup`.
@@ -287,5 +294,5 @@ export function environmentAgent(policy: AddressPolicy, lookup: LookupFunction =
     const refused = new RefusedAddress(options.hostname, reason);
     queueMicrotask(() => callback(refused, null));
   };
-  return new Agent({ connect: connector });
+  return new Agent({ connect: connector, connections: ENVIRONMENT_CONNECTIONS });
 }

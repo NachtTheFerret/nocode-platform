@@ -6,6 +6,7 @@ import { fetch } from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
+  ENVIRONMENT_CONNECTIONS,
   environmentAgent,
   guardedLookup,
   RefusedAddress,
@@ -237,6 +238,44 @@ describe("the names of environments, checked once resolved", () => {
     expect(
       (await resolve(guardedLookup("any", resolvingTo("not-an-address")), { all: true })).error,
     ).toBeInstanceOf(RefusedAddress);
+  });
+});
+
+describe("the connections of the platform to one environment", () => {
+  it(`opens ${ENVIRONMENT_CONNECTIONS} at most, the other calls waiting for one`, async () => {
+    let open = 0;
+    let most = 0;
+    // Answers after a while: the calls asked together are under way together.
+    const server = createServer((_request, response) => {
+      setTimeout(() => response.end("ok"), 50);
+    });
+    server.on("connection", (socket) => {
+      open += 1;
+      most = Math.max(most, open);
+      socket.on("close", () => {
+        open -= 1;
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const agent = environmentAgent("any");
+    try {
+      // Different pages, as many readers of the same environment at once.
+      const answers = await Promise.all(
+        Array.from({ length: 20 }, (_, n) =>
+          fetch(`http://127.0.0.1:${port}/page-${n}`, { dispatcher: agent }).then((response) =>
+            response.text(),
+          ),
+        ),
+      );
+      expect(answers).toEqual(Array.from({ length: 20 }, () => "ok"));
+      expect(most).toBe(ENVIRONMENT_CONNECTIONS);
+    } finally {
+      await agent.close();
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
 

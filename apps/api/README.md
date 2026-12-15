@@ -96,8 +96,9 @@ pris par les pages de la console).
   pour qu'on donne cette adresse. Il lit 16 Mo au plus de réponse, décompressée, et annule le
   reste. Sa réponse est lue avec le contrat de `@repo/schemas` (`admin.ts`). Les pages qui
   demandent la même chose au même moment partagent un seul appel, par un pool de connexions
-  gardées ouvertes (undici). Ce pool n'a pas de plafond par environnement, comme celui d'undici
-  par défaut : des demandes différentes au même moment ouvrent autant de connexions.
+  gardées ouvertes (undici). Il en ouvre 6 au plus par origine d'un environnement, comme un
+  navigateur vers un hôte : beaucoup de pages qui le lisent à la fois attendent qu'une se libère,
+  dans les 5 s de leur appel, au lieu d'ouvrir autant de connexions.
 - L'outil ne se connecte qu'aux adresses que permet `ENVIRONMENT_ADDRESSES` ; une adresse
   refusée répond 502 `blocked`, avec l'adresse où elle mène et pourquoi, et la page de
   l'environnement le dit (« Adresse bloquée »). Il le vérifie au moment de la connexion, sur

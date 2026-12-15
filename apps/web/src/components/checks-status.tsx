@@ -593,7 +593,10 @@ const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
 type MigrationWarning = NonNullable<Job["warnings"]>[number];
 
 /** What a statement of the migration may do to the rows already there, as the list says it. */
-const WARNING_TEXT: Record<MigrationWarning["kind"], (table: string) => string> = {
+const WARNING_TEXT: Record<
+  MigrationWarning["kind"],
+  (table: string, constraint?: string) => string
+> = {
   not_null_without_default: (table) =>
     `ajoutée obligatoire, sans valeur par défaut : la migration échoue si « ${table} » a des lignes`,
   set_not_null: (table) =>
@@ -601,6 +604,11 @@ const WARNING_TEXT: Record<MigrationWarning["kind"], (table: string) => string> 
   type_change: () => "type changé : la migration échoue si une valeur ne se convertit pas",
   drop_column: () => "supprimée, avec ses valeurs",
   drop_table: () => "supprimée, avec ses lignes",
+  // A constraint of a column, written from its popover (J23).
+  add_check: (table, constraint) =>
+    `règle « ${constraint} » ajoutée : la migration échoue si une ligne de « ${table} » ne la respecte pas`,
+  add_unique: (table) =>
+    `rendue sans doublon : la migration échoue si deux lignes de « ${table} » ont la même valeur`,
 };
 
 /**
@@ -732,11 +740,13 @@ function MigrationWarnings({
       <p>Ce qu'elle peut faire aux lignes déjà là :</p>
       <ul className="flex list-disc flex-col gap-0.5 pl-4 text-muted-foreground">
         {warnings.map((warning) => (
-          <li key={`${warning.path}:${warning.kind}:${warning.table}:${warning.column ?? ""}`}>
+          <li
+            key={`${warning.path}:${warning.kind}:${warning.table}:${warning.column ?? ""}:${warning.constraint ?? ""}`}
+          >
             <code className="font-mono text-foreground">
               {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
             </code>{" "}
-            : {WARNING_TEXT[warning.kind](warning.table)}
+            : {WARNING_TEXT[warning.kind](warning.table, warning.constraint)}
             {warning.kind === "not_null_without_default" && warning.column !== undefined && (
               <RowsValue
                 projectId={projectId}

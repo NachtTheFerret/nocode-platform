@@ -709,6 +709,8 @@ export const MIGRATION_WARNING_KINDS = [
   "type_change",
   "drop_column",
   "drop_table",
+  "add_check",
+  "add_unique",
 ] as const;
 
 /** One of them, in a migration file of the branch: its table, and its column but for a table. */
@@ -718,6 +720,8 @@ export const migrationWarningSchema = z.object({
   path: z.string(),
   table: z.string(),
   column: z.string().optional(),
+  /** The name of the check or the unique constraint added. */
+  constraint: z.string().optional(),
 });
 
 /**

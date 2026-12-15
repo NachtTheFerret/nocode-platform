@@ -2818,6 +2818,53 @@ describe("the migration of the tables", () => {
     await expect.element(screen.getByRole("dialog", { name: MIGRATION })).not.toBeInTheDocument();
   });
 
+  // The constraints of a column written from its popover (gardening test of 2026-12-13, J23).
+  it("says what a check or a unique column added may do to the rows there (J23)", async () => {
+    resetDrafts();
+    const path = "packages/db/migrations/20261215090000_heures/migration.sql";
+    worker.use(
+      ...jobsOf(() => [
+        {
+          ...migration("passed", [
+            step("checkout", "passed"),
+            step("install", "passed"),
+            step("generate", "passed"),
+            step("commit", "passed", `${path}\nCommit 4f5e6d7c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e\n`),
+          ]),
+          warnings: [
+            { kind: "add_check", path, table: "heures", constraint: "heures_min" },
+            {
+              kind: "add_unique",
+              path,
+              table: "heures",
+              column: "code",
+              constraint: "heures_code_unique",
+            },
+          ],
+        },
+      ]),
+    );
+    const screen = await renderApp(editor);
+    const popup = await openBadge(
+      screen,
+      "Migration de la base commitée : 4f5e6d7, à vérifier",
+      MIGRATION,
+    );
+    const said = popup.getByRole("listitem");
+    await expect
+      .element(said.nth(0))
+      .toHaveTextContent(
+        "heures : règle « heures_min » ajoutée : la migration échoue si une ligne de « heures » ne la respecte pas",
+      );
+    await expect
+      .element(said.nth(1))
+      .toHaveTextContent(
+        "heures.code : rendue sans doublon : la migration échoue si deux lignes de « heures » ont la même valeur",
+      );
+    // Neither takes a value for the rows: only a column added NOT NULL does.
+    expect(popup.getByRole("button", { name: /^Donner une valeur/ }).query()).toBeNull();
+  });
+
   describe("a value for the rows already there (test of 2026-12-14, J33)", () => {
     const path = "packages/db/migrations/20261214120000_reference/migration.sql";
     const statement = 'ALTER TABLE "chantiers" ADD COLUMN "reference" text NOT NULL;';

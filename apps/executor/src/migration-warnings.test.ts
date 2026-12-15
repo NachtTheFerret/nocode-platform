@@ -106,3 +106,100 @@ describe("the warnings of a migration (test of 2026-12-14, J33)", () => {
     expect(warningLines([])).toBe("");
   });
 });
+
+// The constraints of a column written from its popover (gardening test of 2026-12-13, J23): the
+// rows already there may break them, and the migration then fails on that table.
+describe("the warnings of a migration: a constraint added (J23)", () => {
+  it("find a check or a unique constraint added to a table already there", () => {
+    expect(
+      migrationWarnings(
+        PATH,
+        migration(
+          'ALTER TABLE "heures" ADD CONSTRAINT "heures_min" CHECK ("heures"."heures" >= 0);',
+          'ALTER TABLE "heures" ADD CONSTRAINT "heures_code_unique" UNIQUE("code");',
+          'ALTER TABLE "heures" ADD CONSTRAINT "heures_jour_unique" UNIQUE NULLS NOT DISTINCT("jour");',
+        ),
+      ),
+    ).toEqual([
+      { kind: "add_check", path: PATH, table: "heures", constraint: "heures_min" },
+      {
+        kind: "add_unique",
+        path: PATH,
+        table: "heures",
+        column: "code",
+        constraint: "heures_code_unique",
+      },
+      {
+        kind: "add_unique",
+        path: PATH,
+        table: "heures",
+        column: "jour",
+        constraint: "heures_jour_unique",
+      },
+    ]);
+  });
+
+  it("let pass a table made with its checks, and a column added empty made unique", () => {
+    expect(
+      migrationWarnings(
+        PATH,
+        migration(
+          'CREATE TABLE "heures" (\n\t"id" uuid PRIMARY KEY,\n\t"heures" numeric NOT NULL,\n\tCONSTRAINT "heures_min" CHECK ("heures"."heures" >= 0)\n);',
+          'ALTER TABLE "chantiers" ADD COLUMN "reference" text;',
+          'ALTER TABLE "chantiers" ADD CONSTRAINT "chantiers_reference_unique" UNIQUE("reference");',
+        ),
+      ),
+    ).toEqual([]);
+    // With a default, each row gets the same value: two rows are enough to break it.
+    expect(
+      migrationWarnings(
+        PATH,
+        migration(
+          'ALTER TABLE "chantiers" ADD COLUMN "etat" text DEFAULT \'ouvert\';',
+          'ALTER TABLE "chantiers" ADD CONSTRAINT "chantiers_etat_unique" UNIQUE("etat");',
+        ),
+      ),
+    ).toEqual([
+      {
+        kind: "add_unique",
+        path: PATH,
+        table: "chantiers",
+        column: "etat",
+        constraint: "chantiers_etat_unique",
+      },
+    ]);
+    // Nulls that are not distinct: two rows of it are two the same.
+    expect(
+      migrationWarnings(
+        PATH,
+        migration(
+          'ALTER TABLE "chantiers" ADD COLUMN "code" text;',
+          'ALTER TABLE "chantiers" ADD CONSTRAINT "chantiers_code_unique" UNIQUE NULLS NOT DISTINCT("code");',
+        ),
+      ),
+    ).toEqual([
+      {
+        kind: "add_unique",
+        path: PATH,
+        table: "chantiers",
+        column: "code",
+        constraint: "chantiers_code_unique",
+      },
+    ]);
+  });
+
+  it("are said in the output of the commit step, the check by its name", () => {
+    const warnings = migrationWarnings(
+      PATH,
+      migration(
+        'ALTER TABLE "heures" ADD CONSTRAINT "heures_min" CHECK ("heures"."heures" >= 0);',
+        'ALTER TABLE "heures" ADD CONSTRAINT "heures_code_unique" UNIQUE("code");',
+      ),
+    );
+    expect(warningLines(warnings)).toBe(
+      "Check before it is deployed:\n" +
+        '  heures: check "heures_min" added, which fails when a row of "heures" breaks it\n' +
+        '  heures.code: made unique, which fails when two rows of "heures" share a value\n',
+    );
+  });
+});

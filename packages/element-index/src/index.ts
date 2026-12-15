@@ -17,6 +17,7 @@ export {
   isEventName,
   isSqlName,
   NEW_COLUMN_TYPES,
+  NEW_DEFAULTS,
   NEW_FIELD_TYPES,
   type NewColumn,
   type NewColumnType,
@@ -85,6 +86,7 @@ export { blockCode, methodCode } from "./edit-code";
 export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
 export { fieldKindOf } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
+export { columnDefaultOf, type DefaultKind, NOW } from "./column-default";
 export type { TableEdit } from "./edit-table";
 export {
   type ColumnConstraints,

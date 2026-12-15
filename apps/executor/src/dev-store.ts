@@ -69,6 +69,9 @@ export function allocatePorts(
   return ports;
 }
 
+/** The name of the file of the migrations not written, after the id of the project. */
+const UNWRITTEN = ".json.migrations";
+
 /**
  * The configurations of Dev, one file per project in `<workspaces>/.dev`, which root alone
  * reads: they hold the admin keys and the passwords. Not in the folder of a project, whose
@@ -109,7 +112,7 @@ export class DevStore {
     await this.put(this.path(projectId), config);
   }
 
-  private async put(path: string, value: DevConfig | Job) {
+  private async put(path: string, value: DevConfig | Job[]) {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     await chmod(this.dir, 0o700);
     // Written aside, then put in place: a stop halfway leaves the old file whole. A name of its
@@ -126,32 +129,55 @@ export class DevStore {
 
   async remove(projectId: string) {
     await rm(this.path(projectId), { force: true });
-    await rm(this.unwrittenPath(projectId), { force: true });
   }
 
   private unwrittenPath(projectId: string) {
-    return `${this.path(projectId)}.migrations`;
+    return this.path(projectId).replace(/\.json$/, UNWRITTEN);
   }
 
   /**
-   * The last migrations job of the branch Dev runs, when it wrote none: kept beside the
-   * configuration, as a restart forgets the jobs, and Dev is held while the migration is missing
-   * (test of 2026-12-15, M4).
+   * The last migrations job of each branch, when it wrote none: kept on the disk, as a restart
+   * forgets the jobs. Dev is held while the migration of its branch is missing (test of 2026-12-15,
+   * M4), and the merge of any branch says it (N1). With or without a Dev.
    */
-  async unwritten(projectId: string): Promise<Job | undefined> {
+  async unwritten(projectId: string): Promise<Job[]> {
     try {
-      return JSON.parse(await readFile(this.unwrittenPath(projectId), "utf8")) as Job;
+      const kept = JSON.parse(await readFile(this.unwrittenPath(projectId), "utf8")) as Job | Job[];
+      // Until 2026-12-16, the job of the branch of Dev alone.
+      return Array.isArray(kept) ? kept : [kept];
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
   }
 
-  /** Keeps that job, or forgets the one before once a migration is written. */
-  async keepUnwritten(projectId: string, job: Job | undefined) {
-    const path = this.unwrittenPath(projectId);
-    if (job) await this.put(path, job);
-    else await rm(path, { force: true });
+  /** Keeps the last migrations job of a branch if it failed, or forgets the one before. */
+  async keepUnwritten(projectId: string, job: Job) {
+    const before = await this.unwritten(projectId);
+    const others = before.filter((kept) => kept.branch !== job.branch);
+    if (job.status === "failed") await this.put(this.unwrittenPath(projectId), [job, ...others]);
+    else if (others.length === 0) await this.forgetUnwritten(projectId);
+    else if (others.length < before.length) await this.put(this.unwrittenPath(projectId), others);
+  }
+
+  async forgetUnwritten(projectId: string) {
+    await rm(this.unwrittenPath(projectId), { force: true });
+  }
+
+  /** The projects that have one. */
+  async projectsUnwritten() {
+    return (await this.names())
+      .filter((name) => name.endsWith(UNWRITTEN))
+      .map((name) => name.slice(0, -UNWRITTEN.length))
+      .filter((projectId) => PROJECT_ID.test(projectId));
+  }
+
+  private async names() {
+    try {
+      return await readdir(this.dir);
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -182,12 +208,7 @@ export class DevStore {
    * `unreadable`: the others are listed all the same.
    */
   async list(unreadable: (projectId: string, error: Error) => void = () => {}) {
-    let names: string[];
-    try {
-      names = await readdir(this.dir);
-    } catch {
-      return [];
-    }
+    const names = await this.names();
     const configs: { projectId: string; config: DevConfig }[] = [];
     for (const name of names) {
       const projectId = name.replace(/\.json$/, "");

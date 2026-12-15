@@ -1025,6 +1025,62 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       }
     });
 
+    // The merge into staging passed without a word: its replay runs the migrations there are, not
+    // the one that is missing (test of 2026-12-16, N1).
+    it("says it of a merge of the branch, even after a restart, until it is written (N1)", async () => {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      const first = await commit(id, "dev", null, {
+        ...withDb("v1", "first"),
+        "packages/db/migrations/first/migration.sql": "-- first\n",
+      });
+      await call("post", `/v1/projects/${id}/branches`)
+        .send({ name: "staging", from: "dev" })
+        .expect(201);
+      const unwritten = async (target = "staging") =>
+        (
+          await call("get", `/v1/projects/${id}/comparison`)
+            .query({ source: "dev", target })
+            .expect(200)
+        ).body.unwritten;
+      expect(await unwritten()).toBeUndefined();
+
+      const second = await commit(id, "dev", first, withDb("v2", "renamed"));
+      const { body: job } = await call("post", `/v1/projects/${id}/jobs`)
+        .send({ kind: "migrations", branch: "dev", message: "chore: migration", author })
+        .expect(202);
+      expect(await unwritten()).toBe("writing");
+      expect((await ended(id, job.id)).status).toBe("failed");
+      expect(await unwritten()).toBe("failed");
+      // A branch still to make lacks it as well.
+      expect(await unwritten("main")).toBe("failed");
+      const third = await commit(id, "dev", second, { "README.md": "# Essai\n" });
+      expect(await unwritten()).toBe("failed");
+
+      // This project has no Dev: what its branches lack is kept all the same.
+      await app.close();
+      await start();
+      expect(await unwritten()).toBe("failed");
+      // As the executors before it kept it: the job alone.
+      const kept = join(root, "dev", ".dev", `${id}.json.migrations`);
+      await app.close();
+      await writeFile(kept, JSON.stringify(JSON.parse(await readFile(kept, "utf8"))[0]));
+      await start();
+      expect(await unwritten()).toBe("failed");
+
+      // What has that code already gains nothing from a merge held back.
+      await call("post", `/v1/projects/${id}/branches`)
+        .send({ name: "copy", from: "dev" })
+        .expect(201);
+      const fourth = await commit(id, "dev", third, { "README.md": "# Essai 2\n" });
+      expect(await unwritten("copy")).toBeUndefined();
+
+      await commit(id, "dev", fourth, withDb("v3", "third"));
+      expect((await migrate(id)).status).toBe("passed");
+      expect(await unwritten()).toBeUndefined();
+      await expect(readFile(kept)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
     it("deploys it when asked all the same, and what comes after it, which no longer protects anything", async () => {
       const { id, second, port } = await stuck();
       try {

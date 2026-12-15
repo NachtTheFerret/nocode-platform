@@ -194,6 +194,29 @@ const MIGRATIONS = "packages/db/migrations";
 /** The migration a file belongs to: its folder there, its date and its name. */
 const migrationName = (path: string) => path.slice(MIGRATIONS.length + 1).split("/")[0]!;
 
+/** An answer of git about commits, or no when the repository no longer has one of them. */
+async function ofCommits(ask: () => Promise<boolean>) {
+  try {
+    return await ask();
+  } catch (error) {
+    if (error instanceof CommandError && error.reason === "exit") return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether the migration of `failed`, a commit it could not be written after, is still missing at
+ * `head`, for who is at `had`: not if they have that commit already, nor once one more was
+ * written. Changing those that were there writes nothing of what is missing (M4).
+ */
+const stillUnwritten = (repository: Repository, failed: string, head: string, had: string | null) =>
+  // A commit the repository no longer has, its history rewritten: that job says nothing of it.
+  ofCommits(async () => {
+    if (had !== null && (await repository.isAncestor(failed, had))) return false;
+    const added = await repository.addedFiles(failed, head, MIGRATIONS);
+    return !added.some((path) => path.endsWith("/migration.sql"));
+  });
+
 /**
  * What the comparison of two branches lists (ADR 0029): enough commits and files for a page to
  * show, with their totals; every migration the target lacks, read as a migrations job reads them.
@@ -297,9 +320,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     await this.isolation.restore(this.root, (message) => this.logger.warn(message));
     // Dev runs again as it was, from what its last deploy built: in the background, but in the
     // work of each project from now on, before any request can queue a job there.
+    for (const projectId of await this.devStore.projectsUnwritten()) {
+      await this.recallUnwritten(projectId);
+    }
     const devs = await this.devStore.list(this.unreadableDev);
     for (const { projectId, config } of devs) {
-      await this.recallUnwritten(projectId, config);
       void this.locks.run(`${projectId}#work`, () => this.bootDev(projectId, config));
     }
   }
@@ -467,6 +492,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
           // What started while the locks were awaited.
           await this.stopProcesses(id);
           await this.removeDev(id);
+          await this.devStore.forgetUnwritten(id);
           await rm(this.home(id), { recursive: true, force: true });
           await this.isolation.forget(id);
           this.board.forget(id);
@@ -765,27 +791,23 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return job;
   }
 
-  /** Keeps a migrations job that wrote none for after a restart, when Dev runs its branch. */
+  /** Keeps a migrations job that wrote none for after a restart. */
   private async keepUnwritten(projectId: string, job: Job) {
+    if (job.commit === null) return;
     try {
-      await this.devStore.update(async () => {
-        const config = await this.devStore.read(projectId);
-        if (config?.branch !== job.branch || job.commit === null) return;
-        await this.devStore.keepUnwritten(projectId, job.status === "failed" ? job : undefined);
-      });
+      await this.devStore.update(() => this.devStore.keepUnwritten(projectId, job));
     } catch (error) {
       this.logger.warn(`Migrations of ${projectId} not kept: ${(error as Error).message}`);
     }
   }
 
   /**
-   * Puts the job kept before a restart back among those of the project: the editor shows it, with
-   * its questions, and Dev stays held.
+   * Puts the jobs kept before a restart back among those of the project: the editor shows them,
+   * with their questions, Dev stays held, and a merge still says the migration is missing.
    */
-  private async recallUnwritten(projectId: string, { branch }: DevConfig) {
+  private async recallUnwritten(projectId: string) {
     try {
-      const job = await this.devStore.unwritten(projectId);
-      if (job?.branch === branch) this.board.add(projectId, job);
+      for (const job of await this.devStore.unwritten(projectId)) this.board.add(projectId, job);
     } catch (error) {
       this.logger.warn(`Migrations of ${projectId} not read: ${(error as Error).message}`);
     }
@@ -1226,16 +1248,33 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       const head = await repository.head(branch);
       if (head === null) return undefined;
-      try {
-        if (await repository.isAncestor(failed, running)) return undefined;
-        const added = await repository.addedFiles(failed, head, MIGRATIONS);
-        return added.some((path) => path.endsWith("/migration.sql")) ? undefined : head;
-      } catch (error) {
-        // A commit the repository no longer has, its history rewritten: that job says nothing of it.
-        if (error instanceof CommandError && error.reason === "exit") return undefined;
-        throw error;
-      }
+      return (await stillUnwritten(repository, failed, head, running)) ? head : undefined;
     });
+  }
+
+  /**
+   * Whether merging a branch would bring tables without their migration (test of 2026-12-16, N1):
+   * the replay of those it brings says nothing of one that is not there. `writing`: a job is still
+   * to write it. `failed`: the last one could not, as for Dev (`heldBack`), and the target does not
+   * have that code yet.
+   */
+  private async unwrittenIn(
+    projectId: string,
+    repository: Repository,
+    { source, target }: { source: { name: string; head: string }; target: { head: string | null } },
+  ) {
+    const jobs = this.board.list(projectId, source.name, "migrations");
+    if (jobs.some((job) => job.status === "queued" || job.status === "running")) {
+      return "writing" as const;
+    }
+    const [latest] = jobs;
+    if (latest?.status !== "failed" || latest.commit === null) return undefined;
+    const failed = latest.commit;
+    // Left out by a push that rewrote the branch: what is there now was not asked of the tool.
+    const there = await ofCommits(() => repository.isAncestor(failed, source.head));
+    return there && (await stillUnwritten(repository, failed, source.head, target.head))
+      ? ("failed" as const)
+      : undefined;
   }
 
   private async runDeploy(
@@ -1924,8 +1963,14 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
           ? undefined
           : { source: input.sourceCommit, target: input.targetCommit ?? null },
       );
+      // What a request merged brought does not depend on what is written now.
+      const unwritten =
+        input.sourceCommit === undefined
+          ? await this.unwrittenIn(projectId, repository, compared)
+          : undefined;
       return {
         ...compared,
+        ...(unwritten && { unwritten }),
         migrations: compared.migrations.map(({ path, sql }) =>
           sql === null
             ? { path, warnings: [], unread: true as const }

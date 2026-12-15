@@ -26,6 +26,12 @@ export interface HostRequests {
   create(input: { title: string; source: string; target: string }): Promise<MergeRequest>;
   close(number: number): Promise<MergeRequest>;
   /**
+   * Moves the target to the head of the source by the host's own fast-forward, for a host that has
+   * one: without it, the tool pushes the target, and the host sees the request merged. Gives the
+   * commit; 409 `host_refused` when its settings refuse it, `branch_moved` when the head moved.
+   */
+  fastForward?(number: number, head: string): Promise<string>;
+  /**
    * Merges it by the host's own merge commit, on the head of the source the page read: its
    * protections and its checks apply. Gives the commit; 409 `branch_moved` when the head moved.
    */

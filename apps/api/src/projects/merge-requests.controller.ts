@@ -62,7 +62,7 @@ const OnTheRequests = (withNumber = false) =>
     }),
     ApiConflictResponse({
       description:
-        "The host keeps requests the tool does not mirror yet, or the request is closed or comes from a fork",
+        "The request is closed or comes from a fork, or the host refuses what it is asked",
       standardSchema: error,
     }),
     ApiBadGatewayResponse({
@@ -101,7 +101,7 @@ export class MergeRequestsController {
   @ApiCreatedResponse({ standardSchema: request })
   @ApiConflictResponse({
     description:
-      "A request already merges these two branches, or the host of the repository has its own",
+      "A request already merges these two branches, or the host has no target or refuses it",
     standardSchema: error,
   })
   @ApiBadGatewayResponse({
@@ -146,7 +146,7 @@ export class MergeRequestsController {
   @ApiOkResponse({ standardSchema: request })
   @ApiConflictResponse({
     description:
-      "The request is not open, a branch moved, the merge conflicts or brings nothing, or the host has its own requests",
+      "The request is not open, a branch moved, the merge conflicts or brings nothing, or the host refuses it",
     standardSchema: error,
   })
   @ApiBadGatewayResponse({

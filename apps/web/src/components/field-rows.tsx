@@ -8,6 +8,7 @@ import {
   useId,
   useRef,
 } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ChoiceValues } from "#src/components/table-columns";
 import { Button } from "#src/components/ui/button";
@@ -58,6 +59,7 @@ export function FieldRows({
   before?: ReactNode;
   after?: ReactNode;
 }) {
+  const { t } = useTranslation("fields");
   const titleId = useId();
   const nextRow = useRef(0);
   const box = useRef<HTMLDivElement>(null);
@@ -112,7 +114,7 @@ export function FieldRows({
               autoComplete="off"
               spellCheck={false}
               aria-label={words.name(at + 1)}
-              placeholder="commande_id"
+              placeholder={t("column.example")}
               onChange={(changed) => change(row.id, { name: changed.target.value })}
             />
             <Select

@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { columnDefaultOf, type DefaultKind, type TableColumn } from "@repo/element-index";
 import { Pencil } from "lucide-react";
 import { useId } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { SettingField, usePendingChoice } from "#src/components/organigram/part-settings";
 import { defaultChoicesOf } from "#src/components/table-columns";
@@ -30,12 +31,13 @@ function DefaultChoice({
   disabled: boolean;
   onChoose: (value: string) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const { choice, error, choose } = usePendingChoice(value, onChoose);
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
       <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
-        Valeur
+        {t("value")}
       </label>
       <Select
         id={id}
@@ -44,7 +46,7 @@ function DefaultChoice({
         aria-describedby={error ? `${id}-error` : undefined}
         onChange={(changed) => choose(changed.target.value)}
       >
-        <option value="">Aucune valeur</option>
+        <option value="">{t("default.none")}</option>
         {choices.map(([each, words]) => (
           <option key={each} value={each}>
             {words}
@@ -72,6 +74,7 @@ export function ColumnDefaultButton({
   disabled: boolean;
   onDefault: SetDefault;
 }) {
+  const { t } = useTranslation("fields");
   const now = columnDefaultOf(column);
   if (!now) return null;
   const { kind, value } = now;
@@ -80,17 +83,22 @@ export function ColumnDefaultButton({
     <PopoverRoot>
       <Popover.Trigger
         render={
-          <IconButton label={`Valeur par défaut de ${column.name}`} className="size-6 shrink-0">
+          <IconButton label={t("default.of", { name: column.name })} className="size-6 shrink-0">
             <Pencil className="size-3.5" />
           </IconButton>
         }
       />
       <PopoverPopup
-        label={`Valeur par défaut · ${column.name}`}
+        label={t("default.title", { name: column.name })}
         className="flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
       >
         <h3 className="text-sm font-semibold">
-          Valeur par défaut · <span className="font-mono">{column.name}</span>
+          <Trans
+            t={t}
+            i18nKey="default.titleOf"
+            values={{ name: column.name }}
+            components={{ name: <span className="font-mono" /> }}
+          />
         </h3>
         {choices ? (
           <DefaultChoice
@@ -101,17 +109,14 @@ export function ColumnDefaultButton({
           />
         ) : (
           <SettingField
-            label="Valeur"
+            label={t("value")}
             value={value}
-            placeholder="Aucune valeur"
+            placeholder={t("default.none")}
             disabled={disabled}
             onCommit={(next) => onDefault(given(kind, next))}
           />
         )}
-        <p className="text-xs text-muted-foreground">
-          Ce qu'une ligne prend quand elle ne donne pas cette colonne. Les lignes déjà là ne
-          changent pas.
-        </p>
+        <p className="text-xs text-muted-foreground">{t("default.hint")}</p>
       </PopoverPopup>
     </PopoverRoot>
   );

@@ -10,6 +10,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { type FieldRow, FieldRows, type FieldWords } from "#src/components/field-rows";
@@ -21,6 +22,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { i18n } from "#src/i18n/i18n";
 import { fileName } from "#src/lib/files";
 
 // « Nouvel événement » (mockup V3-nouvel-element, lot 8 of the big test): its file in the folder
@@ -30,11 +32,15 @@ import { fileName } from "#src/lib/files";
 // and refused on Créer only (test of 2026-12-13).
 
 const PAYLOAD: FieldWords = {
-  title: "Charge utile",
-  name: (place) => `Nom du champ ${place} de la charge utile`,
-  type: (row) => `Type du champ ${row}`,
-  remove: (row) => `Retirer le champ ${row}`,
-  add: "Ajouter un champ",
+  get title() {
+    return i18n.t("creating:event.payload");
+  },
+  name: (place) => i18n.t("creating:event.fieldName", { place }),
+  type: (row) => i18n.t("creating:event.fieldType", { row }),
+  remove: (row) => i18n.t("creating:event.removeField", { row }),
+  get add() {
+    return i18n.t("creating:event.addField");
+  },
 };
 
 export function NewEventDialog({
@@ -56,6 +62,7 @@ export function NewEventDialog({
   /** Made: the path of its file. */
   onCreated: (path: string) => void;
 }) {
+  const { t } = useTranslation(["creating", "common"]);
   const queryClient = useQueryClient();
   const labelId = useId();
   const nameId = useId();
@@ -73,7 +80,7 @@ export function NewEventDialog({
     folder,
     drafts,
     open,
-    nothing: "rien ne déclarerait l'événement",
+    nothing: t("event.nothing"),
   });
 
   const name = typedName ?? eventNameOf(label);
@@ -97,11 +104,11 @@ export function NewEventDialog({
   );
   const problem =
     checkNewEvent(event) ??
-    (takenBy ? `Le nom ${event.name} est déjà celui de ${takenBy.path}.` : undefined) ??
+    (takenBy ? t("nameTaken", { name: event.name, path: takenBy.path }) : undefined) ??
     ((entries ?? []).some((entry) => entry.path === file) ||
     elements.some((element) => element.path === file) ||
     drafts.drafts.some((draft) => draft.path === file)
-      ? `${fileName(file)} existe déjà.`
+      ? t("fileExists", { file: fileName(file) })
       : undefined);
 
   const reset = () => {
@@ -126,7 +133,7 @@ export function NewEventDialog({
         return;
       }
       if (!settled.shown) {
-        setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
+        setFailure(t("gone", { path: modulePath }));
         return;
       }
       const created = createEvent(event, { path: modulePath, text: settled.shown.text });
@@ -145,7 +152,7 @@ export function NewEventDialog({
       reset();
       onCreated(created.files[0]!.path);
     } catch (error) {
-      setFailure(`Rien n'est créé : ${repositoryRefusal(error)}`);
+      setFailure(t("failed", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -168,12 +175,18 @@ export function NewEventDialog({
       <div className="flex items-start gap-3">
         <Zap aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <Dialog.Title className="text-base font-semibold">Nouvel événement</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{t("event.title")}</Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Dans{" "}
-            <code className="font-mono break-all">
-              {folder === "" ? "la racine du dépôt" : `${folder}/`}
-            </code>
+            {folder === "" ? (
+              t("inRoot")
+            ) : (
+              <Trans
+                t={t}
+                i18nKey="in"
+                values={{ path: `${folder}/` }}
+                components={{ path: <code className="font-mono break-all" /> }}
+              />
+            )}
           </Dialog.Description>
         </div>
       </div>
@@ -183,26 +196,26 @@ export function NewEventDialog({
         className="flex flex-col gap-4"
       >
         <Field>
-          <FieldLabel htmlFor={labelId}>Libellé</FieldLabel>
+          <FieldLabel htmlFor={labelId}>{t("event.label")}</FieldLabel>
           <Input
             id={labelId}
             value={label}
             autoComplete="off"
-            placeholder="Commande expédiée"
+            placeholder={t("event.labelExample")}
             aria-describedby={`${labelId}-hint`}
             onChange={(changed) => setLabel(changed.target.value)}
           />
-          <FieldDescription id={`${labelId}-hint`}>Ce que la console en montre.</FieldDescription>
+          <FieldDescription id={`${labelId}-hint`}>{t("event.labelHint")}</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
+          <FieldLabel htmlFor={nameId}>{t("name")}</FieldLabel>
           <Input
             id={nameId}
             value={name}
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="commande.expediee"
+            placeholder={t("event.nameExample")}
             aria-describedby={`${nameId}-hint`}
             onChange={(changed) => setTypedName(changed.target.value)}
           />
@@ -210,22 +223,18 @@ export function NewEventDialog({
             id={`${nameId}-hint`}
             className="flex flex-wrap justify-between gap-x-3"
           >
-            <span>
-              {typedName === undefined
-                ? "Tiré du libellé ; vous pouvez le changer."
-                : "Les workflows l'émettent et l'attendent par ce nom."}
-            </span>
+            <span>{typedName === undefined ? t("event.nameFromLabel") : t("event.nameHint")}</span>
             {takenBy ? (
-              <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
-            ) : badName ? (
               <span className="text-destructive">
-                Minuscules, chiffres et _, séparés par des points
+                {t("nameOf", { file: fileName(takenBy.path) })}
               </span>
+            ) : badName ? (
+              <span className="text-destructive">{t("event.badName")}</span>
             ) : (
               event.name !== "" &&
               index.data && (
                 <span className="text-status-success flex items-center gap-1">
-                  <Check aria-hidden className="size-3.5" /> Libre dans le projet
+                  <Check aria-hidden className="size-3.5" /> {t("free")}
                 </span>
               )
             )}
@@ -243,19 +252,28 @@ export function NewEventDialog({
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">
-              Crée <code className="font-mono break-all">{file.slice(folder.length + 1)}</code> et
-              le déclare au moteur dans <code className="font-mono">{fileName(modulePath)}</code>.
-              En brouillon, jusqu'au commit.
+              <Trans
+                t={t}
+                i18nKey="event.creates"
+                values={{
+                  file: file.slice(folder.length + 1),
+                  module: fileName(modulePath),
+                }}
+                components={{
+                  file: <code className="font-mono break-all" />,
+                  module: <code className="font-mono" />,
+                }}
+              />
             </p>
           </div>
         )}
         <FormError message={shown} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || placeProblem !== undefined || !module.data}>
-            {sending ? "Création…" : "Créer"}
+            {sending ? t("common:creating") : t("create")}
           </Button>
         </div>
       </form>

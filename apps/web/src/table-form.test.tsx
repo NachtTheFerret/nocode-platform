@@ -388,7 +388,10 @@ describe("the form of a table", () => {
     await columns.getByRole("button", { name: "Retirer la colonne urgent" }).click(SOON);
 
     await expect
-      .element(screen.getByText(/^La version 1 de close-chantier utilise la colonne urgent/), SOON)
+      .element(
+        screen.getByText(/^La colonne urgent est utilisée par la version 1 de close-chantier/),
+        SOON,
+      )
       .toBeVisible();
     expect(formats).toHaveLength(written);
     expect(rowsOf(columns.element()).map(([name]) => name)).toContain("urgent");

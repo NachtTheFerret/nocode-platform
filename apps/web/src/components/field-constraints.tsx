@@ -7,6 +7,7 @@ import {
 } from "@repo/element-index";
 import { Plus, SlidersHorizontal, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { CodeRules, type EditRule } from "#src/components/code-rules";
 import {
@@ -20,6 +21,8 @@ import { FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 
 // The popover « Contraintes · <champ> » of G3: the constraints of a field by its type, each
 // written in its zod by the writer of zod (element-index) when its field is left, on Entrée, or
@@ -48,19 +51,15 @@ export function constrainable(field: SchemaField, rules = false) {
 }
 
 /** The formats the popover offers, in its words, then what the reader says of each. */
-const FORMATS: readonly (readonly [label: string, format: string | undefined])[] = [
-  ["Aucun", undefined],
-  ["Email", "email"],
-  ["URL", "url"],
-  ["UUID", "uuid"],
-  ["Date", "date"],
-  ["Date et heure", "datetime"],
-  ["IP", "ip"],
-];
+const FORMATS = ["email", "url", "uuid", "date", "datetime", "ip"] as const;
+const FORMAT_LABELS: Record<string, string> = wordsOf(FORMATS, (format) =>
+  i18n.t(`fields:constraints.formats.${format}`),
+);
+const noFormat = () => i18n.t("fields:constraints.noFormat");
 
 /** A format in the words of the popover; another keeps its zod name, as the code writes it. */
 const formatLabel = (format: string | undefined) =>
-  FORMATS.find(([, each]) => each === format)?.[0] ?? format ?? "Aucun";
+  format === undefined ? noFormat() : (FORMAT_LABELS[format] ?? format);
 
 /** A number as typed, a comma for its decimals too: NaN, which the writer refuses, if it is none. */
 export const numberTyped = (text: string) =>
@@ -136,6 +135,7 @@ function Values({
   disabled: boolean;
   write: (change: (current: FieldConstraints) => FieldConstraints) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const [draft, setDraft] = useState("");
   // A value the list has already: said here, the writer would refuse it too.
@@ -150,7 +150,7 @@ function Values({
     const value = draft.trim();
     if (value === "") return;
     if (shown.includes(value)) {
-      setTwice("Chaque valeur de la liste est unique.");
+      setTwice(t("constraints.uniqueValues"));
       return;
     }
     choose(JSON.stringify([...shown, value]));
@@ -164,7 +164,7 @@ function Values({
       data-invalid={(error ?? twice) ? true : undefined}
     >
       <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-        Valeurs
+        {t("constraints.values")}
       </span>
       <ul className="flex flex-wrap gap-1">
         {shown.map((value) => (
@@ -174,7 +174,7 @@ function Values({
           >
             {value}
             <IconButton
-              label={`Retirer ${value}`}
+              label={t("removeValue", { value })}
               disabled={disabled}
               className="size-5"
               onClick={() => choose(JSON.stringify(shown.filter((each) => each !== value)))}
@@ -186,8 +186,8 @@ function Values({
       </ul>
       <form onSubmit={add} className="flex gap-1.5">
         <Input
-          aria-label="Ajouter une valeur"
-          placeholder="Ajouter une valeur"
+          aria-label={t("constraints.addValue")}
+          placeholder={t("constraints.addValue")}
           value={draft}
           disabled={disabled}
           aria-describedby={(error ?? twice) ? `${id}-error` : undefined}
@@ -199,7 +199,7 @@ function Values({
         />
         <IconButton
           type="submit"
-          label="Ajouter la valeur"
+          label={t("constraints.addTheValue")}
           variant="outline"
           size="icon-sm"
           disabled={disabled || draft.trim() === ""}
@@ -231,6 +231,7 @@ function ConstraintsForm({
   onConstrain: Constrain;
   onRule: EditRule | undefined;
 }) {
+  const { t } = useTranslation("fields");
   // From the field as last read: a constraint written meanwhile is in it.
   const write = (change: (current: FieldConstraints) => FieldConstraints) =>
     onConstrain(field, change(constraintsOf(field)));
@@ -260,7 +261,7 @@ function ConstraintsForm({
         <>
           <Bounds>
             <SettingField
-              label="Minimum"
+              label={t("constraints.min")}
               value={field.min && String(field.min.value)}
               hint={strict("min")}
               mono
@@ -268,7 +269,7 @@ function ConstraintsForm({
               onCommit={bound("min")}
             />
             <SettingField
-              label="Maximum"
+              label={t("constraints.max")}
               value={field.max && String(field.max.value)}
               hint={strict("max")}
               mono
@@ -277,7 +278,7 @@ function ConstraintsForm({
             />
           </Bounds>
           <CheckboxSetting
-            label="Entier"
+            label={t("constraints.whole")}
             checked={field.int === true}
             disabled={disabled}
             onChoose={(int) =>
@@ -285,7 +286,7 @@ function ConstraintsForm({
             }
           />
           <SettingField
-            label="Multiple de"
+            label={t("constraints.multipleOf")}
             value={field.multipleOf === undefined ? undefined : String(field.multipleOf)}
             mono
             disabled={disabled}
@@ -299,7 +300,7 @@ function ConstraintsForm({
         <>
           <Bounds>
             <SettingField
-              label="Longueur min."
+              label={t("constraints.minLength")}
               value={field.min && String(field.min.value)}
               mono
               inputMode="numeric"
@@ -307,7 +308,7 @@ function ConstraintsForm({
               onCommit={length("min")}
             />
             <SettingField
-              label="Longueur max."
+              label={t("constraints.maxLength")}
               value={field.max && String(field.max.value)}
               mono
               inputMode="numeric"
@@ -316,9 +317,9 @@ function ConstraintsForm({
             />
           </Bounds>
           <ChoiceSelect
-            label="Format"
+            label={t("constraints.format")}
             value={formatLabel(field.format)}
-            options={FORMATS.map(([label]) => label)}
+            options={[noFormat(), ...FORMATS.map(formatLabel)]}
             disabled={disabled}
             onChoose={(label) =>
               write((current) =>
@@ -326,14 +327,14 @@ function ConstraintsForm({
                   current,
                   "format",
                   // A format the popover does not offer keeps its zod name, its label.
-                  FORMATS.find(([each]) => each === label)?.[1] ??
-                    (label === "Aucun" ? undefined : label),
+                  FORMATS.find((each) => formatLabel(each) === label) ??
+                    (label === noFormat() ? undefined : label),
                 ),
               )
             }
           />
           <SettingField
-            label="Motif"
+            label={t("constraints.pattern")}
             value={field.pattern}
             placeholder="/^[A-Z]{3}$/"
             mono
@@ -348,7 +349,7 @@ function ConstraintsForm({
       {field.type === "date" && (
         <>
           <SettingField
-            label="Après"
+            label={t("constraints.after")}
             value={field.after}
             placeholder="2026-01-31"
             mono
@@ -356,7 +357,7 @@ function ConstraintsForm({
             onCommit={date("after")}
           />
           <SettingField
-            label="Avant"
+            label={t("constraints.before")}
             value={field.before}
             placeholder="2026-12-31"
             mono
@@ -364,8 +365,12 @@ function ConstraintsForm({
             onCommit={date("before")}
           />
           <p className="text-xs text-muted-foreground">
-            Dates incluses. Un moment s'écrit avec son fuseau :{" "}
-            <span className="font-mono whitespace-nowrap">2026-01-31T09:00:00Z</span>.
+            <Trans
+              t={t}
+              i18nKey="constraints.datesIncludedZone"
+              values={{ date: "2026-01-31T09:00:00Z" }}
+              components={{ date: <span className="font-mono whitespace-nowrap" /> }}
+            />
           </p>
         </>
       )}
@@ -375,7 +380,7 @@ function ConstraintsForm({
       {field.array && (
         <Bounds>
           <SettingField
-            label="Éléments min."
+            label={t("constraints.minItems")}
             value={field.items?.min === undefined ? undefined : String(field.items.min)}
             mono
             inputMode="numeric"
@@ -383,7 +388,7 @@ function ConstraintsForm({
             onCommit={items("min")}
           />
           <SettingField
-            label="Éléments max."
+            label={t("constraints.maxItems")}
             value={field.items?.max === undefined ? undefined : String(field.items.max)}
             mono
             inputMode="numeric"
@@ -395,7 +400,7 @@ function ConstraintsForm({
       {/* `new Set` tells two dates or two objects apart even when they hold the same. */}
       {field.array && UNIQUE_TYPES.has(field.type) && (
         <CheckboxSetting
-          label="Sans doublon"
+          label={t("constraints.unique")}
           checked={field.items?.unique === true}
           disabled={disabled}
           onChoose={(unique) =>
@@ -404,8 +409,9 @@ function ConstraintsForm({
         />
       )}
       <CodeRules
-        label="Contraintes en code"
-        addLabel="Contrainte en code"
+        label={t("rules.inCode")}
+        addLabel={t("rules.addInCode")}
+        newLabel={t("rules.newInCode")}
         rules={field.rules}
         disabled={disabled}
         onRule={onRule}
@@ -440,22 +446,28 @@ export function ConstraintsButton({
   /** Changes, takes off and adds its rules in code; without it, they are read only. */
   onRule?: EditRule | undefined;
 }) {
+  const { t } = useTranslation("fields");
   const name = `${field.parent === undefined ? "" : `${field.parent}.`}${field.name}`;
   return (
     <PopoverRoot>
       <Popover.Trigger
         render={
-          <IconButton label={`Contraintes de ${name}`} className="size-6 shrink-0">
+          <IconButton label={t("constraints.of", { name })} className="size-6 shrink-0">
             <SlidersHorizontal className="size-3.5" />
           </IconButton>
         }
       />
       <PopoverPopup
-        label={`Contraintes · ${name}`}
+        label={t("constraints.title", { name })}
         className="flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
       >
         <h3 className="text-sm font-semibold">
-          Contraintes · <span className="font-mono">{name}</span>
+          <Trans
+            t={t}
+            i18nKey="constraints.titleOf"
+            values={{ name }}
+            components={{ name: <span className="font-mono" /> }}
+          />
         </h3>
         <ConstraintsForm
           field={field}
@@ -464,7 +476,7 @@ export function ConstraintsButton({
           onRule={onRule}
         />
         <p className="font-mono text-[11px] break-all text-muted-foreground">
-          Dans le code : {field.code}
+          {t("constraints.code", { code: field.code })}
         </p>
       </PopoverPopup>
     </PopoverRoot>

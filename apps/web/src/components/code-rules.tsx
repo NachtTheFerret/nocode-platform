@@ -1,6 +1,7 @@
 import type { CodeRule, RuleEdit } from "@repo/element-index";
 import { Plus, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useCallback, useId, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { ExpressionField } from "#src/components/organigram/expression-field";
 import { SettingField, useCommit, writeFailed } from "#src/components/organigram/part-settings";
@@ -58,6 +59,7 @@ function CheckField({
   disabled: boolean;
   onCommit: (check: string) => Promise<string | undefined>;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const [draft, setDraft] = useState(current);
   const { error, setError, commit, putBack, fieldProps } = useCommit<string>({
@@ -72,12 +74,12 @@ function CheckField({
   return (
     <Field data-invalid={error ? true : undefined} className="gap-1">
       <FieldLabel htmlFor={id} className="text-xs text-muted-foreground">
-        Vérification
+        {t("rules.check")}
       </FieldLabel>
       <ExpressionField
         {...field}
         id={id}
-        label="Vérification"
+        label={t("rules.check")}
         value={draft}
         complete={undefined}
         readOnly={disabled || field.readOnly}
@@ -110,6 +112,7 @@ function Rule({
   disabled: boolean;
   onRule: EditRule | undefined;
 }) {
+  const { t } = useTranslation("fields");
   const where = { at: rule.at.from, code: rule.code };
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string>();
@@ -131,14 +134,14 @@ function Rule({
   return (
     <li
       role="group"
-      aria-label={`Contrainte ${number} · ${rule.name}`}
+      aria-label={t("rules.rule", { number, name: rule.name })}
       className="flex flex-col gap-1.5 rounded-md border bg-muted/30 p-2"
     >
       <div className="flex min-h-6 items-center justify-between gap-2">
         <span className="truncate font-mono text-xs">{rule.name}</span>
         {checking && (
           <IconButton
-            label={`Retirer la contrainte ${number}`}
+            label={t("rules.remove", { number })}
             className="size-6 shrink-0"
             disabled={disabled || removing}
             onClick={() => void remove()}
@@ -151,7 +154,7 @@ function Rule({
         <>
           <code className="font-mono text-xs break-all text-muted-foreground">{rule.code}</code>
           {onRule && (
-            <span className="text-xs text-muted-foreground">Elle se change dans la vue Code.</span>
+            <span className="text-xs text-muted-foreground">{t("rules.changeInCode")}</span>
           )}
         </>
       ) : (
@@ -162,12 +165,10 @@ function Rule({
             onCommit={(next) => checking.onRule({ kind: "rule-check", ...where, check: next })}
           />
           {saysItsMessages(rule) ? (
-            <span className="text-xs text-muted-foreground">
-              Un .superRefine dit ses messages dans son code.
-            </span>
+            <span className="text-xs text-muted-foreground">{t("rules.superRefine")}</span>
           ) : rule.messageCode === undefined ? (
             <SettingField
-              label="Message"
+              label={t("rules.message")}
               value={rule.message}
               placeholder={ZOD_MESSAGE}
               disabled={disabled}
@@ -175,7 +176,12 @@ function Rule({
             />
           ) : (
             <p className="text-xs break-all text-muted-foreground">
-              Message en code : <code className="font-mono">{rule.messageCode}</code>
+              <Trans
+                t={t}
+                i18nKey="rules.messageInCode"
+                values={{ code: rule.messageCode }}
+                components={{ code: <code className="font-mono" /> }}
+              />
             </p>
           )}
         </>
@@ -201,6 +207,7 @@ function NewRule({
   /** The rule is written, or given up: whether the focus goes back to the button. */
   onDone: (refocus: boolean) => void;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -267,7 +274,7 @@ function NewRule({
         onKeyDown={(event) => checkKeys(event, () => void write(false), giveUp)}
       />
       <FieldDescription id={`${id}-hint`} className="text-xs">
-        Une fonction de la valeur, vraie quand la valeur convient. Entrée l'écrit, Échap l'annule.
+        {t("rules.checkHint")}
       </FieldDescription>
       <FieldError id={`${id}-error`} className="text-xs">
         {error}
@@ -284,6 +291,7 @@ function NewRule({
 export function CodeRules({
   label,
   addLabel,
+  newLabel,
   rules = [],
   disabled,
   onRule,
@@ -291,11 +299,14 @@ export function CodeRules({
 }: {
   label: string;
   addLabel: string;
+  /** The name of the field a new rule is typed in. */
+  newLabel: string;
   rules?: readonly CodeRule[] | undefined;
   disabled: boolean;
   onRule?: EditRule | undefined;
   onAdd?: AddRule | undefined;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const [adding, setAdding] = useState(false);
   // The new rule written or given up with the keyboard: the focus goes back to the button, once
@@ -335,12 +346,12 @@ export function CodeRules({
         </ul>
       )}
       {!onRule && rules.length > 0 && (
-        <span className="text-xs text-muted-foreground">Elles se changent dans la vue Code.</span>
+        <span className="text-xs text-muted-foreground">{t("rules.allInCode")}</span>
       )}
       {onAdd &&
         (adding ? (
           <NewRule
-            label={`Nouvelle ${addLabel.toLowerCase()}`}
+            label={newLabel}
             disabled={disabled}
             onAdd={onAdd}
             onDone={(focus) => {

@@ -7,6 +7,7 @@ import {
 } from "@repo/element-index";
 import { Check, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { type AddRule, CodeRules, type EditRule } from "#src/components/code-rules";
 import {
@@ -26,7 +27,9 @@ import { FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
-import { countOf, formatCount } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf as wordsByKey } from "#src/i18n/words";
+import { formatCount } from "#src/lib/format";
 import { wordsOf } from "#src/lib/type-words";
 import { cn } from "#src/lib/utils";
 
@@ -47,14 +50,10 @@ export type EditField = (edit: FieldEdit) => Promise<string | undefined>;
 export type AddField = (name: string) => Promise<string | undefined>;
 
 /** The formats of a text, in the words of the popover's « Format ». */
-const FORMATS: Record<string, string> = {
-  email: "email",
-  url: "url",
-  uuid: "uuid",
-  date: "date",
-  datetime: "date et heure",
-  ip: "ip",
-};
+const FORMATS: Record<string, string> = wordsByKey(
+  ["email", "url", "uuid", "date", "datetime", "ip"] as const,
+  (format) => i18n.t(`fields:formats.${format}`),
+);
 
 /**
  * The type of a field in words, those of the one list of types: « texte », « uuid »,
@@ -63,7 +62,9 @@ const FORMATS: Record<string, string> = {
 export function typeWords(field: SchemaField) {
   const kind = fieldKindOf(field);
   if (kind === undefined) return undefined;
-  if (kind === "enum" && field.values) return `liste · ${countOf(field.values.length, "valeur")}`;
+  if (kind === "enum" && field.values) {
+    return i18n.t("fields:chips.list", { count: field.values.length });
+  }
   return wordsOf(kind);
 }
 
@@ -74,14 +75,18 @@ export interface Chip {
 }
 
 /** « 3–80 car. », « 2 éléments min. »: a range, or the one bound there is. */
-export function range(min: number | undefined, max: number | undefined, one: string, many: string) {
+export function range(
+  min: number | undefined,
+  max: number | undefined,
+  unit: "characters" | "items",
+) {
   if (min !== undefined && max !== undefined) {
     return min === max
-      ? countOf(min, one, many)
-      : `${formatCount(min)}–${formatCount(max)} ${many}`;
+      ? i18n.t(`fields:chips.${unit}.exactly`, { count: min })
+      : i18n.t(`fields:chips.${unit}.between`, { min, max });
   }
-  if (min !== undefined) return `${countOf(min, one, many)} min.`;
-  if (max !== undefined) return `${countOf(max, one, many)} max.`;
+  if (min !== undefined) return i18n.t(`fields:chips.${unit}.atLeast`, { count: min });
+  if (max !== undefined) return i18n.t(`fields:chips.${unit}.atMost`, { count: max });
   return undefined;
 }
 
@@ -97,7 +102,7 @@ export function chipsOf(field: SchemaField): Chip[] {
     chips.push({ label: FORMATS[field.format] ?? field.format });
   }
   if (field.type === "text") {
-    const length = range(field.min?.value, field.max?.value, "car.", "car.");
+    const length = range(field.min?.value, field.max?.value, "characters");
     if (length) chips.push({ label: length });
   } else {
     if (field.min) {
@@ -111,17 +116,20 @@ export function chipsOf(field: SchemaField): Chip[] {
   if (field.after !== undefined) chips.push({ label: `≥ ${field.after}` });
   if (field.before !== undefined) chips.push({ label: `≤ ${field.before}` });
   if (field.multipleOf !== undefined) {
-    chips.push({ label: `multiple de ${formatCount(field.multipleOf)}` });
+    chips.push({ label: i18n.t("fields:chips.multipleOf", { value: field.multipleOf }) });
   }
-  if (field.pattern) chips.push({ label: "motif", title: field.pattern });
-  const items = range(field.items?.min, field.items?.max, "élément", "éléments");
+  if (field.pattern) chips.push({ label: i18n.t("fields:chips.pattern"), title: field.pattern });
+  const items = range(field.items?.min, field.items?.max, "items");
   if (items) chips.push({ label: items });
-  if (field.items?.unique) chips.push({ label: "sans doublon" });
+  if (field.items?.unique) chips.push({ label: i18n.t("fields:chips.unique") });
   if (field.defaultCode !== undefined) {
-    chips.push({ label: `défaut : ${field.defaultCode}`, title: field.defaultCode });
+    chips.push({
+      label: i18n.t("fields:chips.default", { code: field.defaultCode }),
+      title: field.defaultCode,
+    });
   }
   for (const rule of field.rules ?? []) {
-    chips.push({ label: `code : ${rule.name}`, title: rule.code });
+    chips.push({ label: i18n.t("fields:chips.code", { name: rule.name }), title: rule.code });
   }
   return chips;
 }
@@ -145,8 +153,10 @@ export function Chips({ chips }: { chips: readonly Chip[] }) {
   );
 }
 
-const YesNo = ({ yes }: { yes: boolean | undefined }) =>
-  yes ? <span>oui</span> : <span className="text-muted-foreground">non</span>;
+function YesNo({ yes }: { yes: boolean | undefined }) {
+  const { t } = useTranslation("fields");
+  return yes ? <span>{t("yes")}</span> : <span className="text-muted-foreground">{t("no")}</span>;
+}
 
 /** The types a row gives a field, in the order of the one list of types. */
 const KINDS: readonly FieldKind[] = [
@@ -340,6 +350,7 @@ function EditRow({
   onConstrain?: Constrain | undefined;
   onRule?: EditRule | undefined;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const errorId = `${id}-error`;
   const path = field.parent === undefined ? "" : `${field.parent}.`;
@@ -456,7 +467,7 @@ function EditRow({
             <Input
               ref={nameInput}
               variant="inline"
-              aria-label={`Nom du champ ${number}`}
+              aria-label={t("field.name", { number })}
               value={draft}
               disabled={disabled}
               {...naming.fieldProps(id, false)}
@@ -489,7 +500,7 @@ function EditRow({
               <div className="flex items-center gap-1">
                 <Select
                   variant="inline"
-                  aria-label={`Type de ${name}`}
+                  aria-label={t("field.type", { name })}
                   value={browsed ?? typing.choice}
                   disabled={disabled}
                   aria-describedby={described(typing.error)}
@@ -506,7 +517,7 @@ function EditRow({
                 {/* Beside « objet »: its fields follow its row, under its path. */}
                 {onAddIn && (
                   <IconButton
-                    label={`Ajouter un champ à ${name}`}
+                    label={t("field.addTo", { name })}
                     className="size-6 shrink-0"
                     disabled={disabled || addingIn}
                     aria-describedby={described(addInError)}
@@ -521,8 +532,8 @@ function EditRow({
                   <Input
                     // oxlint-disable-next-line jsx-a11y/no-autofocus -- just asked for, by a choice
                     autoFocus
-                    aria-label={`Première valeur de ${name}`}
-                    placeholder="Valeur"
+                    aria-label={t("field.firstValue", { name })}
+                    placeholder={t("value")}
                     value={first}
                     disabled={disabled}
                     aria-describedby={described(firstError)}
@@ -542,14 +553,14 @@ function EditRow({
                   />
                   <IconButton
                     type="submit"
-                    label="Créer la liste"
+                    label={t("field.createList")}
                     variant="outline"
                     size="icon-sm"
                     disabled={disabled || creating || first.trim() === ""}
                   >
                     <Check />
                   </IconButton>
-                  <IconButton label="Annuler la liste" size="icon-sm" onClick={stopAsking}>
+                  <IconButton label={t("field.cancelList")} size="icon-sm" onClick={stopAsking}>
                     <X />
                   </IconButton>
                 </form>
@@ -564,7 +575,7 @@ function EditRow({
             </div>
           ) : (
             <RowCheckbox
-              label={`${name} : tableau`}
+              label={t("field.array", { name })}
               checked={listing.choice}
               disabled={disabled}
               described={described(listing.error)}
@@ -579,7 +590,7 @@ function EditRow({
             </div>
           ) : (
             <RowCheckbox
-              label={`${name} facultatif`}
+              label={t("field.optional", { name })}
               checked={leaving.choice}
               disabled={disabled}
               described={described(leaving.error)}
@@ -608,7 +619,7 @@ function EditRow({
         <td className={cn(cell, "px-1")}>
           <div className="flex h-7 items-center">
             <IconButton
-              label={`Retirer le champ ${name}`}
+              label={t("field.remove", { name })}
               className="size-6"
               disabled={disabled || removing}
               aria-describedby={described(removeError)}
@@ -661,6 +672,7 @@ export function FieldTable({
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   disabled?: boolean;
 }) {
+  const { t } = useTranslation("fields");
   // The field just added, by the object it is in and its name, until its name field has the focus.
   const [added, setAdded] = useState<{ parent?: string | undefined; name: string }>();
   const focused = useCallback(() => setAdded(undefined), []);
@@ -692,29 +704,29 @@ export function FieldTable({
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className={head}>
-                  Champ
+                  {t("heads.field")}
                 </th>
                 <th scope="col" className={head}>
-                  Type
+                  {t("heads.type")}
                 </th>
                 <th scope="col" className={head}>
-                  Tableau
+                  {t("heads.array")}
                 </th>
                 <th scope="col" className={head}>
-                  Facultatif
+                  {t("heads.optional")}
                 </th>
                 {/* The rest of the width: its chips wrap there, the other columns as wide as they read. */}
                 <th scope="col" className={cn(head, "w-full")}>
-                  Contraintes
+                  {t("heads.constraints")}
                 </th>
                 {documentation && (
                   <th scope="col" className="px-1">
-                    <span className="sr-only">Documentation</span>
+                    <span className="sr-only">{t("heads.documentation")}</span>
                   </th>
                 )}
                 {onEdit && (
                   <th scope="col" className="px-1">
-                    <span className="sr-only">Retirer</span>
+                    <span className="sr-only">{t("heads.remove")}</span>
                   </th>
                 )}
               </tr>
@@ -756,7 +768,9 @@ export function FieldTable({
           </table>
         </div>
       )}
-      {shape.fields.length === 0 && <p className="text-sm text-muted-foreground">Aucun champ</p>}
+      {shape.fields.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t("field.none")}</p>
+      )}
       {onAdd && (
         <div className="flex flex-col gap-1">
           <Button
@@ -766,14 +780,17 @@ export function FieldTable({
             disabled={disabled || adding}
             onClick={() => void add()}
           >
-            <Plus aria-hidden /> Ajouter un champ
+            <Plus aria-hidden /> {t("field.add")}
           </Button>
           <FieldError className="text-xs">{addError}</FieldError>
         </div>
       )}
       <CodeRules
-        label={`Contraintes sur l'ensemble${shape.rules ? ` · ${shape.rules.length}` : ""}`}
-        addLabel="Contrainte sur l'ensemble"
+        label={
+          shape.rules ? t("rules.onAllCounted", { count: shape.rules.length }) : t("rules.onAll")
+        }
+        addLabel={t("rules.addOnAll")}
+        newLabel={t("rules.newOnAll")}
         rules={shape.rules}
         disabled={disabled}
         onRule={onRule}

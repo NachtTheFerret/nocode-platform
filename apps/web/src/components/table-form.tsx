@@ -1,5 +1,5 @@
 import type { IndexedTable, TableColumn, TableEdit, TableReference } from "@repo/element-index";
-import { isSqlName, versionsSaid } from "@repo/element-index";
+import { isSqlName } from "@repo/element-index";
 import type { OldVersionColumn } from "@repo/schemas";
 import { Plus, X } from "lucide-react";
 import {
@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   ColumnConstraintsButton,
@@ -30,6 +31,8 @@ import { Button } from "#src/components/ui/button";
 import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
+import { i18n } from "#src/i18n/i18n";
+import { listOf } from "#src/lib/format";
 import { wordsOf } from "#src/lib/type-words";
 
 // The form of a table (gardening test of 2026-12-14, J3): its columns, each renamed, made optional
@@ -47,38 +50,39 @@ export interface TableFormEdits {
 }
 
 /** The functions of Drizzle by what « Nouvelle table » calls them: the one list of types. */
-const TYPE_WORDS: Record<string, string> = {
-  text: wordsOf("text"),
-  varchar: wordsOf("text"),
-  char: wordsOf("text"),
-  integer: wordsOf("int"),
-  smallint: wordsOf("int"),
-  bigint: wordsOf("int"),
-  serial: wordsOf("int"),
-  numeric: wordsOf("decimal"),
-  doublePrecision: wordsOf("number"),
-  real: wordsOf("number"),
-  boolean: wordsOf("boolean"),
-  uuid: wordsOf("uuid"),
-  date: wordsOf("date"),
-  timestamp: wordsOf("datetime"),
+const TYPE_NAMES: Record<string, string> = {
+  text: "text",
+  varchar: "text",
+  char: "text",
+  integer: "int",
+  smallint: "int",
+  bigint: "int",
+  serial: "int",
+  numeric: "decimal",
+  doublePrecision: "number",
+  real: "number",
+  boolean: "boolean",
+  uuid: "uuid",
+  date: "date",
+  timestamp: "datetime",
+};
+const typeWord = (type: string) => {
   // Not in the list: « Nouvelle table » does not write them.
-  time: "heure",
-  jsonb: "JSON",
-  json: "JSON",
+  if (type === "time") return i18n.t("fields:table.time");
+  if (type === "json" || type === "jsonb") return "JSON";
+  const name = TYPE_NAMES[type];
+  return name === undefined ? type : wordsOf(name);
 };
 
 /** The type of a column in words: a relation by the table it points at, a list as such. */
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 function typeOf(column: TableColumn, tables: readonly TableReference[]) {
   if (column.references) {
     const variable = column.references.table;
     const target = tables.find((table) => table.declaredAs === variable);
-    return `relation vers ${target?.name ?? variable}`;
+    return i18n.t("fields:table.relation", { table: target?.name ?? variable });
   }
-  const words = column.values ? wordsOf("enum") : (TYPE_WORDS[column.type] ?? column.type);
-  return column.array ? `tableau de ${words}` : words;
+  const words = column.values ? wordsOf("enum") : typeWord(column.type);
+  return column.array ? i18n.t("fields:table.arrayOf", { type: words }) : words;
 }
 
 /** A string literal's value: `"prévu"` is prévu. */
@@ -96,14 +100,14 @@ function stringOf(code: string) {
 function defaultOf(column: TableColumn): { said: string; code?: boolean } | undefined {
   const given = column.default;
   if (given !== undefined) {
-    if (given.startsWith("sql`")) return { said: "faite par la base" };
-    if (given === "true") return { said: "Oui" };
-    if (given === "false") return { said: "Non" };
+    if (given.startsWith("sql`")) return { said: i18n.t("fields:default.madeByDatabase") };
+    if (given === "true") return { said: i18n.t("fields:default.yes") };
+    if (given === "false") return { said: i18n.t("fields:default.no") };
     const text = stringOf(given);
     return text === undefined ? { said: given, code: true } : { said: text };
   }
-  if (column.defaultNow) return { said: "l'heure de l'écriture" };
-  return column.filled ? { said: "remplie par la base" } : undefined;
+  if (column.defaultNow) return { said: i18n.t("fields:default.writeTime") };
+  return column.filled ? { said: i18n.t("fields:default.filledByDatabase") } : undefined;
 }
 
 /**
@@ -145,6 +149,7 @@ export function TableForm({
   /** The columns the old versions of the workflows use: none of them is removed (step 9). */
   oldVersionColumns?: readonly OldVersionColumn[] | undefined;
 }) {
+  const { t } = useTranslation(["fields", "common"]);
   const titleId = useId();
   const rulesId = useId();
   const [error, setError] = useState<string>();
@@ -191,12 +196,24 @@ export function TableForm({
         </h2>
         {table.declaredAs && (
           <p className="text-xs text-muted-foreground">
-            Lue dans le code par <code className="font-mono">{table.declaredAs}</code>
+            <Trans
+              t={t}
+              i18nKey="table.readBy"
+              values={{ name: table.declaredAs }}
+              components={{ code: <code className="font-mono" /> }}
+            />
           </p>
         )}
       </div>
       <div className="overflow-x-auto rounded-lg border">
-        <table aria-label={`Colonnes de ${table.name ?? "la table"}`} className="w-full text-sm">
+        <table
+          aria-label={
+            table.name === undefined
+              ? t("table.columns")
+              : t("table.columnsOf", { name: table.name })
+          }
+          className="w-full text-sm"
+        >
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
               {/* The names read whole; the constraints, as chips, take the room left. */}
@@ -205,22 +222,22 @@ export function TableForm({
                 // Over the card, as its row is: the cells pass under it.
                 className={`${head} sticky left-0 z-1 w-1/4 bg-card bg-linear-to-r from-muted/50 to-muted/50`}
               >
-                Colonne
+                {t("heads.column")}
               </th>
               <th scope="col" className={head}>
-                Type
+                {t("heads.type")}
               </th>
               <th scope="col" className={head}>
-                Facultatif
+                {t("heads.optional")}
               </th>
               <th scope="col" className={head}>
-                Par défaut
+                {t("heads.default")}
               </th>
               <th scope="col" className={head}>
-                Contraintes
+                {t("heads.constraints")}
               </th>
               <th scope="col" className="px-1">
-                <span className="sr-only">Retirer</span>
+                <span className="sr-only">{t("heads.remove")}</span>
               </th>
             </tr>
           </thead>
@@ -244,7 +261,13 @@ export function TableForm({
                     );
                     if (using.length > 0) {
                       // Its runs left on that version would fail at the step that names it.
-                      return `${capitalized(versionsSaid(using))} utilise la colonne ${column.name} : ses runs pas finis échoueraient. Retirez d'abord cette version, quand plus aucun run ne l'utilise.`;
+                      return t("table.usedByVersions", {
+                        count: using.length,
+                        versions: listOf(
+                          using.map(({ slug, version }) => t("table.versionOf", { version, slug })),
+                        ),
+                        column: column.name,
+                      });
                     }
                     return edits!.edit({ kind: "column-remove", at: column.at.from });
                   })
@@ -293,7 +316,7 @@ export function TableForm({
       {table.checks && table.checks.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <h3 id={rulesId} className="text-xs font-medium text-muted-foreground">
-            Règles écrites dans le code
+            {t("table.rules")}
           </h3>
           <ul aria-labelledby={rulesId} className="flex flex-col gap-1">
             {table.checks.map((check) => (
@@ -305,22 +328,20 @@ export function TableForm({
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted-foreground">
-            Le formulaire ne les écrit pas : elles se changent dans la vue Code.
-          </p>
+          <p className="text-xs text-muted-foreground">{t("table.rulesHint")}</p>
         </div>
       )}
       {adding ? (
         <form
           ref={added}
           noValidate
-          aria-label="Nouvelle colonne"
+          aria-label={t("column.newOne")}
           onSubmit={(formEvent) => void add(formEvent)}
           className="flex flex-col gap-2 rounded-lg border p-3"
         >
           <ColumnRowFields
             row={adding}
-            said={adding.name.trim() || "nouvelle"}
+            said={adding.name.trim() || t("column.new")}
             place={table.columns.length + 1}
             tables={tables}
             onChange={(change) => setAdding({ ...adding, ...change })}
@@ -328,10 +349,10 @@ export function TableForm({
           />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(undefined)}>
-              Annuler
+              {t("common:actions.cancel")}
             </Button>
             <Button type="submit" size="sm" disabled={disabled}>
-              Ajouter
+              {t("column.addThis")}
             </Button>
           </div>
         </form>
@@ -343,7 +364,7 @@ export function TableForm({
           disabled={disabled}
           onClick={() => setAdding(emptyColumnRow(1))}
         >
-          <Plus aria-hidden /> Ajouter une colonne
+          <Plus aria-hidden /> {t("column.add")}
         </Button>
       )}
       <FormError message={error} />
@@ -375,6 +396,7 @@ function ColumnLine({
   /** The button of its constraints; none for the key. */
   constraints: ReactNode;
 }) {
+  const { t } = useTranslation("fields");
   const [name, setName] = useState(column.name);
   const [wasName, setWasName] = useState(column.name);
   if (column.name !== wasName) {
@@ -382,7 +404,7 @@ function ColumnLine({
     setName(column.name);
   }
   const key = column.primaryKey === true;
-  const keyNote = "La clé de la table se change dans la vue Code.";
+  const keyNote = t("column.key");
 
   const rename = async () => {
     const next = name.trim();
@@ -414,7 +436,7 @@ function ColumnLine({
           className="w-full min-w-32 font-mono"
           autoComplete="off"
           spellCheck={false}
-          aria-label={`Nom de la colonne ${column.name}`}
+          aria-label={t("column.name", { name: column.name })}
           disabled={disabled || key}
           title={key ? keyNote : undefined}
           onChange={(changed) => setName(changed.target.value)}
@@ -430,7 +452,7 @@ function ColumnLine({
       </td>
       <td className="px-3 py-1">
         <Checkbox
-          aria-label={`Facultatif : ${column.name}`}
+          aria-label={t("column.optional", { name: column.name })}
           title={key ? keyNote : undefined}
           checked={!column.notNull && !key}
           disabled={disabled || key}
@@ -456,7 +478,7 @@ function ColumnLine({
         {!key && (
           <IconButton
             type="button"
-            label={`Retirer la colonne ${column.name}`}
+            label={t("column.remove", { name: column.name })}
             disabled={disabled}
             onClick={() => void onRemove()}
           >

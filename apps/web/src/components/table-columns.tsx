@@ -18,12 +18,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { Button } from "#src/components/ui/button";
 import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf as wordsByKey } from "#src/i18n/words";
 import { wordsOf } from "#src/lib/type-words";
 
 // The columns of a new table (V3-nouvel-element): a name and a type each, whether a row may leave
@@ -31,11 +34,10 @@ import { wordsOf } from "#src/lib/type-words";
 // points at, a default where a value is picked (gardening test of 2026-12-14, J1, J2 and J4).
 
 /** Said under a type whose name does not tell enough: what its values are. */
-const TYPE_NOTES: Partial<Record<NewColumnType, string>> = {
-  decimal: "Exact, deux chiffres après la virgule : pour des montants.",
-  number: "Approché : 0,1 + 0,2 n'y fait pas 0,3. Pour un montant, prenez « décimal ».",
-  date: "Un jour, sans heure.",
-};
+const TYPE_NOTES: Partial<Record<NewColumnType, string>> = wordsByKey(
+  ["decimal", "number", "date"],
+  (type) => i18n.t(`fields:typeNotes.${type}`),
+);
 
 export interface ColumnRow {
   /** Kept as rows come and go: React keys them by it. */
@@ -99,6 +101,7 @@ export function ColumnRows({
   before?: ReactNode;
   after?: ReactNode;
 }) {
+  const { t } = useTranslation("fields");
   const titleId = useId();
   const nextRow = useRef(0);
   const box = useRef<HTMLDivElement>(null);
@@ -134,7 +137,7 @@ export function ColumnRows({
   return (
     <div ref={box} role="group" aria-labelledby={titleId} className="flex flex-col gap-2">
       <span id={titleId} className="text-sm font-medium">
-        Colonnes
+        {t("column.title")}
       </span>
       {before}
       {rows.map((row, at) => (
@@ -158,7 +161,7 @@ export function ColumnRows({
         className="self-start"
         onClick={addRow}
       >
-        <Plus aria-hidden /> Ajouter une colonne
+        <Plus aria-hidden /> {t("column.add")}
       </Button>
     </div>
   );
@@ -186,6 +189,7 @@ export function ColumnRowFields({
   onChange: (change: Partial<ColumnRow>) => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation("fields");
   const note = TYPE_NOTES[row.type];
   const kind = NEW_DEFAULTS[row.type];
   const hasOptions = note !== undefined || kind !== undefined || row.type === "relation";
@@ -199,13 +203,13 @@ export function ColumnRowFields({
           className="font-mono"
           autoComplete="off"
           spellCheck={false}
-          aria-label={`Nom de la colonne ${place}`}
-          placeholder="commande_id"
+          aria-label={t("column.name", { name: place })}
+          placeholder={t("column.example")}
           onChange={(changed) => onChange({ name: changed.target.value })}
         />
         <Select
           value={row.type}
-          aria-label={`Type de la colonne ${said}`}
+          aria-label={t("column.type", { name: said })}
           onChange={(changed) =>
             // A default is of its type: « 1 » typed for a number is no boolean.
             onChange({ type: changed.target.value as NewColumnType, default: "" })
@@ -223,9 +227,14 @@ export function ColumnRowFields({
             checked={row.optional}
             onChange={(changed) => onChange({ optional: changed.target.checked })}
           />
-          Facultatif<span className="sr-only"> : {said}</span>
+          <Trans
+            t={t}
+            i18nKey="column.optionalOf"
+            values={{ name: said }}
+            components={{ hidden: <span className="sr-only" /> }}
+          />
         </label>
-        <IconButton type="button" label={`Retirer la colonne ${said}`} onClick={onRemove}>
+        <IconButton type="button" label={t("column.remove", { name: said })} onClick={onRemove}>
           <X aria-hidden />
         </IconButton>
       </div>
@@ -255,7 +264,7 @@ export function ColumnRowFields({
           )}
           {row.type === "relation" &&
             (tables.length === 0 ? (
-              <p>Aucune table du projet n'a de clé id vers laquelle pointer.</p>
+              <p>{t("column.noTarget")}</p>
             ) : (
               <Target
                 said={said}
@@ -278,15 +287,15 @@ export function defaultChoicesOf(
   switch (kind) {
     case "boolean":
       return [
-        ["true", "Oui"],
-        ["false", "Non"],
+        ["true", i18n.t("fields:default.yes")],
+        ["false", i18n.t("fields:default.no")],
       ];
     case "choice":
       return values.map((value) => [value, value]);
     case "day":
-      return [[NOW, "Le jour de l'écriture"]];
+      return [[NOW, i18n.t("fields:default.writeDay")]];
     case "moment":
-      return [[NOW, "L'heure de l'écriture"]];
+      return [[NOW, i18n.t("fields:default.writeMoment")]];
     default:
       return undefined;
   }
@@ -304,11 +313,17 @@ function DefaultField({
   choices: readonly (readonly [string, string])[] | undefined;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label htmlFor={id}>
-        Par défaut<span className="sr-only"> pour {said}</span>
+        <Trans
+          t={t}
+          i18nKey="default.for"
+          values={{ name: said }}
+          components={{ hidden: <span className="sr-only" /> }}
+        />
       </label>
       {choices ? (
         <Select
@@ -318,7 +333,7 @@ function DefaultField({
           className="text-foreground"
           onChange={(changed) => onChange(changed.target.value)}
         >
-          <option value="">Aucune valeur</option>
+          <option value="">{t("default.none")}</option>
           {choices.map(([choice, words]) => (
             <option key={choice} value={choice}>
               {words}
@@ -330,7 +345,7 @@ function DefaultField({
           id={id}
           value={value}
           autoComplete="off"
-          placeholder="Aucune valeur"
+          placeholder={t("default.none")}
           className="w-48 text-foreground"
           onChange={(changed) => onChange(changed.target.value)}
         />
@@ -351,11 +366,17 @@ function Target({
   tables: readonly TableReference[];
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label htmlFor={id}>
-        Vers la table<span className="sr-only"> pour {said}</span>
+        <Trans
+          t={t}
+          i18nKey="column.toTable"
+          values={{ name: said }}
+          components={{ hidden: <span className="sr-only" /> }}
+        />
       </label>
       <Select
         id={id}
@@ -364,14 +385,14 @@ function Target({
         className="font-mono text-foreground"
         onChange={(changed) => onChange(changed.target.value)}
       >
-        <option value="">Choisir une table</option>
+        <option value="">{t("column.chooseTable")}</option>
         {tables.map((table) => (
           <option key={table.name} value={table.name}>
             {table.name}
           </option>
         ))}
       </Select>
-      {value !== "" && <span>par sa clé id</span>}
+      {value !== "" && <span>{t("column.byKey")}</span>}
     </div>
   );
 }
@@ -389,6 +410,7 @@ export function ChoiceValues({
   values: readonly string[];
   onChange: (values: string[]) => void;
 }) {
+  const { t } = useTranslation("fields");
   const id = useId();
   const [draft, setDraft] = useState("");
   const [twice, setTwice] = useState(false);
@@ -409,7 +431,7 @@ export function ChoiceValues({
     add();
   };
   return (
-    <div role="group" aria-label={`Valeurs de ${said}`} className="flex flex-col gap-1.5">
+    <div role="group" aria-label={t("values.of", { name: said })} className="flex flex-col gap-1.5">
       {values.length > 0 && (
         <ul className="flex flex-wrap gap-1">
           {values.map((value) => (
@@ -420,7 +442,7 @@ export function ChoiceValues({
               {value}
               <IconButton
                 type="button"
-                label={`Retirer ${value}`}
+                label={t("removeValue", { value })}
                 className="size-5"
                 onClick={() => onChange(values.filter((each) => each !== value))}
               >
@@ -432,8 +454,8 @@ export function ChoiceValues({
       )}
       <div className="flex items-center gap-1.5">
         <Input
-          aria-label={`Ajouter une valeur à ${said}`}
-          placeholder="Ajouter une valeur"
+          aria-label={t("values.addTo", { name: said })}
+          placeholder={t("constraints.addValue")}
           value={draft}
           aria-describedby={twice ? `${id}-twice` : undefined}
           onChange={(changed) => {
@@ -445,7 +467,7 @@ export function ChoiceValues({
         />
         <IconButton
           type="button"
-          label={`Ajouter la valeur à ${said}`}
+          label={t("values.addThisTo", { name: said })}
           variant="outline"
           size="icon-sm"
           disabled={draft.trim() === ""}
@@ -456,7 +478,7 @@ export function ChoiceValues({
       </div>
       {twice && (
         <p id={`${id}-twice`} className="text-destructive">
-          La liste a déjà cette valeur.
+          {t("values.twice")}
         </p>
       )}
     </div>

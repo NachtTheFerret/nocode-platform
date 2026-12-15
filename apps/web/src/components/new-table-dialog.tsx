@@ -12,6 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Table } from "lucide-react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
@@ -66,6 +67,7 @@ export function NewTableDialog({
   /** Made: the path of its file. */
   onCreated: (path: string) => void;
 }) {
+  const { t } = useTranslation(["creating", "common"]);
   const queryClient = useQueryClient();
   const nameId = useId();
   const [name, setName] = useState("");
@@ -109,15 +111,15 @@ export function NewTableDialog({
   );
   const problem =
     checkNewTable(table) ??
-    (takenBy ? `Le nom ${table.name} est déjà celui de ${takenBy.path}.` : undefined) ??
+    (takenBy ? t("nameTaken", { name: table.name, path: takenBy.path }) : undefined) ??
     (elements.some((element) => element.path === file) ||
     drafts.drafts.some((draft) => draft.path === file)
-      ? `${fileName(file)} existe déjà.`
+      ? t("fileExists", { file: fileName(file) })
       : undefined);
   const placeProblem = schema.isError
-    ? `${SCHEMA_PATH} n'a pas pu se lire : ${repositoryRefusal(schema.error)}`
+    ? t("place.notRead", { path: SCHEMA_PATH, reason: repositoryRefusal(schema.error) })
     : schema.data === null
-      ? `Le projet n'a pas de ${SCHEMA_PATH} : drizzle-kit n'y verrait pas la table.`
+      ? t("table.noSchema", { path: SCHEMA_PATH })
       : undefined;
 
   const reset = () => {
@@ -141,7 +143,7 @@ export function NewTableDialog({
         return;
       }
       if (!settled.shown) {
-        setFailure(`${SCHEMA_PATH} ne se lit plus : rien n'est créé.`);
+        setFailure(t("gone", { path: SCHEMA_PATH }));
         return;
       }
       const created = createTable(table, { path: SCHEMA_PATH, text: settled.shown.text });
@@ -160,7 +162,7 @@ export function NewTableDialog({
       reset();
       onCreated(created.files[0]!.path);
     } catch (error) {
-      setFailure(`Rien n'est créé : ${repositoryRefusal(error)}`);
+      setFailure(t("failed", { reason: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -184,9 +186,14 @@ export function NewTableDialog({
       <div className="flex items-start gap-3">
         <Table aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <Dialog.Title className="text-base font-semibold">Nouvelle table</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{t("table.title")}</Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground">
-            Dans <code className="font-mono break-all">{TABLES_FOLDER}/</code>
+            <Trans
+              t={t}
+              i18nKey="in"
+              values={{ path: `${TABLES_FOLDER}/` }}
+              components={{ path: <code className="font-mono break-all" /> }}
+            />
           </Dialog.Description>
         </div>
       </div>
@@ -198,14 +205,14 @@ export function NewTableDialog({
         {/* Its focus rings drawn whole: the scroll would cut them at its edges. */}
         <div className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto p-1">
           <Field>
-            <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
+            <FieldLabel htmlFor={nameId}>{t("name")}</FieldLabel>
             <Input
               id={nameId}
               value={name}
               className="font-mono"
               autoComplete="off"
               spellCheck={false}
-              placeholder="livraisons"
+              placeholder={t("table.nameExample")}
               aria-describedby={`${nameId}-hint`}
               onChange={(changed) => setName(changed.target.value)}
             />
@@ -214,20 +221,24 @@ export function NewTableDialog({
               className="flex flex-wrap justify-between gap-x-3"
             >
               <span>
-                Son nom en base ; le code la lit par{" "}
-                <code className="font-mono">{nameValid ? variable : "livraisonsTable"}</code>.
+                <Trans
+                  t={t}
+                  i18nKey="table.nameHint"
+                  values={{ variable: nameValid ? variable : t("table.variableExample") }}
+                  components={{ variable: <code className="font-mono" /> }}
+                />
               </span>
               {takenBy ? (
-                <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
-              ) : badName ? (
                 <span className="text-destructive">
-                  Minuscules, chiffres et _, sans chiffre au début
+                  {t("nameOf", { file: fileName(takenBy.path) })}
                 </span>
+              ) : badName ? (
+                <span className="text-destructive">{t("table.badName")}</span>
               ) : (
                 nameValid &&
                 index.data && (
                   <span className="text-status-success flex items-center gap-1">
-                    <Check aria-hidden className="size-3.5" /> Libre dans le projet
+                    <Check aria-hidden className="size-3.5" /> {t("free")}
                   </span>
                 )
               )}
@@ -239,21 +250,32 @@ export function NewTableDialog({
             onRowsChange={setRows}
             // A column just added has no name yet: said at the next « Créer », not at once.
             onAdd={() => setTried(false)}
-            before={<OwnColumn name="id" type={wordsOf("uuid")} role="clé" />}
-            after={<OwnColumn name="created_at" type={wordsOf("datetime")} role="à la création" />}
+            before={<OwnColumn name="id" type={wordsOf("uuid")} role={t("table.key")} />}
+            after={
+              <OwnColumn
+                name="created_at"
+                type={wordsOf("datetime")}
+                role={t("table.onCreation")}
+              />
+            }
           />
           {/* Its file once it has a name: « tables/.table.ts » said nothing (J6). */}
           {schema.data && nameValid && (
             <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <p className="min-w-0">
-                Crée{" "}
-                <code className="font-mono break-all">
-                  {file.slice(TABLES_FOLDER.length - "tables".length)}
-                </code>{" "}
-                et l'exporte dans <code className="font-mono">{fileName(SCHEMA_PATH)}</code>. En
-                brouillon, jusqu'au commit ; l'outil écrit alors sa migration avec drizzle-kit, et
-                la commite à son tour.
+                <Trans
+                  t={t}
+                  i18nKey="table.creates"
+                  values={{
+                    file: file.slice(TABLES_FOLDER.length - "tables".length),
+                    schema: fileName(SCHEMA_PATH),
+                  }}
+                  components={{
+                    file: <code className="font-mono break-all" />,
+                    schema: <code className="font-mono" />,
+                  }}
+                />
               </p>
             </div>
           )}
@@ -261,10 +283,10 @@ export function NewTableDialog({
         <FormError message={shown} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
-            Annuler
+            {t("common:actions.cancel")}
           </Dialog.Close>
           <Button type="submit" disabled={sending || placeProblem !== undefined || !schema.data}>
-            {sending ? "Création…" : "Créer"}
+            {sending ? t("common:creating") : t("create")}
           </Button>
         </div>
       </form>

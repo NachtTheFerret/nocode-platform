@@ -1,6 +1,7 @@
+/** Where something is in its file: offsets, and lines from 1. */
+import type { IndexedRoute } from "./routes";
 import type { ColumnConstraints, TableCheck } from "./table-checks";
 
-/** Where something is in its file: offsets, and lines from 1. */
 export interface Location {
   from: number;
   to: number;
@@ -605,6 +606,8 @@ export interface Problem {
 export interface IndexedFile {
   path: string;
   elements: IndexedElement[];
+  /** A controller's routes, in the order Nest registers them; none in another file. */
+  routes?: IndexedRoute[];
   modules: IndexedModule[];
   /** The names this file imports, and where from. */
   imports: Record<string, string>;

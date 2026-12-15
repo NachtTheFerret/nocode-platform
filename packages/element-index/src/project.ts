@@ -2,6 +2,7 @@ import { columnsGoneForOldVersions } from "./old-versions";
 import { placeOf, withoutExtension } from "./places";
 import { readFile } from "./read-file";
 import { type KnownElement, resolveWorkflow } from "./resolve";
+import { capturedRoutes } from "./routes";
 import type {
   IndexedElement,
   IndexedEvent,
@@ -174,6 +175,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
   }
 
   problems.push(...columnsGoneForOldVersions(elements));
+  problems.push(...capturedRoutes(read.flatMap((file) => file.routes ?? [])));
   return { elements, problems };
 }
 

@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkClass, checkDefinedRun } from "./checks";
 import { runFollows } from "./event-schema";
+import { CONTROLLER_FILE, readRoutes } from "./routes";
 import { shapeOf } from "./schema-fields";
 import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
 import { constraintsOfColumn, readChecks } from "./table-checks";
@@ -753,6 +754,18 @@ function readModules(
 export function readFile(path: string, text: string): IndexedFile {
   const kind = kindOfPath(path);
   const problems: Problem[] = [];
+  if (kind === undefined && CONTROLLER_FILE.test(path)) {
+    // Its routes only: the order of its methods is what Express matches in (step 9).
+    const source = sourceOf(text);
+    return {
+      path,
+      elements: [],
+      modules: [],
+      imports: importsOf(source),
+      problems,
+      routes: readRoutes(path, source),
+    };
+  }
   if (kind === undefined) return { path, elements: [], modules: [], imports: {}, problems };
   const source = sourceOf(text);
   const imports = importsOf(source);

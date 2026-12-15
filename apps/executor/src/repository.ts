@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { kindOfPath } from "@repo/element-index";
+import { isIndexSource } from "@repo/element-index";
 
 import { CommandError, type CommandResult, type Conversation, GIT_DEV_NULL } from "#src/command";
 import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
@@ -326,7 +326,7 @@ export class Repository {
    * as text: what the element index reads.
    */
   elementSources(branch: string, limits: { files: number; bytes: number }) {
-    return this.textFiles(branch, (path) => kindOfPath(path) !== undefined, limits);
+    return this.textFiles(branch, isIndexSource, limits);
   }
 
   /**

@@ -106,6 +106,15 @@ export {
   versionStarts,
 } from "./keep-version";
 export {
+  CONTROLLER_FILE,
+  captures,
+  capturedRoutes,
+  type IndexedRoute,
+  isIndexSource,
+  normalRoute,
+  readRoutes,
+} from "./routes";
+export {
   columnsGoneForOldVersions,
   columnsOf,
   type OldVersionUse,

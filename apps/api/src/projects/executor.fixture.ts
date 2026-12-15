@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { indexProject, oldVersionUses, kindOfPath, readFile } from "@repo/element-index";
+import { indexProject, oldVersionUses, isIndexSource, readFile } from "@repo/element-index";
 import {
   type BranchComparison,
   CONFLICT_MARKER,
@@ -320,7 +320,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.record("index", projectId);
     const files = this.files(projectId, branch);
     const read = [...files]
-      .filter(([path, text]) => kindOfPath(path) !== undefined && typeof text === "string")
+      .filter(([path, text]) => isIndexSource(path) && typeof text === "string")
       .map(([path, text]) => ({ path, text: text as string }));
     const { elements, problems } = indexProject(read);
     return {

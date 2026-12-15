@@ -1180,8 +1180,10 @@ export function FilePane({
       <FileCode aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       {/* What does not fit is cut here, never drawn under the controls beside it. */}
       <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
-        {/* Its whole path on hover, when the folder beside it is gone. */}
-        <h1 id={titleId} className="truncate text-sm font-semibold" title={path}>
+        {/* Its whole path on hover, when the folder beside it is gone. It gives way a little faster
+            than the names of the element, which would go under their three letters at the narrowest
+            editor with a draft, where the text is drawn wider (Linux). */}
+        <h1 id={titleId} className="shrink-[1.1] truncate text-sm font-semibold" title={path}>
           {fileName(path)}
         </h1>
         {binary && formatOf(path) !== undefined && (

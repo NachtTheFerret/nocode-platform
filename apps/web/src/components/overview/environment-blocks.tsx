@@ -15,6 +15,7 @@ import { STATS_REVISION } from "#src/components/overview/run-charts";
 import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
+import { Summary } from "#src/components/ui/disclosure";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
 import { isOutboxLate } from "#src/lib/engine";
@@ -278,9 +279,9 @@ export function RunsByApplication({
   }
   return (
     <details className="group rounded-xl border bg-card">
-      <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium pointer-coarse:min-h-11 pointer-coarse:py-3">
+      <Summary className="rounded-xl px-4 py-2.5 text-sm font-medium hover:bg-row-hover pointer-coarse:min-h-11 pointer-coarse:py-3">
         {t("byApplication.title")}
-      </summary>
+      </Summary>
       <div className="overflow-x-auto border-t">
         <table className="w-full text-sm">
           <thead>

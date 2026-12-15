@@ -400,7 +400,9 @@ type Pair = { source: string; target: string };
 /** The title offered for a pair of branches: a promotion's, or none. */
 function titleOf(project: Project, { source, target }: Pair) {
   const promotion = promotionOf(project, source);
-  return promotion?.target === target ? `Promouvoir ${source} vers ${promotion.environment}` : "";
+  return promotion?.target === target
+    ? i18n.t("requests:promotion.open", { source, environment: promotion.environment })
+    : "";
 }
 
 /**

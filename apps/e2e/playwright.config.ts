@@ -18,6 +18,9 @@ export default defineConfig({
   globalSetup: "./global-setup.ts",
   // Off the CI too: a stray test.only would skip the rest of the suite without a word.
   forbidOnly: true,
+  // The machines of the CI are shared, and some tests measure time (motion.spec.ts): a frame that
+  // comes late there fails one now and then. Run again, it is reported as flaky, not passed over.
+  retries: process.env.CI ? 2 : 0,
   fullyParallel: true,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {

@@ -164,6 +164,22 @@ export function exampleOfFields(
   );
 }
 
+/**
+ * `example` holding what `match` asks, as `payload @> match` of Postgres reads it: an object of the
+ * match is filled in, key by key; any other value takes the place of the example's.
+ */
+export function matching(example: unknown, match: unknown): unknown {
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  if (match === undefined) return example;
+  if (!isObject(match)) return match;
+  const filled = isObject(example) ? { ...example } : {};
+  for (const [key, value] of Object.entries(match)) {
+    filled[key] = matching(filled[key], value);
+  }
+  return filled;
+}
+
 function exampleOfField(field: IndexedField, inner: () => unknown): unknown {
   switch (field.type) {
     case "text":

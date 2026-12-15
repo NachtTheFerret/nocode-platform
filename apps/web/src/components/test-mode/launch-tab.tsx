@@ -169,10 +169,6 @@ function RouteAnswer({ answer, before }: { answer: TestAnswer; before: boolean }
 const LAUNCH_FAILED = "Le lancement a échoué.";
 
 /**
- * Sends the JSON typed: the payload of an event, or the input of a run. Until something is typed,
- * the field shows `start`, as it comes, and says where it comes from.
- */
-/**
  * A state kept in `kept` under `key`: what was typed to launch a workflow comes back when it is
  * chosen again. It was lost, the path with its id, at each change of workflow (J40).
  */
@@ -187,7 +183,11 @@ function useKept<T>(kept: Map<string, unknown>, key: string, initial: () => T) {
   return [value, set] as const;
 }
 
-function JsonLaunch({
+/**
+ * Sends the JSON typed: the payload of an event, or the input of a run. Until something is typed,
+ * the field shows `start`, as it comes, and says where it comes from.
+ */
+export function JsonLaunch({
   tested,
   api,
   intro,
@@ -251,6 +251,20 @@ function JsonLaunch({
       <FormError message={launch.failure} />
     </div>
   );
+}
+
+/** Emits an event through an API of the environment tested, remembered as sent by this browser. */
+export async function emit(
+  tested: TestedEnvironment,
+  api: TestedApi,
+  event: string,
+  payload: unknown,
+) {
+  const { id } = await emitTestEvent(tested.projectId, tested.environmentId, api.applicationId, {
+    event,
+    payload,
+  });
+  rememberSent(tested.environmentId, id);
 }
 
 /** A parameter of the path of a route, typed in a field of its own (J34). */
@@ -560,15 +574,7 @@ export function LaunchTab({
           kept={kept}
           keep={`${keep}\u0000event:${event}`}
           action={`Émettre ${event}`}
-          send={async (payload) => {
-            const { id } = await emitTestEvent(
-              tested.projectId,
-              tested.environmentId,
-              workflow.api.applicationId,
-              { event, payload },
-            );
-            rememberSent(tested.environmentId, id);
-          }}
+          send={(payload) => emit(tested, workflow.api, event, payload)}
           onLaunched={onLaunched}
         />
       ) : workflow.trigger.type === "http" ? (

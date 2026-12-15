@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { exampleOf, fieldsOf, typeOf } from "#src/lib/json-schema";
+import { exampleOf, fieldsOf, matching, typeOf } from "#src/lib/json-schema";
 
 const order = {
   type: "object",
@@ -97,5 +97,28 @@ describe("a JSON Schema, read by the console", () => {
     expect(exampleOf({ type: "array", items: { type: "string", format: "uuid" } })).toEqual([
       "00000000-0000-0000-0000-000000000000",
     ]);
+  });
+});
+
+describe("matching", () => {
+  it("puts what a wait asks in the example, key by key, as Postgres reads a match (K24)", () => {
+    const example = {
+      id: "texte",
+      customer: { id: "texte", name: "texte" },
+      lines: [{ sku: "a" }],
+    };
+    expect(
+      matching(example, { customer: { id: "c-1" }, lines: [{ sku: "b" }], paid: null }),
+    ).toEqual({
+      id: "texte",
+      customer: { id: "c-1", name: "texte" },
+      lines: [{ sku: "b" }],
+      paid: null,
+    });
+    expect(matching(example, undefined)).toEqual(example);
+    expect(matching({}, { id: 1 })).toEqual({ id: 1 });
+    expect(matching({ customer: "texte" }, { customer: { id: 1 } })).toEqual({
+      customer: { id: 1 },
+    });
   });
 });

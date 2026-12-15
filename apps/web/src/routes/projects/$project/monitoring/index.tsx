@@ -1,4 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import { useProjectOf } from "#src/components/environment-state";
 import { Loading, MissingProject } from "#src/components/load-state";
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/projects/$project/monitoring/")({
  * Monitoring of the environment of the sidebar, which the page now shows alone.
  */
 function MonitoringOfTheSidebar() {
+  const { t } = useTranslation(["monitoring", "common"]);
   const params = Route.useParams();
   const { projects, project, missing } = useProjectOf(params.project);
   // The environment of the sidebar: the one visited last in this project, else its Dev.
@@ -32,16 +34,19 @@ function MonitoringOfTheSidebar() {
   }
   return (
     <>
-      <PageTitle parts={["Monitoring", project?.name]} />
+      <PageTitle parts={[t("common:nav.monitoring"), project?.name]} />
       <PageHeader
-        crumbs={[projectCrumb(params.project, { project, missing }), { label: "Monitoring" }]}
+        crumbs={[
+          projectCrumb(params.project, { project, missing }),
+          { label: t("common:nav.monitoring") },
+        ]}
       />
       {project ? (
         <PageBody>
-          <Loading>Ouverture du Monitoring…</Loading>
+          <Loading>{t("opening")}</Loading>
         </PageBody>
       ) : (
-        <MissingProject query={projects} heading="Monitoring" />
+        <MissingProject query={projects} heading={t("common:nav.monitoring")} />
       )}
     </>
   );

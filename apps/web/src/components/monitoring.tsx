@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Activity, AppWindow, ChartColumn, CircleX, ScrollText, Server } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRunStats, Environment, Project } from "#src/api/generated/api.schemas";
 import { Logs } from "#src/components/app-logs";
@@ -25,9 +26,10 @@ import { Time } from "#src/components/time";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { ACTIVE, activeFilter } from "#src/components/workflow-view";
+import { i18n } from "#src/i18n/i18n";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { staleHealth, unverified, upOf } from "#src/lib/environment";
-import { countOf, formatCount, ofName } from "#src/lib/format";
+import { formatCount, perLanguage } from "#src/lib/format";
 import { hiddenAmong, NONE_HIDDEN, statsWithout, useHiddenStats } from "#src/lib/hidden-stats";
 import {
   applicationLink,
@@ -42,7 +44,9 @@ import { cn } from "#src/lib/utils";
 /** The statuses of a run not finished, as the overview counts them: a paused one is not finished. */
 const UNFINISHED = ACTIVE;
 
-const percents = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 1 });
+const percents = perLanguage(
+  (language) => new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 }),
+);
 
 /**
  * How an environment is doing (F-monitoring, one environment at a time, the one of the sidebar):
@@ -76,8 +80,9 @@ export function Monitoring({
 
 /** How many processes of an app run, in words. */
 function processes(count: number) {
-  if (count === 0) return "aucune instance en marche";
-  return count === 1 ? "1 instance en marche" : `${count} instances en marche`;
+  return count === 0
+    ? i18n.t("monitoring:applications.noInstance")
+    : i18n.t("monitoring:applications.instances", { count });
 }
 
 /**
@@ -95,34 +100,35 @@ function Applications({
   place: EnvironmentPlace;
   health: ReturnType<typeof useEnvironmentHealth>;
 }) {
+  const { t } = useTranslation(["monitoring", "common"]);
   return (
-    <Panel title="Applications" icon={Server}>
+    <Panel title={t("common:nav.applications")} icon={Server}>
       {project.applications.length === 0 ? (
-        <p className="p-4 text-sm text-muted-foreground">Le projet n'a aucune application.</p>
+        <p className="p-4 text-sm text-muted-foreground">{t("applications.none")}</p>
       ) : health.data ? (
         <>
           <StaleNotice query={health} why={unverified()} className="px-4 pt-3">
             {staleHealth()}
           </StaleNotice>
           <p className="px-4 pt-3 text-xs text-muted-foreground">
-            Vérifiées <Time value={health.data.checkedAt} />.
+            {t("applications.checked")} <Time value={health.data.checkedAt} />.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="border-b">
                 <tr>
                   <th scope="col" className={HEAD}>
-                    Application
+                    {t("applications.application")}
                   </th>
                   {/* Under the name of each application where the panel is narrow. */}
                   <th scope="col" className={cn(HEAD, WIDE)}>
-                    État
+                    {t("common:fields.state")}
                   </th>
                   <th scope="col" className={cn(HEAD, WIDE)}>
-                    Adresse
+                    {t("common:fields.address")}
                   </th>
                   <th scope="col" className={HEAD}>
-                    Détail
+                    {t("common:fields.detail")}
                   </th>
                 </tr>
               </thead>
@@ -144,10 +150,10 @@ function Applications({
                     <Link
                       {...environmentSettingsLink(place)}
                       hash={application.slug}
-                      aria-label={`Ajouter l'adresse ${ofName(application.name)}`}
+                      aria-label={t("applications.addAddressOf", { name: application.name })}
                       className={cn("hit-area whitespace-nowrap", sentenceLink)}
                     >
-                      Ajouter son adresse
+                      {t("applications.addAddress")}
                     </Link>
                   );
                   return (
@@ -191,7 +197,7 @@ function Applications({
                             ) : null
                           ) : state.revision === null ? null : (
                             <>
-                              Révision {state.revision} de l'API d'administration
+                              {t("applications.revision", { revision: state.revision })}
                               {/* The commit it runs, as git abbreviates it; whole on hover. */}
                               {state.commit !== undefined && (
                                 <>
@@ -219,7 +225,7 @@ function Applications({
         </div>
       ) : (
         <div className="p-4">
-          <Loading>Vérification de l'environnement…</Loading>
+          <Loading>{t("common:checkingEnvironment")}</Loading>
         </div>
       )}
     </Panel>
@@ -234,22 +240,23 @@ const WIDE = "hidden @2xl:table-cell";
 
 /** What the runs wait for now: not finished, late, and when the last one failed. */
 function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
+  const { t } = useTranslation("monitoring");
   const unfinished = UNFINISHED.reduce((sum, status) => sum + (up.runs[status] ?? 0), 0);
   // Several statuses are a filter of revision 3 alone: an older project opens on all its runs.
   const filters = up.revision >= 3;
   const late = up.overdue?.runs ?? null;
   return (
-    <Panel title="En ce moment" icon={Activity}>
+    <Panel title={t("now.title")} icon={Activity}>
       <dl className="grid grid-cols-1 gap-4 p-4 text-sm @md:grid-cols-3">
         <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-muted-foreground">Pas finis</dt>
+          <dt className="text-xs text-muted-foreground">{t("now.unfinished")}</dt>
           <dd className="font-mono text-xl font-semibold tabular-nums">
             {unfinished === 0 ? (
               <span className="text-muted-foreground">0</span>
             ) : (
               <Link
                 {...runsLink(place, filters ? { status: activeFilter(up.revision) } : {})}
-                aria-label={`${countOf(unfinished, "run")} pas ${unfinished > 1 ? "finis" : "fini"}`}
+                aria-label={t("now.unfinishedRuns", { count: unfinished })}
                 className={cn("hit-area", textLink)}
               >
                 {formatCount(unfinished)}
@@ -258,13 +265,10 @@ function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
           </dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-muted-foreground">En retard</dt>
+          <dt className="text-xs text-muted-foreground">{t("now.late")}</dt>
           <dd className="font-mono text-xl font-semibold tabular-nums">
             {late === null ? (
-              <span
-                className="text-muted-foreground"
-                title="Inconnu : le projet ne compte pas ses runs en retard"
-              >
+              <span className="text-muted-foreground" title={t("now.lateUnknown")}>
                 —
               </span>
             ) : late === 0 ? (
@@ -272,7 +276,7 @@ function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
             ) : (
               <Link
                 {...workflowsLink(place, { show: "late" })}
-                aria-label={`${countOf(late, "run")} en retard`}
+                aria-label={t("now.lateRuns", { count: late })}
                 className={cn("hit-area", textLink, "text-status-waiting")}
               >
                 {formatCount(late)}
@@ -281,12 +285,12 @@ function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
           </dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-muted-foreground">Dernier échec</dt>
+          <dt className="text-xs text-muted-foreground">{t("now.lastFailure")}</dt>
           <dd className="text-base">
             {up.lastFailedAt ? (
               <Time value={up.lastFailedAt} />
             ) : (
-              <span className="text-muted-foreground">Aucun</span>
+              <span className="text-muted-foreground">{t("now.noFailure")}</span>
             )}
           </dd>
         </div>
@@ -310,6 +314,7 @@ function RunsOfTheDay({
   none: boolean;
   health: ReturnType<typeof useEnvironmentHealth>;
 }) {
+  const { t } = useTranslation(["monitoring", "common"]);
   const counted = up !== undefined && up.revision >= STATS_REVISION;
   const { day, from } = useRunsOfTheDay(place, counted);
   // Its runs without those of the workflows hidden from the statistics (ADR 0022).
@@ -321,38 +326,33 @@ function RunsOfTheDay({
       )
     : [];
   const unavailable = none ? (
-    <p className="p-4 text-sm text-muted-foreground">
-      Aucune API déployée : pas de runs à compter.
-    </p>
+    <p className="p-4 text-sm text-muted-foreground">{t("noApi.runs")}</p>
   ) : !up && health.isError ? (
     // Not checked now: the panel of the applications offers to check again.
     <p className="p-4 text-sm text-muted-foreground">{unverified()}.</p>
   ) : !up && health.data === undefined ? (
     <div className="p-4">
-      <Loading>Vérification de l'environnement…</Loading>
+      <Loading>{t("common:checkingEnvironment")}</Loading>
     </div>
   ) : !up ? (
-    <p className="p-4 text-sm text-muted-foreground">
-      Aucune API ne répond : les runs ne se lisent pas.
-    </p>
+    <p className="p-4 text-sm text-muted-foreground">{t("down.runs")}</p>
   ) : !counted ? (
     <NotCounted revision={up.revision} className="p-4" />
   ) : null;
   return (
     <>
-      <Panel title="Runs par heure, 24 h" icon={ChartColumn}>
+      <Panel title={t("runs.title")} icon={ChartColumn}>
         {unavailable ?? (
           <>
             <StaleNotice query={day} className="px-4 pt-3">
-              Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+              {t("common:stale.runs")}
             </StaleNotice>
-            <PanelQuery query={day} loading="Lecture des runs…" ghost={NO_RUN_STATS}>
+            <PanelQuery query={day} loading={t("common:loading.runs")} ghost={NO_RUN_STATS}>
               {(data) => (
                 <>
                   {left.length > 0 && (
                     <p className="px-4 pt-3 text-xs text-muted-foreground">
-                      Sans {left.join(", ")}, {left.length > 1 ? "masqués" : "masqué"} des
-                      statistiques.
+                      {t("common:statsWithout", { count: left.length, names: left.join(", ") })}
                     </p>
                   )}
                   <LaunchesChart data={statsWithout(data, hidden)} period="24h" />
@@ -362,13 +362,13 @@ function RunsOfTheDay({
           </>
         )}
       </Panel>
-      <Panel title="Échecs par workflow, 24 h" icon={CircleX}>
+      <Panel title={t("failures.title")} icon={CircleX}>
         {unavailable ?? (
           <>
             <StaleNotice query={day} className="px-4 pt-3">
-              Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+              {t("failures.stale")}
             </StaleNotice>
-            <PanelQuery query={day} loading="Lecture des échecs…" ghost={NO_RUN_STATS}>
+            <PanelQuery query={day} loading={t("failures.loading")} ghost={NO_RUN_STATS}>
               {(data) => <FailuresByWorkflow place={place} data={data} from={data.from ?? from} />}
             </PanelQuery>
           </>
@@ -393,6 +393,7 @@ function FailuresByWorkflow({
   /** The start of the window the runs were counted in. */
   from: string;
 }) {
+  const { t } = useTranslation(["monitoring", "common"]);
   const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
   const rows = data.workflows
     .map((workflow) => {
@@ -405,7 +406,7 @@ function FailuresByWorkflow({
     .filter((row) => row.launched > 0)
     .toSorted((a, b) => b.failed - a.failed || b.launched - a.launched);
   if (rows.length === 0) {
-    return <p className="p-4 text-sm text-muted-foreground">Aucun run lancé en 24 h.</p>;
+    return <p className="p-4 text-sm text-muted-foreground">{t("failures.noRun")}</p>;
   }
   return (
     <div className="overflow-x-auto">
@@ -413,16 +414,16 @@ function FailuresByWorkflow({
         <thead className="border-b">
           <tr>
             <th scope="col" className={HEAD}>
-              Workflow
+              {t("common:words.workflow")}
             </th>
             <th scope="col" className={cn(HEAD, "text-right")}>
-              Lancés
+              {t("failures.launched")}
             </th>
             <th scope="col" className={cn(HEAD, "text-right")}>
-              Échoués
+              {t("failures.failed")}
             </th>
             <th scope="col" className={cn(HEAD, "text-right")}>
-              Taux d'échec
+              {t("failures.rate")}
             </th>
           </tr>
         </thead>
@@ -442,7 +443,7 @@ function FailuresByWorkflow({
                 ) : (
                   <Link
                     {...runsLink(place, { workflow: row.slug, status: "failed", since: from })}
-                    aria-label={`${countOf(row.failed, "échec")} de ${row.slug} en 24 h`}
+                    aria-label={t("failures.of", { count: row.failed, workflow: row.slug })}
                     className={cn("hit-area", textLink, "font-medium text-status-failed")}
                   >
                     {formatCount(row.failed)}
@@ -451,7 +452,7 @@ function FailuresByWorkflow({
               </td>
               <td className={cn(CELL, "text-right tabular-nums")}>
                 {/* Of the runs that ended: one still running has not failed yet. */}
-                {row.ended === 0 ? "—" : percents.format(row.failed / row.ended)}
+                {row.ended === 0 ? "—" : percents().format(row.failed / row.ended)}
               </td>
             </tr>
           ))}
@@ -477,6 +478,7 @@ function OfAnApi({
   place: EnvironmentPlace;
   health: ReturnType<typeof useEnvironmentHealth>;
 }) {
+  const { t } = useTranslation(["monitoring", "common"]);
   const apis = project.applications.filter(
     (application) =>
       application.type === "api" &&
@@ -491,40 +493,35 @@ function OfAnApi({
   const readable = state?.state === "up" && measures(state.revision);
 
   /** Why the API gives no measures or no log, or undefined when it gives them. */
-  const unavailable = (what: "ses mesures" | "ses journaux") =>
+  const unavailable = (what: "measures" | "logs") =>
     !api ? (
-      <p className="text-sm text-muted-foreground">
-        Aucune API déployée : {what === "ses mesures" ? "rien à mesurer" : "pas de journaux à lire"}
-        .
-      </p>
+      <p className="text-sm text-muted-foreground">{t(`noApi.${what}`)}</p>
     ) : !state ? (
       health.isError ? (
         <p className="text-sm text-muted-foreground">{unverified()}.</p>
       ) : (
-        <Loading>Vérification de l'API…</Loading>
+        <Loading>{t("checkingApi")}</Loading>
       )
     ) : state.state !== "up" ? (
-      <p className="text-sm text-muted-foreground">
-        {api.name} ne répond pas : {what} ne se lisent pas.
-      </p>
+      <p className="text-sm text-muted-foreground">{t(`down.${what}`, { name: api.name })}</p>
     ) : !readable ? (
       <NotMeasured name={api.name} revision={state.revision} what={what} />
     ) : undefined;
 
-  const performance = unavailable("ses mesures");
-  const log = unavailable("ses journaux");
+  const performance = unavailable("measures");
+  const log = unavailable("logs");
   return (
     <>
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <h2 id={headingId} className="text-base font-semibold">
-            Performances
+            {t("performance.title")}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
             {apis.length > 1 && (
               <>
                 <label htmlFor={selectId} className="text-sm text-muted-foreground">
-                  API
+                  {t("common:words.api")}
                 </label>
                 <Select
                   id={selectId}
@@ -548,7 +545,7 @@ function OfAnApi({
         )}
       </section>
       <Panel
-        title={apis.length > 1 ? `Journaux ${ofName(api!.name)}` : "Journaux"}
+        title={apis.length > 1 ? t("logs.titleOf", { name: api!.name }) : t("logs.title")}
         icon={ScrollText}
       >
         {log ? (

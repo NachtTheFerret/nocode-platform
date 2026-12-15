@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 import { cn } from "#src/lib/utils";
 
 /** The width of a bucket in the drawing, its bar and the gap after it. */
@@ -28,6 +30,7 @@ export function MiniBars({
   label: string;
   className?: string;
 }) {
+  const { t } = useTranslation("common");
   const totals = completed.map((n, index) => n + (failed[index] ?? 0));
   const max = Math.max(1, top ?? 0, ...totals);
   const scale = (n: number) => (n / max) * HEIGHT;
@@ -48,7 +51,10 @@ export function MiniBars({
           // oxlint-disable-next-line react/no-array-index-key -- the buckets are fixed and ordered
           <g key={index}>
             <title>
-              {`${buckets[index] ?? ""} : ${done} ${done > 1 ? "terminés" : "terminé"}, ${lost} ${lost > 1 ? "échoués" : "échoué"}`}
+              {t("labelled", {
+                label: buckets[index] ?? "",
+                text: `${t("runCounts.completed", { count: done })}, ${t("runCounts.failed", { count: lost })}`,
+              })}
             </title>
             {/* A bucket with no run keeps a hairline: the hours are counted, not missing. */}
             <rect x={x} y={HEIGHT - 1} width={BAR} height={1} className="fill-border" />

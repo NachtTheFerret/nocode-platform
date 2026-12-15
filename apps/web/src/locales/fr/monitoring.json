@@ -1,0 +1,146 @@
+{
+  "intro": "Les applications de {{name}}, relues toutes les {{seconds}} secondes, et ses runs des dernières 24 h, chaque minute.",
+  "window": {
+    "names": {
+      "1h": "1 h",
+      "24h": "24 h"
+    },
+    "buckets": {
+      "1h": "Par minute",
+      "24h": "Par heure"
+    },
+    "label": "Période des mesures"
+  },
+  "outdated": {
+    "measures": "{{name}} ne donne pas ses mesures : elle sert la révision {{revision}} de l'API d'administration. Régénérez le projet pour la révision {{needed}}.",
+    "logs": "{{name}} ne donne pas ses journaux : elle sert la révision {{revision}} de l'API d'administration. Régénérez le projet pour la révision {{needed}}."
+  },
+  "noApi": {
+    "measures": "Aucune API déployée : rien à mesurer.",
+    "logs": "Aucune API déployée : pas de journaux à lire.",
+    "runs": "Aucune API déployée : pas de runs à compter."
+  },
+  "down": {
+    "measures": "{{name}} ne répond pas : ses mesures ne se lisent pas.",
+    "logs": "{{name}} ne répond pas : ses journaux ne se lisent pas.",
+    "runs": "Aucune API ne répond : les runs ne se lisent pas."
+  },
+  "applications": {
+    "noInstance": "aucune instance en marche",
+    "instances_one": "{{count, number}} instance en marche",
+    "instances_many": "{{count, number}} instances en marche",
+    "instances_other": "{{count, number}} instances en marche",
+    "revision": "Révision {{revision}} de l'API d'administration",
+    "none": "Le projet n'a aucune application.",
+    "checked": "Vérifiées",
+    "application": "Application",
+    "addAddressOf": "Ajouter l'adresse {{name, of}}",
+    "addAddress": "Ajouter son adresse"
+  },
+  "now": {
+    "unfinishedRuns_one": "{{count, number}} run pas fini",
+    "unfinishedRuns_many": "{{count, number}} runs pas finis",
+    "unfinishedRuns_other": "{{count, number}} runs pas finis",
+    "lateRuns_one": "{{count, number}} run en retard",
+    "lateRuns_many": "{{count, number}} runs en retard",
+    "lateRuns_other": "{{count, number}} runs en retard",
+    "title": "En ce moment",
+    "unfinished": "Pas finis",
+    "late": "En retard",
+    "lateUnknown": "Inconnu : le projet ne compte pas ses runs en retard",
+    "lastFailure": "Dernier échec",
+    "noFailure": "Aucun"
+  },
+  "failures": {
+    "of_one": "{{count, number}} échec de {{workflow}} en 24 h",
+    "of_many": "{{count, number}} échecs de {{workflow}} en 24 h",
+    "of_other": "{{count, number}} échecs de {{workflow}} en 24 h",
+    "title": "Échecs par workflow, 24 h",
+    "stale": "Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
+    "loading": "Lecture des échecs…",
+    "noRun": "Aucun run lancé en 24 h.",
+    "launched": "Lancés",
+    "failed": "Échoués",
+    "rate": "Taux d'échec"
+  },
+  "performance": {
+    "instance": "Instance <code>{{id}}</code>, démarrée <date/>. Les mesures sont gardées en mémoire par l'API : elles repartent de zéro à chaque démarrage.",
+    "memoryTotal": "Totale (RSS)",
+    "memoryHeap": "Tas JavaScript",
+    "notMeasured": "pas mesuré",
+    "noRequest": {
+      "1h": "Aucune requête sur la dernière heure.",
+      "24h": "Aucune requête sur les dernières 24 h."
+    },
+    "requests": {
+      "1h_one": "{{count, number}} requête sur la dernière heure, au plus {{peak}} en une minute",
+      "1h_many": "{{count, number}} requêtes sur la dernière heure, au plus {{peak}} en une minute",
+      "1h_other": "{{count, number}} requêtes sur la dernière heure, au plus {{peak}} en une minute",
+      "24h_one": "{{count, number}} requête sur les dernières 24 h, au plus {{peak}} en une heure",
+      "24h_many": "{{count, number}} requêtes sur les dernières 24 h, au plus {{peak}} en une heure",
+      "24h_other": "{{count, number}} requêtes sur les dernières 24 h, au plus {{peak}} en une heure"
+    },
+    "unmatched": {
+      "1h_one": "{{count, number}} requête sur la dernière heure à une adresse qu'aucune route ne sert.",
+      "1h_many": "{{count, number}} requêtes sur la dernière heure à une adresse qu'aucune route ne sert.",
+      "1h_other": "{{count, number}} requêtes sur la dernière heure à une adresse qu'aucune route ne sert.",
+      "24h_one": "{{count, number}} requête sur les dernières 24 h à une adresse qu'aucune route ne sert.",
+      "24h_many": "{{count, number}} requêtes sur les dernières 24 h à une adresse qu'aucune route ne sert.",
+      "24h_other": "{{count, number}} requêtes sur les dernières 24 h à une adresse qu'aucune route ne sert."
+    },
+    "title": "Performances",
+    "stale": "Les mesures n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+    "loading": "Lecture des mesures…",
+    "memory": "Mémoire",
+    "cpu": "Processeur",
+    "ofACore": "D'un cœur",
+    "eventLoop": "Boucle d'événements",
+    "medianDelay": "Retard médian",
+    "routes": "Routes",
+    "now": "{{title}}, maintenant : {{values}}.",
+    "route": "Route",
+    "requestsColumn": "Requêtes",
+    "clientErrors": "Erreurs du client : requête refusée",
+    "serverErrors": "Erreurs du serveur"
+  },
+  "logs": {
+    "title": "Journaux",
+    "titleOf": "Journaux {{name, of}}",
+    "shown_one": "{{count, number}} ligne, les plus récentes.",
+    "shown_many": "{{count, number}} lignes, les plus récentes.",
+    "shown_other": "{{count, number}} lignes, les plus récentes.",
+    "shownFiltered_one": "{{count, number}} ligne, les plus récentes qui répondent aux filtres.",
+    "shownFiltered_many": "{{count, number}} lignes, les plus récentes qui répondent aux filtres.",
+    "shownFiltered_other": "{{count, number}} lignes, les plus récentes qui répondent aux filtres.",
+    "kept": "L'API garde en mémoire ses dernières lignes, jusqu'à {{lines}} ou {{size}}. Son hébergeur garde toute sa sortie.",
+    "keptSome": "L'API garde en mémoire ses dernières lignes, jusqu'à {{lines}} ou {{size}} : les plus anciennes n'y sont plus. Son hébergeur garde toute sa sortie.",
+    "levels": {
+      "all": "Tous",
+      "debug": "debug et plus",
+      "info": "info et plus",
+      "warn": "warn et plus",
+      "error": "error et plus",
+      "fatal": "fatal"
+    },
+    "level": "Niveau",
+    "search": "Chercher dans les lignes",
+    "request": "Requête {{id}}",
+    "run": "Run {{id}}",
+    "stale": "Le journal n'a pas pu être relu : il est montré tel qu'il était.",
+    "loading": "Lecture du journal…",
+    "removeFilter": "Retirer le filtre {{filter}}",
+    "noMatch": "Aucune ligne ne répond aux filtres.",
+    "empty": "Aucune ligne écrite.",
+    "time": "Heure",
+    "message": "Message",
+    "truncated": "(coupée)",
+    "onlyRequest": "Les lignes de cette requête seulement",
+    "onlyRun": "Les lignes du run {{id}} seulement",
+    "itsLines": "ses lignes"
+  },
+  "runs": {
+    "title": "Runs par heure, 24 h"
+  },
+  "checkingApi": "Vérification de l'API…",
+  "opening": "Ouverture du Monitoring…"
+}

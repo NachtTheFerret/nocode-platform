@@ -35,7 +35,8 @@
   "loading": {
     "projects": "Chargement des projets…",
     "default": "Chargement…",
-    "project": "Chargement du projet…"
+    "project": "Chargement du projet…",
+    "runs": "Lecture des runs…"
   },
   "failed": {
     "projects": "Les projets n'ont pas pu se charger.",
@@ -58,7 +59,10 @@
     "project": "Projet",
     "environment": "Environnement",
     "error": "Erreur",
-    "warning": "Avertissement"
+    "warning": "Avertissement",
+    "workflow": "Workflow",
+    "api": "API",
+    "step": "Étape"
   },
   "technicalDetail": "Détail technique : <code>{{detail}}</code>",
   "copy": {
@@ -72,7 +76,8 @@
   "sortBy": "Trier par {{label}}",
   "stale": {
     "projects": "Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.",
-    "project": "Le projet n'a pas pu être relu : il est montré tel qu'il était."
+    "project": "Le projet n'a pas pu être relu : il est montré tel qu'il était.",
+    "runs": "Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient."
   },
   "fields": {
     "group": "Groupe",
@@ -81,7 +86,10 @@
     "type": "Type",
     "description": "Description",
     "actions": "Actions",
-    "branch": "Branche"
+    "branch": "Branche",
+    "state": "État",
+    "address": "Adresse",
+    "detail": "Détail"
   },
   "groupNamed": "Groupe {{name}}",
   "noGroup": "Sans groupe",
@@ -116,9 +124,46 @@
     "function_other": "{{count, number}} fonctions",
     "environment_one": "{{count, number}} environnement",
     "environment_many": "{{count, number}} environnements",
-    "environment_other": "{{count, number}} environnements"
+    "environment_other": "{{count, number}} environnements",
+    "run_one": "{{count, number}} run",
+    "run_many": "{{count, number}} runs",
+    "run_other": "{{count, number}} runs"
   },
   "yes": "oui",
   "no": "non",
-  "checking": "Vérification…"
+  "checking": "Vérification…",
+  "units": {
+    "bytes": "{{value}} o",
+    "kilobytes": "{{value}} ko",
+    "megabytes": "{{value}} Mo",
+    "percent": "{{value}} %"
+  },
+  "statsWithout_one": "Sans {{names}}, masqué des statistiques.",
+  "statsWithout_many": "Sans {{names}}, masqués des statistiques.",
+  "statsWithout_other": "Sans {{names}}, masqués des statistiques.",
+  "checkingEnvironment": "Vérification de l'environnement…",
+  "clock": {
+    "hour": "{{hour}} h",
+    "minute": "{{hour}} h {{minute}}"
+  },
+  "runCounts": {
+    "completed_one": "{{count, number}} terminé",
+    "completed_many": "{{count, number}} terminés",
+    "completed_other": "{{count, number}} terminés",
+    "failed_one": "{{count, number}} échoué",
+    "failed_many": "{{count, number}} échoués",
+    "failed_other": "{{count, number}} échoués",
+    "cancelled_one": "{{count, number}} annulé",
+    "cancelled_many": "{{count, number}} annulés",
+    "cancelled_other": "{{count, number}} annulés",
+    "unfinished_one": "{{count, number}} en cours",
+    "unfinished_many": "{{count, number}} en cours",
+    "unfinished_other": "{{count, number}} en cours"
+  },
+  "live": {
+    "stop": "Relue toutes les {{seconds}} s : cliquer pour arrêter",
+    "start": "Arrêté : cliquer pour relire toutes les {{seconds}} s",
+    "on": "Direct · {{seconds}} s",
+    "off": "Direct arrêté"
+  }
 }

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
 import { usePlace } from "#src/components/environment-state";
 import { MissingEnvironment } from "#src/components/load-state";
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
  * as the owner asked on 12 December 2026, not the four side by side.
  */
 function MonitoringPage() {
+  const { t } = useTranslation(["monitoring", "common"]);
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -29,11 +31,11 @@ function MonitoringPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Monitoring" },
+    { label: t("common:nav.monitoring") },
   );
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Monitoring";
+    const title = missing ? t("common:missing.environment") : t("common:nav.monitoring");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
@@ -44,14 +46,16 @@ function MonitoringPage() {
   }
   return (
     <>
-      <PageTitle parts={["Monitoring", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.monitoring"), environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-6">
         <div className="flex flex-col gap-1">
-          <PageHeading>Monitoring</PageHeading>
+          <PageHeading>{t("common:nav.monitoring")}</PageHeading>
           <p className="text-sm text-muted-foreground">
-            Les applications de {environment.name}, relues toutes les {POLL_MS.environment / 1000}{" "}
-            secondes, et ses runs des dernières 24 h, chaque minute.
+            {t("intro", {
+              name: environment.name,
+              seconds: POLL_MS.environment / 1000,
+            })}
           </p>
         </div>
         {/* Another environment: nothing of the previous one stays. */}

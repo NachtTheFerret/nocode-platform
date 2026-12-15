@@ -2,6 +2,7 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChartColumn, CircleX, Timer, Turtle } from "lucide-react";
 import { type ReactNode, useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   useListEnvironmentWorkflows,
@@ -26,7 +27,8 @@ import { Time } from "#src/components/time";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink } from "#src/components/ui/text-link";
-import { countOf, formatCount, formatMs } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { formatCount, formatMs } from "#src/lib/format";
 import { hiddenAmong, useHiddenStats } from "#src/lib/hidden-stats";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { environmentQuery, statsQuery } from "#src/lib/polling";
@@ -41,12 +43,12 @@ export const STATS_REVISION = 8;
 /** The rows of a ranking: the slowest steps, the groups of errors. */
 const ROWS = 10;
 
-/** The statuses of the bars, in the order they stack from the axis, with their words. */
+/** The statuses of the bars, in the order they stack from the axis. */
 const LAUNCHES = [
-  { key: "completed", one: "terminé", many: "terminés", color: "completed" },
-  { key: "failed", one: "échoué", many: "échoués", color: "failed" },
-  { key: "cancelled", one: "annulé", many: "annulés", color: "cancelled" },
-  { key: "unfinished", one: "en cours", many: "en cours", color: "running" },
+  { key: "completed", color: "completed" },
+  { key: "failed", color: "failed" },
+  { key: "cancelled", color: "cancelled" },
+  { key: "unfinished", color: "running" },
 ] as const;
 
 /** The lines of the durations, each its dash: told apart without their colour. */
@@ -62,6 +64,7 @@ const PERCENTILES = [
  * count its runs over a window yet says what it serves.
  */
 export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const [period, setPeriod] = useState<StatPeriod>("24h");
   const [workflow, setWorkflow] = useState("");
   const timeZone = usePreference((preferences) => preferences.timeZone);
@@ -98,19 +101,19 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
     <section aria-labelledby="charts" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 id="charts" className="text-base font-semibold">
-          Graphiques
+          {t("charts")}
         </h2>
         {counted && (
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
-              label="Période"
+              label={t("period")}
               size="sm"
               value={period}
-              options={STAT_PERIODS.map((value) => ({ value, label: PERIODS[value].label }))}
+              options={STAT_PERIODS.map((value) => ({ value, label: t(`periods.${value}`) }))}
               onChange={setPeriod}
             />
             <label htmlFor={select} className="text-sm text-muted-foreground">
-              Workflow
+              {t("common:words.workflow")}
             </label>
             <Select
               id={select}
@@ -118,7 +121,7 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
               onChange={(event) => setWorkflow(event.target.value)}
               className="h-7 text-sm"
             >
-              <option value="">tous</option>
+              <option value="">{t("allWorkflows")}</option>
               {(workflows.data?.workflows ?? []).map((each) => (
                 <option key={each.slug} value={each.slug}>
                   {each.slug}
@@ -136,8 +139,8 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
       {counted && left.length > 0 && (
         <p className="text-sm text-muted-foreground">
           {shown.length === 0
-            ? "Tous ses workflows sont masqués des statistiques."
-            : `Sans ${left.join(", ")}, ${left.length > 1 ? "masqués" : "masqué"} des statistiques.`}
+            ? t("allHidden")
+            : t("common:statsWithout", { count: left.length, names: left.join(", ") })}
         </p>
       )}
       {counted && left.length > 0 && shown.length === 0 ? null : counted ? (
@@ -156,10 +159,10 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
 
 /** What a project before revision 8 says in place of its charts: the revision it serves. */
 export function NotCounted({ revision, className }: { revision: number; className?: string }) {
+  const { t } = useTranslation("dashboard");
   return (
     <p className={cn("text-sm text-muted-foreground", className)}>
-      Le projet ne compte pas ses runs dans le temps : il sert la révision {revision} de l'API
-      d'administration. Régénérez-le pour la révision {STATS_REVISION}.
+      {t("notCounted", { revision, needed: STATS_REVISION })}
     </p>
   );
 }
@@ -232,6 +235,7 @@ export const NO_RUN_STATS: AdminRunStats = {
 
 /** « Lancements »: the runs started in each bucket, stacked by how they ended so far. */
 function Launches({ scope, className }: { scope: StatWindow; className?: string }) {
+  const { t } = useTranslation("dashboard");
   const stats = useReadEnvironmentRunStats(
     scope.ids.projectId,
     scope.ids.environmentId,
@@ -239,11 +243,11 @@ function Launches({ scope, className }: { scope: StatWindow; className?: string 
     options(scope.enabled),
   );
   return (
-    <Panel level={3} title="Lancements" icon={ChartColumn} className={className}>
+    <Panel level={3} title={t("launches.title")} icon={ChartColumn} className={className}>
       <StaleNotice query={stats} className="px-4 pt-3">
-        Les lancements n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+        {t("launches.stale")}
       </StaleNotice>
-      <PanelQuery query={stats} loading="Lecture des lancements…" ghost={NO_RUN_STATS}>
+      <PanelQuery query={stats} loading={t("launches.loading")} ghost={NO_RUN_STATS}>
         {(data) => <LaunchesChart data={data} period={scope.period} />}
       </PanelQuery>
     </Panel>
@@ -252,6 +256,7 @@ function Launches({ scope, className }: { scope: StatWindow; className?: string 
 
 /** The launches of a window, with their totals: on the dashboard and on the Monitoring page. */
 export function LaunchesChart({ data, period }: { data: AdminRunStats; period: StatPeriod }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const theme = useChartTheme();
   const labels = useBucketLabels(data);
   const length = data.buckets.length;
@@ -281,10 +286,10 @@ export function LaunchesChart({ data, period }: { data: AdminRunStats; period: S
           const launched = series.reduce((sum, status) => sum + (status.values[index] ?? 0), 0);
           return [
             `<b>${labels[index]}</b>`,
-            countOf(launched, "lancé", "lancés"),
+            t("launches.started", { count: launched }),
             ...series.flatMap((status) => {
               const n = status.values[index] ?? 0;
-              return n === 0 ? [] : [`${formatCount(n)} ${n > 1 ? status.many : status.one}`];
+              return n === 0 ? [] : [t(`common:runCounts.${status.key}`, { count: n })];
             }),
           ].join(" · ");
         },
@@ -299,32 +304,33 @@ export function LaunchesChart({ data, period }: { data: AdminRunStats; period: S
         emphasis: { disabled: true },
       })),
     }),
-    [theme, labels, series],
+    [theme, labels, series, t],
   );
   if (total === 0) {
-    return <Empty>Aucun run lancé sur {PERIODS[period].words}.</Empty>;
+    return <Empty>{t("launches.none", { period: t(`over.${period}`) })}</Empty>;
   }
   const launched = sumPerBucket(
     series.map((status) => status.values),
     length,
   );
   const busiest = labels[launched.indexOf(Math.max(...launched))];
-  const summary = `Lancements sur ${PERIODS[period].words} : ${countOf(total, "run")}, dont ${series
-    .flatMap((status, index) =>
-      totals[index] === 0
-        ? []
-        : [`${formatCount(totals[index]!)} ${totals[index]! > 1 ? status.many : status.one}`],
-    )
-    .join(", ")}. Le plus de lancements : ${busiest}.`;
+  const summary = t("launches.summary", {
+    count: total,
+    period: t(`over.${period}`),
+    statuses: series
+      .flatMap((status, index) =>
+        totals[index] === 0 ? [] : [t(`common:runCounts.${status.key}`, { count: totals[index]! })],
+      )
+      .join(", "),
+    busiest,
+  });
   return (
     <div className="flex flex-col gap-2 p-4">
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {series.map((status, index) =>
           status.key === "cancelled" && totals[index] === 0 ? null : (
             <Key key={status.key} color={theme[status.color]}>
-              <span>
-                {status.key === "unfinished" ? "En cours ou en attente" : capital(status.many)}
-              </span>
+              <span>{t(`launches.legend.${status.key}`)}</span>
               <span className="text-foreground tabular-nums">{formatCount(totals[index]!)}</span>
             </Key>
           ),
@@ -333,10 +339,6 @@ export function LaunchesChart({ data, period }: { data: AdminRunStats; period: S
       <Chart option={option} label={summary} />
     </div>
   );
-}
-
-function capital(word: string) {
-  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 const NO_DURATION_STATS: AdminDurationStats = {
@@ -353,6 +355,7 @@ const NO_DURATION_STATS: AdminDurationStats = {
 
 /** « Durée »: how long the runs started in each bucket lasted, active or in all. */
 function Durations({ scope }: { scope: StatWindow }) {
+  const { t } = useTranslation("dashboard");
   const stats = useReadEnvironmentDurationStats(
     scope.ids.projectId,
     scope.ids.environmentId,
@@ -361,28 +364,24 @@ function Durations({ scope }: { scope: StatWindow }) {
   );
   const [kind, setKind] = useState<"active" | "total">("active");
   return (
-    <Panel level={3} title="Durée" icon={Timer}>
+    <Panel level={3} title={t("durations.title")} icon={Timer}>
       <StaleNotice query={stats} className="px-4 pt-3">
-        Les durées n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+        {t("durations.stale")}
       </StaleNotice>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3">
         <Segmented
-          label="Durée comptée"
+          label={t("durations.counted")}
           size="sm"
           value={kind}
           options={[
-            { value: "active", label: "Active" },
-            { value: "total", label: "Totale" },
+            { value: "active", label: t("durations.active") },
+            { value: "total", label: t("durations.total") },
           ]}
           onChange={setKind}
         />
-        <p className="text-xs text-muted-foreground">
-          {kind === "active"
-            ? "Active : sans les attentes ni les sommeils"
-            : "Totale : du lancement à la fin du run"}
-        </p>
+        <p className="text-xs text-muted-foreground">{t(`durations.hints.${kind}`)}</p>
       </div>
-      <PanelQuery query={stats} loading="Lecture des durées…" ghost={NO_DURATION_STATS}>
+      <PanelQuery query={stats} loading={t("durations.loading")} ghost={NO_DURATION_STATS}>
         {(data) => <DurationsChart data={data} kind={kind} period={scope.period} />}
       </PanelQuery>
     </Panel>
@@ -398,6 +397,7 @@ function DurationsChart({
   kind: "active" | "total";
   period: StatPeriod;
 }) {
+  const { t } = useTranslation("dashboard");
   const theme = useChartTheme();
   const labels = useBucketLabels(data);
   const overall = data.overall[kind];
@@ -414,7 +414,7 @@ function DurationsChart({
           const runs = data.runs[index] ?? 0;
           return [
             `<b>${labels[index]}</b>`,
-            runs === 0 ? "aucun run terminé" : countOf(runs, "run terminé", "runs terminés"),
+            runs === 0 ? t("durations.noneInBucket") : t("durations.runs", { count: runs }),
             ...PERCENTILES.flatMap(({ key }) => {
               const ms = data[kind][key][index];
               return ms === null || ms === undefined ? [] : [`${key} ${formatMs(ms)}`];
@@ -435,10 +435,10 @@ function DurationsChart({
         emphasis: { disabled: true },
       })),
     }),
-    [theme, labels, data, kind],
+    [theme, labels, data, kind, t],
   );
   if (data.overall.runs === 0) {
-    return <Empty>Aucun run terminé sur {PERIODS[period].words}.</Empty>;
+    return <Empty>{t("durations.none", { period: t(`over.${period}`) })}</Empty>;
   }
   const said = PERCENTILES.map(({ key }) => `${key} ${formatMs(overall[key] ?? 0)}`).join(", ");
   return (
@@ -452,13 +452,11 @@ function DurationsChart({
             </span>
           </Key>
         ))}
-        <li className="tabular-nums">
-          {countOf(data.overall.runs, "run terminé", "runs terminés")}
-        </li>
+        <li className="tabular-nums">{t("durations.runs", { count: data.overall.runs })}</li>
       </ul>
       <Chart
         option={option}
-        label={`Durée ${kind === "active" ? "active" : "totale"} des runs terminés sur ${PERIODS[period].words} : ${said}.`}
+        label={t(`durations.summary.${kind}`, { period: t(`over.${period}`), values: said })}
       />
     </div>
   );
@@ -485,6 +483,7 @@ const HEAD = "px-4 py-2 text-left text-xs font-medium text-muted-foreground";
 
 /** « Étapes les plus lentes »: the steps of the code by their 95th percentile. */
 function SlowSteps({ scope }: { scope: StatWindow }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const { bucket: _, ...params } = scope.params;
   const stats = useReadEnvironmentStepStats(
     scope.ids.projectId,
@@ -493,15 +492,15 @@ function SlowSteps({ scope }: { scope: StatWindow }) {
     options(scope.enabled),
   );
   return (
-    <Panel level={3} title="Étapes les plus lentes" icon={Turtle}>
+    <Panel level={3} title={t("steps.title")} icon={Turtle}>
       <StaleNotice query={stats} className="px-4 pt-3">
-        Les étapes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+        {t("steps.stale")}
       </StaleNotice>
-      <PanelQuery query={stats} loading="Lecture des étapes…" ghost={NO_STEP_STATS}>
+      <PanelQuery query={stats} loading={t("steps.loading")} ghost={NO_STEP_STATS}>
         {(data) =>
           data.steps.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              Aucune étape de code n'a tourné sur {PERIODS[scope.period].words}.
+              {t("steps.none", { period: t(`over.${scope.period}`) })}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -509,16 +508,16 @@ function SlowSteps({ scope }: { scope: StatWindow }) {
                 <thead className="border-b">
                   <tr>
                     <th scope="col" className={HEAD}>
-                      Étape
+                      {t("common:words.step")}
                     </th>
                     <th scope="col" className={HEAD}>
-                      Workflow
+                      {t("common:words.workflow")}
                     </th>
                     <th scope="col" className={cn(HEAD, "text-right")}>
                       p95
                     </th>
                     <th scope="col" className={cn(HEAD, "text-right")}>
-                      Runs
+                      {t("common:nav.runs")}
                     </th>
                   </tr>
                 </thead>
@@ -576,24 +575,15 @@ const NO_ERROR_STATS: AdminErrorStats = {
   })),
 };
 
-/** How the curve of a group of errors names its buckets, by their size. */
-const PER_BUCKET = {
-  "5m": { column: "Par 5 min", at: "à" },
-  "1h": { column: "Par heure", at: "à" },
-  "1d": { column: "Par jour", at: "le" },
-} as const;
-
 /** The sentence of a curve: its bucket with the most failures, « Par heure, le plus à 14 h : 5 ». */
-function peakOf(
-  series: number[],
-  labels: string[],
-  per: (typeof PER_BUCKET)[keyof typeof PER_BUCKET],
-) {
+function peakOf(series: number[], labels: string[], bucket: StatWindow["params"]["bucket"]) {
   const max = Math.max(0, ...series);
-  if (max === 0) {
-    return `${per.column}, aucun échec`;
-  }
-  return `${per.column}, le plus ${per.at} ${labels[series.indexOf(max)]} : ${formatCount(max)}`;
+  return max === 0
+    ? i18n.t(`dashboard:errors.noPeak.${bucket}`)
+    : i18n.t(`dashboard:errors.peak.${bucket}`, {
+        at: labels[series.indexOf(max)],
+        runs: formatCount(max),
+      });
 }
 
 /**
@@ -602,6 +592,7 @@ function peakOf(
  * takes the place of the last failed runs, which listed the same failure ten times.
  */
 function Errors({ scope, className }: { scope: StatWindow; className?: string }) {
+  const { t } = useTranslation(["dashboard", "common"]);
   const stats = useReadEnvironmentErrorStats(
     scope.ids.projectId,
     scope.ids.environmentId,
@@ -609,53 +600,53 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
     options(scope.enabled),
   );
   const labels = useBucketLabels(stats.data);
-  const per = PER_BUCKET[PERIODS[scope.period].bucket];
+  const { bucket } = PERIODS[scope.period];
   // One scale for every curve of the table: the groups compare by their height.
   const top = Math.max(0, ...(stats.data?.errors.flatMap((error) => error.series) ?? []));
   return (
-    <Panel level={3} title="Erreurs regroupées" icon={CircleX} className={className}>
+    <Panel level={3} title={t("errors.title")} icon={CircleX} className={className}>
       <StaleNotice query={stats} className="px-4 pt-3">
-        Les erreurs n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+        {t("errors.stale")}
       </StaleNotice>
-      <PanelQuery query={stats} loading="Lecture des erreurs…" ghost={NO_ERROR_STATS}>
+      <PanelQuery query={stats} loading={t("errors.loading")} ghost={NO_ERROR_STATS}>
         {(data) =>
           data.errors.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              Aucun run échoué sur {PERIODS[scope.period].words}.
+              {t("errors.none", { period: t(`over.${scope.period}`) })}
             </p>
           ) : (
             <>
               <p className="px-4 pt-3 text-xs text-muted-foreground">
-                {countOf(data.failed, "run échoué", "runs échoués")} en{" "}
-                {countOf(data.groups, "groupe")}
-                {data.groups > data.errors.length &&
-                  ` : les ${formatCount(data.errors.length)} plus nombreux`}
-                .
+                {t(data.groups > data.errors.length ? "errors.countCut" : "errors.count", {
+                  runs: t("errors.runs", { count: data.failed }),
+                  groups: t("errors.groups", { count: data.groups }),
+                  count: data.errors.length,
+                })}
               </p>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b">
                     <tr>
                       <th scope="col" className={HEAD}>
-                        Message
+                        {t("errors.message")}
                       </th>
                       <th scope="col" className={HEAD}>
-                        Workflow
+                        {t("common:words.workflow")}
                       </th>
                       <th scope="col" className={HEAD}>
-                        Étape
+                        {t("common:words.step")}
                       </th>
                       <th scope="col" className={cn(HEAD, "text-right")}>
-                        Nombre
+                        {t("errors.number")}
                       </th>
                       <th scope="col" className={HEAD}>
-                        {per.column}
+                        {t(`errors.perBucket.${bucket}`)}
                       </th>
                       <th scope="col" className={HEAD}>
-                        Dernière
+                        {t("errors.last")}
                       </th>
                       <th scope="col" className={HEAD}>
-                        <span className="sr-only">Runs</span>
+                        <span className="sr-only">{t("common:nav.runs")}</span>
                       </th>
                     </tr>
                   </thead>
@@ -665,7 +656,7 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                         <th
                           scope="row"
                           className={cn(CELL, "max-w-80 truncate font-normal")}
-                          title={`${error.name} : ${error.message}`}
+                          title={t("common:labelled", { label: error.name, text: error.message })}
                         >
                           {error.message}
                         </th>
@@ -692,7 +683,7 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                           <Sparkline
                             values={error.series}
                             max={top}
-                            label={peakOf(error.series, labels, per)}
+                            label={peakOf(error.series, labels, bucket)}
                           />
                         </td>
                         <td className={cn(CELL, "text-muted-foreground")}>
@@ -709,7 +700,7 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                             })}
                             className={cn("hit-area text-sm", sentenceLink)}
                           >
-                            Voir ces runs
+                            {t("errors.seeRuns")}
                           </Link>
                         </td>
                       </tr>

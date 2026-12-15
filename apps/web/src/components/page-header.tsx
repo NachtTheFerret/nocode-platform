@@ -144,7 +144,7 @@ export function PageHeader({
             last pixels of the button before it. */}
         {trail && (
           <nav
-            aria-label="Fil d'Ariane"
+            aria-label={t("breadcrumb")}
             className="min-w-0 flex-1 max-md:pointer-coarse:not-supports-[width:calc-size(auto,size)]:ml-[calc(11px-0.5rem)]"
           >
             <ol className="flex min-w-0 items-center gap-1 text-sm">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { indexProject, oldVersionsUsing, versionsSaid } from "./index";
+import { indexProject, oldVersionsUsing } from "./index";
 
 // Step 9 of the conception: a column an old version of a workflow still uses, removed from its
 // table, would fail the runs left on that version.
@@ -66,7 +66,7 @@ describe("a column an old version of a workflow uses", () => {
         severity: "error",
         path: KEPT,
         message:
-          "La colonne label_url de orders n'existe plus, et la version 1 de ship-order l'utilise encore : ses runs pas finis échoueraient à cette étape. Remettez la colonne, ou retirez la version 1 quand plus aucun run ne l'utilise.",
+          "The column label_url of orders no longer exists, and version 1 of ship-order still uses it: its unfinished runs would fail at that step. Put the column back, or retire version 1 once no run uses it.",
       }),
     ]);
   });
@@ -93,13 +93,5 @@ describe("a column an old version of a workflow uses", () => {
       { slug: "ship-order", version: 1, path: KEPT },
     ]);
     expect(oldVersionsUsing(elements, "orders", "status")).toEqual([]);
-    expect(versionsSaid([{ slug: "a", version: 1 }])).toBe("la version 1 de a");
-    expect(
-      versionsSaid([
-        { slug: "a", version: 1 },
-        { slug: "a", version: 2 },
-        { slug: "b", version: 4 },
-      ]),
-    ).toBe("la version 1 de a, la version 2 de a et la version 4 de b");
   });
 });

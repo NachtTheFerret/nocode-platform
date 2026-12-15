@@ -94,7 +94,7 @@ describe("a route another takes", () => {
         severity: "error",
         path: ORDERS,
         message:
-          "La route GET /orders/export ne reçoit jamais de requête : GET /orders/:id, déclarée avant elle dans ce contrôleur, les prend toutes. Déclarez GET /orders/export avant elle.",
+          "The route GET /orders/export never receives a request: GET /orders/:id, declared before it in this controller, takes them all. Declare GET /orders/export before it.",
       },
     ]);
 
@@ -150,7 +150,7 @@ describe("a route another takes", () => {
         severity: "error",
         path: ORDERS,
         message:
-          "La route POST /orders/:orderId/lines ne reçoit jamais de requête : POST /orders/:id/lines, déclarée avant elle dans ce contrôleur, est la même route, le nom d'un paramètre ne comptant pas. Donnez-lui un autre chemin.",
+          "The route POST /orders/:orderId/lines never receives a request: POST /orders/:id/lines, declared before it in this controller, is the same route, as the name of a parameter does not count. Give it another path.",
       },
     ]);
   });

@@ -1,3 +1,5 @@
+import { said } from "@repo/element-index/say";
+
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -275,7 +277,10 @@ describe("the page of a workflow", () => {
               version: 2,
               commit: "abc1234".padEnd(40, "0"),
               at: "2026-12-14T10:00:00.000Z",
-              reasons: ["étape label supprimée", "étape notify supprimée"],
+              reasons: [
+                said("change.step.removed", { name: "label" }),
+                said("change.step.removed", { name: "notify" }),
+              ],
             },
             {
               version: 1,

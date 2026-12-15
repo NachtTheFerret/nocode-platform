@@ -123,7 +123,6 @@ export {
   type OldVersionUse,
   oldVersionUses,
   oldVersionsUsing,
-  versionsSaid,
 } from "./old-versions";
 export {
   combine,
@@ -148,3 +147,4 @@ export { UNIQUE_TYPES } from "./schema-fields";
 export { namesAt, toolNames } from "./scope";
 export type * from "./types";
 export { walkOutline } from "./workflow";
+export { inEnglish, say, type Said, type SayKey, type SayValues, speakWith } from "./say";

@@ -4,6 +4,7 @@ import { setProperty } from "./edit-options";
 import { quoted, refuse, type Writer } from "./edit-writer";
 import { importsOf, settingOf, workflowsIn } from "./read-file";
 import { eventNamer, type KnownElement, resolveWorkflow } from "./resolve";
+import { say } from "./say";
 import { children, sourceOf } from "./syntax";
 import type { IndexedWorkflow } from "./types";
 import { eventNamed } from "./workflow";
@@ -66,9 +67,7 @@ export function declareEvent(
         declaredList(writer, object, field, () => undefined)
       : undefined;
   if (object === undefined || declared === undefined) {
-    refuse(
-      `Ce que ce workflow déclare dans ${field} est écrit en code : ajoutez-y ${event} dans la vue Code.`,
-    );
+    refuse(say("workflow.declaredInCode", { list: field, event }));
   }
   const items = [...declared.map((item) => item.text), quoted(event)];
   setProperty(writer, object, field, `[${items.join(", ")}]`, keep);

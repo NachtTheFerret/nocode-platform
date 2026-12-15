@@ -4,6 +4,7 @@ import { setProperty } from "./edit-options";
 import { constrainField, constraintsOf, fieldAt, leadOf } from "./edit-schema";
 import { IDENTIFIER, quoted, refuse, same, type Writer, written } from "./edit-writer";
 import { constants, settingOf } from "./read-file";
+import { say } from "./say";
 import {
   apply,
   chainOf,
@@ -136,8 +137,8 @@ const DEFAULTS = new Set(["default", "prefault", "catch"]);
 const DOCUMENTS = new Set(["describe", "meta"]);
 const OBJECTS = new Set(["object", "strictObject", "looseObject"]);
 
-const IN_CODE = "Ce champ s'écrit en code : il se change dans la vue Code.";
-const HAS_DEFAULT = "Ce champ a une valeur par défaut : il se change dans la vue Code.";
+const IN_CODE = () => say("field.inCode");
+const HAS_DEFAULT = () => say("field.hasDefault");
 
 export function editField(writer: Writer, edit: FieldEdit) {
   switch (edit.kind) {
@@ -182,20 +183,20 @@ function propertyOf(writer: Writer, field: FieldAt) {
     !entry ||
     !["PropertyDefinition", "String", "Number"].includes(key.name)
   ) {
-    return refuse(IN_CODE);
+    return refuse(IN_CODE());
   }
   return { property, object, key, name: entry.key };
 }
 
 /** A name a field can take in `object`: one it has not, which keeps the object an object. */
 function checkFieldName(name: string, object: SyntaxNode, source: Source, except?: SyntaxNode) {
-  if (name.trim() === "") refuse("Un champ a un nom.");
-  if (name !== name.trim()) refuse("Un nom de champ ne commence ni ne finit par une espace.");
+  if (name.trim() === "") refuse(say("field.noName"));
+  if (name !== name.trim()) refuse(say("field.nameSpaces"));
   // `{ __proto__: … }` gives the object its prototype: no field of that name.
-  if (name === "__proto__") refuse("« __proto__ » ne nomme pas un champ.");
+  if (name === "__proto__") refuse(say("field.proto"));
   for (const property of object.getChildren("Property")) {
     if (except && same(property, except)) continue;
-    if (source.entry(property)?.key === name) refuse(`Ce schéma a déjà un champ ${name}.`);
+    if (source.entry(property)?.key === name) refuse(say("field.exists", { name }));
   }
 }
 
@@ -217,9 +218,9 @@ function removeField(writer: Writer, field: FieldAt) {
 /**
  * The object literal of the schema a field is added to, and its zod: the second argument of
  * `defineEvent`, or the `input` of a workflow's settings, in place or in a constant of the file.
- * Refused when it is not read field by field: `added` are what would be added to it.
+ * Refused when it is not read field by field: `part` is what would be added to it.
  */
-function schemaOf(writer: Writer, to: SchemaOwner, added = "ses champs") {
+function schemaOf(writer: Writer, to: SchemaOwner, part: "fields" | "rules" = "fields") {
   const { source } = writer;
   let schema: SyntaxNode | null | undefined;
   if ("event" in to) {
@@ -228,11 +229,10 @@ function schemaOf(writer: Writer, to: SchemaOwner, added = "ses champs") {
         value.name === "CallExpression" &&
         source.path(calleeOf(value))?.join(".") === "defineEvent",
     );
-    const event = events[to.event] ?? refuse("Cet événement n'est plus dans le code.");
+    const event = events[to.event] ?? refuse(say("event.gone"));
     schema = argumentsOf(event.value)[1];
   } else {
-    const workflow =
-      writer.workflows[to.workflow] ?? refuse("Ce workflow n'est plus dans le code.");
+    const workflow = writer.workflows[to.workflow] ?? refuse(say("workflow.gone"));
     const input = settingOf(source, workflow.object, "input");
     schema =
       input?.name === "VariableName"
@@ -242,7 +242,7 @@ function schemaOf(writer: Writer, to: SchemaOwner, added = "ses champs") {
   const chain = schema && chainOf(schema, source);
   const object = chain?.args[0];
   if (!schema || !chain || !shapeOf(schema, source) || !OBJECTS.has(chain.head) || !object) {
-    refuse(`Ce schéma ne se lit pas champ par champ : ${added} s'ajoutent dans la vue Code.`);
+    refuse(part === "rules" ? say("schema.rulesInCode") : say("schema.fieldsInCode"));
   }
   return { object, chain };
 }
@@ -251,7 +251,7 @@ function addField(writer: Writer, to: SchemaOwner, name: string) {
   const { object } = schemaOf(writer, to);
   // The namespace the schema is written with: `z.object` gives `z.string()`.
   const call = object.parent?.parent;
-  const zod = (call && writer.source.path(calleeOf(call))?.[0]) ?? refuse(IN_CODE);
+  const zod = (call && writer.source.path(calleeOf(call))?.[0]) ?? refuse(IN_CODE());
   insertField(writer, object, zod, name);
 }
 
@@ -266,11 +266,9 @@ function addFieldIn(writer: Writer, field: FieldAt, name: string) {
     !OBJECTS.has(value.chain.head) ||
     object?.name !== "ObjectExpression"
   ) {
-    refuse(
-      "Ce champ n'est pas un objet lu champ par champ : ses champs s'ajoutent dans la vue Code.",
-    );
+    refuse(say("field.notObject"));
   }
-  const zod = writer.source.path(value.chain.callee)?.[0] ?? refuse(IN_CODE);
+  const zod = writer.source.path(value.chain.callee)?.[0] ?? refuse(IN_CODE());
   insertField(writer, object, zod, name);
 }
 
@@ -309,9 +307,9 @@ function anatomyOf(writer: Writer, field: FieldAt): Anatomy {
   const node = fieldAt(source, field.at, field.code);
   const read = readOf(node, source);
   const chain = chainOf(node, source);
-  if (!read || !chain || read.type === "code") return refuse(IN_CODE);
+  if (!read || !chain || read.type === "code") return refuse(IN_CODE());
   if (chain.head === "optional") {
-    refuse("Ce champ est écrit z.optional(…) : il se change dans la vue Code.");
+    refuse(say("field.optionalCall"));
   }
   let start = chain.methods.length;
   while (start > 0 && TAIL.has(chain.methods[start - 1]?.name ?? "")) start -= 1;
@@ -322,7 +320,7 @@ function anatomyOf(writer: Writer, field: FieldAt): Anatomy {
     // `z.array(z.string().min(3)).min(1)`: what it holds is the argument.
     const element = chain.args[0];
     const inner = element && chainOf(element, source);
-    if (!element || !inner) return refuse(IN_CODE);
+    if (!element || !inner) return refuse(IN_CODE());
     return {
       read,
       chain,
@@ -337,7 +335,7 @@ function anatomyOf(writer: Writer, field: FieldAt): Anatomy {
     // `z.string().min(3).array().min(1)`: what it holds is before `.array()`.
     const index = body.findIndex((method) => method.name === "array");
     const array = body[index];
-    if (!array) return refuse(IN_CODE);
+    if (!array) return refuse(IN_CODE());
     return {
       read,
       chain,
@@ -376,7 +374,7 @@ export function ruleSpot(writer: Writer, on: FieldAt | SchemaOwner) {
     ({ tail, end } = anatomy);
     methods = anatomy.chain.methods;
   } else {
-    const { chain } = schemaOf(writer, on, "ses règles");
+    const { chain } = schemaOf(writer, on, "rules");
     methods = chain.methods;
     let start = methods.length;
     while (start > 0 && TAIL.has(methods[start - 1]?.name ?? "")) start -= 1;
@@ -397,9 +395,9 @@ function hasRules(methods: readonly Method[], type: Read["type"], items: boolean
 }
 
 function checkValues(values: readonly string[] | undefined): asserts values is string[] {
-  if (!values || values.length === 0) refuse("Une liste de valeurs en a au moins une.");
-  if (values.some((value) => value === "")) refuse("Une valeur de la liste n'est pas vide.");
-  if (new Set(values).size !== values.length) refuse("Chaque valeur de la liste est unique.");
+  if (!values || values.length === 0) refuse(say("choices.none"));
+  if (values.some((value) => value === "")) refuse(say("choices.empty"));
+  if (new Set(values).size !== values.length) refuse(say("choices.twice"));
 }
 
 /**
@@ -413,7 +411,7 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
   const { read, value, list, tail } = anatomyOf(writer, field);
   // Its fields would go with it: an object changes its type here only while it has none.
   if (read.type === "object" && type !== "object" && read.fields?.length !== 0) {
-    refuse("Ce champ est un objet : son type se change dans la vue Code.");
+    refuse(say("field.objectType"));
   }
   // A day is a text in that format to the reader, and a date to the table; `z.date()` is
   // written again as one.
@@ -433,16 +431,16 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
   const callee = value.chain.callee;
   const path = source.path(callee) ?? [];
   if (path.includes("coerce")) {
-    refuse("Ce champ est écrit z.coerce : son type se change dans la vue Code.");
+    refuse(say("field.coerceType"));
   }
   // Code written for the old type: the new one may not take it, and the tool would not know.
   if (
     hasRules(value.chain.methods, read.type, false, source) ||
     (list && hasRules(list.methods, read.type, true, source))
   ) {
-    refuse("Ce champ a des règles en code : son type se change dans la vue Code.");
+    refuse(say("field.rulesType"));
   }
-  if (tail.some((method) => DEFAULTS.has(method.name))) refuse(HAS_DEFAULT);
+  if (tail.some((method) => DEFAULTS.has(method.name))) refuse(HAS_DEFAULT());
   const args =
     type === "enum" && values
       ? `[${values.map(quoted).join(", ")}]`
@@ -471,15 +469,15 @@ function setArray(writer: Writer, field: FieldAt, array: boolean) {
   const { read, chain, value, list, tail, end } = anatomyOf(writer, field);
   if ((read.array === true) === array) return;
   // A default is a list, or not: the other would not do.
-  if (tail.some((method) => DEFAULTS.has(method.name))) refuse(HAS_DEFAULT);
+  if (tail.some((method) => DEFAULTS.has(method.name))) refuse(HAS_DEFAULT());
   if (array) {
     const near = tail[0] ?? chain.methods.at(-1);
     writer.change(end, end, `${near ? leadOf(near, source) : ""}.array()`);
     return;
   }
-  if (!list) return refuse(IN_CODE);
+  if (!list) return refuse(IN_CODE());
   if (hasRules(list.methods, read.type, true, source)) {
-    refuse("Ce tableau a des règles en code : il se change dans la vue Code.");
+    refuse(say("field.arrayRules"));
   }
   writer.change(list.from, list.to, list.wraps ? source.text.slice(value.from, value.to) : "");
 }
@@ -501,10 +499,10 @@ function setOptional(writer: Writer, field: FieldAt, optional: boolean) {
     return;
   }
   if (read.defaultCode !== undefined) {
-    refuse("Ce champ a une valeur par défaut : il reste facultatif tant qu'elle est là.");
+    refuse(say("field.defaultOptional"));
   }
   const optionals = own.filter((method) => method.name === "optional");
-  if (optionals.length === 0) refuse(IN_CODE);
+  if (optionals.length === 0) refuse(IN_CODE());
   for (const method of optionals) writer.change(method.from, method.to, "");
 }
 
@@ -525,7 +523,7 @@ function describeField(writer: Writer, field: FieldAt, description: string) {
     methods.some((method) => method.name === "meta") ||
     describes.some((method) => source.string(method.args[0]) === undefined)
   ) {
-    refuse("Sa documentation est écrite en code : elle se change dans la vue Code.");
+    refuse(say("field.documentationInCode"));
   }
   const last = describes.at(-1);
   if (text === "") {

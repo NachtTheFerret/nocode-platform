@@ -4,6 +4,7 @@ import { checkClass, checkDefinedRun } from "./checks";
 import { decidedWrites } from "./decided-writes";
 import { runFollows } from "./event-schema";
 import { CONTROLLER_FILE, readRoutes } from "./routes";
+import { said } from "./say";
 import { shapeOf } from "./schema-fields";
 import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
 import { constraintsOfColumn, readChecks } from "./table-checks";
@@ -256,8 +257,7 @@ function workflowFrom(
     problems.push({
       severity: "error",
       code: "slug-not-literal",
-      message:
-        "Le slug d'un workflow s'écrit tel quel, entre guillemets : l'outil ne le lit pas autrement.",
+      ...said("problem.slug"),
       path,
       at: source.at(found.settingsAt),
     });
@@ -297,10 +297,7 @@ function workflowFrom(
       problems.push({
         severity: "error",
         code: "wait-in-http",
-        message:
-          node.kind === "sleep"
-            ? "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause (sleep). Faites-la dans un workflow déclenché par un événement."
-            : "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement (waitFor). Attendez-le dans un workflow déclenché par un événement.",
+        ...said(node.kind === "sleep" ? "problem.httpSleep" : "problem.httpWait"),
         path,
         at: node.at,
       });
@@ -311,7 +308,7 @@ function workflowFrom(
       problems.push({
         severity: "warning",
         code: "undo-in-http",
-        message: `Un workflow HTTP s'exécute sans durabilité : si son processus s'arrête pendant qu'il défait ${node.key}, ce qui restait à défaire est perdu.`,
+        ...said("problem.httpUndo", { step: node.key }),
         path,
         at: node.at,
       });
@@ -435,7 +432,7 @@ export function workflowsIn(
     const run = runMethod(declared.body, source);
     const klass = classInfoOf(declared.body, source, imports);
     if (checked) {
-      checkClass(declared.name ?? "Cette classe", declared.body, run, {
+      checkClass(declared.name ?? "class", declared.body, run, {
         path,
         source,
         imports,
@@ -519,8 +516,7 @@ function readWorkflows(
     problems.push({
       severity: "warning",
       code: "no-workflow",
-      message:
-        "Ce fichier .workflow.ts ne déclare aucun workflow : ni classe @Workflow, ni defineWorkflow.",
+      ...said("problem.noWorkflow"),
       path,
     });
   }
@@ -542,8 +538,7 @@ function readEvents(path: string, source: Source, problems: Problem[]) {
       problems.push({
         severity: "error",
         code: "event-name-not-literal",
-        message:
-          "Le nom d'un événement s'écrit tel quel, entre guillemets : l'outil ne le lit pas autrement.",
+        ...said("problem.eventName"),
         path,
         at: source.at(value),
       });
@@ -566,7 +561,7 @@ function readEvents(path: string, source: Source, problems: Problem[]) {
     problems.push({
       severity: "warning",
       code: "no-event",
-      message: "Ce fichier .event.ts ne déclare aucun événement (defineEvent).",
+      ...said("problem.noEvent"),
       path,
     });
   }
@@ -712,7 +707,7 @@ function readTables(path: string, source: Source, problems: Problem[]) {
     problems.push({
       severity: "warning",
       code: "no-table",
-      message: "Ce fichier .table.ts ne déclare aucune table.",
+      ...said("problem.noTable"),
       path,
     });
   }
@@ -730,7 +725,7 @@ function readFunctions(
     const decorator = decoratorSettings(declared.decorators, "WorkflowFunction", source);
     if (!decorator) return [];
     const klass = classInfoOf(declared.body, source, imports);
-    checkClass(declared.name ?? "Cette fonction", declared.body, undefined, {
+    checkClass(declared.name ?? "class", declared.body, undefined, {
       path,
       source,
       imports,

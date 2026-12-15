@@ -219,11 +219,11 @@ describe("changing a rule in code", () => {
       'z.object({ name: z.string().trim(), day: z.iso.date().refine(isWorkday, { message: "Ouvré" }), n: z.int().superRefine(check) })';
     for (const check of ["isWorkday)", "", "a; b"]) {
       expect(change(schema, "day", 0, { kind: "rule-check", check })).toEqual({
-        refused: "Cette règle ne se lit pas comme une expression.",
+        refused: "This rule: the expression cannot be read.",
       });
     }
     expect(add(schema, "day", "isWorkday)")).toEqual({
-      refused: "Cette règle ne se lit pas comme une expression.",
+      refused: "This rule: the expression cannot be read.",
     });
     for (const edit of [
       { kind: "rule-check", check: "isName" },
@@ -231,14 +231,14 @@ describe("changing a rule in code", () => {
       { kind: "rule-remove" },
     ] as const) {
       expect(change(schema, "name", 0, edit)).toEqual({
-        refused: "Cette règle change la valeur : elle se change dans la vue Code.",
+        refused: "This rule changes the value: it is changed in the Code view.",
       });
     }
     expect(change(schema, "day", 0, { kind: "rule-message", message: "Ouvert" })).toEqual({
-      refused: "Son message est écrit en code : il se change dans la vue Code.",
+      refused: "Its message is written in code: it is changed in the Code view.",
     });
     expect(change(schema, "n", 0, { kind: "rule-message", message: "Pair" })).toEqual({
-      refused: "Un .superRefine dit ses messages dans son code : il se change dans la vue Code.",
+      refused: "A .superRefine gives its messages in its code: it is changed in the Code view.",
     });
   });
 
@@ -249,9 +249,9 @@ describe("changing a rule in code", () => {
     const moved = text.replace("z.object({ day", "z.object({  day");
     expect(
       editWorkflow(EVENT, moved, { kind: "rule-remove", at: rule.at.from, code: rule.code }),
-    ).toEqual({ refused: "Cette règle n'est plus dans le code : elle a changé depuis." });
+    ).toEqual({ refused: "This rule is no longer in the code: it has changed since." });
     expect(add("z.object({ n: z.union([z.int(), z.string()]) })", "n", "isSmall")).toEqual({
-      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+      refused: "This field is written in code: it is changed in the Code view.",
     });
     expect(
       edited(eventOf("z.object({ ...base.shape, n: z.int() })"), {
@@ -261,7 +261,7 @@ describe("changing a rule in code", () => {
         message: "",
       }),
     ).toEqual({
-      refused: "Ce schéma ne se lit pas champ par champ : ses règles s'ajoutent dans la vue Code.",
+      refused: "This schema is not read field by field: its rules are added in the Code view.",
     });
   });
 });

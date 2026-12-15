@@ -146,6 +146,7 @@ import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { versionsHelpLink } from "#src/lib/links";
 import { partAtLine } from "#src/lib/part-at";
 import { setPreferences, usePreference } from "#src/lib/preferences";
+import { saidText } from "#src/lib/said";
 import { TAB_ID } from "#src/lib/tab-id";
 import { useNow } from "#src/lib/time";
 import { wordsOf } from "#src/lib/type-words";
@@ -1845,12 +1846,12 @@ export function FilePane({
         conflicted && <Notice key="conflicts">{t("file.conflicts")}</Notice>
       )}
       {elementFile?.problems.map((problem) => (
-        <Notice key={`${problem.code}:${problem.at?.from ?? 0}`}>{problem.message}</Notice>
+        <Notice key={`${problem.code}:${problem.at?.from ?? 0}`}>{saidText(problem)}</Notice>
       ))}
       {gaps.map(({ problem, missing }) => (
         <Notice key={problem.message}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>{problem.message}</span>
+            <span>{saidText(problem)}</span>
             {/* `defineWorkflow` takes no list of events to write it in. */}
             {missing && workflow?.kind === "workflow" && workflow.form !== "define" && (
               <Button
@@ -1868,7 +1869,7 @@ export function FilePane({
       {turns.map((problem) => (
         <Notice key={problem.message}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>{problem.message}</span>
+            <span>{saidText(problem)}</span>
             {tab !== "settings" && (
               <Button variant="outline" size="xs" onClick={() => showTab("settings")}>
                 {t("workflows:oneAtATime.open")}
@@ -1878,7 +1879,7 @@ export function FilePane({
         </Notice>
       ))}
       {ofProject.map((problem) => (
-        <Notice key={problem.message}>{problem.message}</Notice>
+        <Notice key={problem.message}>{saidText(problem)}</Notice>
       ))}
       {keptVersion !== undefined && (
         <Notice info>

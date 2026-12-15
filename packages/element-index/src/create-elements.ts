@@ -5,6 +5,7 @@ import { addToModule, aliasOf, APP_SOURCE, append, edited, moduleIn, pascal } fr
 import { indentOf, quoted, Refusal, refuse, type Writer } from "./edit-writer";
 import { relativeTo, SCRIPT } from "./move-imports";
 import { importsOf } from "./read-file";
+import { say } from "./say";
 import { argumentsOf, children } from "./syntax";
 import type { IndexedTable } from "./types";
 import { calleeOf } from "./workflow";
@@ -239,22 +240,25 @@ export const isEventName = (name: string) => EVENT_NAME.test(name);
 
 export function checkNewEvent(event: NewEvent): string | undefined {
   if (!APP_SOURCE.test(`${event.folder}/`)) {
-    return "Un événement se crée dans le dossier src d'une application (apps/<application>/src).";
+    return say("create.eventPlace");
   }
-  if (event.name.trim() === "") return "Le nom est vide.";
+  if (event.name.trim() === "") return say("create.noName");
   if (!EVENT_NAME.test(event.name)) {
-    return "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.";
+    return say("create.eventName");
   }
   const seen = new Set<string>();
   for (const [at, field] of event.fields.entries()) {
-    if (field.name.trim() === "") return `Le champ ${at + 1} n'a pas de nom.`;
+    if (field.name.trim() === "") return say("create.fieldNoName", { position: at + 1 });
     if (!FIELD_NAME.test(field.name)) {
-      return `Le nom du champ ${field.name} s'écrit en lettres, chiffres et _, sans chiffre au début.`;
+      return say("create.fieldName", { name: field.name });
     }
-    if (seen.has(field.name)) return `Deux champs s'appellent ${field.name}.`;
+    if (seen.has(field.name)) return say("create.fieldTwice", { name: field.name });
     seen.add(field.name);
     if (!Object.hasOwn(NEW_FIELD_TYPES, field.type)) {
-      return `Le type ${field.type} n'est pas un de ${Object.keys(NEW_FIELD_TYPES).join(", ")}.`;
+      return say("create.type", {
+        type: field.type,
+        types: Object.keys(NEW_FIELD_TYPES).join(", "),
+      });
     }
     if (field.type === "enum") {
       const refused = checkValues(field.name, field.values);
@@ -267,11 +271,11 @@ export function checkNewEvent(event: NewEvent): string | undefined {
 /** Why the values of a list of choices cannot be written, or nothing: one at least, each once. */
 function checkValues(name: string, given: readonly string[] | undefined) {
   const values = given ?? [];
-  if (values.length === 0) return `La liste de choix ${name} n'a aucune valeur.`;
+  if (values.length === 0) return say("create.choicesNone", { name });
   const seen = new Set<string>();
   for (const value of values) {
-    if (value.trim() === "") return `La liste de choix ${name} a une valeur vide.`;
-    if (seen.has(value)) return `La liste de choix ${name} a deux fois la valeur ${value}.`;
+    if (value.trim() === "") return say("create.choicesEmpty", { name });
+    if (seen.has(value)) return say("create.choicesTwice", { name, value });
     seen.add(value);
   }
   return undefined;
@@ -280,29 +284,29 @@ function checkValues(name: string, given: readonly string[] | undefined) {
 /** Why a new function cannot be written as given, or nothing. */
 export function checkNewFunction(fn: NewFunction): string | undefined {
   if (!APP_SOURCE.test(`${fn.folder}/`)) {
-    return "Une fonction se crée dans le dossier src d'une application (apps/<application>/src).";
+    return say("create.functionPlace");
   }
   if (!isSlug(fn.slug)) {
-    return "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.";
+    return say("create.functionName");
   }
   return undefined;
 }
 
 /** Why a new table cannot be written as given, or nothing. */
 export function checkNewTable(table: NewTable): string | undefined {
-  if (table.name.trim() === "") return "Le nom est vide.";
+  if (table.name.trim() === "") return say("create.noName");
   if (!SQL_NAME.test(table.name)) {
-    return "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.";
+    return say("create.tableName");
   }
   const own: readonly string[] = TABLE_OWN_COLUMNS;
   const seen = new Set<string>();
   for (const [at, column] of table.columns.entries()) {
-    if (column.name.trim() === "") return `La colonne ${at + 1} n'a pas de nom.`;
+    if (column.name.trim() === "") return say("create.columnNoName", { position: at + 1 });
     if (!SQL_NAME.test(column.name)) {
-      return `Le nom de la colonne ${column.name} s'écrit en minuscules, chiffres et _, sans chiffre au début.`;
+      return say("create.columnName", { name: column.name });
     }
-    if (own.includes(column.name)) return `La table a déjà sa colonne ${column.name}.`;
-    if (seen.has(column.name)) return `Deux colonnes s'appellent ${column.name}.`;
+    if (own.includes(column.name)) return say("create.columnExists", { name: column.name });
+    if (seen.has(column.name)) return say("create.columnTwice", { name: column.name });
     seen.add(column.name);
     const refused = checkNewColumn(column);
     if (refused !== undefined) return refused;
@@ -317,28 +321,28 @@ export const isSqlName = (name: string) => SQL_NAME.test(name);
 export function checkNewColumn(column: NewColumn): string | undefined {
   const { name, type } = column;
   if (!NEW_COLUMN_TYPES.includes(type)) {
-    return `Le type ${type} n'est pas un de ${NEW_COLUMN_TYPES.join(", ")}.`;
+    return say("create.type", { type, types: NEW_COLUMN_TYPES.join(", ") });
   }
   if (type === "enum") {
     const values = column.values ?? [];
-    if (values.length === 0) return `La liste de choix ${name} n'a aucune valeur.`;
+    if (values.length === 0) return say("create.choicesNone", { name });
     const seen = new Set<string>();
     for (const value of values) {
-      if (value.trim() === "") return `La liste de choix ${name} a une valeur vide.`;
-      if (seen.has(value)) return `La liste de choix ${name} a deux fois la valeur ${value}.`;
+      if (value.trim() === "") return say("create.choicesEmpty", { name });
+      if (seen.has(value)) return say("create.choicesTwice", { name, value });
       if (new TextEncoder().encode(value).length > ENUM_VALUE_BYTES) {
-        return `La valeur ${value} de ${name} dépasse les ${ENUM_VALUE_BYTES} octets que Postgres accepte.`;
+        return say("create.choiceTooLong", { value, name, bytes: ENUM_VALUE_BYTES });
       }
       seen.add(value);
     }
   }
   if (type === "relation" && column.references === undefined) {
-    return `La relation ${name} ne dit pas vers quelle table.`;
+    return say("create.relationNoTable", { name });
   }
   if (column.default === undefined) return undefined;
   const written = newDefault(column, column.default);
   if (!written) {
-    return `La colonne ${name} ne prend pas de valeur par défaut ici : écrivez-la dans le code.`;
+    return say("create.noDefault", { name });
   }
   return "refused" in written ? written.refused : undefined;
 }
@@ -483,7 +487,7 @@ function tableSource(table: NewTable) {
 function checkFree(writer: Writer, name: string, from: string) {
   const imported = importsOf(writer.source)[name];
   if (imported !== undefined && imported !== from) {
-    refuse(`Ce module importe déjà ${name} d'un autre fichier.`);
+    refuse(say("module.importsElsewhere", { name }));
   }
 }
 
@@ -493,8 +497,7 @@ function checkFree(writer: Writer, name: string, from: string) {
  * `WorkflowsModule` is now read, which the caller imports.
  */
 function declareEvent(writer: Writer, variable: string): boolean {
-  const what = "l'événement";
-  const read = moduleIn(writer, what);
+  const read = moduleIn(writer);
   const feature = `WorkflowsModule.forFeature({ events: [${variable}] })`;
   const list = read.settings.get("imports");
   if (list === undefined) {
@@ -515,9 +518,7 @@ function declareEvent(writer: Writer, variable: string): boolean {
     return true;
   }
   if (list.name !== "ArrayExpression") {
-    refuse(
-      `Les imports de ce module ne sont pas une liste écrite : déclarez ${what} dans la vue Code.`,
-    );
+    refuse(say("module.eventImports"));
   }
   const items = children(list);
   const call = items.find(
@@ -535,13 +536,11 @@ function declareEvent(writer: Writer, variable: string): boolean {
       ? writer.source.properties(options).get("events")
       : undefined;
   if (events?.name !== "ArrayExpression") {
-    refuse(
-      `Les événements que ce module déclare ne sont pas une liste écrite : déclarez ${what} dans la vue Code.`,
-    );
+    refuse(say("module.eventList"));
   }
   const declared = children(events);
   if (declared.some((item) => writer.source.of(item) === variable)) {
-    refuse(`Ce module déclare déjà ${variable}.`);
+    refuse(say("module.declares", { name: variable }));
   }
   append(writer, events, declared, variable);
   return false;
@@ -556,7 +555,8 @@ function exportTable(writer: Writer, name: string) {
   const { source } = writer;
   const exports = source.top.getChildren("ExportDeclaration");
   const fromOf = (node: (typeof exports)[number]) => source.string(node.getChild("String"));
-  if (exports.some((node) => fromOf(node) === own)) refuse(`schema.ts exporte déjà ${own}.`);
+  if (exports.some((node) => fromOf(node) === own))
+    refuse(say("create.schemaExports", { file: own }));
   const line = `export * from ${quoted(own)};`;
   const last = exports.filter((node) => fromOf(node)?.startsWith("./tables/")).at(-1);
   if (last) {
@@ -630,12 +630,12 @@ export function createFunction(fn: NewFunction, module: { path: string; text: st
     const own = aliasOf(path)!;
     const className = functionClassOf(fn.slug);
     let [text] = edited(module.path, module.text, (writer) => {
-      moduleIn(writer, "la fonction");
+      moduleIn(writer);
       checkFree(writer, className, own);
       syncImports(writer, [], [className], own);
     });
     [text] = edited(module.path, text, (writer) =>
-      addToModule(writer, moduleIn(writer, "la fonction"), "providers", className, "la fonction"),
+      addToModule(writer, moduleIn(writer), "providers", className),
     );
     return [
       { path, text: functionSource(fn), added: true },

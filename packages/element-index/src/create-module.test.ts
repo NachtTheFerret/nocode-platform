@@ -146,13 +146,13 @@ export class OrdersModule {}
 
   it("says why a folder cannot be one", () => {
     const outside =
-      "Un module se crée dans un dossier sous le src d'une application (apps/<application>/src/…).";
+      "A module is created in a folder under the src of an application (apps/<application>/src/…).";
     expect(checkNewModule("apps/api/src")).toBe(outside);
     expect(checkNewModule("apps/api")).toBe(outside);
     expect(checkNewModule("packages/db/src/tables")).toBe(outside);
 
     const named =
-      "Le nom du module vient des dossiers sous src, qui s'écrivent alors en minuscules, chiffres et tirets : orders/shipping.";
+      "The name of the module comes from the folders under src, which are then written in lowercase letters, digits and hyphens: orders/shipping.";
     expect(checkNewModule("apps/api/src/Billing")).toBe(named);
     expect(checkNewModule("apps/api/src/order_items")).toBe(named);
     expect(checkNewModule("apps/api/src/orders/-shipping")).toBe(named);
@@ -170,11 +170,11 @@ export class OrdersModule {}
       createModule(folder, { path: APP, text });
 
     expect(create(appModule, "apps/api/src/orders")).toEqual({
-      refused: "Ce module importe déjà OrdersModule.",
+      refused: "This module already imports OrdersModule.",
     });
     expect(create(appModule.replace("    OrdersModule,\n", "    ...SHARED_MODULES,\n"))).toEqual({
       refused:
-        "Les imports de ce module ne sont pas une liste écrite : ajoutez le module dans la vue Code.",
+        "The imports of this module are not a written list: add the module in the Code view.",
     });
     expect(
       create(
@@ -186,7 +186,7 @@ export class AppModule {}
       ),
     ).toEqual({
       refused:
-        "Les imports de ce module ne sont pas une liste écrite : ajoutez le module dans la vue Code.",
+        "The imports of this module are not a written list: add the module in the Code view.",
     });
     expect(
       create(
@@ -196,13 +196,13 @@ export class AppModule {}
         ),
       ),
     ).toEqual({
-      refused: `${APP} importe déjà un BillingModule de @acme/billing.`,
+      refused: `${APP} already imports a BillingModule from @acme/billing.`,
     });
     expect(create(`${appModule}\nclass BillingModule {}\n`)).toEqual({
-      refused: `${APP} déclare déjà une classe BillingModule.`,
+      refused: `${APP} already declares a class BillingModule.`,
     });
     expect(create(`export class AppModule {}\n`)).toEqual({
-      refused: "Ce fichier n'a pas de classe @Module.",
+      refused: "This file has no @Module class.",
     });
   });
 });

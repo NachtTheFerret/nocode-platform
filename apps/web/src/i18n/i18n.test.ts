@@ -6,10 +6,14 @@ import { i18n, showLanguage } from "#src/i18n/i18n";
 import { DEFAULT_LANGUAGE, LANGUAGE_CODES, SOURCE_LANGUAGE } from "#src/i18n/languages";
 import { SOURCE_WORDS } from "#src/i18n/source";
 
-const files = import.meta.glob<Record<string, unknown>>("../locales/*/*.json", {
-  eager: true,
-  import: "default",
-});
+const files: Record<string, Record<string, unknown> | undefined> = {
+  ...import.meta.glob<Record<string, unknown>>("../locales/*/*.json", {
+    eager: true,
+    import: "default",
+  }),
+  // Kept with the index of the code, which says them.
+  "../locales/en/code.json": SOURCE_WORDS.code,
+};
 
 const PLURAL = /_(?:zero|one|two|few|many|other)$/;
 

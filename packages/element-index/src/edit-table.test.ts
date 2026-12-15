@@ -142,18 +142,18 @@ export const tagsTable = snakeCase.table("tags", {
   it("says what stops it, and writes nothing", () => {
     const add = (column: Extract<Edit, { kind: "column-add" }>["column"], table = 0) =>
       refusal(chantiers, { kind: "column-add", table, column });
-    expect(add({ name: "nom", type: "string" })).toBe("La table a déjà sa colonne nom.");
+    expect(add({ name: "nom", type: "string" })).toBe("The table already has its column nom.");
     expect(add({ name: "Nom", type: "string" })).toBe(
-      "Le nom de la colonne Nom s'écrit en minuscules, chiffres et _, sans chiffre au début.",
+      "The name of the column Nom is written in lowercase letters, digits and _, without a digit at the start.",
     );
     expect(add({ name: "statut", type: "enum", values: [] })).toBe(
-      "La liste de choix statut n'a aucune valeur.",
+      "The list of choices statut has no value.",
     );
     expect(add({ name: "client_id", type: "relation" })).toBe(
-      "La relation client_id ne dit pas vers quelle table.",
+      "The relation client_id does not say to which table.",
     );
     expect(add({ name: "nom2", type: "string" }, 1)).toBe(
-      "Cette table n'est plus dans le fichier : relisez-le.",
+      "This table is no longer in the file: read it again.",
     );
     const declared = `${chantiers}\nexport const chantiersStatutEnum = 1;\n`;
     expect(
@@ -162,7 +162,7 @@ export const tagsTable = snakeCase.table("tags", {
         table: 0,
         column: { name: "statut", type: "enum", values: ["a"] },
       }),
-    ).toBe("Le fichier déclare déjà chantiersStatutEnum.");
+    ).toBe("The file already declares chantiersStatutEnum.");
   });
 
   it("numbers the tables of a file as the index does, one not written as a literal too", () => {
@@ -174,9 +174,7 @@ export const tagsTable = snakeCase.table("tags", {
     expect(tables.map((table) => table.declaredAs)).toEqual(["archivesTable", "chantiersTable"]);
     expect(
       refusal(two, { kind: "column-add", table: 0, column: { name: "note", type: "string" } }),
-    ).toBe(
-      "Cette table ne s'écrit pas comme le formulaire l'écrit : ajoutez la colonne dans la vue Code.",
-    );
+    ).toBe("This table is not written as the form writes it: add the column in the Code view.");
     expect(
       edited(two, { kind: "column-add", table: 1, column: { name: "note", type: "string" } }),
     ).toContain("  note: text().notNull(),\n  created_at");
@@ -226,12 +224,12 @@ export const sitesTable = snakeCase.table("sites", {
   it("leaves the key to the code", () => {
     expect(
       refusal(chantiers, { kind: "column-optional", at: at(chantiers, "id"), optional: true }),
-    ).toBe("La clé de la table se change dans la vue Code.");
+    ).toBe("The key of the table is changed in the Code view.");
     expect(refusal(chantiers, { kind: "column-remove", at: at(chantiers, "id") })).toBe(
-      "La clé de la table se change dans la vue Code.",
+      "The key of the table is changed in the Code view.",
     );
     expect(refusal(chantiers, { kind: "column-optional", at: 1, optional: true })).toBe(
-      "Cette colonne n'est plus où l'index la lisait : relisez le fichier.",
+      "This column is no longer where the index read it: read the file again.",
     );
   });
 });
@@ -297,18 +295,18 @@ export const reservationsTable = snakeCase.table("reservations", {
 
   it("is refused when the column would not hold it, and left to the code when it is code (K9)", () => {
     expect(refusal(table, columnDefault("quantite", "beaucoup"))).toBe(
-      "La valeur par défaut de quantite, beaucoup, n'est pas un nombre entier.",
+      "The default value of quantite, beaucoup, is not a whole number.",
     );
     expect(refusal(table, columnDefault("statut", "perdu"))).toBe(
-      "La valeur par défaut de statut, perdu, n'est pas une de ses valeurs.",
+      "The default value of statut, perdu, is not one of its values.",
     );
     for (const name of ["id", "code", "rang", "chantier_id"]) {
       expect(refusal(table, columnDefault(name, "1"))).toBe(
-        `La valeur par défaut de ${name} se change dans la vue Code.`,
+        `The default value of ${name} is changed in the Code view.`,
       );
     }
     expect(refusal(table, columnDefault("absente", "1"))).toBe(
-      "La colonne absente n'est plus dans cette table : relisez le fichier.",
+      "The column absente is no longer in this table: read the file again.",
     );
   });
 });

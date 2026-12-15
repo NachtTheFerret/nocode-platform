@@ -16,6 +16,7 @@ import {
 import { quoted, Refusal, refuse, Writer } from "./edit-writer";
 import { resolveImport } from "./places";
 import { classes, importsOf } from "./read-file";
+import { say } from "./say";
 import { children } from "./syntax";
 
 // A new workflow, written where the project's conventions want it (V3-nouvel-element, lot 8 of
@@ -128,39 +129,39 @@ export const workflowPathOf = (workflow: Pick<NewWorkflow, "folder" | "slug">) =
 /** Why a new workflow cannot be written as given, or nothing. */
 export function checkNewWorkflow(workflow: NewWorkflow): string | undefined {
   if (!APP_SOURCE.test(`${workflow.folder}/`)) {
-    return "Un workflow se crée dans le dossier src d'une application (apps/<application>/src).";
+    return say("create.workflowPlace");
   }
   const name = workflow.name.trim();
-  if (name === "") return "Le nom est vide.";
-  if (/[\n\r]/.test(name)) return "Le nom tient sur une ligne.";
+  if (name === "") return say("create.noName");
+  if (/[\n\r]/.test(name)) return say("create.workflowName");
   if (!isSlug(workflow.slug)) {
-    return "Le slug s'écrit en minuscules, chiffres et tirets, sans tiret au bout : notify-carrier.";
+    return say("create.slug");
   }
   if (workflow.trigger.type === "http") {
     const { method, path, status } = workflow.trigger;
     if (!(NEW_ROUTE_METHODS as readonly string[]).includes(method)) {
-      return `La méthode ${method} n'est pas une de ${NEW_ROUTE_METHODS.join(", ")}.`;
+      return say("create.method", { method, methods: NEW_ROUTE_METHODS.join(", ") });
     }
     if (status !== undefined && !(NEW_ROUTE_STATUSES as readonly number[]).includes(status)) {
-      return `Le code ${status} n'est pas un de ${NEW_ROUTE_STATUSES.join(", ")}.`;
+      return say("create.status", { status, statuses: NEW_ROUTE_STATUSES.join(", ") });
     }
-    if (!path.startsWith("/")) return "Le chemin commence par / : /notify-carrier.";
+    if (!path.startsWith("/")) return say("create.pathStart");
     const segments = path.split("/");
     if (segments.some((segment) => segment.includes(":") && !PARAMETER.test(segment))) {
-      return "Un paramètre de chemin s'écrit :nom, seul entre deux / : /chantiers/:id/terminer.";
+      return say("create.pathParameter");
     }
     const parameters = pathParametersOf(path);
     const twice = parameters.find((name, at) => parameters.indexOf(name) !== at);
-    if (twice !== undefined) return `Le paramètre :${twice} est deux fois dans le chemin.`;
+    if (twice !== undefined) return say("create.pathTwice", { name: twice });
     const plain = segments.filter((segment) => !PARAMETER.test(segment)).join("/");
     if (!/^[\w\-.~/]*$/.test(plain)) {
-      return "Le chemin ne prend que des lettres sans accent, des chiffres, des tirets, des points, ~ et /.";
+      return say("create.pathCharacters");
     }
   } else if (
     APP_SOURCE.exec(workflow.trigger.event.path)?.[1] !==
     APP_SOURCE.exec(`${workflow.folder}/`)?.[1]
   ) {
-    return `L'événement ${workflow.trigger.event.name} est d'une autre application.`;
+    return say("create.eventElsewhere", { name: workflow.trigger.event.name });
   }
   return undefined;
 }
@@ -254,7 +255,7 @@ export function controllerOf(module: {
     if (!chosen) return { ...own, listed: false };
     if (chosen.path === undefined) {
       return {
-        refused: `Le contrôleur ${chosen.name} n'est pas importé d'un fichier du projet : ajoutez la route dans la vue Code.`,
+        refused: say("create.controllerNotImported", { name: chosen.name }),
       };
     }
     return { path: chosen.path, className: chosen.name, listed: true };
@@ -362,14 +363,14 @@ function routeIn(
   const { className, input, method: handler } = namesOf(workflow.slug);
   const controller = classes(writer.source).find((declared) => declared.name === place.className);
   const body = controller?.body;
-  if (!body) return refuse(`Le fichier ${place.path} n'a pas de classe ${place.className}.`);
+  if (!body) return refuse(say("create.noClassIn", { path: place.path, name: place.className }));
   const members = children(body);
   const nameOf = (member: SyntaxNode) => {
     const name = member.getChild("PropertyDefinition");
     return name ? writer.source.of(name) : undefined;
   };
   if (members.some((member) => nameOf(member) === handler)) {
-    refuse(`Le contrôleur ${place.className} a déjà une méthode ${handler}.`);
+    refuse(say("create.controllerMethod", { name: place.className, method: handler }));
   }
   const unit = unitOf(writer.text);
   // `Workflows` as the constructor receives it: `this.workflows`.
@@ -388,9 +389,7 @@ function routeIn(
         );
       });
     if (!typed) {
-      refuse(
-        `Le constructeur de ${place.className} ne reçoit pas Workflows : ajoutez la route dans la vue Code.`,
-      );
+      refuse(say("create.controllerConstructor", { name: place.className }));
     }
     field = writer.source.of(typed);
   } else if (members.length > 0) {
@@ -477,21 +476,24 @@ export function createWorkflow(
     );
 
     if (workflow.trigger.type === "http") {
-      if (!controller) return { refused: "Le contrôleur qui servira la route n'est pas donné." };
+      if (!controller) return { refused: say("create.noController") };
       if (controller.listed && controller.text === undefined) {
         return {
-          refused: `Le contrôleur ${controller.className} du module est introuvable : ${controller.path}.`,
+          refused: say("create.controllerMissing", {
+            name: controller.className,
+            path: controller.path,
+          }),
         };
       }
       if (!controller.listed && controller.text !== undefined) {
         return {
-          refused: `${controller.path} existe sans être dans les controllers du module : ajoutez la route dans la vue Code.`,
+          refused: say("create.controllerUnlisted", { path: controller.path }),
         };
       }
       if (controller.text === undefined) {
         const alias = aliasOf(controller.path);
         if (alias === undefined) {
-          return { refused: `${controller.path} n'est pas dans une application.` };
+          return { refused: say("create.notInApplication", { path: controller.path }) };
         }
         [moduleText] = edited(module.path, moduleText, (writer) =>
           syncImports(writer, [], [controller.className], alias),

@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { TextChange } from "./edit";
 import { quoted, refuse, type Writer } from "./edit-writer";
+import { say } from "./say";
 import {
   apply,
   chainOf,
@@ -148,7 +149,7 @@ interface Written {
   arg?: string;
 }
 
-const GONE = "Ce champ n'est plus dans le code : il a changé depuis.";
+const GONE = () => say("field.gone");
 
 /** A field's zod as the reader reads it: its constructor, then its methods. */
 type Chain = NonNullable<ReturnType<typeof chainOf>>;
@@ -204,7 +205,7 @@ function render(written: readonly Written[], lead: string) {
 
 /** A number as code; a finite one only. */
 function numberCode(value: number) {
-  if (!Number.isFinite(value)) refuse("Une contrainte se donne par un nombre.");
+  if (!Number.isFinite(value)) refuse(say("constraint.number"));
   return String(value);
 }
 
@@ -340,7 +341,7 @@ function rewrite(
 function constructorOf(format: string | undefined) {
   if (format === undefined) return "string";
   const known = FORMAT_CONSTRUCTORS[format] ?? (OTHER_FORMATS.has(format) ? format : undefined);
-  return known ?? refuse(`L'outil n'écrit pas le format « ${format} ».`);
+  return known ?? refuse(say("constraint.format", { format }));
 }
 
 const PATTERN = /^\/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+)\/([dgimsuvy]*)$/;
@@ -348,15 +349,15 @@ const PATTERN = /^\/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+)\/([dgimsuvy]*)$/
 /** Refuses constraints that no code can hold, or that the type of the field does not take. */
 function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
   const { min, max, multipleOf, format, pattern, items, after, before, values } = wanted;
-  const count = (value: number | undefined, what: string) => {
+  const count = (value: number | undefined, of: "length" | "items") => {
     if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
-      refuse(`${what} est un nombre entier, positif ou nul.`);
+      refuse(of === "length" ? say("constraint.length") : say("constraint.items"));
     }
   };
   const ordered = (low: Bound | undefined, high: Bound | undefined) => {
     if (!low || !high) return;
     if (low.value > high.value || (low.value === high.value && (low.exclusive || high.exclusive))) {
-      refuse("Le minimum dépasse le maximum.");
+      refuse(say("constraint.minOverMax"));
     }
   };
   const takes: Record<Read["type"], readonly (keyof FieldConstraints)[]> = {
@@ -371,17 +372,17 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
   for (const key of Object.keys(wanted) as (keyof FieldConstraints)[]) {
     if (wanted[key] === undefined) continue;
     if (key === "items") {
-      if (!array) refuse("Ce champ n'est pas un tableau : il n'a pas de nombre d'éléments.");
+      if (!array) refuse(say("constraint.notArray"));
       continue;
     }
     if (!takes[type].includes(key)) {
-      refuse("Ce type de champ n'a pas cette contrainte : elle s'écrit dans la vue Code.");
+      refuse(say("constraint.notForType"));
     }
   }
   if (type === "text") {
-    if (min?.exclusive || max?.exclusive) refuse("Une longueur se borne au nombre près.");
-    count(min?.value, "Une longueur");
-    count(max?.value, "Une longueur");
+    if (min?.exclusive || max?.exclusive) refuse(say("constraint.lengthInclusive"));
+    count(min?.value, "length");
+    count(max?.value, "length");
     if (format !== undefined) constructorOf(format);
     if (pattern !== undefined) {
       const [, body, flags] = PATTERN.exec(pattern) ?? [];
@@ -391,39 +392,36 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
       } catch {
         valid = false;
       }
-      if (!valid) refuse("Ce motif n'est pas une expression régulière : /^[A-Z]{3}$/.");
+      if (!valid) refuse(say("constraint.pattern"));
     }
   }
   if (type === "number") {
     for (const value of [min?.value, max?.value, multipleOf]) {
       if (value !== undefined) numberCode(value);
     }
-    if (multipleOf !== undefined && multipleOf <= 0)
-      refuse("Un multiple se donne par un nombre positif.");
+    if (multipleOf !== undefined && multipleOf <= 0) refuse(say("constraint.multipleOf"));
   }
   ordered(min, max);
-  count(items?.min, "Un nombre d'éléments");
-  count(items?.max, "Un nombre d'éléments");
+  count(items?.min, "items");
+  count(items?.max, "items");
   if (items?.min !== undefined && items.max !== undefined && items.min > items.max) {
-    refuse("Le minimum dépasse le maximum.");
+    refuse(say("constraint.minOverMax"));
   }
   if (items?.unique && !UNIQUE_TYPES.has(type)) {
-    refuse(
-      "« Sans doublon » compare des textes, des nombres, des valeurs ou des booléens : cette liste se vérifie dans la vue Code.",
-    );
+    refuse(say("constraint.unique"));
   }
   for (const day of [after, before]) {
     if (day !== undefined && !isDateText(day)) {
-      refuse("Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z.");
+      refuse(say("constraint.date"));
     }
   }
   if (after !== undefined && before !== undefined && Date.parse(after) > Date.parse(before)) {
-    refuse("La date « Après » dépasse la date « Avant ».");
+    refuse(say("constraint.afterOverBefore"));
   }
   if (values) {
-    if (values.length === 0) refuse("Une liste de valeurs en a au moins une.");
-    if (values.some((value) => value === "")) refuse("Une valeur de la liste n'est pas vide.");
-    if (new Set(values).size !== values.length) refuse("Chaque valeur de la liste est unique.");
+    if (values.length === 0) refuse(say("choices.none"));
+    if (values.some((value) => value === "")) refuse(say("choices.empty"));
+    if (new Set(values).size !== values.length) refuse(say("choices.twice"));
   }
 }
 
@@ -444,7 +442,7 @@ function zodAt(source: Source, at: number, code?: string) {
 
 /** The zod of the field at `at`, as the reader read it; refused when the code changed since. */
 export function fieldAt(source: Source, at: number, code: string) {
-  return zodAt(source, at, code) ?? refuse(GONE);
+  return zodAt(source, at, code) ?? refuse(GONE());
 }
 
 /**
@@ -489,17 +487,16 @@ export function rebased(
 export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
   const { source } = writer;
   const { node, moved } = constrainedField(source, edit);
-  if (!node) refuse(GONE);
+  if (!node) refuse(GONE());
   const read = readOf(node, source);
   const chain = chainOf(node, source);
-  if (!read || !chain)
-    refuse("Ce champ s'écrit en code : ses contraintes se changent dans la vue Code.");
+  if (!read || !chain) refuse(say("constraint.fieldInCode"));
   const constraints =
     moved && edit.from
       ? rebased(edit.from, edit.constraints, constraintsOf(read))
       : edit.constraints;
   if (chain.head === "optional") {
-    refuse("Ce champ est écrit z.optional(…) : ses contraintes se changent dans la vue Code.");
+    refuse(say("constraint.optionalCall"));
   }
   check(constraints, read.type, read.array === true);
   const changes: TextChange[] = [];
@@ -511,13 +508,13 @@ export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
   if (chain.head === "array") {
     const element = chain.args[0];
     const inner = element && chainOf(element, source);
-    if (!inner) refuse("Ce champ s'écrit en code : ses contraintes se changent dans la vue Code.");
+    if (!inner) refuse(say("constraint.fieldInCode"));
     value = inner;
     list = layerOf(chain.methods, chain.call.to, read.type, true, source);
   } else if (read.array) {
     const index = chain.methods.findIndex((method) => method.name === "array");
     const arrayCall = chain.methods[index];
-    if (!arrayCall) refuse(GONE);
+    if (!arrayCall) refuse(GONE());
     value = { ...chain, methods: chain.methods.slice(0, index) };
     list = layerOf(chain.methods.slice(index + 1), arrayCall.to, read.type, true, source);
   } else {
@@ -531,7 +528,7 @@ export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
   const path = source.path(callee) ?? [];
   const coerced = path.includes("coerce");
   const head = (name: string) => {
-    if (coerced) refuse("Ce champ est écrit z.coerce : son type se change dans la vue Code.");
+    if (coerced) refuse(say("field.coerceType"));
     changes.push({ from: callee.from, to: callee.to, insert: `${path[0]}.${name}` });
   };
   if (read.type === "text") {
@@ -548,7 +545,7 @@ export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
       head("int");
     } else if (!constraints.int && integer) {
       if (value.head !== "int") {
-        refuse(`z.${value.head}() borne aussi le nombre : changez-le dans la vue Code.`);
+        refuse(say("constraint.typeBounds", { head: value.head }));
       }
       head("number");
     }
@@ -556,11 +553,9 @@ export function constrainField(writer: Writer, edit: FieldConstraintsEdit) {
   if (read.type === "enum" && JSON.stringify(read.values) !== JSON.stringify(constraints.values)) {
     const [list] = value.args;
     if (read.values === undefined || !list) {
-      refuse(
-        "Ces valeurs ne sont pas écrites telles quelles : elles se changent dans la vue Code.",
-      );
+      refuse(say("choices.inCode"));
     }
-    if (!constraints.values) refuse("Une liste de valeurs en a au moins une.");
+    if (!constraints.values) refuse(say("choices.none"));
     changes.push({
       from: list.from,
       to: list.to,

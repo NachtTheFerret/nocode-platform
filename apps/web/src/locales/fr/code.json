@@ -1,0 +1,504 @@
+{
+  "part": {
+    "gone": "Cette partie n'est plus dans le code : il a changé depuis.",
+    "inExpression": "Cette partie est dans une autre expression (une condition, un return) : modifiez-la dans le code.",
+    "notStatement": "Cette partie n'est pas une instruction de son bloc.",
+    "codeExpression": "Ce code est une expression : ajoutez la partie dans la vue Code.",
+    "afterUndo": "Rien ne s'ajoute après une étape qui en défait une autre : ajoutez la partie dans la vue Code.",
+    "stepNeedsClass": "Une étape en méthode s'ajoute à un workflow écrit en classe, pas à defineWorkflow.",
+    "functionNeedsClass": "Une fonction s'appelle depuis un workflow écrit en classe, pas depuis defineWorkflow.",
+    "httpSleep": "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause. Faites-la dans un workflow déclenché par un événement.",
+    "httpWait": "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement. Attendez-le dans un workflow déclenché par un événement.",
+    "notFunctionStep": "« {{function}}.{{method}} » n'est pas une étape de fonction.",
+    "afterEnd": "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.",
+    "holdsNone": "Cette partie ne contient pas d'autres parties.",
+    "noBranch": "Cette partie n'a pas de branche {{branch}}.",
+    "groupExpression": "La fonction de ce groupe est une expression : modifiez-la dans le code.",
+    "loopNoBlock": "Cette boucle n'a pas de bloc.",
+    "tryNoBlock": "Cet Essayer n'a pas de bloc.",
+    "ifNoBlock": "Ce Si n'a pas de bloc : modifiez-le dans le code.",
+    "otherwiseIsIf": "Son Sinon est un autre Si : ajoutez la partie dans celui-là.",
+    "removeUndo": "Cette étape en défait une autre : retirez-la dans la vue Code.",
+    "usedLater": "{{name}} sert plus loin : retirez d'abord ce qui s'en sert."
+  },
+  "undo": {
+    "none": "Aucune étape ne défait celle-ci.",
+    "scopeOf": "Une portée est celle d'un Défaire."
+  },
+  "workflow": {
+    "noRun": "Ce workflow n'a pas de méthode run.",
+    "noRunBody": "run n'a pas de corps : modifiez-le dans le code.",
+    "noClass": "Ce workflow n'est pas une classe : modifiez-le dans le code.",
+    "gone": "Ce workflow n'est plus dans le code.",
+    "noneInFile": "Ce fichier ne déclare aucun workflow.",
+    "dbField": "La classe a déjà un champ db : ajoutez l'étape dans la vue Code.",
+    "declaredInCode": "Ce que ce workflow déclare dans {{list}} est écrit en code : ajoutez-y {{event}} dans la vue Code.",
+    "eventAlsoRead": "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
+    "readElsewhere": "Un autre workflow de ce fichier lit ce workflow, ou un type ou du code tirés du schéma de cet événement : changez l'événement dans la vue Code.",
+    "eventReadOutside": "Du code de ce fichier hors de ce workflow lit aussi cet événement : changez-le dans la vue Code.",
+    "readsOldEvent": "Ce workflow lit aussi l'ancien événement et son schéma : changez-le dans la vue Code.",
+    "inputType": "Le type que run donne à son entrée n'est pas tiré du schéma de son événement : changez l'événement dans la vue Code.",
+    "settingInCode": "Ce réglage est écrit en code : changez-le dans la vue Code.",
+    "settingBefore": "Effacé, ce réglage viendrait de ce que le code écrit avant lui : changez-le dans la vue Code.",
+    "goneFromFile": "Ce workflow n'est plus dans le fichier.",
+    "name": "Un workflow a un nom, sur une ligne.",
+    "documentation": "Un workflow écrit avec defineWorkflow ne prend pas de documentation : écrivez-le en classe @Workflow dans la vue Code.",
+    "oneAtATime": "Un run à la fois se règle par le nom d'un champ de l'entrée.",
+    "settingsInCode": "Les réglages de ce workflow ne sont pas écrits tels quels : modifiez-les dans la vue Code.",
+    "notByEvent": "Ce workflow n'est pas lancé par un événement.",
+    "eventInCode": "L'événement de ce workflow n'est pas écrit tel quel : modifiez-le dans la vue Code.",
+    "inputNotEvent": "L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.",
+    "variableExists": "Ce workflow a déjà une variable {{name}} : changez l'événement dans la vue Code.",
+    "eventNameTaken": "Un autre événement porte déjà le nom {{name}} dans ce fichier : changez-le dans la vue Code."
+  },
+  "step": {
+    "gone": "Cette méthode n'est plus une étape.",
+    "emptyCode": "Le code d'une étape ne peut pas être vide : supprimez-la.",
+    "leaves": "Ce code sort de sa méthode (une accolade la ferme) : écrivez-le dans la vue Code.",
+    "notOne": "Cette partie n'est pas une étape.",
+    "notMethod": "Cette étape n'est pas écrite en méthode : modifiez-la dans la vue Code.",
+    "unreadable": "Cette méthode ne se lit plus : modifiez-la dans la vue Code."
+  },
+  "delay": {
+    "format": "Un délai s'écrit 500ms, 5s, 10m, 2h ou 7d.",
+    "max": "Un délai va au plus jusqu'à 36500d."
+  },
+  "duration": {
+    "format": "Une durée s'écrit 500ms, 5s, 10m, 2h ou 7d.",
+    "max": "Une durée va au plus jusqu'à 36500d."
+  },
+  "name": {
+    "identifier": "« {{name}} » n'est pas un identifiant : des lettres, des chiffres, _ et $.",
+    "reserved": "« {{name}} » est un mot réservé de TypeScript.",
+    "inFile": "{{name}} est déjà un nom du fichier.",
+    "inRun": "run a déjà une variable {{name}}.",
+    "method": "La classe a déjà une méthode {{name}}.",
+    "member": "La classe a déjà un membre {{name}}.",
+    "inBlock": "Une autre partie de ce bloc s'appelle déjà {{name}}."
+  },
+  "key": {
+    "text": "Une clé est un texte, sans guillemets ni barre oblique inverse.",
+    "dots": "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même."
+  },
+  "http": {
+    "method": "{{method}} n'est pas une méthode HTTP.",
+    "header": "Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type."
+  },
+  "fail": {
+    "status": "Le code d'un échec est un statut HTTP, de 100 à 599.",
+    "valuesOf": "Un code et un message sont ceux d'un Échouer.",
+    "codeOrMessage": "Donnez à cet échec un code, un message ou les deux.",
+    "noArguments": "Cet échec n'a pas d'arguments.",
+    "noCode": "Cet échec n'a pas de code : donnez-en un avec le message.",
+    "inCode": "Cet échec n'est pas écrit tel quel : modifiez-le dans la vue Code."
+  },
+  "expression": {
+    "invalid": "{{field}} : l'expression ne se lit pas."
+  },
+  "module": {
+    "engine": "Le module du moteur ne prend aucun élément : choisissez un autre dossier de l'application.",
+    "settings": "Les réglages de ce module ne sont pas un objet écrit : faites l'ajout dans la vue Code.",
+    "spread": "Ce module est écrit avec « ... » : faites l'ajout dans la vue Code.",
+    "none": "Ce fichier n'a pas de classe @Module.",
+    "list": "Les {{key}} de ce module ne sont pas une liste de classes : faites l'ajout dans la vue Code.",
+    "has": "Ce module a déjà {{name}} dans ses {{key}}.",
+    "importsList": "Les imports de ce module ne sont pas une liste écrite : ajoutez le module dans la vue Code.",
+    "imports": "Ce module importe déjà {{name}}.",
+    "importsFrom": "{{path}} importe déjà un {{name}} de {{from}}.",
+    "declaresClass": "{{path}} déclare déjà une classe {{name}}.",
+    "importsElsewhere": "Ce module importe déjà {{name}} d'un autre fichier.",
+    "eventImports": "Les imports de ce module ne sont pas une liste écrite : déclarez l'événement dans la vue Code.",
+    "eventList": "Les événements que ce module déclare ne sont pas une liste écrite : déclarez l'événement dans la vue Code.",
+    "declares": "Ce module déclare déjà {{name}}."
+  },
+  "field": {
+    "inCode": "Ce champ s'écrit en code : il se change dans la vue Code.",
+    "hasDefault": "Ce champ a une valeur par défaut : il se change dans la vue Code.",
+    "noName": "Un champ a un nom.",
+    "nameSpaces": "Un nom de champ ne commence ni ne finit par une espace.",
+    "proto": "« __proto__ » ne nomme pas un champ.",
+    "exists": "Ce schéma a déjà un champ {{name}}.",
+    "notObject": "Ce champ n'est pas un objet lu champ par champ : ses champs s'ajoutent dans la vue Code.",
+    "optionalCall": "Ce champ est écrit z.optional(…) : il se change dans la vue Code.",
+    "objectType": "Ce champ est un objet : son type se change dans la vue Code.",
+    "coerceType": "Ce champ est écrit z.coerce : son type se change dans la vue Code.",
+    "rulesType": "Ce champ a des règles en code : son type se change dans la vue Code.",
+    "arrayRules": "Ce tableau a des règles en code : il se change dans la vue Code.",
+    "defaultOptional": "Ce champ a une valeur par défaut : il reste facultatif tant qu'elle est là.",
+    "documentationInCode": "Sa documentation est écrite en code : elle se change dans la vue Code.",
+    "gone": "Ce champ n'est plus dans le code : il a changé depuis."
+  },
+  "event": {
+    "gone": "Cet événement n'est plus dans le code."
+  },
+  "schema": {
+    "rulesInCode": "Ce schéma ne se lit pas champ par champ : ses règles s'ajoutent dans la vue Code.",
+    "fieldsInCode": "Ce schéma ne se lit pas champ par champ : ses champs s'ajoutent dans la vue Code."
+  },
+  "choices": {
+    "none": "Une liste de valeurs en a au moins une.",
+    "empty": "Une valeur de la liste n'est pas vide.",
+    "twice": "Chaque valeur de la liste est unique.",
+    "inCode": "Ces valeurs ne sont pas écrites telles quelles : elles se changent dans la vue Code."
+  },
+  "constraint": {
+    "number": "Une contrainte se donne par un nombre.",
+    "format": "L'outil n'écrit pas le format « {{format}} ».",
+    "length": "Une longueur est un nombre entier, positif ou nul.",
+    "items": "Un nombre d'éléments est un nombre entier, positif ou nul.",
+    "minOverMax": "Le minimum dépasse le maximum.",
+    "notArray": "Ce champ n'est pas un tableau : il n'a pas de nombre d'éléments.",
+    "notForType": "Ce type de champ n'a pas cette contrainte : elle s'écrit dans la vue Code.",
+    "lengthInclusive": "Une longueur se borne au nombre près.",
+    "pattern": "Ce motif n'est pas une expression régulière : /^[A-Z]{3}$/.",
+    "multipleOf": "Un multiple se donne par un nombre positif.",
+    "unique": "« Sans doublon » compare des textes, des nombres, des valeurs ou des booléens : cette liste se vérifie dans la vue Code.",
+    "date": "Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z.",
+    "afterOverBefore": "La date « Après » dépasse la date « Avant ».",
+    "fieldInCode": "Ce champ s'écrit en code : ses contraintes se changent dans la vue Code.",
+    "optionalCall": "Ce champ est écrit z.optional(…) : ses contraintes se changent dans la vue Code.",
+    "typeBounds": "z.{{head}}() borne aussi le nombre : changez-le dans la vue Code."
+  },
+  "create": {
+    "modulePlace": "Un module se crée dans un dossier sous le src d'une application (apps/<application>/src/…).",
+    "moduleName": "Le nom du module vient des dossiers sous src, qui s'écrivent alors en minuscules, chiffres et tirets : orders/shipping.",
+    "eventPlace": "Un événement se crée dans le dossier src d'une application (apps/<application>/src).",
+    "noName": "Le nom est vide.",
+    "eventName": "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : commande.expediee.",
+    "fieldNoName": "Le champ {{position}} n'a pas de nom.",
+    "fieldName": "Le nom du champ {{name}} s'écrit en lettres, chiffres et _, sans chiffre au début.",
+    "fieldTwice": "Deux champs s'appellent {{name}}.",
+    "type": "Le type {{type}} n'est pas un de {{types}}.",
+    "choicesNone": "La liste de choix {{name}} n'a aucune valeur.",
+    "choicesEmpty": "La liste de choix {{name}} a une valeur vide.",
+    "choicesTwice": "La liste de choix {{name}} a deux fois la valeur {{value}}.",
+    "functionPlace": "Une fonction se crée dans le dossier src d'une application (apps/<application>/src).",
+    "functionName": "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : calculer-livraison.",
+    "tableName": "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : livraisons.",
+    "columnNoName": "La colonne {{position}} n'a pas de nom.",
+    "columnName": "Le nom de la colonne {{name}} s'écrit en minuscules, chiffres et _, sans chiffre au début.",
+    "columnExists": "La table a déjà sa colonne {{name}}.",
+    "columnTwice": "Deux colonnes s'appellent {{name}}.",
+    "choiceTooLong": "La valeur {{value}} de {{name}} dépasse les {{bytes}} octets que Postgres accepte.",
+    "relationNoTable": "La relation {{name}} ne dit pas vers quelle table.",
+    "noDefault": "La colonne {{name}} ne prend pas de valeur par défaut ici : écrivez-la dans le code.",
+    "schemaExports": "schema.ts exporte déjà {{file}}.",
+    "workflowPlace": "Un workflow se crée dans le dossier src d'une application (apps/<application>/src).",
+    "workflowName": "Le nom tient sur une ligne.",
+    "slug": "Le slug s'écrit en minuscules, chiffres et tirets, sans tiret au bout : notify-carrier.",
+    "method": "La méthode {{method}} n'est pas une de {{methods}}.",
+    "status": "Le code {{status}} n'est pas un de {{statuses}}.",
+    "pathStart": "Le chemin commence par / : /notify-carrier.",
+    "pathParameter": "Un paramètre de chemin s'écrit :nom, seul entre deux / : /chantiers/:id/terminer.",
+    "pathTwice": "Le paramètre :{{name}} est deux fois dans le chemin.",
+    "pathCharacters": "Le chemin ne prend que des lettres sans accent, des chiffres, des tirets, des points, ~ et /.",
+    "eventElsewhere": "L'événement {{name}} est d'une autre application.",
+    "controllerNotImported": "Le contrôleur {{name}} n'est pas importé d'un fichier du projet : ajoutez la route dans la vue Code.",
+    "noClassIn": "Le fichier {{path}} n'a pas de classe {{name}}.",
+    "controllerMethod": "Le contrôleur {{name}} a déjà une méthode {{method}}.",
+    "controllerConstructor": "Le constructeur de {{name}} ne reçoit pas Workflows : ajoutez la route dans la vue Code.",
+    "noController": "Le contrôleur qui servira la route n'est pas donné.",
+    "controllerMissing": "Le contrôleur {{name}} du module est introuvable : {{path}}.",
+    "controllerUnlisted": "{{path}} existe sans être dans les controllers du module : ajoutez la route dans la vue Code.",
+    "notInApplication": "{{path}} n'est pas dans une application."
+  },
+  "settings": {
+    "attempts": "Le nombre d'essais est un entier, au moins 1.",
+    "skipEmpty": "La valeur avec laquelle le run continue ne peut pas être vide.",
+    "noArguments": "Cet appel n'a pas d'arguments à modifier.",
+    "optionsInCode": "Ses options ne sont pas écrites telles quelles : modifiez-les dans le code.",
+    "otherArguments": "Cet appel n'a pas les arguments attendus.",
+    "optionInCode": "L'option {{key}} n'est pas écrite telle quelle.",
+    "ofStep": "Ce réglage est celui d'une étape.",
+    "inFunction": "Cette étape est celle d'une fonction : ses réglages sont dans son fichier."
+  },
+  "valueName": {
+    "skip": "La valeur avec laquelle le run continue",
+    "list": "La liste",
+    "condition": "La condition",
+    "ofColumn": "La valeur de {{column}}",
+    "column": "La colonne {{name}}",
+    "rule": "Cette règle",
+    "body": "Le corps",
+    "input": "L'entrée {{input}}",
+    "field": "Le champ {{name}}",
+    "payload": "Les données",
+    "match": "La correspondance",
+    "headers": "Les en-têtes"
+  },
+  "sleep": {
+    "durationOf": "Une durée est celle d'un Dormir.",
+    "noDuration": "Ce Dormir n'a pas de durée à modifier."
+  },
+  "wait": {
+    "timeoutOf": "Un délai d'attente est celui d'un Attendre."
+  },
+  "database": {
+    "notTable": "« {{name}} » n'est pas le nom d'une table.",
+    "deleteNeedsCondition": "Une suppression commence par une condition sur une colonne de sa table.",
+    "notColumn": "« {{name}} » n'est pas le nom d'une colonne.",
+    "totalNeedsColumn": "Un total additionne une colonne de sa table.",
+    "keptOf": "Les champs gardés sont ceux d'une lecture, ou d'une écriture qui rend ses lignes (returning).",
+    "limitOf": "Un nombre de lignes est celui d'une lecture de lignes.",
+    "summedOf": "Une colonne additionnée est celle d'un total.",
+    "limit": "Le nombre de lignes est un entier, 1 au moins.",
+    "keepsOne": "Une lecture garde au moins un champ.",
+    "returnsOne": "Une écriture rend au moins un champ.",
+    "tableOf": "Une table est celle d'une étape en base.",
+    "tableLacks": "La table {{table}} n'a pas la colonne {{column}} : retirez-la d'abord de l'étape.",
+    "gone": "Cette étape n'est plus une opération en base : son code a changé depuis.",
+    "operator": "{{operator}} n'est pas une comparaison de l'éditeur.",
+    "emptyNoValue": "« Est vide » et « n'est pas vide » n'ont pas de valeur.",
+    "conditionValue": "La condition sur {{column}} attend sa valeur.",
+    "containsText": "« Contient » cherche un texte : écrivez-le, ou donnez un nom qui en tient un.",
+    "inList": "« Est dans » cherche parmi une liste : [\"paid\", \"shipped\"], ou un nom qui en tient une.",
+    "updateKeepsOne": "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
+    "deleteKeepsOne": "Une suppression garde au moins une condition : sans elle, elle supprimerait toutes les lignes de sa table.",
+    "noCondition": "Cette étape n'a pas cette condition.",
+    "conditionOf": "Une condition est celle d'une lecture, d'une mise à jour ou d'une suppression.",
+    "insertNoCondition": "Une insertion n'a pas de condition.",
+    "conditionsInCode": "Ces conditions ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+    "groupOneByOne": "Les conditions d'un groupe se changent une par une.",
+    "groupAmongOthers": "Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.",
+    "noGroup": "Cette étape n'a pas ce groupe.",
+    "connective": "{{connective}} ne lie pas des conditions : ce sont « et » ou « ou ».",
+    "aloneNotJoined": "Une condition seule n'est liée à rien : ajoutez-en une autre.",
+    "writtenOf": "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
+    "readWritesNone": "Une lecture n'écrit pas de colonne.",
+    "deleteWritesNone": "Une suppression n'écrit pas de colonne.",
+    "countWritesNone": "Un compte ou un total n'écrit pas de colonne.",
+    "valuesInCode": "Ces valeurs ne sont pas écrites colonne par colonne : modifiez-les dans la vue Code.",
+    "updateChangesOne": "Une mise à jour change au moins une colonne.",
+    "missingOf": "Un échec faute de ligne est celui d'une lecture, d'une mise à jour ou d'une suppression.",
+    "insertReturnsRow": "Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.",
+    "countReturnsNumber": "Un compte ou un total rend toujours un nombre : il n'échoue pas faute de ligne.",
+    "missingShared": "Cet échec partage ses lignes avec d'autre code : retirez-le dans la vue Code.",
+    "missingCode": "Un échec faute de ligne a un code : un statut HTTP."
+  },
+  "default": {
+    "boolean": "La valeur par défaut de {{name}} est Oui ou Non.",
+    "now": "La colonne {{name}} ne prend par défaut que le moment de l'écriture : écrivez une autre valeur dans le code.",
+    "choice": "La valeur par défaut de {{name}}, {{value}}, n'est pas une de ses valeurs.",
+    "whole": "La valeur par défaut de {{name}}, {{value}}, n'est pas un nombre entier.",
+    "tooLarge": "La valeur par défaut de {{name}}, {{value}}, dépasse ce qu'un entier contient.",
+    "number": "La valeur par défaut de {{name}}, {{value}}, n'est pas un nombre.",
+    "digits": "La valeur par défaut de {{name}}, {{value}}, a plus de dix chiffres avant la virgule.",
+    "decimals": "La valeur par défaut de {{name}}, {{value}}, a plus de deux chiffres après la virgule."
+  },
+  "block": {
+    "empty": "Un bloc de code ne peut pas être vide : supprimez-le.",
+    "leaves": "Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.",
+    "notOne": "Cette partie n'est pas un bloc de code.",
+    "unreadable": "Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.",
+    "inCodeView": "Un bloc de code se modifie dans la vue Code."
+  },
+  "file": {
+    "importsType": "Ce fichier importe déjà {{name}} comme type.",
+    "importsName": "Ce fichier a déjà un nom {{name}}, importé d'ailleurs.",
+    "declaresName": "Ce fichier déclare déjà un nom {{name}} : changez-le dans la vue Code."
+  },
+  "edit": {
+    "breaks": "Cette modification casserait le code : faites-la dans la vue Code.",
+    "notHere": "Cette modification ne peut pas se faire ici : faites-la dans la vue Code."
+  },
+  "pass": {
+    "noType": "{{field}} : {{name}} n'a pas de type écrit, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+    "conflict": "{{field}} : la méthode {{method}} a déjà un nom {{name}}, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.",
+    "severalCalls": "{{field}} : la méthode {{method}} est appelée à plusieurs endroits : passez-lui {{name}} dans la vue Code.",
+    "none": "Cette étape ne peut pas recevoir de valeur : modifiez-la dans la vue Code.",
+    "optional": "La méthode de l'étape a un paramètre facultatif : passez-lui cette valeur dans la vue Code."
+  },
+  "rename": {
+    "noName": "Cette partie n'a pas de nom.",
+    "inFunction": "Cette étape est celle d'une fonction : renommez-la dans son fichier.",
+    "method": "Cette méthode n'a pas de nom à changer.",
+    "ownKey": "Cette étape a une clé à elle (key) : changez-la dans le code.",
+    "keyInCode": "Cette clé n'est pas écrite telle quelle : changez-la dans le code."
+  },
+  "rule": {
+    "gone": "Cette règle n'est plus dans le code : elle a changé depuis.",
+    "changesValue": "Cette règle change la valeur : elle se change dans la vue Code.",
+    "superRefine": "Un .superRefine dit ses messages dans son code : il se change dans la vue Code.",
+    "messageInCode": "Son message est écrit en code : il se change dans la vue Code."
+  },
+  "table": {
+    "columnMoved": "Cette colonne n'est plus où l'index la lisait : relisez le fichier.",
+    "keyInCode": "La clé de la table se change dans la vue Code.",
+    "columnGone": "La colonne {{name}} n'est plus dans cette table : relisez le fichier.",
+    "rulesInCode": "Les règles de cette table ne s'écrivent pas comme le formulaire les écrit : changez-les dans la vue Code.",
+    "defaultInCode": "La valeur par défaut de {{name}} se change dans la vue Code.",
+    "gone": "Cette table n'est plus dans le fichier : relisez-le.",
+    "inCode": "Cette table ne s'écrit pas comme le formulaire l'écrit : ajoutez la colonne dans la vue Code.",
+    "columnNoName": "Le nom de la colonne est vide.",
+    "enumExists": "Le fichier déclare déjà {{name}}."
+  },
+  "value": {
+    "callsStep": "Cette valeur appelle une étape : modifiez-la dans la vue Code.",
+    "conditionOf": "Une condition est celle d'un Si.",
+    "noCondition": "Ce Si n'a pas de condition à modifier.",
+    "conditionCallsStep": "Cette condition appelle une étape : modifiez-la dans la vue Code.",
+    "requestOne": "Donnez à cette requête une méthode, une adresse ou un corps.",
+    "inputOf": "Une entrée est celle d'une étape.",
+    "noInput": "Cette étape ne prend pas d'entrée.",
+    "inputsInCode": "Ces entrées ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+    "inputMissing": "Cette étape n'a pas cette entrée.",
+    "inputsBefore": "Donnez d'abord les entrées d'avant.",
+    "fieldName": "Un champ a un nom, sur une ligne.",
+    "payloadOf": "Ces données sont celles d'un Émettre.",
+    "emitNoEvent": "Cet Émettre n'a pas d'événement.",
+    "matchOf": "Une correspondance est celle d'un Attendre.",
+    "payloadInCode": "Ces données ne sont pas écrites champ par champ : modifiez-les dans la vue Code.",
+    "matchInCode": "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
+    "headersInCode": "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les dans la vue Code.",
+    "bodyInCode": "Ce corps n'est pas écrit champ par champ : modifiez-le dans la vue Code.",
+    "requestOf": "Une requête est celle d'une étape HTTP.",
+    "notHttp": "Cette étape n'est pas un appel HTTP.",
+    "requestInCode": "Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.",
+    "reference": "{{field}} : une référence est un nom suivi de ses champs, comme input.order_id.",
+    "unknownName": "{{field}} : {{name}} n'est pas un nom connu à cet endroit.",
+    "number": "{{field}} : ce nombre ne s'écrit pas."
+  },
+  "type": {
+    "integer": "nombre entier",
+    "decimal": "nombre décimal",
+    "moment": "date et heure",
+    "number": "nombre",
+    "text": "texte",
+    "date": "date"
+  },
+  "check": {
+    "none": "La colonne {{name}} ne prend pas de contrainte ici : écrivez-la dans la vue Code.",
+    "listOnly": "Une colonne qui tient une liste ne prend que son nombre d'éléments ({{name}}).",
+    "notForType": "Une colonne de type {{type}} ne prend pas cette contrainte ({{name}}).",
+    "bound": "Une borne est un nombre.",
+    "length": "Une longueur est un nombre entier, 0 ou plus, compris.",
+    "minOverMax": "Le minimum dépasse le maximum : aucune valeur ne passerait.",
+    "multipleOf": "« Multiple de » est un nombre plus grand que 0.",
+    "pattern": "Une expression régulière s'écrit entre deux /, comme /^[A-Z]{3}$/.",
+    "patternFlag": "Seul le drapeau i (sans tenir compte de la casse) passe dans la base.",
+    "patternUnreadable": "L'expression {{pattern}} ne se lit pas.",
+    "moment": "{{date}} n'est ni un jour (2026-01-31) ni un moment avec son décalage (2026-01-31T09:00:00+01:00).",
+    "day": "{{date}} n'est pas un jour (2026-01-31).",
+    "afterOverBefore": "« Après » dépasse « Avant » : aucune date ne passerait.",
+    "items": "Un nombre d'éléments est un nombre entier, 0 ou plus.",
+    "itemsMinOverMax": "Le minimum d'éléments dépasse le maximum."
+  },
+  "problem": {
+    "newDate": "Dans run, new Date() donne une autre date à chaque reprise : mettez-le dans une étape, step(\"now\", () => new Date()).",
+    "databaseInRun": "Dans run, {{name}} lit ou écrit la base à chaque reprise : faites-le dans une étape.",
+    "effectInRun": "Dans run, {{name}} se refait à chaque reprise, avec un autre résultat : mettez-le dans une étape.",
+    "serviceInRun": "Dans run, {{name}}() n'est pas une étape : s'il a un effet, il se refait à chaque reprise.",
+    "notAwaited": "{{call}} n'est pas attendu : le moteur fait une étape à la fois, avec await.",
+    "together": "{{call}} est dans {{name}} : le moteur fait une étape à la fois.",
+    "rollback": "rollback() s'utilise dans un catch.",
+    "instanceof": "Au rejeu, une erreur rejouée n'est plus une {{type}} : comparez error.name, ou le statut d'une WorkflowError.",
+    "undoUnknown": "L'undo de {{step}} nomme {{undo}}, qui n'est pas une méthode de {{class}}.",
+    "primitiveInStep": "{{step}} appelle {{name}}() : une étape ne fait ni étape sur place, ni pause, ni attente, ni group, ni rollback.",
+    "stepInStep": "{{step}} appelle l'étape {{name}} : elle fait partie de {{step}}, ses essais et ce qui la défait ne jouent pas.",
+    "notTransactional": "{{step}} écrit en base sans être transactionnelle : un crash juste après refait l'écriture. Ajoutez transactional: true.",
+    "httpInTransaction": "{{step}} fait un appel HTTP dans sa transaction, qui reste ouverte pendant l'appel.",
+    "stepPlace": "@Step se pose sur une méthode de la classe, ni statique, ni privée en #, ni sur une propriété.",
+    "thisWritten": "{{class}} écrit dans {{name}} : la classe sert à tous ses runs, ses données passent par les arguments et les résultats.",
+    "slug": "Le slug d'un workflow s'écrit tel quel, entre guillemets : l'outil ne le lit pas autrement.",
+    "httpSleep": "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause (sleep). Faites-la dans un workflow déclenché par un événement.",
+    "httpWait": "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement (waitFor). Attendez-le dans un workflow déclenché par un événement.",
+    "httpUndo": "Un workflow HTTP s'exécute sans durabilité : si son processus s'arrête pendant qu'il défait {{step}}, ce qui restait à défaire est perdu.",
+    "noWorkflow": "Ce fichier .workflow.ts ne déclare aucun workflow : ni classe @Workflow, ni defineWorkflow.",
+    "eventName": "Le nom d'un événement s'écrit tel quel, entre guillemets : l'outil ne le lit pas autrement.",
+    "noEvent": "Ce fichier .event.ts ne déclare aucun événement (defineEvent).",
+    "noTable": "Ce fichier .table.ts ne déclare aucune table.",
+    "declaredUnused": {
+      "emits": "Le décorateur de {{name}} dit qu'il émet {{event}}, mais son code ne le fait pas.",
+      "waits": "Le décorateur de {{name}} dit qu'il attend {{event}}, mais son code ne le fait pas."
+    },
+    "undeclared": {
+      "emits": "Le code de {{name}} émet {{event}}, que son décorateur ne déclare pas dans emits.",
+      "waits": "Le code de {{name}} attend {{event}}, que son décorateur ne déclare pas dans waits."
+    },
+    "triggerUnknown": "Le déclencheur de {{name}} vise {{event}}, qui n'est pas un événement du projet.",
+    "twoWorkflows": "Deux workflows ont le slug {{slug}} en version {{version}} : {{files}}.",
+    "twoEvents": "Deux événements s'appellent {{name}} : {{files}}.",
+    "twoTables": "Deux tables s'appellent {{name}} : {{files}}.",
+    "inNoModule": "{{class}} n'est dans les providers d'aucun module : son application ne le lance pas.",
+    "routeTwice": "La route {{route}} ne reçoit jamais de requête : {{other}}, déclarée avant elle dans ce contrôleur, est la même route, le nom d'un paramètre ne comptant pas. Donnez-lui un autre chemin.",
+    "routeCaptured": "La route {{route}} ne reçoit jamais de requête : {{other}}, déclarée avant elle dans ce contrôleur, les prend toutes. Déclarez {{route}} avant elle.",
+    "routeMaybeCaptured": "La route {{route}} peut ne jamais recevoir de requête : {{other}}, dans {{file}}, les prend toutes si son module est déclaré avant. Donnez-leur des chemins qui ne se recouvrent pas.",
+    "turnField": "{{name}} fait passer ses runs un par un par {{field}}, qui n'est pas un champ de son entrée : tous attendent les uns derrière les autres. Choisissez un champ dans ses réglages.",
+    "readThenWrite": {
+      "insert": "{{name}} lit {{table}}, décide, puis y ajoute une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois ».",
+      "update": "{{name}} lit {{table}}, décide, puis y modifie une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois ».",
+      "delete": "{{name}} lit {{table}}, décide, puis y supprime une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois »."
+    },
+    "readThenWriteUnique": {
+      "insert": "{{name}} lit {{table}}, décide, puis y ajoute une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois », ou rendez {{column}} unique dans la table.",
+      "update": "{{name}} lit {{table}}, décide, puis y modifie une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois », ou rendez {{column}} unique dans la table.",
+      "delete": "{{name}} lit {{table}}, décide, puis y supprime une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois », ou rendez {{column}} unique dans la table."
+    },
+    "columnGone": "La colonne {{column}} de {{table}} n'existe plus, et la version {{version}} de {{name}} l'utilise encore : ses runs pas finis échoueraient à cette étape. Remettez la colonne, ou retirez la version {{version}} quand plus aucun run ne l'utilise.",
+    "breaking": "Changement cassant sans nouvelle version : {{reasons}} depuis le commit {{commit}}, où la version {{kept}} a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans {{file}} et passez à la version {{version}}."
+  },
+  "change": {
+    "step": {
+      "removed": "étape {{name}} supprimée",
+      "moved": "étape {{name}} déplacée dans un autre bloc",
+      "addedBefore": "étape {{name}} ajoutée avant la fin",
+      "addedInBlock": "étape {{name}} ajoutée dans un bloc",
+      "changed": "opération de l'étape {{name}} changée"
+    },
+    "sleep": {
+      "removed": "pause {{name}} supprimée",
+      "moved": "pause {{name}} déplacée dans un autre bloc",
+      "addedBefore": "pause {{name}} ajoutée avant la fin",
+      "addedInBlock": "pause {{name}} ajoutée dans un bloc"
+    },
+    "wait": {
+      "removed": "attente {{name}} supprimée",
+      "moved": "attente {{name}} déplacée dans un autre bloc",
+      "addedBefore": "attente {{name}} ajoutée avant la fin",
+      "addedInBlock": "attente {{name}} ajoutée dans un bloc",
+      "changed": "événement attendu par {{name}} changé"
+    },
+    "group": {
+      "removed": "groupe {{name}} supprimé",
+      "moved": "groupe {{name}} déplacé dans un autre bloc",
+      "addedBefore": "groupe {{name}} ajouté avant la fin",
+      "addedInBlock": "groupe {{name}} ajouté dans un bloc"
+    },
+    "emit": {
+      "removed": "émission de {{name}} supprimée",
+      "moved": "émission de {{name}} déplacée dans un autre bloc",
+      "addedBefore": "émission de {{name}} ajoutée avant la fin",
+      "addedInBlock": "émission de {{name}} ajoutée dans un bloc",
+      "changed": "événement émis changé ({{name}})"
+    },
+    "if": {
+      "removed": "un Si supprimé",
+      "moved": "un Si déplacé dans un autre bloc",
+      "addedBefore": "un Si ajouté avant la fin",
+      "addedInBlock": "un Si ajouté dans un bloc",
+      "changed": "condition d'un Si changée ({{condition}})"
+    },
+    "for": {
+      "removed": "une boucle supprimée",
+      "moved": "une boucle déplacée dans un autre bloc",
+      "addedBefore": "une boucle ajoutée avant la fin",
+      "addedInBlock": "une boucle ajoutée dans un bloc",
+      "changed": "éléments d'une boucle changés ({{list}})",
+      "whileChanged": "condition d'une boucle changée ({{condition}})"
+    },
+    "trigger": "déclencheur changé",
+    "reordered": "étapes réordonnées"
+  },
+  "version": {
+    "noDecorator": "Le décorateur @Workflow est introuvable : changez la version à la main.",
+    "slugInCode": "Le slug du workflow n'est pas écrit tel quel : changez la version à la main.",
+    "notClass": "{{path}} n'est pas une classe @Workflow : gardez l'ancienne version à la main.",
+    "notDeclared": "{{path}} ne déclare pas la version {{version}} de ce workflow."
+  },
+  "deleted": {
+    "export": "son export de {{file}}",
+    "item": "{{name}} de ses {{key}}",
+    "event": "{{name}} de ses événements",
+    "route": "la route {{name}}"
+  }
+}

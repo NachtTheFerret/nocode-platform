@@ -348,51 +348,51 @@ describe("writing the constraints of a field", () => {
     const refused = (shape: string, name: string, constraints: FieldConstraints) =>
       constrain(shape, name, () => constraints);
     expect(refused("  n: z.number(),", "n", { min: { value: 5 }, max: { value: 1 } })).toEqual({
-      refused: "Le minimum dépasse le maximum.",
+      refused: "The minimum is greater than the maximum.",
     });
     expect(
       refused("  n: z.number(),", "n", {
         min: { value: 1, exclusive: true },
         max: { value: 1 },
       }),
-    ).toEqual({ refused: "Le minimum dépasse le maximum." });
+    ).toEqual({ refused: "The minimum is greater than the maximum." });
     expect(refused("  t: z.string(),", "t", { min: { value: -1 } })).toEqual({
-      refused: "Une longueur est un nombre entier, positif ou nul.",
+      refused: "A length is a whole number, zero or more.",
     });
     expect(refused("  t: z.string(),", "t", { max: { value: 2.5 } })).toEqual({
-      refused: "Une longueur est un nombre entier, positif ou nul.",
+      refused: "A length is a whole number, zero or more.",
     });
     expect(refused("  t: z.string(),", "t", { pattern: "^[a-z" })).toEqual({
-      refused: "Ce motif n'est pas une expression régulière : /^[A-Z]{3}$/.",
+      refused: "This pattern is not a regular expression: /^[A-Z]{3}$/.",
     });
     expect(refused("  t: z.string(),", "t", { pattern: "/[a-z/" })).toEqual({
-      refused: "Ce motif n'est pas une expression régulière : /^[A-Z]{3}$/.",
+      refused: "This pattern is not a regular expression: /^[A-Z]{3}$/.",
     });
     expect(refused("  t: z.string(),", "t", { format: "phone" })).toEqual({
-      refused: "L'outil n'écrit pas le format « phone ».",
+      refused: "The tool does not write the format “phone”.",
     });
     expect(refused("  n: z.number(),", "n", { multipleOf: 0 })).toEqual({
-      refused: "Un multiple se donne par un nombre positif.",
+      refused: "A multiple is given by a number greater than zero.",
     });
     expect(refused("  n: z.number(),", "n", { min: { value: Number.NaN } })).toEqual({
-      refused: "Une contrainte se donne par un nombre.",
+      refused: "A constraint is given by a number.",
     });
     expect(refused('  p: z.enum(["a"]),', "p", { values: [] })).toEqual({
-      refused: "Une liste de valeurs en a au moins une.",
+      refused: "A list of values has at least one.",
     });
     expect(refused('  p: z.enum(["a"]),', "p", { values: ["a", "a"] })).toEqual({
-      refused: "Chaque valeur de la liste est unique.",
+      refused: "Each value of the list is unique.",
     });
     expect(refused('  p: z.enum(["a"]),', "p", { values: ["a", ""] })).toEqual({
-      refused: "Une valeur de la liste n'est pas vide.",
+      refused: "A value of the list is not empty.",
     });
     for (const day of ["2026-02-31", "31/01/2026", "2026-01-31T09:00", "2026-1-31", ""]) {
       expect(refused("  d: z.date(),", "d", { after: day })).toEqual({
-        refused: "Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z.",
+        refused: "A date is written 2026-01-31, or 2026-01-31T09:00:00Z.",
       });
     }
     expect(refused("  d: z.date(),", "d", { after: "2026-06-01", before: "2026-01-01" })).toEqual({
-      refused: "La date « Après » dépasse la date « Avant ».",
+      refused: "The “After” date is later than the “Before” date.",
     });
     // Moments, not texts: 01:00 at +02:00 is 23:00 the day before in UTC.
     expect(
@@ -400,30 +400,30 @@ describe("writing the constraints of a field", () => {
         after: "2025-12-31T23:30:00Z",
         before: "2026-01-01T01:00:00+02:00",
       }),
-    ).toEqual({ refused: "La date « Après » dépasse la date « Avant »." });
+    ).toEqual({ refused: "The “After” date is later than the “Before” date." });
     for (const list of ["z.array(z.date())", "z.array(z.object({ a: z.string() }))"]) {
       expect(refused(`  l: ${list},`, "l", { items: { unique: true } })).toEqual({
         refused:
-          "« Sans doublon » compare des textes, des nombres, des valeurs ou des booléens : cette liste se vérifie dans la vue Code.",
+          "“No duplicates” compares texts, numbers, values or booleans: this list is checked in the Code view.",
       });
     }
   });
 
   it("refuses a constraint the type of the field does not take", () => {
     expect(constrain("  active: z.boolean(),", "active", () => ({ min: { value: 1 } }))).toEqual({
-      refused: "Ce type de champ n'a pas cette contrainte : elle s'écrit dans la vue Code.",
+      refused: "This type of field does not have this constraint: it is written in the Code view.",
     });
     expect(constrain("  note: z.string(),", "note", () => ({ items: { min: 1 } }))).toEqual({
-      refused: "Ce champ n'est pas un tableau : il n'a pas de nombre d'éléments.",
+      refused: "This field is not an array: it has no number of items.",
     });
     expect(
       constrain("  note: z.string(),", "note", () => ({ min: { value: 1, exclusive: true } })),
-    ).toEqual({ refused: "Une longueur se borne au nombre près." });
+    ).toEqual({ refused: "The bound of a length is always included." });
     expect(constrain("  note: z.iso.date(),", "note", () => ({ after: "2026-01-01" }))).toEqual({
-      refused: "Ce type de champ n'a pas cette contrainte : elle s'écrit dans la vue Code.",
+      refused: "This type of field does not have this constraint: it is written in the Code view.",
     });
     expect(constrain("  note: z.string(),", "note", () => ({ items: { unique: true } }))).toEqual({
-      refused: "Ce champ n'est pas un tableau : il n'a pas de nombre d'éléments.",
+      refused: "This field is not an array: it has no number of items.",
     });
   });
 
@@ -431,22 +431,21 @@ describe("writing the constraints of a field", () => {
     expect(
       constrain("  amount: z.union([z.int(), z.string()]),", "amount", () => ({ int: true })),
     ).toEqual({
-      refused: "Ce champ s'écrit en code : ses contraintes se changent dans la vue Code.",
+      refused: "This field is written in code: its constraints are changed in the Code view.",
     });
     expect(
       constrain("  note: z.optional(z.string()),", "note", () => ({ max: { value: 3 } })),
     ).toEqual({
-      refused: "Ce champ est écrit z.optional(…) : ses contraintes se changent dans la vue Code.",
+      refused: "This field is written z.optional(…): its constraints are changed in the Code view.",
     });
     expect(constrain("  site: z.coerce.string(),", "site", () => ({ format: "url" }))).toEqual({
-      refused: "Ce champ est écrit z.coerce : son type se change dans la vue Code.",
+      refused: "This field is written z.coerce: its type is changed in the Code view.",
     });
     expect(constrain("  count: z.uint32(),", "count", () => ({}))).toEqual({
-      refused: "z.uint32() borne aussi le nombre : changez-le dans la vue Code.",
+      refused: "z.uint32() also bounds the number: change it in the Code view.",
     });
     expect(constrain("  status: z.enum(Status),", "status", () => ({ values: ["open"] }))).toEqual({
-      refused:
-        "Ces valeurs ne sont pas écrites telles quelles : elles se changent dans la vue Code.",
+      refused: "These values are not written as they are: they are changed in the Code view.",
     });
   });
 
@@ -461,14 +460,14 @@ describe("writing the constraints of a field", () => {
         code: field.code,
         constraints: { int: true },
       }),
-    ).toEqual({ refused: "Ce champ n'est plus dans le code : il a changé depuis." });
+    ).toEqual({ refused: "This field is no longer in the code: it has changed since." });
     expect(
       editFieldConstraints(EVENT, text, {
         at: field.at.from + 1,
         code: field.code,
         constraints: {},
       }),
-    ).toEqual({ refused: "Ce champ n'est plus dans le code : il a changé depuis." });
+    ).toEqual({ refused: "This field is no longer in the code: it has changed since." });
   });
 
   // Two bounds typed in a row: the second left with the field as it was before the first was

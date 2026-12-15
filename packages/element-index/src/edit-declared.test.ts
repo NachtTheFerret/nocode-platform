@@ -152,7 +152,7 @@ describe("what a workflow's decorator declares it emits and waits for", () => {
       editWorkflow(PATH, inCode, { ...declare, field: "emits", event: "order.paid" }, elements),
     ).toEqual({
       refused:
-        "Ce que ce workflow déclare dans emits est écrit en code : ajoutez-y order.paid dans la vue Code.",
+        "What this workflow declares in emits is written in code: add order.paid to it in the Code view.",
     });
   });
 

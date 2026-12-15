@@ -8,6 +8,7 @@ import {
   versionStarts,
 } from "./keep-version";
 import { readFile } from "./read-file";
+import { said } from "./say";
 
 const PATH = "apps/api/src/orders/workflows/ship-order.workflow.ts";
 const MODULE = {
@@ -58,7 +59,7 @@ describe("keepVersion", () => {
       slug: "ship-order",
       kept: 1,
       version: 2,
-      reasons: ["étape label supprimée"],
+      reasons: [said("change.step.removed", { name: "label" })],
       keptPath: "apps/api/src/orders/workflows/ship-order.v1.workflow.ts",
     });
     const keptCode = textOf(result, result.keptPath);
@@ -126,7 +127,7 @@ ${steps.map((key) => `    await step("${key}", async () => "${key}");`).join("\n
         module: MODULE,
       }),
     ).toEqual({
-      refused: `${PATH} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
+      refused: `${PATH} is not a @Workflow class: keep the old version by hand.`,
     });
   });
 });
@@ -141,8 +142,16 @@ describe("breakingWithoutVersion", () => {
     expect(breakingWithoutVersion(PATH, now, history(now, BEFORE))).toEqual({
       severity: "error",
       code: "breaking-without-version",
+      ...said("problem.breaking", {
+        reasons: "step label removed",
+        commit: "2222222",
+        kept: 1,
+        file: "ship-order.v1.workflow.ts",
+        version: 2,
+      }),
       message:
-        "Changement cassant sans nouvelle version : étape label supprimée depuis le commit 2222222, où la version 1 a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ship-order.v1.workflow.ts et passez à la version 2.",
+        "Breaking change without a new version: step label removed since commit 2222222, where version 1 started. The runs started before would no longer find their steps: keep the old code in ship-order.v1.workflow.ts and move to version 2.",
+      reasons: [said("change.step.removed", { name: "label" })],
       path: PATH,
       at: readFile(PATH, now).elements[0]!.at,
       since: "2".repeat(40),
@@ -157,7 +166,7 @@ describe("breakingWithoutVersion", () => {
 
     expect(
       breakingWithoutVersion(PATH, now, history(now, grown, started, BEFORE))?.message,
-    ).toContain("étape label supprimée depuis le commit 3333333, où la version 2 a commencé");
+    ).toContain("step label removed since commit 3333333, where version 2 started");
     // Each change compatible with where the version started: nothing to say.
     expect(breakingWithoutVersion(PATH, grown, history(grown, started, BEFORE))).toBeUndefined();
   });
@@ -186,7 +195,7 @@ describe("the code « Créer la version N » keeps", () => {
     ];
 
     expect(breakingWithoutVersion(PATH, broken, history)).toMatchObject({
-      message: expect.stringContaining("depuis le commit 1111111, où la version 1 a commencé"),
+      message: expect.stringContaining("since commit 1111111, where version 1 started"),
       since: "2".repeat(40),
     });
   });
@@ -228,7 +237,7 @@ describe("restoreVersion", () => {
 
   it("refuses a file that does not declare that version", () => {
     expect(restoreVersion({ path: PATH, text: BEFORE, version: 3, module: MODULE })).toEqual({
-      refused: `${PATH} ne déclare pas la version 3 de ce workflow.`,
+      refused: `${PATH} does not declare version 3 of this workflow.`,
     });
   });
 });
@@ -253,9 +262,17 @@ describe("versionStarts", () => {
           version: 3,
           commit: "4".repeat(40),
           at: at(4),
-          reasons: ["étape label supprimée", "étape notify supprimée"],
+          reasons: [
+            said("change.step.removed", { name: "label" }),
+            said("change.step.removed", { name: "notify" }),
+          ],
         },
-        { version: 2, commit: "2".repeat(40), at: at(2), reasons: ["étape print supprimée"] },
+        {
+          version: 2,
+          commit: "2".repeat(40),
+          at: at(2),
+          reasons: [said("change.step.removed", { name: "print" })],
+        },
         { version: 1, commit: "1".repeat(40), at: at(1), reasons: null },
       ],
       complete: true,

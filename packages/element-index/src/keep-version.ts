@@ -4,6 +4,8 @@ import { syncImports } from "./edit-imports";
 import { addToModule, aliasOf, edited, moduleIn } from "./edit-module";
 import { Refusal } from "./edit-writer";
 import { readFile } from "./read-file";
+import { say } from "./say";
+import { said, type Said } from "./say";
 import type { IndexedWorkflow, Problem } from "./types";
 
 /** A kept version of a workflow: `ship-order.v1.workflow.ts`. Never versioned itself. */
@@ -16,7 +18,7 @@ export interface KeptVersion {
   kept: number;
   version: number;
   /** Why it breaks the runs under way, in words: « étape label supprimée ». */
-  reasons: string[];
+  reasons: Said[];
   /** Where the old code goes: `ship-order.v1.workflow.ts`. */
   keptPath: string;
   /** The old code kept, the new code with its new number, and the module with both. */
@@ -35,7 +37,7 @@ function withVersion(text: string, version: number) {
   // One workflow in the file: its decorator is the only one.
   const start = text.indexOf("@Workflow(");
   if (start === -1) {
-    throw new Refusal("Le décorateur @Workflow est introuvable : changez la version à la main.");
+    throw new Refusal(say("version.noDecorator"));
   }
   // The decorator alone, up to its class: a `version` elsewhere in the file is not its own.
   const classAt = text.slice(start).search(/\bclass\s/);
@@ -54,9 +56,7 @@ function withVersion(text: string, version: number) {
   }
   const inline = /(\bslug\s*:\s*(["'])[^"'\n]*\2\s*,)/;
   if (!inline.test(decorator)) {
-    throw new Refusal(
-      "Le slug du workflow n'est pas écrit tel quel : changez la version à la main.",
-    );
+    throw new Refusal(say("version.slugInCode"));
   }
   return head + decorator.replace(inline, `$1 version: ${version},`) + tail;
 }
@@ -76,12 +76,10 @@ function keptCopy(
   const workflow = workflowIn(path, text);
   const className = workflow?.declaredAs;
   if (workflow?.form !== "decorator" || !className) {
-    throw new Refusal(
-      `${path} n'est pas une classe @Workflow : gardez l'ancienne version à la main.`,
-    );
+    throw new Refusal(say("version.notClass", { path }));
   }
   const keptAlias = aliasOf(keptPath);
-  if (keptAlias === undefined) throw new Refusal(`${path} n'est pas dans une application.`);
+  if (keptAlias === undefined) throw new Refusal(say("create.notInApplication", { path }));
   // A kept version brought back is already the copy: its class named so, its text as it was.
   const copy = KEPT_VERSION.exec(path)?.[1] === String(version);
   const keptClass = copy ? className : `${className}V${version}`;
@@ -194,7 +192,14 @@ export function breakingWithoutVersion(
   return {
     severity: "error",
     code: "breaking-without-version",
-    message: `Changement cassant sans nouvelle version : ${raise.reasons.join(", ")} depuis le commit ${started.commit.slice(0, 7)}, où la version ${raise.kept} a commencé. Les runs démarrés avant ne retrouveraient plus leurs étapes : gardez l'ancien code dans ${raise.keptPath.slice(raise.keptPath.lastIndexOf("/") + 1)} et passez à la version ${raise.version}.`,
+    ...said("problem.breaking", {
+      reasons: raise.reasons.map((reason) => reason.message).join(", "),
+      commit: started.commit.slice(0, 7),
+      kept: raise.kept,
+      file: raise.keptPath.slice(raise.keptPath.lastIndexOf("/") + 1),
+      version: raise.version,
+    }),
+    reasons: raise.reasons,
     path,
     at: now.at,
     since: kept.commit,
@@ -219,7 +224,7 @@ export function restoreVersion({
   module: { path: string; text: string };
 }): { keptPath: string; files: WrittenFile[] } | { refused: string } {
   if (workflowIn(path, text)?.version !== version) {
-    return { refused: `${path} ne déclare pas la version ${version} de ce workflow.` };
+    return { refused: say("version.notDeclared", { path, version }) };
   }
   const keptPath = KEPT_VERSION.test(path)
     ? path
@@ -252,7 +257,7 @@ export interface VersionStart {
    * The breaking changes against the last code of the version before; empty for a number raised
    * with none; null for the oldest version read, which followed nothing read.
    */
-  reasons: string[] | null;
+  reasons: Said[] | null;
 }
 
 /**

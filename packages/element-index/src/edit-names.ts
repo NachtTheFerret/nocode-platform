@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkIdentifier, refuse, same, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
+import { say } from "./say";
 import { boundBy, children, importedBy, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
 import type { KeyedNode } from "./types";
 import { walkOutline } from "./workflow";
@@ -67,9 +68,9 @@ export function checkVariable(
 ) {
   checkIdentifier(name);
   if (moduleNames(writer).has(name) || imported.includes(name)) {
-    refuse(`${name} est déjà un nom du fichier.`);
+    refuse(say("name.inFile", { name }));
   }
-  if (visibleNames(writer, scope, run).has(name)) refuse(`run a déjà une variable ${name}.`);
+  if (visibleNames(writer, scope, run).has(name)) refuse(say("name.inRun", { name }));
 }
 
 /**
@@ -99,9 +100,9 @@ function memberNames(writer: Writer, body: SyntaxNode) {
 /** A new name for a method of the class of a workflow: free among its members. */
 export function checkMethodName(writer: Writer, workflow: WorkflowIn, name: string) {
   checkIdentifier(name);
-  if (workflow.klass.methods.has(name)) refuse(`La classe a déjà une méthode ${name}.`);
+  if (workflow.klass.methods.has(name)) refuse(say("name.method", { name }));
   if (workflow.body && memberNames(writer, workflow.body).has(name)) {
-    refuse(`La classe a déjà un membre ${name}.`);
+    refuse(say("name.member", { name }));
   }
 }
 
@@ -144,7 +145,7 @@ export function checkSiblings(
       taken ||= prefixes.includes(prefixOf(node));
     }
   });
-  if (taken) refuse(`Une autre partie de ce bloc s'appelle déjà ${name}.`);
+  if (taken) refuse(say("name.inBlock", { name }));
 }
 
 /** The blocks of keys of the parts `which` picks. */

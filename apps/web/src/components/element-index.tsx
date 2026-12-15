@@ -19,6 +19,7 @@ import { wordsOf } from "#src/i18n/words";
 import { announce } from "#src/lib/announce";
 import { projectEditorLink } from "#src/lib/links";
 import { type Retiring, retiringOf } from "#src/lib/retiring";
+import { saidText } from "#src/lib/said";
 import { cn } from "#src/lib/utils";
 
 type Element = ElementIndex["elements"][number];
@@ -128,7 +129,7 @@ function IndexBody({
                 )}
                 <span className="flex flex-col items-start gap-1">
                   <span>
-                    {problem.message}{" "}
+                    {saidText(problem)}{" "}
                     <Link {...link(problem.path)} className={cn("font-mono text-xs", textLink)}>
                       {fileOf(problem.path)}
                       {problem.at ? `:${problem.at.line}` : ""}

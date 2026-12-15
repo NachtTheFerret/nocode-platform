@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { dropUnusedImports } from "./edit-imports";
 import { linesOf, refuse, removeLines, statementOf, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
+import { say } from "./say";
 import { boundBy, findAll, readsName, returnedValue, within } from "./syntax";
 import { calleeOf, thisMember, walkOutline } from "./workflow";
 
@@ -12,10 +13,10 @@ import { calleeOf, thisMember, walkOutline } from "./workflow";
 export function removePart(writer: Writer, at: number, undo: boolean | undefined) {
   if (undo) {
     writer.part(at, true);
-    refuse("Cette étape en défait une autre : retirez-la dans la vue Code.");
+    refuse(say("part.removeUndo"));
   }
   const { node, workflow } = writer.part(at);
-  if (node.kind === "code") refuse("Un bloc de code se modifie dans la vue Code.");
+  if (node.kind === "code") refuse(say("block.inCodeView"));
   const statement = statementOf(writer, at, node);
   // A name it declares that the code still reads: the code would not compile.
   if (statement.name === "VariableDeclaration") {
@@ -28,7 +29,7 @@ export function removePart(writer: Writer, at: number, undo: boolean | undefined
               child.from > statement.to && readsName(child) && writer.source.of(child) === name,
           )
         : [];
-      if (read.length > 0) refuse(`${name} sert plus loin : retirez d'abord ce qui s'en sert.`);
+      if (read.length > 0) refuse(say("part.usedLater", { name }));
     }
   }
   // A return whose value is a part (`return waitFor(…)`): the part stays, awaited.

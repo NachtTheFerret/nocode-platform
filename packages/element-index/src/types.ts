@@ -1,5 +1,6 @@
-/** Where something is in its file: offsets, and lines from 1. */
 import type { IndexedRoute } from "./routes";
+/** Where something is in its file: offsets, and lines from 1. */
+import { type Said } from "./say";
 import type { ColumnConstraints, TableCheck } from "./table-checks";
 
 export interface Location {
@@ -624,12 +625,10 @@ export interface IndexedModule {
   providers: Reference[];
 }
 
-export interface Problem {
+export interface Problem extends Said {
   severity: "error" | "warning";
   /** Stable, for the tests and the console: `duplicate-slug`. */
   code: string;
-  /** In French, for the editor. */
-  message: string;
   path: string;
   at?: Location;
   /**
@@ -637,6 +636,8 @@ export interface Problem {
    * still compatible with where the version started.
    */
   since?: string;
+  /** `breaking-without-version`: what changed, each to say in the language shown. */
+  reasons?: Said[];
 }
 
 /** What one file holds. */

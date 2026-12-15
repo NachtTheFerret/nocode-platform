@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { TextChange } from "./edit";
 import { kindOfPath, type WorkflowIn, workflowsIn } from "./read-file";
+import { say } from "./say";
 import { children, parseErrors, Source, sourceOf } from "./syntax";
 import type { Location, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
@@ -10,14 +11,14 @@ import { walkOutline } from "./workflow";
 // workflows as the reader read them, the changes made so far, and the checks of what a person
 // types. The edits themselves are free functions that take the writer first, in edit-*.ts.
 
-/** Why an edit cannot be made, in French: editWorkflow gives it back as a refusal. */
+/** Why an edit cannot be made, in the language shown: editWorkflow gives it back as a refusal. */
 export class Refusal extends Error {}
 
 export function refuse(reason: string): never {
   throw new Refusal(reason);
 }
 
-const GONE = "Cette partie n'est plus dans le code : il a changé depuis.";
+const GONE = () => say("part.gone");
 
 /** The text of a workflow file, its tree, its workflows, and the changes an edit makes to it. */
 export class Writer {
@@ -66,9 +67,9 @@ export class Writer {
       if (!undo) return { node: found, workflow };
       const undoing =
         found.kind === "step" ? found.undo.find((node) => node.at.from === at) : undefined;
-      return undoing ? { node: undoing, workflow } : refuse("Aucune étape ne défait celle-ci.");
+      return undoing ? { node: undoing, workflow } : refuse(say("undo.none"));
     }
-    return refuse(GONE);
+    return refuse(GONE());
   }
 
   /** The part that starts at `at`, refused with `refusal` when it is not of that kind. */
@@ -90,7 +91,7 @@ export class Writer {
       if (node.from === from && names.includes(node.name)) return node;
       node = node.parent;
     }
-    return refuse(GONE);
+    return refuse(GONE());
   }
 
   /** The start of the line of an offset, and its text. */
@@ -103,17 +104,17 @@ export class Writer {
 
   /** The function `run` of a workflow, as the reader found it. */
   runOf(workflow: WorkflowIn): SyntaxNode {
-    return workflow.run ?? refuse("Ce workflow n'a pas de méthode run.");
+    return workflow.run ?? refuse(say("workflow.noRun"));
   }
 
   /** The block of a function: a method, or a function given as a value. */
   bodyOf(run: SyntaxNode): SyntaxNode {
-    return run.getChild("Block") ?? refuse("run n'a pas de corps : modifiez-le dans le code.");
+    return run.getChild("Block") ?? refuse(say("workflow.noRunBody"));
   }
 
   /** The body of the class of a workflow: refused for `defineWorkflow`. */
   classOf(workflow: WorkflowIn): SyntaxNode {
-    return workflow.body ?? refuse("Ce workflow n'est pas une classe : modifiez-le dans le code.");
+    return workflow.body ?? refuse(say("workflow.noClass"));
   }
 
   /** The step written as the method at `method` (the place of a step in the outline). */
@@ -121,7 +122,7 @@ export class Writer {
     for (const step of workflow.klass.steps.values()) {
       if (step.node.from === method.from) return step;
     }
-    return refuse("Cette méthode n'est plus une étape.");
+    return refuse(say("step.gone"));
   }
 
   /** One level of indentation: `run` in its class or its object, against them; two spaces else. */
@@ -181,19 +182,21 @@ const UNIT_MS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 const MAX_DURATION_MS = 100 * 365 * UNIT_MS.d;
 
 /** A duration as the engine takes it (`toMilliseconds`): `500ms`, `1.5s`, `2h`, `7d`, up to 36500d. */
-export function checkDuration(text: string, what: "Une durée" | "Un délai") {
+export function checkDuration(text: string, of: "duration" | "delay") {
   const match = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(text);
-  if (!match) refuse(`${what} s'écrit 500ms, 5s, 10m, 2h ou 7d.`);
+  if (!match) refuse(of === "delay" ? say("delay.format") : say("duration.format"));
   const milliseconds = Number(match[1]) * UNIT_MS[match[2] as keyof typeof UNIT_MS];
-  if (!(milliseconds <= MAX_DURATION_MS)) refuse(`${what} va au plus jusqu'à 36500d.`);
+  if (!(milliseconds <= MAX_DURATION_MS)) {
+    refuse(of === "delay" ? say("delay.max") : say("duration.max"));
+  }
 }
 
 /** A name the code declares: a variable, a method. */
 export function checkIdentifier(name: string) {
   if (!IDENTIFIER.test(name)) {
-    refuse(`« ${name} » n'est pas un identifiant : des lettres, des chiffres, _ et $.`);
+    refuse(say("name.identifier", { name }));
   }
-  if (RESERVED.has(name)) refuse(`« ${name} » est un mot réservé de TypeScript.`);
+  if (RESERVED.has(name)) refuse(say("name.reserved", { name }));
 }
 
 /**
@@ -202,12 +205,10 @@ export function checkIdentifier(name: string) {
  */
 export function checkKey(key: string) {
   if (key.trim() === "" || /["`\\]/.test(key)) {
-    refuse("Une clé est un texte, sans guillemets ni barre oblique inverse.");
+    refuse(say("key.text"));
   }
   if (key.includes(".") || /#\d+$/.test(key)) {
-    refuse(
-      "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.",
-    );
+    refuse(say("key.dots"));
   }
 }
 
@@ -216,19 +217,19 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIO
 
 /** The method of an HTTP step, one the runtime sends. */
 export function checkMethod(method: string) {
-  if (!METHODS.has(method)) refuse(`${method} n'est pas une méthode HTTP.`);
+  if (!METHODS.has(method)) refuse(say("http.method", { method }));
 }
 
 /** The name of a header as `fetch` takes it, a token of HTTP: `Content-Type`. */
 export function checkHeaderName(name: string) {
   if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
-    refuse("Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.");
+    refuse(say("http.header"));
   }
 }
 
 export function checkStatus(status: number) {
   if (!Number.isInteger(status) || status < 100 || status > 599) {
-    refuse("Le code d'un échec est un statut HTTP, de 100 à 599.");
+    refuse(say("fail.status"));
   }
 }
 
@@ -249,9 +250,7 @@ export function checkExpression(code: string, field: string) {
     expression.from === 0 &&
     expression.to === wrapped.length - 1 &&
     children(expression)[0]?.name !== "SequenceExpression";
-  // The verb agrees with the name of the field: « Les en-têtes ne se lisent pas … ».
-  const verb = /^(Les|Ces|Des) /.test(field) ? "ne se lisent pas" : "ne se lit pas";
-  if (!alone) refuse(`${field} ${verb} comme une expression.`);
+  if (!alone) refuse(say("expression.invalid", { field }));
 }
 
 // --- Comments and lines --------------------------------------------------------------------
@@ -351,13 +350,11 @@ export function statementOf(writer: Writer, at: number, node: OutlineNode): Synt
       (parent.name === "VariableDeclaration" && node.kind !== "return") ||
       (parent.name === "ReturnStatement" && node.kind === "return");
     if (!wraps) {
-      refuse(
-        "Cette partie est dans une autre expression (une condition, un return) : modifiez-la dans le code.",
-      );
+      refuse(say("part.inExpression"));
     }
     statement = parent;
   }
-  if (!statement.parent) refuse("Cette partie n'est pas une instruction de son bloc.");
+  if (!statement.parent) refuse(say("part.notStatement"));
   return statement;
 }
 
@@ -368,5 +365,5 @@ export function codeStatement(writer: Writer, from: number): SyntaxNode {
     if (node.parent?.name === "Block") return node;
     node = node.parent;
   }
-  return refuse("Ce code est une expression : ajoutez la partie dans la vue Code.");
+  return refuse(say("part.codeExpression"));
 }

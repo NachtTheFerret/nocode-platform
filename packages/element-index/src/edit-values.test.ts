@@ -67,17 +67,17 @@ describe("the values the writer writes", () => {
     const at = atOf(FULFILL, firstIf);
     // `label` is declared after the loop.
     expect(apply({ kind: "condition", at, value: { reference: "label.ok" } })).toEqual({
-      refused: "La condition : label n'est pas un nom connu à cet endroit.",
+      refused: "The condition: label is not a name known at this place.",
     });
     expect(apply({ kind: "condition", at, value: { reference: "slot.status === 1" } })).toEqual({
-      refused: "La condition : une référence est un nom suivi de ses champs, comme input.order_id.",
+      refused: "The condition: a reference is a name followed by its fields, like input.order_id.",
     });
     expect(apply({ kind: "condition", at, value: { expression: "a) || (b" } })).toEqual({
-      refused: "La condition ne se lit pas comme une expression.",
+      refused: "The condition: the expression cannot be read.",
     });
     expect(
       apply({ kind: "condition", at: atOf(FULFILL, emitted), value: { fixed: true } }),
-    ).toEqual({ refused: "Une condition est celle d'un Si." });
+    ).toEqual({ refused: "A condition is that of an If." });
   });
 
   it("sets, adds and takes off the fields of what an emission sends", () => {
@@ -107,7 +107,7 @@ describe("the values the writer writes", () => {
     // The loop's item is there; the label, declared after the loop, is not.
     expect(
       apply({ kind: "field", at, in: "payload", name: "x", value: { reference: "label.body" } }),
-    ).toEqual({ refused: "Le champ x : label n'est pas un nom connu à cet endroit." });
+    ).toEqual({ refused: "The field x: label is not a name known at this place." });
     const removed = apply({
       kind: "field",
       at,
@@ -214,7 +214,7 @@ describe("the values the writer writes", () => {
       'method: "PUT",\n      url: "https://warehouse.example/reservations",',
     );
     expect(apply({ kind: "request", at, method: "FETCH" })).toEqual({
-      refused: "FETCH n'est pas une méthode HTTP.",
+      refused: "FETCH is not an HTTP method.",
     });
     expect(
       apply({
@@ -263,15 +263,15 @@ describe("the values the writer writes", () => {
       "body: { product: item.product_id, quantity: item.quantity },",
     );
     expect(apply({ kind: "request", at, body: { expression: "{ a: 1 " } })).toEqual({
-      refused: "Le corps ne se lit pas comme une expression.",
+      refused: "The body: the expression cannot be read.",
     });
     // A name neither the method nor run has; one in the step that undoes it, which the engine
     // calls with what the step gave.
     expect(apply({ kind: "request", at, body: { reference: "nowhere.order_id" } })).toEqual({
-      refused: "Le corps : nowhere n'est pas un nom connu à cet endroit.",
+      refused: "The body: nowhere is not a name known at this place.",
     });
     expect(apply({ kind: "request", at, undo: true, url: { reference: "input.url" } })).toEqual({
-      refused: "L'adresse : input n'est pas un nom connu à cet endroit.",
+      refused: "L'adresse: input is not a name known at this place.",
     });
     // The step that undoes reserveSlot is an HTTP step of its own.
     const undo = apply({ kind: "request", at, undo: true, method: "POST" });
@@ -279,7 +279,7 @@ describe("the values the writer writes", () => {
       'method: "POST",\n      url: `https://warehouse.example/reservations/${reserved.body.id}`,',
     );
     expect(apply({ kind: "request", at: atOf(FULFILL, emitted), method: "GET" })).toEqual({
-      refused: "Une requête est celle d'une étape HTTP.",
+      refused: "A request is that of an HTTP step.",
     });
   });
 
@@ -300,10 +300,10 @@ describe("the values the writer writes", () => {
     // Taken off, an emission still sends something.
     expect(whole("payload", null)).toContain("await emit(itemBackorderedEvent, {});");
     expect(whole("payload", { expression: "{ a: " })).toEqual({
-      refused: "Les données ne se lisent pas comme une expression.",
+      refused: "The payload: the expression cannot be read.",
     });
     expect(whole("payload", { reference: "label.body" })).toEqual({
-      refused: "Les données : label n'est pas un nom connu à cet endroit.",
+      refused: "The payload: label is not a name known at this place.",
     });
     // An emission that sends nothing gets it; nothing is written when it is taken off.
     const bare = FULFILL.replace(
@@ -355,13 +355,13 @@ describe("the values the writer writes", () => {
     ).toBe(FULFILL);
     // A name neither the method nor run has.
     expect(whole("headers", { reference: "nowhere.headers" }, reserved)).toEqual({
-      refused: "Les en-têtes : nowhere n'est pas un nom connu à cet endroit.",
+      refused: "The headers: nowhere is not a name known at this place.",
     });
     expect(whole("headers", { fixed: 1 }, emit)).toEqual({
-      refused: "Une requête est celle d'une étape HTTP.",
+      refused: "A request is that of an HTTP step.",
     });
     expect(whole("match", { fixed: 1 }, emit)).toEqual({
-      refused: "Une correspondance est celle d'un Attendre.",
+      refused: "A match is that of a Wait.",
     });
   });
 
@@ -369,9 +369,9 @@ describe("the values the writer writes", () => {
     const at = atOf(FULFILL, emitted);
     expect(
       apply({ kind: "field", at, in: "payload", name: "n", value: { fixed: Number.NaN } }),
-    ).toEqual({ refused: "Le champ n : ce nombre ne s'écrit pas." });
+    ).toEqual({ refused: "The field n: this number cannot be written." });
     expect(apply({ kind: "field", at, in: "payload", name: " ", value: { fixed: 1 } })).toEqual({
-      refused: "Un champ a un nom, sur une ligne.",
+      refused: "A field has a name, on one line.",
     });
     const spread = FULFILL.replace(
       "order_id: input.order_id,\n            product_id",
@@ -383,7 +383,7 @@ describe("the values the writer writes", () => {
         spread,
       ),
     ).toEqual({
-      refused: "Ces données ne sont pas écrites champ par champ : modifiez-les dans la vue Code.",
+      refused: "This payload is not written field by field: change it in the Code view.",
     });
   });
 });
@@ -483,7 +483,7 @@ describe("the names the writer takes as references", () => {
     );
     // A global is no name: it is written as an expression.
     expect(editIn(text, emitted, field("id", { reference: "NaN" }))).toEqual({
-      refused: "Le champ id : une référence est un nom suivi de ses champs, comme input.order_id.",
+      refused: "The field id: a reference is a name followed by its fields, like input.order_id.",
     });
   });
 
@@ -495,7 +495,7 @@ describe("the names the writer takes as references", () => {
     }`);
     expect(
       editIn(text, (node) => node.kind === "emit", field("id", { reference: "item" })),
-    ).toEqual({ refused: "Le champ id : item n'est pas un nom connu à cet endroit." });
+    ).toEqual({ refused: "The field id: item is not a name known at this place." });
   });
 });
 
@@ -511,7 +511,7 @@ describe("the values the writer leaves to the code view", () => {
         (node) => node.kind === "if",
         (at) => ({ kind: "condition", at, value: { fixed: true } }),
       ),
-    ).toEqual({ refused: "Cette condition appelle une étape : modifiez-la dans la vue Code." });
+    ).toEqual({ refused: "This condition calls a step: change it in the Code view." });
     // A step with a dynamic key, which the reader reads as code: marked, and refused all the same.
     const dynamic = text
       .replace("if (await this.label(input.id))", "if (await step(input.id, async () => 1))")
@@ -526,9 +526,9 @@ describe("the values the writer leaves to the code view", () => {
         (node) => node.kind === "if",
         (at) => ({ kind: "condition", at, value: { fixed: true } }),
       ),
-    ).toEqual({ refused: "Cette condition appelle une étape : modifiez-la dans la vue Code." });
+    ).toEqual({ refused: "This condition calls a step: change it in the Code view." });
     const emitted = (node: OutlineNode) => node.kind === "emit";
-    const refused = { refused: "Cette valeur appelle une étape : modifiez-la dans la vue Code." };
+    const refused = { refused: "This value calls a step: change it in the Code view." };
     expect(editIn(text, emitted, field("label", { fixed: "x" }))).toEqual(refused);
     expect(editIn(text, emitted, field("label", undefined))).toEqual(refused);
     // The other fields are free.
@@ -568,7 +568,7 @@ describe("the values the writer leaves to the code view", () => {
       editIn(text, call, (at) => ({ kind: "request", at, url: { reference: "url" } })),
     ).toContain("httpRequest({ method, url: url, headers });");
     expect(editIn(text, call, field("Accept", { fixed: "x" }, "headers"))).toEqual({
-      refused: "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les dans la vue Code.",
+      refused: "These headers are not written field by field: change them in the Code view.",
     });
     expect(
       editIn(
@@ -577,16 +577,15 @@ describe("the values the writer leaves to the code view", () => {
         (at) => ({ kind: "request", at, url: { fixed: "https://y.example" } }),
       ),
     ).toEqual({
-      refused: "Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.",
+      refused: "This request is not written option by option: change it in the Code view.",
     });
     expect(
       editIn(text, (node) => node.kind === "wait", field("id", { fixed: "x" }, "match")),
     ).toEqual({
-      refused:
-        "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
+      refused: "This match is not written field by field: change it in the Code view.",
     });
     expect(editIn(text, call, (at) => ({ kind: "request", at }))).toEqual({
-      refused: "Donnez à cette requête une méthode, une adresse ou un corps.",
+      refused: "Give this request a method, an address or a body.",
     });
     // Written whole (« Champs | JSON »), a shorthand becomes a property.
     expect(
@@ -610,7 +609,7 @@ describe("the values the writer leaves to the code view", () => {
         (node) => node.kind === "step" && node.key === "label",
         (at) => ({ kind: "request", at, method: "GET" }),
       ),
-    ).toEqual({ refused: "Cette étape n'est pas un appel HTTP." });
+    ).toEqual({ refused: "This step is not an HTTP call." });
   });
 
   it("refuses a header the runtime could not send, and a method it does not know at insertion too", () => {
@@ -618,8 +617,7 @@ describe("the values the writer leaves to the code view", () => {
     expect(
       apply({ kind: "field", at, in: "headers", name: "Content Type", value: { fixed: "x" } }),
     ).toEqual({
-      refused:
-        "Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.",
+      refused: "A header is written with letters, digits and hyphens, like Content-Type.",
     });
     expect(
       apply({ kind: "field", at, in: "headers", name: "Content-Type", value: { fixed: "x" } }),
@@ -630,7 +628,7 @@ describe("the values the writer leaves to the code view", () => {
         place: { after: at },
         part: { kind: "step", name: "ping", does: "http", method: "FETCH", url: "https://x" },
       }),
-    ).toEqual({ refused: "FETCH n'est pas une méthode HTTP." });
+    ).toEqual({ refused: "FETCH is not an HTTP method." });
   });
 
   it("sets and takes off a header already written whatever its name, and checks one it adds", () => {
@@ -651,8 +649,7 @@ describe("the values the writer leaves to the code view", () => {
       'headers: { "Content Type": "c", ok: "b" } });',
     );
     expect(editIn(text, call, field("Bad Name", { fixed: "c" }, "headers"))).toEqual({
-      refused:
-        "Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.",
+      refused: "A header is written with letters, digits and hyphens, like Content-Type.",
     });
     expect(editIn(text, call, field("Accept", { fixed: "c" }, "headers"))).toContain(
       'headers: { "Content Type": "a", ok: "b", Accept: "c" } });',
@@ -757,20 +754,20 @@ describe("the inputs the writer writes", () => {
     );
     const shipped = (node: OutlineNode) => node.kind === "step" && node.key === "ship";
     expect(editIn(text, shipped, input(1, { fixed: true }))).toEqual({
-      refused: "Donnez d'abord les entrées d'avant.",
+      refused: "First give the inputs before it.",
     });
     expect(editIn(text, shipped, input(2, { fixed: true }))).toEqual({
-      refused: "Cette étape n'a pas cette entrée.",
+      refused: "This step does not have this input.",
     });
     expect(editIn(text, shipped, input(-1, { fixed: true }))).toEqual({
-      refused: "Cette étape n'a pas cette entrée.",
+      refused: "This step does not have this input.",
     });
     // The names of the call's place: not those of the method, nor what run declares after it.
     expect(editIn(text, shipped, input(0, { reference: "later" }))).toEqual({
-      refused: "L'entrée id : later n'est pas un nom connu à cet endroit.",
+      refused: "The input id: later is not a name known at this place.",
     });
     expect(editIn(text, shipped, input(0, { expression: "input.id +" }))).toEqual({
-      refused: "L'entrée id ne se lit pas comme une expression.",
+      refused: "The input id: the expression cannot be read.",
     });
   });
 
@@ -795,10 +792,10 @@ describe("the inputs the writer writes", () => {
       "await this.invoices.cancel(input.id);",
     );
     expect(editIn(text, sent, input(2, { fixed: 2 }))).toEqual({
-      refused: "Donnez d'abord les entrées d'avant.",
+      refused: "First give the inputs before it.",
     });
     expect(editIn(text, cancelled, input(-1, { fixed: 2 }))).toEqual({
-      refused: "Cette étape n'a pas cette entrée.",
+      refused: "This step does not have this input.",
     });
   });
 });
@@ -828,13 +825,13 @@ describe("the inputs the writer leaves to the code view", () => {
     );
     const step = (key: string) => (node: OutlineNode) => node.kind === "step" && node.key === key;
     expect(editIn(text, step("label"), input(0, { reference: "input.id" }))).toEqual({
-      refused: "Ces entrées ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+      refused: "These inputs are not written one by one: change them in the Code view.",
     });
     expect(editIn(text, step("ship"), input(0, { reference: "input.id" }))).toEqual({
-      refused: "Cette valeur appelle une étape : modifiez-la dans la vue Code.",
+      refused: "This value calls a step: change it in the Code view.",
     });
     expect(editIn(text, step("none"), input(0, { reference: "input.id" }))).toEqual({
-      refused: "Cette étape ne prend pas d'entrée.",
+      refused: "This step takes no input.",
     });
     // The step that undoes is called by the engine, with what it gives.
     expect(
@@ -845,9 +842,9 @@ describe("the inputs the writer leaves to the code view", () => {
         index: 0,
         value: { reference: "input.id" },
       })),
-    ).toEqual({ refused: "Cette étape ne prend pas d'entrée." });
+    ).toEqual({ refused: "This step takes no input." });
     expect(editIn(text, (node) => node.kind === "if", input(0, { reference: "input.id" }))).toEqual(
-      { refused: "Une entrée est celle d'une étape." },
+      { refused: "An input is that of a step." },
     );
   });
 });

@@ -1,6 +1,8 @@
 // The element index in the editor (ADR 0020): the home lists the elements of the branch and what is
 // wrong with them, and an element file says in its header what it declares, read again as it is
 // typed.
+import { said } from "@repo/element-index/say";
+
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -94,8 +96,7 @@ let index: ElementIndex | "failed" = {
     {
       severity: "warning",
       code: "workflow-in-no-module",
-      message:
-        "ShipOrderWorkflow n'est dans les providers d'aucun module : son application ne le lance pas.",
+      ...said("problem.inNoModule", { class: "ShipOrderWorkflow" }),
       path: SHIP_ORDER,
       at: at(3),
     },
@@ -379,8 +380,14 @@ import { PackOrderWorkflow } from "#src/orders/pack-order.workflow";
 export class OrdersModule {}
 `,
     };
-    const message =
-      "Changement cassant sans nouvelle version : étape label supprimée depuis le commit 5555555, où la version 1 a commencé.";
+    const reason = said("change.step.removed", { name: "label" });
+    const breaking = said("problem.breaking", {
+      reasons: reason.message,
+      commit: "5555555",
+      kept: 1,
+      file: "ship-order.v1.workflow.ts",
+      version: 2,
+    });
     index = {
       ...indexed,
       elements: [
@@ -399,7 +406,15 @@ export class OrdersModule {}
         },
       ],
       problems: [
-        { severity: "error", code: "breaking-without-version", message, path, at: at(3), since },
+        {
+          severity: "error",
+          code: "breaking-without-version",
+          ...breaking,
+          reasons: [reason],
+          path,
+          at: at(3),
+          since,
+        },
       ],
     };
     const saved: { path: string; content: string }[] = [];
@@ -445,7 +460,11 @@ export class OrdersModule {}
     const screen = await renderApp(editor);
     const elements = screen.getByRole("region", { name: "Éléments" });
     await expect
-      .element(elements.getByText(/^Changement cassant sans nouvelle version/))
+      .element(
+        elements.getByText(
+          /^Changement cassant sans nouvelle version : étape label supprimée depuis le commit 5555555/,
+        ),
+      )
       .toBeVisible();
 
     await elements.getByRole("button", { name: "Créer la version 2" }).click();

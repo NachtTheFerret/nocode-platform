@@ -151,13 +151,13 @@ describe("the settings of a step", () => {
   it("refuses the settings of a function's step, of another part, and what is not a number of attempts", () => {
     expect(
       refused(SHIP_ORDER, { kind: "attempts", at: at(SHIP_ORDER, "label"), attempts: 0 }),
-    ).toBe("Le nombre d'essais est un entier, au moins 1.");
+    ).toBe("The number of attempts is a whole number, 1 or more.");
     expect(
       refused(SHIP_ORDER, { kind: "backoff", at: at(SHIP_ORDER, "label"), backoff: "soon" }),
-    ).toBe("Un délai s'écrit 500ms, 5s, 10m, 2h ou 7d.");
+    ).toBe("A delay is written 500ms, 5s, 10m, 2h or 7d.");
     expect(
       refused(SHIP_ORDER, { kind: "attempts", at: at(SHIP_ORDER, "cool_down"), attempts: 2 }),
-    ).toBe("Ce réglage est celui d'une étape.");
+    ).toBe("This setting is that of a step.");
     const injected = SHIP_ORDER.replace(
       'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\n',
       'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\nimport { Invoices } from "#src/billing/invoices.function";\n',
@@ -168,7 +168,7 @@ describe("the settings of a step", () => {
     const send = workflowOf(injected).outline[0];
     expect(send).toMatchObject({ kind: "step", does: "function" });
     expect(refused(injected, { kind: "attempts", at: send!.at.from, attempts: 2 })).toBe(
-      "Cette étape est celle d'une fonction : ses réglages sont dans son fichier.",
+      "This step is that of a function: its settings are in its file.",
     );
   });
 
@@ -187,7 +187,7 @@ describe("the settings of a step", () => {
     const text = SHIP_ORDER.replace("@Step({ attempts: 5 })", "@Step({ attempts })");
     expect(
       refused(text, { kind: "attempts", at: at(text, "label"), attempts: 2, undo: true }),
-    ).toBe("L'option attempts n'est pas écrite telle quelle.");
+    ).toBe("The option attempts is not written as it is.");
   });
 
   it("takes durations as the engine does: decimals, and no more than 36500 days", () => {
@@ -203,10 +203,10 @@ describe("the settings of a step", () => {
         at: at(SHIP_ORDER, "cool_down"),
         duration: "36501d",
       }),
-    ).toBe("Une durée va au plus jusqu'à 36500d.");
+    ).toBe("A duration goes up to 36500d.");
     expect(
       refused(SHIP_ORDER, { kind: "timeout", at: at(SHIP_ORDER, "delivered"), timeout: "5 s" }),
-    ).toBe("Un délai s'écrit 500ms, 5s, 10m, 2h ou 7d.");
+    ).toBe("A delay is written 500ms, 5s, 10m, 2h or 7d.");
   });
 
   it("refuses a value to go on with that is not one expression, naming the field", () => {
@@ -214,7 +214,7 @@ describe("the settings of a step", () => {
       expect(
         refused(SHIP_ORDER, { kind: "on-failure", at: at(SHIP_ORDER, "notify"), skipWith }),
         skipWith,
-      ).toBe("La valeur avec laquelle le run continue ne se lit pas comme une expression.");
+      ).toBe("The value the run continues with: the expression cannot be read.");
     }
     expect(
       edited(SHIP_ORDER, {
@@ -264,7 +264,7 @@ describe("the step that undoes another", () => {
 
   it("is neither removed nor followed by a part here", () => {
     expect(refused(SHIP_ORDER, { kind: "remove", at: at(SHIP_ORDER, "label"), undo: true })).toBe(
-      "Cette étape en défait une autre : retirez-la dans la vue Code.",
+      "This step undoes another one: remove it in the Code view.",
     );
     expect(
       refused(SHIP_ORDER, {
@@ -272,9 +272,7 @@ describe("the step that undoes another", () => {
         place: { after: at(SHIP_ORDER, "label"), undo: true },
         part: { kind: "sleep", key: "settle", duration: "5s" },
       }),
-    ).toBe(
-      "Rien ne s'ajoute après une étape qui en défait une autre : ajoutez la partie dans la vue Code.",
-    );
+    ).toBe("Nothing is added after a step that undoes another: add the part in the Code view.");
     expect(
       refused(SHIP_ORDER, {
         kind: "attempts",
@@ -282,7 +280,7 @@ describe("the step that undoes another", () => {
         attempts: 2,
         undo: true,
       }),
-    ).toBe("Aucune étape ne défait celle-ci.");
+    ).toBe("No step undoes this one.");
   });
 });
 
@@ -336,11 +334,11 @@ describe("the settings of the other parts", () => {
 
   it("refuses a failure given nothing, or a status that is not one", () => {
     expect(refused(SHIP_ORDER, { kind: "failure", at: at(SHIP_ORDER, "fail") })).toBe(
-      "Donnez à cet échec un code, un message ou les deux.",
+      "Give this failure a code, a message or both.",
     );
     for (const status of [Number.NaN, 600, 99.5]) {
       expect(refused(SHIP_ORDER, { kind: "failure", at: at(SHIP_ORDER, "fail"), status })).toBe(
-        "Le code d'un échec est un statut HTTP, de 100 à 599.",
+        "The code of a failure is an HTTP status, from 100 to 599.",
       );
     }
   });
@@ -350,7 +348,7 @@ describe("removing a part", () => {
   it("takes the call, its comment and its method out, and what undoes it once unused", () => {
     // `label` names a value the code reads further down: it cannot go before what reads it.
     expect(refused(SHIP_ORDER, { kind: "remove", at: at(SHIP_ORDER, "label") })).toBe(
-      "label sert plus loin : retirez d'abord ce qui s'en sert.",
+      "label is used further on: first remove what uses it.",
     );
     const text = edited(edited(SHIP_ORDER, { kind: "remove", at: at(SHIP_ORDER, "notify") }), {
       kind: "remove",
@@ -404,7 +402,7 @@ describe("removing a part", () => {
     const check = condition?.kind === "if" ? condition.checks[0] : undefined;
     expect(check).toMatchObject({ kind: "step", key: "notify" });
     expect(refused(text, { kind: "remove", at: check!.at.from })).toBe(
-      "Cette partie est dans une autre expression (une condition, un return) : modifiez-la dans le code.",
+      "This part is inside another expression (a condition, a return): change it in the code.",
     );
     const code = SHIP_ORDER.replace(
       "    const delivered",
@@ -412,21 +410,21 @@ describe("removing a part", () => {
     );
     const block = workflowOf(code).outline.find((node) => node.kind === "code");
     expect(refused(code, { kind: "remove", at: block!.at.from })).toBe(
-      "Un bloc de code se modifie dans la vue Code.",
+      "A block of code is changed in the Code view.",
     );
   });
 
   it("sees a name read as a shorthand property: `{ label }`", () => {
     const text = SHIP_ORDER.replace("await this.notify(label);", "await this.notify({ label });");
     expect(refused(text, { kind: "remove", at: at(text, "label") })).toBe(
-      "label sert plus loin : retirez d'abord ce qui s'en sert.",
+      "label is used further on: first remove what uses it.",
     );
     const answered = SHIP_ORDER.replace("if (delivered === null) {", "if (input.late) {").replace(
       '    await step("report", () => ({ done: true }));\n',
       '    await step("report", () => ({ done: true }));\n    return { delivered };\n',
     );
     expect(refused(answered, { kind: "remove", at: at(answered, "delivered") })).toBe(
-      "delivered sert plus loin : retirez d'abord ce qui s'en sert.",
+      "delivered is used further on: first remove what uses it.",
     );
   });
 
@@ -566,19 +564,19 @@ describe("renaming a part", () => {
   it("refuses a name the class has, a name that is not one, a key with quotes", () => {
     expect(
       refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "notify" }),
-    ).toBe("La classe a déjà une méthode notify.");
+    ).toBe("The class already has a method notify.");
     expect(refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "a b" })).toBe(
-      "« a b » n'est pas un identifiant : des lettres, des chiffres, _ et $.",
+      "“a b” is not an identifier: letters, digits, _ and $.",
     );
     expect(
       refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "cool_down"), name: 'a"b' }),
-    ).toBe("Une clé est un texte, sans guillemets ni barre oblique inverse.");
+    ).toBe("A key is a text, without quotation marks or backslashes.");
     expect(
       refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "delete" }),
-    ).toBe("« delete » est un mot réservé de TypeScript.");
+    ).toBe("“delete” is a reserved word of TypeScript.");
     expect(
       refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "constructor" }),
-    ).toBe("La classe a déjà un membre constructor.");
+    ).toBe("The class already has a member constructor.");
   });
 
   it("refuses the name of a field of the class", () => {
@@ -587,10 +585,10 @@ describe("renaming a part", () => {
       "  private readonly cache = new Map();\n\n  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}\n\n  async run(input: Input) {\n",
     );
     expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "db" })).toBe(
-      "La classe a déjà un membre db.",
+      "The class already has a member db.",
     );
     expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "cache" })).toBe(
-      "La classe a déjà un membre cache.",
+      "The class already has a member cache.",
     );
   });
 
@@ -606,7 +604,7 @@ describe("renaming a part", () => {
     const reminder = loop?.kind === "for" ? loop.body[0] : undefined;
     expect(reminder).toMatchObject({ kind: "sleep", asCode: { duration: "day" } });
     expect(refused(text, { kind: "rename", at: reminder!.at.from, name: "remind" })).toBe(
-      "Cette clé n'est pas écrite telle quelle : changez-la dans le code.",
+      "This key is not written as it is: change it in the code.",
     );
   });
 
@@ -616,13 +614,13 @@ describe("renaming a part", () => {
       '        await sleep("1h", { key: "cool_down" });\n        await sleep("2h", { key: "rest" });\n',
     );
     expect(refused(text, { kind: "rename", at: at(text, "cool_down"), name: "rest" })).toBe(
-      "Une autre partie de ce bloc s'appelle déjà rest.",
+      "Another part of this block is already called rest.",
     );
     expect(refused(text, { kind: "rename", at: at(text, "rest"), name: "cool_down" })).toBe(
-      "Une autre partie de ce bloc s'appelle déjà cool_down.",
+      "Another part of this block is already called cool_down.",
     );
     expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "rest" })).toBe(
-      "Une autre partie de ce bloc s'appelle déjà rest.",
+      "Another part of this block is already called rest.",
     );
     // Elsewhere, the name is free: a key is numbered in its own block only.
     expect(edited(text, { kind: "rename", at: at(text, "delivered"), name: "rest" })).toContain(
@@ -632,7 +630,7 @@ describe("renaming a part", () => {
 
   it("refuses a key with a dot or a number at its end, which would take another part's full key", () => {
     const reason =
-      "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.";
+      "A key has no dot and does not end with a number (#2): the engine adds them itself.";
     const text = SHIP_ORDER.replace(
       '        await sleep("1h", { key: "cool_down" });\n',
       '        await sleep("1h", { key: "cool_down" });\n        await sleep("2h", { key: "cool_down" });\n',
@@ -809,10 +807,10 @@ describe("adding a part", () => {
     } as const;
 
     expect(refused(http, { kind: "insert", place: { first: "run" }, part: sleep })).toMatch(
-      /^Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause/,
+      /^An HTTP workflow runs inside the request: it does not pause/,
     );
     expect(refused(http, { kind: "insert", place: { first: "run" }, part: wait })).toMatch(
-      /^Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement/,
+      /^An HTTP workflow runs inside the request: it does not wait for an event/,
     );
     // Durable, it may.
     expect(refused(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part: sleep })).toBe(
@@ -877,7 +875,7 @@ describe("adding a part", () => {
       [SHIP_ORDER, "fail"],
     ] as const) {
       expect(refused(text, { kind: "insert", place: { after: at(text, name) }, part: sleep })).toBe(
-        "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.",
+        "Nothing runs after a return, a failure, a break or a continue: add the part before it.",
       );
     }
   });
@@ -897,7 +895,7 @@ describe("adding a part", () => {
         refused(text, { kind: "insert", place: { after: code!.at.from }, part: sleep }),
         end,
       ).toBe(
-        "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.",
+        "Nothing runs after a return, a failure, a break or a continue: add the part before it.",
       );
     }
   });
@@ -1026,21 +1024,21 @@ export const syncWorkflow = defineWorkflow({
         place: { first: "run" },
         part: { kind: "step", name: "notify", does: "code" },
       }),
-    ).toBe("La classe a déjà une méthode notify.");
+    ).toBe("The class already has a method notify.");
     expect(
       refused(SHIP_ORDER, {
         kind: "insert",
         place: { first: "run" },
         part: { kind: "for", item: "delivered", over: "input.items" },
       }),
-    ).toBe("run a déjà une variable delivered.");
+    ).toBe("run already has a variable delivered.");
     expect(
       refused(SHIP_ORDER, {
         kind: "insert",
         place: { first: "run" },
         part: { kind: "step", name: "send mail", does: "code" },
       }),
-    ).toBe("« send mail » n'est pas un identifiant : des lettres, des chiffres, _ et $.");
+    ).toBe("“send mail” is not an identifier: letters, digits, _ and $.");
   });
 
   it("adds to a workflow of defineWorkflow, but never a step written as a method", () => {
@@ -1077,7 +1075,8 @@ export const syncWorkflow = defineWorkflow({
         part: { kind: "step", name: "pack", does: "code" },
       }),
     ).toEqual({
-      refused: "Une étape en méthode s'ajoute à un workflow écrit en classe, pas à defineWorkflow.",
+      refused:
+        "A step written as a method is added to a workflow written as a class, not to defineWorkflow.",
     });
   });
 
@@ -1090,14 +1089,14 @@ export const syncWorkflow = defineWorkflow({
     ];
     for (const [branch, place] of cases) {
       expect(refused(SHIP_ORDER, { kind: "insert", place, part: sleep })).toBe(
-        `Cette partie n'a pas de branche ${branch}.`,
+        `This part has no branch ${branch}.`,
       );
     }
   });
 
   it("refuses a part whose text changed since it was read", () => {
     expect(refused(SHIP_ORDER, { kind: "remove", at: 3 })).toBe(
-      "Cette partie n'est plus dans le code : il a changé depuis.",
+      "This part is no longer in the code: it has changed since.",
     );
   });
 });
@@ -1109,31 +1108,31 @@ describe("what a new part may be called and hold", () => {
 
   it("refuses a reserved word as a variable or a method", () => {
     expect(add(SHIP_ORDER, { kind: "wait", key: "class", event })).toBe(
-      "« class » est un mot réservé de TypeScript.",
+      "“class” is a reserved word of TypeScript.",
     );
     expect(add(SHIP_ORDER, { kind: "for", item: "new", over: "input.items" })).toBe(
-      "« new » est un mot réservé de TypeScript.",
+      "“new” is a reserved word of TypeScript.",
     );
     expect(add(SHIP_ORDER, { kind: "wait", key: "arguments", event })).toBe(
-      "« arguments » est un mot réservé de TypeScript.",
+      "“arguments” is a reserved word of TypeScript.",
     );
     expect(add(SHIP_ORDER, { kind: "step", name: "constructor", does: "code" })).toBe(
-      "La classe a déjà un membre constructor.",
+      "The class already has a member constructor.",
     );
   });
 
   it("refuses a variable named as what the file imports or declares", () => {
     expect(add(SHIP_ORDER, { kind: "wait", key: "sleep", event })).toBe(
-      "sleep est déjà un nom du fichier.",
+      "sleep is already a name of the file.",
     );
     expect(add(SHIP_ORDER, { kind: "wait", key: "orderDeliveredEvent", event })).toBe(
-      "orderDeliveredEvent est déjà un nom du fichier.",
+      "orderDeliveredEvent is already a name of the file.",
     );
     expect(add(SHIP_ORDER, { kind: "wait", key: "orderReturnedEvent", event })).toBe(
-      "orderReturnedEvent est déjà un nom du fichier.",
+      "orderReturnedEvent is already a name of the file.",
     );
     expect(add(SHIP_ORDER, { kind: "for", item: "ShipOrderWorkflow", over: "input.items" })).toBe(
-      "ShipOrderWorkflow est déjà un nom du fichier.",
+      "ShipOrderWorkflow is already a name of the file.",
     );
     // An enum is a value of the file too: run would read the variable in its place.
     for (const declared of ["enum", "export enum", "const enum"]) {
@@ -1142,10 +1141,10 @@ describe("what a new part may be called and hold", () => {
         `\n${declared} Carrier {\n  Ups = "ups",\n}\n\n@Workflow`,
       );
       expect(add(text, { kind: "wait", key: "Carrier", event }), declared).toBe(
-        "Carrier est déjà un nom du fichier.",
+        "Carrier is already a name of the file.",
       );
       expect(add(text, { kind: "for", item: "Carrier", over: "input.items" }), declared).toBe(
-        "Carrier est déjà un nom du fichier.",
+        "Carrier is already a name of the file.",
       );
     }
   });
@@ -1181,7 +1180,7 @@ describe("what a new part may be called and hold", () => {
     }
     for (const name of offered) {
       expect(add(text, { kind: "wait", key: name, event }), name).toBe(
-        `${name} est déjà un nom du fichier.`,
+        `${name} is already a name of the file.`,
       );
     }
   });
@@ -1202,7 +1201,7 @@ describe("what a new part may be called and hold", () => {
       ).toContain(`    for (const ${item} of input.items) {\n    }\n`);
     }
     expect(add(text, { kind: "for", item: "helpers", over: "input.items" })).toBe(
-      "helpers est déjà un nom du fichier.",
+      "helpers is already a name of the file.",
     );
   });
 
@@ -1212,7 +1211,7 @@ describe("what a new part may be called and hold", () => {
       "  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}\n\n  async run(input: Input) {\n",
     );
     expect(add(text, { kind: "step", name: "db", does: "code" })).toBe(
-      "La classe a déjà un membre db.",
+      "The class already has a member db.",
     );
   });
 
@@ -1243,7 +1242,7 @@ describe("what a new part may be called and hold", () => {
         { kind: "wait", key: "label", event },
         { after: at(SHIP_ORDER, "cool_down") },
       ),
-    ).toBe("run a déjà une variable label.");
+    ).toBe("run already has a variable label.");
   });
 
   it("takes a name only a function in run binds: a method's parameter, a callback's in a loop's list", () => {
@@ -1272,7 +1271,7 @@ describe("what a new part may be called and hold", () => {
     // What run's block, the loop and run itself bind is seen there.
     for (const item of ["fmt", "order", "input", "delivered"]) {
       expect(add(text, { kind: "for", item, over: "order.lines" }, inLoop), item).toBe(
-        `run a déjà une variable ${item}.`,
+        `run already has a variable ${item}.`,
       );
     }
     // A plain loop declares as a statement does: each name, not the parameter of its value.
@@ -1290,7 +1289,7 @@ describe("what a new part may be called and hold", () => {
     const inCounted = { after: at(counted, "pause") };
     for (const item of ["a", "c", "i", "j"]) {
       expect(add(counted, { kind: "for", item, over: "input.lines" }, inCounted), item).toBe(
-        `run a déjà une variable ${item}.`,
+        `run already has a variable ${item}.`,
       );
     }
     for (const item of ["b", "k"]) {
@@ -1306,11 +1305,11 @@ describe("what a new part may be called and hold", () => {
         { kind: "wait", key: "message", event },
         { first: at(caught, "try"), branch: "catch" },
       ),
-    ).toBe("run a déjà une variable message.");
+    ).toBe("run already has a variable message.");
   });
 
   it("refuses the key or the step another part of its block has, first in it or after a part", () => {
-    const taken = (name: string) => `Une autre partie de ce bloc s'appelle déjà ${name}.`;
+    const taken = (name: string) => `Another part of this block is already called ${name}.`;
     // The try opens no block of keys: its parts are those of the group shipping.
     const inTheTry = [{ first: at(SHIP_ORDER, "try") }, { after: at(SHIP_ORDER, "label") }];
     const inRun = [{ first: "run" }, { after: at(SHIP_ORDER, "delivered") }] as const;
@@ -1377,7 +1376,7 @@ describe("what a new part may be called and hold", () => {
 
   it("refuses a key with a dot or a number at its end for a new part", () => {
     const reason =
-      "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.";
+      "A key has no dot and does not end with a number (#2): the engine adds them itself.";
     expect(add(SHIP_ORDER, { kind: "sleep", key: "shipping.cool_down", duration: "5s" })).toBe(
       reason,
     );
@@ -1387,12 +1386,12 @@ describe("what a new part may be called and hold", () => {
   it("refuses a condition or a list that is not one expression, naming the field", () => {
     for (const condition of ["input.a // later", "input.items >", "a) || (b", ""]) {
       expect(add(SHIP_ORDER, { kind: "if", condition }), condition).toBe(
-        "La condition ne se lit pas comme une expression.",
+        "The condition: the expression cannot be read.",
       );
     }
     for (const over of ["input.items)", "input.items) { evil(); } for (const y of ["]) {
       expect(add(SHIP_ORDER, { kind: "for", item: "item", over }), over).toBe(
-        "La liste ne se lit pas comme une expression.",
+        "The list: the expression cannot be read.",
       );
     }
   });
@@ -1400,17 +1399,17 @@ describe("what a new part may be called and hold", () => {
   it("refuses a failure whose status is not one, and an empty key", () => {
     for (const status of [Number.NaN, 0, 600]) {
       expect(add(SHIP_ORDER, { kind: "fail", status, message: "x" })).toBe(
-        "Le code d'un échec est un statut HTTP, de 100 à 599.",
+        "The code of a failure is an HTTP status, from 100 to 599.",
       );
     }
     expect(add(SHIP_ORDER, { kind: "sleep", key: " ", duration: "5s" })).toBe(
-      "Une clé est un texte, sans guillemets ni barre oblique inverse.",
+      "A key is a text, without quotation marks or backslashes.",
     );
     expect(add(SHIP_ORDER, { kind: "group", key: 'a"b' })).toBe(
-      "Une clé est un texte, sans guillemets ni barre oblique inverse.",
+      "A key is a text, without quotation marks or backslashes.",
     );
     expect(add(SHIP_ORDER, { kind: "sleep", key: "settle", duration: "1w" })).toBe(
-      "Une durée s'écrit 500ms, 5s, 10m, 2h ou 7d.",
+      "A duration is written 500ms, 5s, 10m, 2h or 7d.",
     );
   });
 
@@ -1452,7 +1451,7 @@ describe("what a new part may be called and hold", () => {
       "import type { orderDeliveredEvent }",
     );
     expect(add(typeOnly, { kind: "emit", event: delivered })).toBe(
-      "Ce fichier importe déjà orderDeliveredEvent comme type.",
+      "This file already imports orderDeliveredEvent as a type.",
     );
   });
 
@@ -1478,7 +1477,7 @@ describe("what a new part may be called and hold", () => {
         place: { first: "run" },
         part: { kind: "sleep", key: "pause", duration: "1m" },
       }),
-    ).toEqual({ refused: "Ce fichier a déjà un nom sleep, importé d'ailleurs." });
+    ).toEqual({ refused: "This file already has a name sleep, imported from elsewhere." });
   });
 
   it("adds to an import whose names have a comment, without breaking it", () => {
@@ -1628,17 +1627,17 @@ const note = \`\${total} items:
   it("refuses empty code, code that does not read or closes its block, and a part that is no block of code", () => {
     const at0 = at(COUNT, "code");
     expect(refused(COUNT, { kind: "code", at: at0, code: " \n " })).toBe(
-      "Un bloc de code ne peut pas être vide : supprimez-le.",
+      "A block of code cannot be empty: remove it.",
     );
     expect(refused(COUNT, { kind: "code", at: at0, code: "let total = ;" })).toBe(
-      "Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.",
+      "This code cannot be read: fix it, or write it in the Code view.",
     );
     // It reads, but it would end run and start a function of its own.
     expect(
       refused(COUNT, { kind: "code", at: at0, code: "let total = 0;\n}\nfunction more() {" }),
-    ).toBe("Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.");
+    ).toBe("This code leaves its block (a brace closes it): write it in the Code view.");
     expect(refused(COUNT, { kind: "code", at: at(COUNT, "report"), code: "let total = 0;" })).toBe(
-      "Cette partie n'est pas un bloc de code.",
+      "This part is not a block of code.",
     );
   });
 });
@@ -1647,7 +1646,7 @@ describe("the guard on what the writer writes", () => {
   it("refuses changes that would leave the file with more errors than it had", () => {
     const text = "const a = 1;\n";
     expect(guarded(text, [{ from: 10, to: 11, insert: "(" }])).toEqual({
-      refused: "Cette modification casserait le code : faites-la dans la vue Code.",
+      refused: "This change would break the code: make it in the Code view.",
     });
     expect(guarded(text, [{ from: 10, to: 11, insert: "2" }])).toEqual({
       changes: [{ from: 10, to: 11, insert: "2" }],
@@ -1657,7 +1656,7 @@ describe("the guard on what the writer writes", () => {
         { from: 0, to: 5, insert: "let" },
         { from: 4, to: 6, insert: "b" },
       ]),
-    ).toEqual({ refused: "Cette modification casserait le code : faites-la dans la vue Code." });
+    ).toEqual({ refused: "This change would break the code: make it in the Code view." });
   });
 });
 
@@ -1724,7 +1723,7 @@ describe("a call to a function's step the writer adds (V3-ajouter-etape)", () =>
   it("numbers a field whose name the class has for something else, and refuses a step that is no name and a workflow of defineWorkflow", () => {
     expect(
       refused(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part: call("notify") }),
-    ).toBe("La classe a déjà une méthode notify.");
+    ).toBe("The class already has a method notify.");
     expect(freeNamed(PATH, SHIP_ORDER, { first: "run" }, call("notify"))).toMatchObject({
       field: "notify2",
     });
@@ -1734,7 +1733,7 @@ describe("a call to a function's step the writer adds (V3-ajouter-etape)", () =>
         place: { first: "run" },
         part: call("invoices", "send-it"),
       }),
-    ).toBe("« Invoices.send-it » n'est pas une étape de fonction.");
+    ).toBe("“Invoices.send-it” is not a step of a function.");
     const path = "apps/api/src/ops/workflows/sync.workflow.ts";
     const sync = `import { defineWorkflow, step } from "@repo/workflow";
 
@@ -1749,8 +1748,7 @@ export const syncWorkflow = defineWorkflow({
     expect(
       editWorkflow(path, sync, { kind: "insert", place: { first: "run" }, part: call() }),
     ).toEqual({
-      refused:
-        "Une fonction s'appelle depuis un workflow écrit en classe, pas depuis defineWorkflow.",
+      refused: "A function is called from a workflow written as a class, not from defineWorkflow.",
     });
   });
 });

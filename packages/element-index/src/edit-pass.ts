@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import type { ValueInput } from "./edit";
 import { codeOf } from "./edit-values";
 import { refuse, type Writer } from "./edit-writer";
+import { say } from "./say";
 import { callsOfStep, passableAt, reachableAt, scopeAt, stepPlaceAt } from "./scope";
 import { children, findAll, Source } from "./syntax";
 
@@ -50,23 +51,17 @@ function pass(writer: Writer, code: string, at: number, call: number | undefined
     if (!free.has(candidate.name) || own.has(candidate.name) || !place) continue;
     const { name, passAs } = candidate;
     if (passAs === undefined) {
-      refuse(
-        `${what} : ${name} n'a pas de type écrit, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.`,
-      );
+      refuse(say("pass.noType", { field: what, name }));
     }
     if (candidate.missing) writer.passes.input = place.run;
     if (place.method.from === place.run.from) continue;
     const method = place.name ?? "";
     if (candidate.conflict) {
-      refuse(
-        `${what} : la méthode ${method} a déjà un nom ${name}, l'étape ne peut pas le recevoir : passez-le-lui dans la vue Code.`,
-      );
+      refuse(say("pass.conflict", { field: what, method, name }));
     }
     const calls = callsOfStep(place.body, method, writer.source);
     if (calls.length > 1) {
-      refuse(
-        `${what} : la méthode ${method} est appelée à plusieurs endroits : passez-lui ${name} dans la vue Code.`,
-      );
+      refuse(say("pass.severalCalls", { field: what, method, name }));
     }
     const [called] = calls;
     if (!called) continue;
@@ -118,14 +113,11 @@ function addAfterLast(
   items: readonly string[],
   parameters = false,
 ) {
-  if (!list || items.length === 0)
-    refuse("Cette étape ne peut pas recevoir de valeur : modifiez-la dans la vue Code.");
+  if (!list || items.length === 0) refuse(say("pass.none"));
   const inside = writer.text.slice(list.from + 1, list.to - 1);
   const leftOut = (node: SyntaxNode) => ["Optional", "Equals", "Spread"].includes(node.name);
   if (parameters && children(list).some(leftOut)) {
-    refuse(
-      "La méthode de l'étape a un paramètre facultatif : passez-lui cette valeur dans la vue Code.",
-    );
+    refuse(say("pass.optional"));
   }
   const trimmed = inside.trimEnd();
   const end = list.from + 1 + trimmed.length;

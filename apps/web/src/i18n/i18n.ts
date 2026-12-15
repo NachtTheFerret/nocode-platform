@@ -1,3 +1,4 @@
+import { speakWith } from "@repo/element-index/say";
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 
@@ -33,6 +34,9 @@ void i18n.use(initReactI18next).init({
 
 // `{{name, of}}`, for the languages that join the two (formats.ts).
 i18n.services.formatter?.add("of", (name: unknown) => ofName(String(name)));
+
+// What the index of the code and its edits say, in the language shown.
+speakWith((key, values) => i18n.t(`code:${key}`, values ?? {}));
 
 async function load(language: Language) {
   const folder = `../locales/${language}/`;

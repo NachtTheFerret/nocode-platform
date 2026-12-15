@@ -5,6 +5,7 @@ import { placeOf, withoutExtension } from "./places";
 import { readFile } from "./read-file";
 import { type KnownElement, resolveWorkflow } from "./resolve";
 import { capturedRoutes } from "./routes";
+import { said, type Said } from "./say";
 import type {
   IndexedElement,
   IndexedEvent,
@@ -48,43 +49,42 @@ export interface DeclarationGap {
  */
 export function declarationGaps(workflow: IndexedWorkflow): DeclarationGap[] {
   const name = workflow.slug ?? nameOfFile(workflow.path);
-  const problemOf = (code: string, message: string): Problem => ({
+  const problemOf = (code: string, words: Said): Problem => ({
     severity: "warning",
     code,
-    message,
+    ...words,
     path: workflow.path,
     at: workflow.at,
   });
-  return (
-    [
-      ["emits", "émet"],
-      ["waits", "attend"],
-    ] as const
-  ).flatMap(([field, word]): DeclarationGap[] => {
-    const said = workflow.declared[field];
+  return (["emits", "waits"] as const).flatMap((field): DeclarationGap[] => {
+    const declared = workflow.declared[field];
     const done = workflow[field];
     return [
-      ...said
+      ...declared
         .filter((event) => !done.includes(event))
         .map((event) => ({
           problem: problemOf(
             `declared-${field}-unused`,
-            `Le décorateur de ${name} dit qu'il ${word} ${event}, mais son code ne le fait pas.`,
+            said(`problem.declaredUnused.${field}`, { name, event }),
           ),
         })),
       // A list written in part in code may declare it there.
       ...(workflow.declared.inCode?.includes(field) ? [] : done)
-        .filter((event) => !said.includes(event))
+        .filter((event) => !declared.includes(event))
         .map((event) => ({
           problem: problemOf(
             `undeclared-${field}`,
-            `Le code de ${name} ${word} ${event}, que son décorateur ne déclare pas dans ${field}.`,
+            said(`problem.undeclared.${field}`, { name, event }),
           ),
           missing: { field, event },
         })),
     ];
   });
 }
+
+/** The files of elements that clash, as a sentence lists them. */
+const filesOf = (group: readonly { path: string }[]) =>
+  group.map((each) => nameOfFile(each.path)).join(", ");
 
 /** Puts files read one by one together (the branch's, with the drafts read again over them). */
 export function combine(read: IndexedFile[]): ProjectIndex {
@@ -137,7 +137,10 @@ export function combine(read: IndexedFile[]): ProjectIndex {
       problems.push({
         severity: "warning",
         code: "trigger-event-unknown",
-        message: `Le déclencheur de ${workflow.slug ?? nameOfFile(workflow.path)} vise ${trigger.reference.local}, qui n'est pas un événement du projet.`,
+        ...said("problem.triggerUnknown", {
+          name: workflow.slug ?? nameOfFile(workflow.path),
+          event: trigger.reference.local,
+        }),
         path: workflow.path,
         at: workflow.at,
       });
@@ -153,7 +156,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
       problems.push({
         severity: "error",
         code: "duplicate-workflow",
-        message: `Deux workflows ont le slug ${slug} en version ${version} : ${group.map((other) => nameOfFile(other.path)).join(" et ")}.`,
+        ...said("problem.twoWorkflows", { slug: slug!, version: version!, files: filesOf(group) }),
         path: workflow.path,
         at: workflow.at,
       });
@@ -164,7 +167,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
       problems.push({
         severity: "error",
         code: "duplicate-event",
-        message: `Deux événements s'appellent ${name} : ${group.map((other) => nameOfFile(other.path)).join(" et ")}.`,
+        ...said("problem.twoEvents", { name, files: filesOf(group) }),
         path: event.path,
         at: event.at,
       });
@@ -178,7 +181,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
       problems.push({
         severity: "error",
         code: "duplicate-table",
-        message: `Deux tables s'appellent ${name} : ${group.map((other) => nameOfFile(other.path)).join(" et ")}.`,
+        ...said("problem.twoTables", { name, files: filesOf(group) }),
         path: table.path,
         at: table.at,
       });
@@ -192,7 +195,7 @@ export function combine(read: IndexedFile[]): ProjectIndex {
       problems.push({
         severity: "warning",
         code: "workflow-in-no-module",
-        message: `${workflow.declaredAs} n'est dans les providers d'aucun module : son application ne le lance pas.`,
+        ...said("problem.inNoModule", { class: workflow.declaredAs }),
         path: workflow.path,
         at: workflow.at,
       });

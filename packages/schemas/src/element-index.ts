@@ -161,16 +161,28 @@ export const indexedElementSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const indexProblemSchema = z.object({
+/**
+ * What the index says of the code: in English, and by the key and the values the console says it
+ * with in the language it shows.
+ */
+export const saidSchema = z.object({
+  key: z.string(),
+  values: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+  message: z.string(),
+});
+
+export type SaidSummary = z.output<typeof saidSchema>;
+
+export const indexProblemSchema = saidSchema.extend({
   severity: z.enum(["error", "warning"]),
   /** Stable: `duplicate-workflow`, `workflow-in-no-module`… */
   code: z.string(),
-  /** In French, for the editor. */
-  message: z.string(),
   path: z.string(),
   at: locationSchema.optional(),
   /** `breaking-without-version`: the commit whose code its version's runs need (ADR 0022). */
   since: z.string().optional(),
+  /** `breaking-without-version`: what changed, each said apart. */
+  reasons: z.array(saidSchema).optional(),
 });
 
 export const elementIndexQuerySchema = z.object({ branch: branchNameSchema });
@@ -195,7 +207,7 @@ export const versionHistorySchema = z.object({
       version: z.int(),
       commit: z.string(),
       at: z.iso.datetime(),
-      reasons: z.array(z.string()).nullable(),
+      reasons: z.array(saidSchema).nullable(),
     }),
   ),
   complete: z.boolean(),

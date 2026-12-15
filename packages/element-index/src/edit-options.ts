@@ -12,6 +12,7 @@ import {
   removeLines,
   type Writer,
 } from "./edit-writer";
+import { say } from "./say";
 import { argumentsOf, nextCode } from "./syntax";
 
 // The settings of a part: a property of the options its call or its `@Step` takes, the duration
@@ -22,7 +23,7 @@ export function editSetting(writer: Writer, edit: SettingEdit) {
   switch (edit.kind) {
     case "attempts":
       if (edit.attempts !== undefined && (!Number.isInteger(edit.attempts) || edit.attempts < 1)) {
-        refuse("Le nombre d'essais est un entier, au moins 1.");
+        refuse(say("settings.attempts"));
       }
       setStepOption(
         writer,
@@ -33,7 +34,7 @@ export function editSetting(writer: Writer, edit: SettingEdit) {
       );
       break;
     case "backoff":
-      if (edit.backoff !== undefined) checkDuration(edit.backoff, "Un délai");
+      if (edit.backoff !== undefined) checkDuration(edit.backoff, "delay");
       setStepOption(
         writer,
         edit.at,
@@ -44,9 +45,9 @@ export function editSetting(writer: Writer, edit: SettingEdit) {
       break;
     case "on-failure": {
       const value = edit.skipWith?.trim();
-      if (value === "") refuse("La valeur avec laquelle le run continue ne peut pas être vide.");
+      if (value === "") refuse(say("settings.skipEmpty"));
       if (value !== undefined) {
-        checkExpression(value, "La valeur avec laquelle le run continue");
+        checkExpression(value, say("valueName.skip"));
       }
       setStepOption(
         writer,
@@ -58,16 +59,16 @@ export function editSetting(writer: Writer, edit: SettingEdit) {
       break;
     }
     case "duration": {
-      writer.partOfKind(edit.at, edit.undo, "sleep", "Une durée est celle d'un Dormir.");
-      checkDuration(edit.duration, "Une durée");
+      writer.partOfKind(edit.at, edit.undo, "sleep", say("sleep.durationOf"));
+      checkDuration(edit.duration, "duration");
       const first = argumentsOf(writer.syntaxAt(edit.at, "CallExpression"))[0];
-      if (!first) refuse("Ce Dormir n'a pas de durée à modifier.");
+      if (!first) refuse(say("sleep.noDuration"));
       writer.change(first.from, first.to, quoted(edit.duration));
       break;
     }
     case "timeout":
-      writer.partOfKind(edit.at, edit.undo, "wait", "Un délai d'attente est celui d'un Attendre.");
-      if (edit.timeout !== undefined) checkDuration(edit.timeout, "Un délai");
+      writer.partOfKind(edit.at, edit.undo, "wait", say("wait.timeoutOf"));
+      if (edit.timeout !== undefined) checkDuration(edit.timeout, "delay");
       setOption(
         writer,
         writer.syntaxAt(edit.at, "CallExpression"),
@@ -77,20 +78,15 @@ export function editSetting(writer: Writer, edit: SettingEdit) {
       );
       break;
     case "failure":
-      writer.partOfKind(
-        edit.at,
-        edit.undo,
-        "fail",
-        "Un code et un message sont ceux d'un Échouer.",
-      );
+      writer.partOfKind(edit.at, edit.undo, "fail", say("fail.valuesOf"));
       if (edit.status === undefined && edit.message === undefined) {
-        refuse("Donnez à cet échec un code, un message ou les deux.");
+        refuse(say("fail.codeOrMessage"));
       }
       if (edit.status !== undefined) checkStatus(edit.status);
       setFailure(writer, edit.at, edit.status, edit.message);
       break;
     case "scope":
-      writer.partOfKind(edit.at, edit.undo, "rollback", "Une portée est celle d'un Défaire.");
+      writer.partOfKind(edit.at, edit.undo, "rollback", say("undo.scopeOf"));
       setOption(
         writer,
         writer.syntaxAt(edit.at, "CallExpression"),
@@ -114,15 +110,15 @@ export function setOption(
   value: string | undefined,
 ) {
   const list = call.getChild("ArgList");
-  if (!list) refuse("Cet appel n'a pas d'arguments à modifier.");
+  if (!list) refuse(say("settings.noArguments"));
   const args = argumentsOf(call);
   const object = args[index];
   if (object && object.name !== "ObjectExpression") {
-    refuse("Ses options ne sont pas écrites telles quelles : modifiez-les dans le code.");
+    refuse(say("settings.optionsInCode"));
   }
   if (!object) {
     if (value === undefined) return;
-    if (args.length < index) refuse("Cet appel n'a pas les arguments attendus.");
+    if (args.length < index) refuse(say("settings.otherArguments"));
     const before = args.at(-1);
     const at = before ? before.to : list.from + 1;
     writer.change(at, at, `${before ? ", " : ""}{ ${key}: ${value} }`);
@@ -161,7 +157,7 @@ export function setProperty(
         writer.change(existing.from, existing.to, `${written}: ${value}`);
         return;
       }
-      if (!entry?.value || !entry.colon) refuse(`L'option ${key} n'est pas écrite telle quelle.`);
+      if (!entry?.value || !entry.colon) refuse(say("settings.optionInCode", { key }));
       writer.change(entry.value.from, entry.value.to, value);
       return;
     }
@@ -236,14 +232,9 @@ function setStepOption(
   key: string,
   value: string | undefined,
 ) {
-  const { node, workflow } = writer.partOfKind(
-    at,
-    undo,
-    "step",
-    "Ce réglage est celui d'une étape.",
-  );
+  const { node, workflow } = writer.partOfKind(at, undo, "step", say("settings.ofStep"));
   if (node.calls) {
-    refuse("Cette étape est celle d'une fonction : ses réglages sont dans son fichier.");
+    refuse(say("settings.inFunction"));
   }
   if (!node.method) {
     setOption(writer, writer.syntaxAt(at, "CallExpression"), 2, key, value);
@@ -271,10 +262,10 @@ export function writeFailure(
   message: string | undefined,
 ) {
   const list = thrown?.getChild("ArgList");
-  if (!thrown || !list) refuse("Cet échec n'a pas d'arguments.");
+  if (!thrown || !list) refuse(say("fail.noArguments"));
   const [code, text] = argumentsOf(thrown);
   if (!code) {
-    if (status === undefined) refuse("Cet échec n'a pas de code : donnez-en un avec le message.");
+    if (status === undefined) refuse(say("fail.noCode"));
     const written = [String(status), ...(message === undefined ? [] : [quoted(message)])];
     writer.change(list.from + 1, list.from + 1, written.join(", "));
     return;

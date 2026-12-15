@@ -1,4 +1,5 @@
 import { tableOf } from "./resolve";
+import { said } from "./say";
 import type { IndexedWorkflow, Problem, SchemaField, SchemaShape } from "./types";
 
 // What the project says of `oneAtATime`, a workflow whose runs go one at a time (ADR 0031): the
@@ -42,8 +43,6 @@ export function inputOf(
     ?.schema;
 }
 
-const DONE = { insert: "ajoute", update: "modifie", delete: "supprime" } as const;
-
 /**
  * What is to say of the runs of a workflow that go together, or one at a time: the workflow is one
  * resolved in its project. A warning: that two runs at once are no harm, only the owner knows.
@@ -67,7 +66,7 @@ export function turnProblems(workflow: IndexedWorkflow, elements: readonly Known
           {
             severity: "warning",
             code: "one-at-a-time-unknown-field",
-            message: `${name} fait passer ses runs un par un par ${oneAtATime}, qui n'est pas un champ de son entrée : tous attendent les uns derrière les autres. Choisissez un champ dans ses réglages.`,
+            ...said("problem.turnField", { name, field: oneAtATime }),
             path: workflow.path,
             at: workflow.at,
           },
@@ -82,7 +81,7 @@ export function turnProblems(workflow: IndexedWorkflow, elements: readonly Known
   ) {
     return [];
   }
-  const said = new Set<string>();
+  const seen = new Set<string>();
   return (workflow.decidedWrites ?? []).flatMap((write): Problem[] => {
     const table = tableOf(workflow.path, write.table, elements);
     const refused = write.absentBy?.some((column) =>
@@ -91,15 +90,17 @@ export function turnProblems(workflow: IndexedWorkflow, elements: readonly Known
       ),
     );
     const tableName = table?.name ?? write.table.local;
-    if (refused || said.has(tableName)) return [];
-    said.add(tableName);
-    const unique =
-      write.absentBy?.length === 1 ? `, ou rendez ${write.absentBy[0]} unique dans la table` : "";
+    if (refused || seen.has(tableName)) return [];
+    seen.add(tableName);
+    const unique = write.absentBy?.length === 1 ? write.absentBy[0] : undefined;
+    const values = { name, table: tableName };
     return [
       {
         severity: "warning",
         code: "read-then-write",
-        message: `${name} lit ${tableName}, décide, puis y ${DONE[write.operation]} une ligne : deux demandes en même temps lisent la même chose, et le font toutes les deux. Dans ses réglages, choisissez « Un seul à la fois »${unique}.`,
+        ...(unique === undefined
+          ? said(`problem.readThenWrite.${write.operation}`, values)
+          : said(`problem.readThenWriteUnique.${write.operation}`, { ...values, column: unique })),
         path: workflow.path,
         at: write.at,
       },

@@ -20,6 +20,7 @@ import {
   type Writer,
 } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
+import { say } from "./say";
 import { argumentsOf, children, ifBranches, importedBy } from "./syntax";
 import type { OutlineNode } from "./types";
 import { functionParts } from "./workflow";
@@ -42,9 +43,7 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
   if ("after" in place) {
     if (place.undo) {
       writer.part(place.after, true);
-      refuse(
-        "Rien ne s'ajoute après une étape qui en défait une autre : ajoutez la partie dans la vue Code.",
-      );
+      refuse(say("part.afterUndo"));
     }
     const found = writer.part(place.after);
     workflow = found.workflow;
@@ -58,7 +57,7 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
     insertAfter(writer, statement, lines(workflow));
   } else if ("last" in place || place.first === "run") {
     // `run` itself: that of the first workflow of the file.
-    workflow = writer.workflows[0] ?? refuse("Ce fichier ne déclare aucun workflow.");
+    workflow = writer.workflows[0] ?? refuse(say("workflow.noneInFile"));
     const run = runFor(writer, workflow, part);
     const block = writer.bodyOf(run);
     checkPart(writer, workflow, part, { scope: block, run, at: block.from + 1 });
@@ -121,7 +120,7 @@ function databaseField(writer: Writer, workflow: WorkflowIn, imports: [string, s
   for (const [name, type] of klass.fields) if (type.local === DATABASE_TYPE) return name;
   const name = "db";
   if (klass.fields.has(name) || klass.methods.has(name)) {
-    refuse("La classe a déjà un champ db : ajoutez l'étape dans la vue Code.");
+    refuse(say("workflow.dbField"));
   }
   inject(writer, workflow, `@Inject(WORKFLOW_DB) private readonly ${name}: ${DATABASE_TYPE}`);
   imports.push(["Inject", "@nestjs/common"], ["WORKFLOW_DB", WORKFLOWS_MODULE]);
@@ -166,10 +165,10 @@ function fieldOf(workflow: WorkflowIn, type: Imported) {
 /** The `run` a new part goes in; a step written as a method goes only in a class. */
 function runFor(writer: Writer, workflow: WorkflowIn, part: NewPart) {
   if (part.kind === "step" && !workflow.body) {
-    refuse("Une étape en méthode s'ajoute à un workflow écrit en classe, pas à defineWorkflow.");
+    refuse(say("part.stepNeedsClass"));
   }
   if (part.kind === "call" && !workflow.body) {
-    refuse("Une fonction s'appelle depuis un workflow écrit en classe, pas depuis defineWorkflow.");
+    refuse(say("part.functionNeedsClass"));
   }
   return writer.runOf(workflow);
 }
@@ -191,11 +190,7 @@ function checkPart(
   // A workflow HTTP runs in the request (conception, section 4): the reader refuses a pause there
   // (`wait-in-http`), so the writer does not add one.
   if ((part.kind === "sleep" || part.kind === "wait") && workflow.indexed.trigger.type === "http") {
-    refuse(
-      part.kind === "sleep"
-        ? "Un workflow HTTP s'exécute dans la requête : il ne fait pas de pause. Faites-la dans un workflow déclenché par un événement."
-        : "Un workflow HTTP s'exécute dans la requête : il n'attend pas d'événement. Attendez-le dans un workflow déclenché par un événement.",
-    );
+    refuse(part.kind === "sleep" ? say("part.httpSleep") : say("part.httpWait"));
   }
   switch (part.kind) {
     case "step":
@@ -204,20 +199,20 @@ function checkPart(
       if (part.does === "http") checkMethod(part.method);
       if (isDatabaseStep(part)) {
         if (!IDENTIFIER.test(part.table.local)) {
-          refuse(`« ${part.table.local} » n'est pas le nom d'une table.`);
+          refuse(say("database.notTable", { name: part.table.local }));
         }
         // What a read gives is kept under its name, for the steps after it.
         if (keepsWhatItGives(part)) checkVariable(writer, part.name, scope, run, imported);
         if (part.does === "delete") {
           if (part.key === undefined) {
-            refuse("Une suppression commence par une condition sur une colonne de sa table.");
+            refuse(say("database.deleteNeedsCondition"));
           }
-          if (!IDENTIFIER.test(part.key)) refuse(`« ${part.key} » n'est pas le nom d'une colonne.`);
+          if (!IDENTIFIER.test(part.key)) refuse(say("database.notColumn", { name: part.key }));
         }
         if (part.does === "sum") {
-          if (part.column === "") refuse("Un total additionne une colonne de sa table.");
+          if (part.column === "") refuse(say("database.totalNeedsColumn"));
           if (!IDENTIFIER.test(part.column)) {
-            refuse(`« ${part.column} » n'est pas le nom d'une colonne.`);
+            refuse(say("database.notColumn", { name: part.column }));
           }
         }
       }
@@ -225,7 +220,7 @@ function checkPart(
     case "sleep":
       checkKey(part.key);
       siblings(part.key);
-      checkDuration(part.duration, "Une durée");
+      checkDuration(part.duration, "duration");
       break;
     case "group":
       checkKey(part.key);
@@ -234,21 +229,21 @@ function checkPart(
     case "wait":
       checkVariable(writer, part.key, scope, run, imported);
       siblings(part.key);
-      if (part.timeout !== undefined) checkDuration(part.timeout, "Un délai");
+      if (part.timeout !== undefined) checkDuration(part.timeout, "delay");
       break;
     case "for":
       checkVariable(writer, part.item, scope, run, imported);
-      checkExpression(part.over, "La liste");
+      checkExpression(part.over, say("valueName.list"));
       break;
     case "if":
-      checkExpression(part.condition, "La condition");
+      checkExpression(part.condition, say("valueName.condition"));
       break;
     case "fail":
       checkStatus(part.status);
       break;
     case "call":
       if (!IDENTIFIER.test(part.function.local) || !IDENTIFIER.test(part.method)) {
-        refuse(`« ${part.function.local}.${part.method} » n'est pas une étape de fonction.`);
+        refuse(say("part.notFunctionStep", { function: part.function.local, method: part.method }));
       }
       // A new field of the class: a name no member has.
       if (fieldOf(workflow, part.function) === undefined) {
@@ -301,8 +296,7 @@ const ENDS = ["ReturnStatement", "ThrowStatement", "ContinueStatement", "BreakSt
  * failure), and after a block of code that ends with one, or with a `continue` or a `break`.
  */
 function anchorOf(writer: Writer, at: number, node: OutlineNode): SyntaxNode {
-  const ends =
-    "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.";
+  const ends = say("part.afterEnd");
   if (node.kind === "return" || node.kind === "fail") refuse(ends);
   if (node.kind !== "code") return statementOf(writer, at, node);
   const first = codeStatement(writer, node.at.from);
@@ -366,28 +360,28 @@ function blockFor(
       scope: SyntaxNode;
     } {
   const branches = BRANCHES[node.kind];
-  if (!branches) refuse("Cette partie ne contient pas d'autres parties.");
+  if (!branches) refuse(say("part.holdsNone"));
   if (branch !== undefined && !branches.includes(branch)) {
-    refuse(`Cette partie n'a pas de branche ${branch}.`);
+    refuse(say("part.noBranch", { branch }));
   }
   switch (node.kind) {
     case "group": {
       const call = writer.syntaxAt(at, "CallExpression");
       const body = functionParts(argumentsOf(call)[1], writer.source)?.body;
       if (body?.name !== "Block") {
-        refuse("La fonction de ce groupe est une expression : modifiez-la dans le code.");
+        refuse(say("part.groupExpression"));
       }
       return { block: body, outer: indentOf(writer.lineAt(call.from).text), scope: body };
     }
     case "for": {
       const statement = writer.syntaxAt(at, "ForStatement", "WhileStatement", "DoStatement");
-      const block = statement.getChild("Block") ?? refuse("Cette boucle n'a pas de bloc.");
+      const block = statement.getChild("Block") ?? refuse(say("part.loopNoBlock"));
       return { block, outer: indentOf(writer.lineAt(statement.from).text), scope: block };
     }
     case "try": {
       const statement = writer.syntaxAt(at, "TryStatement");
       const outer = indentOf(writer.lineAt(statement.from).text);
-      const tried = statement.getChild("Block") ?? refuse("Cet Essayer n'a pas de bloc.");
+      const tried = statement.getChild("Block") ?? refuse(say("part.tryNoBlock"));
       const caught = statement.getChild("CatchClause");
       const always = statement.getChild("FinallyClause");
       if (branch === "catch") {
@@ -408,19 +402,19 @@ function blockFor(
       const statement = writer.syntaxAt(at, "IfStatement");
       const outer = indentOf(writer.lineAt(statement.from).text);
       const { thenBranch: then, elseBranch: otherwise } = ifBranches(statement);
-      if (!then) refuse("Ce Si n'a pas de bloc : modifiez-le dans le code.");
+      if (!then) refuse(say("part.ifNoBlock"));
       if (branch === "else") {
         if (!otherwise) return { clause: "else", after: then.to, outer, scope: statement };
         if (otherwise.name !== "Block") {
-          refuse("Son Sinon est un autre Si : ajoutez la partie dans celui-là.");
+          refuse(say("part.otherwiseIsIf"));
         }
         return { block: otherwise, outer, scope: otherwise };
       }
-      if (then.name !== "Block") refuse("Ce Si n'a pas de bloc : modifiez-le dans le code.");
+      if (then.name !== "Block") refuse(say("part.ifNoBlock"));
       return { block: then, outer, scope: then };
     }
     default:
-      return refuse("Cette partie ne contient pas d'autres parties.");
+      return refuse(say("part.holdsNone"));
   }
 }
 
@@ -466,7 +460,7 @@ function addStepMethod(
   const after =
     [...workflow.klass.steps.values()].at(-1)?.node ??
     workflow.klass.methods.get("run") ??
-    refuse("Ce workflow n'a pas de méthode run.");
+    refuse(say("workflow.noRun"));
   const member = indentOf(writer.lineAt(after.from).text);
   const inner = member + unit;
   const body = (...statements: string[]) => [

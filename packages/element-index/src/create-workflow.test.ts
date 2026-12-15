@@ -290,7 +290,7 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
       expect(own!.text).not.toContain("HttpCode");
     }
     expect(checkNewWorkflow(notify({ ...POST, status: 418 as unknown as 200 }))).toBe(
-      "Le code 418 n'est pas un de 200, 201, 202, 204.",
+      "The code 418 is not one of 200, 201, 202, 204.",
     );
   });
 
@@ -649,7 +649,7 @@ import { OrdersController } from "#src/orders/orders.controller";
   it("is refused when the module declares it itself, or does not write its list", () => {
     expect(controllerOf(module("OrdersController"))).toEqual({
       refused:
-        "Le contrôleur OrdersController n'est pas importé d'un fichier du projet : ajoutez la route dans la vue Code.",
+        "The controller OrdersController is not imported from a file of the project: add the route in the Code view.",
     });
     expect(
       controllerOf({
@@ -657,11 +657,10 @@ import { OrdersController } from "#src/orders/orders.controller";
         text: ordersModule.replace("[OrdersController]", "CONTROLLERS"),
       }),
     ).toEqual({
-      refused:
-        "Les controllers de ce module ne sont pas une liste de classes : ajoutez le workflow dans la vue Code.",
+      refused: "The controllers of this module are not a list of classes: add it in the Code view.",
     });
     expect(controllerOf({ path: ORDERS, text: "export class OrdersModule {}\n" })).toEqual({
-      refused: "Ce fichier n'a pas de classe @Module.",
+      refused: "This file has no @Module class.",
     });
   });
 });
@@ -671,35 +670,35 @@ describe("what a new workflow refuses", () => {
     const check = (change: Partial<NewWorkflow>) =>
       checkNewWorkflow({ ...notify(POST), ...change });
     expect(check({ folder: "packages/billing/src" })).toBe(
-      "Un workflow se crée dans le dossier src d'une application (apps/<application>/src).",
+      "A workflow is created in the src folder of an application (apps/<application>/src).",
     );
     expect(check({ folder: "apps/api" })).toBe(
-      "Un workflow se crée dans le dossier src d'une application (apps/<application>/src).",
+      "A workflow is created in the src folder of an application (apps/<application>/src).",
     );
-    expect(check({ name: "   " })).toBe("Le nom est vide.");
-    expect(check({ name: "Deux\nlignes" })).toBe("Le nom tient sur une ligne.");
+    expect(check({ name: "   " })).toBe("The name is empty.");
+    expect(check({ name: "Deux\nlignes" })).toBe("The name fits on one line.");
     expect(check({ slug: "Notify" })).toBe(
-      "Le slug s'écrit en minuscules, chiffres et tirets, sans tiret au bout : notify-carrier.",
+      "The slug is written in lowercase letters, digits and hyphens, without a hyphen at either end: notify-carrier.",
     );
     expect(check({ slug: "notify-" })).toBe(
-      "Le slug s'écrit en minuscules, chiffres et tirets, sans tiret au bout : notify-carrier.",
+      "The slug is written in lowercase letters, digits and hyphens, without a hyphen at either end: notify-carrier.",
     );
     expect(check({ trigger: { type: "http", method: "POST", path: "notify" } })).toBe(
-      "Le chemin commence par / : /notify-carrier.",
+      "The path starts with /: /notify-carrier.",
     );
     expect(check({ trigger: { type: "http", method: "POST", path: "/orders/:id" } })).toBe(
       undefined,
     );
     for (const path of ["/orders/:", "/orders/a:id", "/orders/:id-x", "/orders/:1d"]) {
       expect(check({ trigger: { type: "http", method: "POST", path } })).toBe(
-        "Un paramètre de chemin s'écrit :nom, seul entre deux / : /chantiers/:id/terminer.",
+        "A path parameter is written :name, alone between two /: /sites/:id/finish.",
       );
     }
     expect(
       check({ trigger: { type: "http", method: "POST", path: "/orders/:id/lines/:id" } }),
-    ).toBe("Le paramètre :id est deux fois dans le chemin.");
+    ).toBe("The parameter :id is in the path twice.");
     expect(check({ trigger: { type: "http", method: "POST", path: "/commandes payées" } })).toBe(
-      "Le chemin ne prend que des lettres sans accent, des chiffres, des tirets, des points, ~ et /.",
+      "The path only takes letters without accents, digits, hyphens, dots, ~ and /.",
     );
     expect(
       check({
@@ -712,7 +711,7 @@ describe("what a new workflow refuses", () => {
           },
         },
       }),
-    ).toBe("L'événement order.shipped est d'une autre application.");
+    ).toBe("The event order.shipped belongs to another application.");
     expect(check({})).toBeUndefined();
   });
 
@@ -734,7 +733,7 @@ export class WorkflowsModule {}
 `,
     };
     const said =
-      "Le module du moteur ne fournit pas le workflow : choisissez un autre dossier de l'application.";
+      "The module of the engine takes no element: choose another folder of the application.";
     expect(controllerOf(engine)).toEqual({ refused: said });
     expect(
       refusal({ ...notify(POST), folder: "apps/api/src/workflows" }, engine, {
@@ -754,16 +753,16 @@ export class WorkflowsModule {}
         { path: ORDERS, text: ordersModule.replace("@Module({", "@Module({\n  ...base,") },
         listed,
       ),
-    ).toBe("Ce module est écrit avec « ... » : ajoutez le workflow dans la vue Code.");
+    ).toBe("This module is written with “...”: add it in the Code view.");
     expect(refusal({ ...notify(POST), slug: "checkout" }, module, listed)).toBe(
-      "Ce module a déjà CheckoutWorkflow dans ses providers.",
+      "This module already has CheckoutWorkflow in its providers.",
     );
     expect(
       refusal(notify(POST), module, {
         ...listed,
         text: ordersController.replaceAll("checkout(", "notifyCarrier("),
       }),
-    ).toBe("Le contrôleur OrdersController a déjà une méthode notifyCarrier.");
+    ).toBe("The controller OrdersController already has a method notifyCarrier.");
     expect(
       refusal(notify(POST), module, {
         ...listed,
@@ -773,13 +772,13 @@ export class WorkflowsModule {}
         ),
       }),
     ).toBe(
-      "Le constructeur de OrdersController ne reçoit pas Workflows : ajoutez la route dans la vue Code.",
+      "The constructor of OrdersController does not receive Workflows: add the route in the Code view.",
     );
     expect(refusal(notify(POST), module, { ...listed, text: undefined })).toBe(
-      `Le contrôleur OrdersController du module est introuvable : ${CONTROLLER}.`,
+      `The controller OrdersController of the module cannot be found: ${CONTROLLER}.`,
     );
     expect(refusal(notify(POST), module, { ...listed, listed: false })).toBe(
-      `${CONTROLLER} existe sans être dans les controllers du module : ajoutez la route dans la vue Code.`,
+      `${CONTROLLER} exists without being in the controllers of the module: add the route in the Code view.`,
     );
   });
 });

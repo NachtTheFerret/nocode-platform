@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compareVersions } from "./compare-versions";
 import { readFile } from "./read-file";
+import { said } from "./say";
 import type { IndexedWorkflow } from "./types";
 
 const PATH = "apps/api/src/orders/ship-order.workflow.ts";
@@ -49,7 +50,7 @@ describe("compareVersions", () => {
   it("breaks on a step removed, and on steps reordered", () => {
     expect(compare(BEFORE.replace(`    await step("reserve", async () => 1);\n`, ""))).toEqual({
       breaking: true,
-      reasons: ["étape reserve supprimée"],
+      reasons: [said("change.step.removed", { name: "reserve" })],
     });
     const swapped = `    await sleep("1h", { key: "cool_down" });
     await step("reserve", async () => 1);
@@ -57,19 +58,20 @@ describe("compareVersions", () => {
       await step("courier", async () => 2);
     }
     await waitFor("order.delivered", { key: "delivered", timeout: "7d" });`;
-    expect(compare(swapped).reasons).toContain("étapes réordonnées");
+    expect(compare(swapped).reasons.map((reason) => reason.message)).toContain("steps reordered");
   });
 
   it("breaks on a step replaced by another, or added before the end", () => {
-    expect(compare(BEFORE.replace(`"reserve"`, `"hold"`)).reasons).toEqual([
-      "étape reserve supprimée",
-      "étape hold ajoutée avant la fin",
-    ]);
+    expect(
+      compare(BEFORE.replace(`"reserve"`, `"hold"`)).reasons.map((reason) => reason.message),
+    ).toEqual(["step reserve removed", "step hold added before the end"]);
     const inserted = BEFORE.replace(
       `    await sleep(`,
       `    await step("weigh", async () => 5);\n    await sleep(`,
     );
-    expect(compare(inserted).reasons).toEqual(["étape weigh ajoutée avant la fin"]);
+    expect(compare(inserted).reasons.map((reason) => reason.message)).toEqual([
+      "step weigh added before the end",
+    ]);
   });
 
   it("breaks on a step added in a block, even at the end of the workflow", () => {
@@ -81,7 +83,9 @@ describe("compareVersions", () => {
       `      await step("courier", async () => 2);`,
       `      await step("courier", async () => 2);\n      await step("call", async () => 6);`,
     );
-    expect(compare(grown).reasons).toEqual(["étape call ajoutée avant la fin"]);
+    expect(compare(grown).reasons.map((reason) => reason.message)).toEqual([
+      "step call added before the end",
+    ]);
     const last = `    await step("reserve", async () => 1);
     if (input.express) {
       await step("courier", async () => 2);
@@ -98,16 +102,22 @@ describe("compareVersions", () => {
         `      await step("box", async () => 7);\n      await step("tape", async () => 8);`,
       ),
     );
-    expect(compareVersions(before, after2).reasons).toEqual(["étape tape ajoutée dans un bloc"]);
+    expect(compareVersions(before, after2).reasons.map((reason) => reason.message)).toEqual([
+      "step tape added in a block",
+    ]);
   });
 
   it("breaks on the condition of an if, or the event a wait waits for", () => {
-    expect(compare(BEFORE.replace("if (input.express)", "if (!input.express)")).reasons).toEqual([
-      "condition d'un Si changée (!input.express)",
-    ]);
-    expect(compare(BEFORE.replace(`"order.delivered"`, `"order.received"`)).reasons).toEqual([
-      "événement attendu par delivered changé",
-    ]);
+    expect(
+      compare(BEFORE.replace("if (input.express)", "if (!input.express)")).reasons.map(
+        (reason) => reason.message,
+      ),
+    ).toEqual(["condition of an If changed (!input.express)"]);
+    expect(
+      compare(BEFORE.replace(`"order.delivered"`, `"order.received"`)).reasons.map(
+        (reason) => reason.message,
+      ),
+    ).toEqual(["event awaited by delivered changed"]);
   });
 
   it("breaks on a step moved into another block", () => {
@@ -117,13 +127,17 @@ describe("compareVersions", () => {
     }
     await sleep("1h", { key: "cool_down" });
     await waitFor("order.delivered", { key: "delivered", timeout: "7d" });`;
-    expect(compare(moved).reasons).toContain("étape reserve déplacée dans un autre bloc");
+    expect(compare(moved).reasons.map((reason) => reason.message)).toContain(
+      "step reserve moved to another block",
+    );
   });
 
   it("breaks on the trigger, never for a workflow HTTP started", () => {
-    expect(compare(BEFORE, `{ type: "event", event: "order.created" }`).reasons).toEqual([
-      "déclencheur changé",
-    ]);
+    expect(
+      compare(BEFORE, `{ type: "event", event: "order.created" }`).reasons.map(
+        (reason) => reason.message,
+      ),
+    ).toEqual(["trigger changed"]);
     const http = `{ type: "http", method: "POST", path: "/orders" }`;
     expect(
       compareVersions(workflow(BEFORE, http), workflow(`    await step("x", async () => 0);`)),

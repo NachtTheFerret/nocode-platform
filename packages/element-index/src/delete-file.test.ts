@@ -128,7 +128,7 @@ describe("what a deletion undoes in a module", () => {
     expect(result.text).toContain(
       "  providers: [\n    CheckoutWorkflow,\n    CreateOrderWorkflow,\n  ],",
     );
-    expect(result.undone).toEqual(["NotifyCarrier de ses providers"]);
+    expect(result.undone).toEqual(["NotifyCarrier from its providers"]);
     expect(result.mentions).toEqual([]);
   });
 
@@ -138,7 +138,7 @@ describe("what a deletion undoes in a module", () => {
       "imports: [WorkflowsModule.forFeature({ events: [orderPaidEvent] })],",
     );
     expect(result.text).not.toContain("orderShippedEvent");
-    expect(result.undone).toEqual(["orderShippedEvent de ses événements"]);
+    expect(result.undone).toEqual(["orderShippedEvent from its events"]);
     expect(result.mentions).toEqual([]);
   });
 
@@ -168,7 +168,7 @@ import { UsersModule } from "#src/users/users.module";
 @Module({ imports: [UsersModule] })
 export class AppModule {}
 `);
-    expect(result.undone).toEqual(["OrdersModule de ses imports"]);
+    expect(result.undone).toEqual(["OrdersModule from its imports"]);
   });
 
   it("takes out a list it leaves empty", () => {
@@ -202,7 +202,7 @@ export class OrdersModule {}
       'import { NotifyCarrier } from "#src/orders/functions/notify-carrier.function";',
     );
     expect(result.text).not.toContain("    NotifyCarrier,\n");
-    expect(result.undone).toEqual(["NotifyCarrier de ses providers"]);
+    expect(result.undone).toEqual(["NotifyCarrier from its providers"]);
     expect(result.mentions).toEqual([
       {
         line: 18,
@@ -240,7 +240,7 @@ export class OrdersController {
   }
 }
 `);
-    expect(result.undone).toEqual(["la route createOrder"]);
+    expect(result.undone).toEqual(["the route createOrder"]);
     expect(result.mentions).toEqual([]);
     expect(result.emptied).toBe(false);
   });
@@ -255,7 +255,7 @@ export class OrdersController {
     const tagged = `import { ApiTags } from "@nestjs/swagger";\n${own.replace("@Controller()", '@ApiTags("orders")\n@Controller()')}`;
     for (const text of [own, tagged]) {
       const result = after(CONTROLLER, text, CREATE, createSource);
-      expect(result.undone).toEqual(["la route createOrder"]);
+      expect(result.undone).toEqual(["the route createOrder"]);
       expect(result.text).not.toContain("createOrder");
       expect(result.emptied).toBe(true);
     }
@@ -300,7 +300,7 @@ export class OrdersController {}
     const result = after(MODULE, ordersModule, CONTROLLER, controller);
     expect(result.text).not.toContain("OrdersController");
     expect(result.text).not.toContain("controllers:");
-    expect(result.undone).toEqual(["OrdersController de ses controllers"]);
+    expect(result.undone).toEqual(["OrdersController from its controllers"]);
   });
 });
 
@@ -310,7 +310,7 @@ describe("what a deletion undoes in the schema of the tables", () => {
     expect(result.text).toBe(`// The tables of the project, as drizzle-kit reads them.
 export * from "./tables/orders.table";
 `);
-    expect(result.undone).toEqual(["son export de ./tables/shipments.table"]);
+    expect(result.undone).toEqual(["its export of ./tables/shipments.table"]);
   });
 });
 

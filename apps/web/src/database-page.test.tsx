@@ -295,7 +295,7 @@ describe("the database of an environment", () => {
     await expect
       .element(
         screen.getByText(
-          "Le projet ne donne pas ses tables : il sert la révision 2 de l'API d'administration. Régénérez-le pour la révision 6.",
+          "Le projet ne donne pas ses tables : il sert la révision 2 de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 6.",
         ),
       )
       .toBeVisible();
@@ -1741,7 +1741,13 @@ describe("rows added together, pasted in JSON or from a spreadsheet", () => {
     await expect
       .element(dialog.getByText(/sert la révision 14 de l'API d'administration/))
       .toBeVisible();
-    await expect.element(dialog.getByText(/Régénérez le projet pour la révision 15/)).toBeVisible();
+    await expect
+      .element(
+        dialog.getByText(
+          /Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 15/,
+        ),
+      )
+      .toBeVisible();
     await expect.element(dialog.getByRole("textbox")).not.toBeInTheDocument();
     await dialog.getByRole("button", { name: "Fermer" }).click();
     await expect.element(dialog).not.toBeInTheDocument();

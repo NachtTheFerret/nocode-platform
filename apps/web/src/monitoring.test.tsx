@@ -444,7 +444,7 @@ describe("the monitoring of an environment", () => {
     ["staging", "Aucune API ne répond : les runs ne se lisent pas."],
     [
       "local",
-      "Le projet ne compte pas ses runs dans le temps : il sert la révision 7 de l'API d'administration. Régénérez-le pour la révision 8.",
+      "Le projet ne compte pas ses runs dans le temps : il sert la révision 7 de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 8.",
     ],
   ])(
     "says why %s gives no runs by the hour, and asks none before revision 8",
@@ -938,7 +938,7 @@ describe("what an API of the environment says of itself", () => {
     await expect
       .element(
         panelOf(screen, "Performances").getByText(
-          "API principale ne donne pas ses mesures : elle sert la révision 8 de l'API d'administration. Régénérez le projet pour la révision 9.",
+          "API principale ne donne pas ses mesures : elle sert la révision 8 de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 9.",
         ),
       )
       .toBeVisible();

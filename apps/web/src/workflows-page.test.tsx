@@ -787,7 +787,7 @@ describe("the workflows of an environment", () => {
     const alert = screen.getByRole("main").getByRole("alert");
 
     await expect.element(alert).toMatchTextContent(/descriptions des API n'ont pas pu se lire/);
-    expect(screen.getByText(/régénérez le projet/).elements()).toEqual([]);
+    expect(screen.getByText(/mettez à jour le code de l'outil/).elements()).toEqual([]);
     const table = screen.getByRole("table", { name: "Workflows" });
     await expect.element(table.getByText("old-sync")).toBeVisible();
     // What the database says of their trigger is shown, without the detail a description gives.

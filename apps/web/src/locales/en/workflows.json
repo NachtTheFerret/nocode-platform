@@ -11,7 +11,7 @@
     "show": "What it did"
   },
   "noAnswer": "No API is responding in {{name}}: its workflows cannot be read.",
-  "undescribed": "The APIs of {{name}} do not describe their workflows: regenerate the project for revision {{needed}} of the admin API to see which application each one belongs to and what triggers it.",
+  "undescribed": "The APIs of {{name}} do not describe their workflows: update the code of the tool, in the settings of the project, to get revision {{needed}} of the admin API and see which application each one belongs to and what triggers it.",
   "applicationUndescribed": "{{name}} (no workflow described)",
   "applicationUnknown": "{{name}} (no application with this name)",
   "shown_one": "{{count, number}} workflow shown",

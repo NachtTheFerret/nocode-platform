@@ -273,7 +273,7 @@ export function actionFailure(
   }
   const problem = problemOf(error);
   if (problem === "outdated") {
-    return `${app.name} n'a pas les actions sur les runs : régénérez le projet pour la révision ${ACTIONS_REVISION} de l'API d'administration.`;
+    return `${app.name} n'a pas les actions sur les runs : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision ${ACTIONS_REVISION} de l'API d'administration.`;
   }
   if (problem === "refused" && environment.readByBrowser) {
     return `${app.name} refuse la clé de ce navigateur : reliez votre projet local de nouveau.`;

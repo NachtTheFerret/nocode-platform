@@ -196,7 +196,7 @@ export function testFailure(
       : `${name} répond par une redirection, que le mode test ne suit pas.`;
   }
   if (problem === "outdated") {
-    return `${name} n'a pas de mode test : régénérez le projet pour la révision 5 de l'API d'administration.`;
+    return `${name} n'a pas de mode test : mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 5 de l'API d'administration.`;
   }
   return problem ? `${PROBLEM[problem]}.` : fallback;
 }

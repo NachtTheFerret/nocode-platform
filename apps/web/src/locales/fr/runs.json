@@ -32,7 +32,7 @@
     "onPage_one": "{{count, number}} run sur cette page",
     "onPage_many": "{{count, number}} runs sur cette page",
     "onPage_other": "{{count, number}} runs sur cette page",
-    "outdated": "Ce projet sert la révision {{revision}} de l'API d'administration : il ne filtre que par un workflow et un statut. Régénérez-le pour les autres conditions.",
+    "outdated": "Ce projet sert la révision {{revision}} de l'API d'administration : il ne filtre que par un workflow et un statut. Mettez à jour le code de l'outil, dans les réglages du projet, pour les autres conditions.",
     "query": "Requête des runs",
     "queryHint": "statut:échoué workflow:… depuis:24h, ou des mots de l'entrée",
     "clear": "Tout effacer"

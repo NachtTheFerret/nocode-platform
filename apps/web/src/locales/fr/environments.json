@@ -38,7 +38,7 @@
   "uncounted": {
     "notNow": "Ses runs ne se lisent pas en ce moment.",
     "notInDatabase": "Ses runs ne se comptent pas ici : elle déclare des workflows que la base de l'environnement ne connaît pas.",
-    "outdated": "Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet pour la révision 2 de l'API d'administration.",
+    "outdated": "Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 2 de l'API d'administration.",
     "unread": "Ses runs ne se comptent pas à part : sa description ne se lit pas en ce moment."
   },
   "counts": {
@@ -76,7 +76,7 @@
     "closed": "API d'administration fermée : pas de clé ADMIN_API_KEY dans son .env",
     "incompatible": "Réponse illisible : le projet suit une autre version de l'API d'administration",
     "failed": "L'API du projet a échoué",
-    "outdated": "Version ancienne de l'API d'administration : régénérez le projet",
+    "outdated": "Version ancienne de l'API d'administration : mettez à jour le code de l'outil, dans les réglages du projet",
     "blocked": "Adresse bloquée : l'outil ne se connecte pas à cette adresse",
     "mismatch": "Une autre application répond à cette adresse"
   },

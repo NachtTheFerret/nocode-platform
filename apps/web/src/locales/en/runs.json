@@ -31,7 +31,7 @@
   "toolbar": {
     "onPage_one": "{{count, number}} run on this page",
     "onPage_other": "{{count, number}} runs on this page",
-    "outdated": "This project serves revision {{revision}} of the admin API: it filters only by one workflow and one status. Regenerate it for the other conditions.",
+    "outdated": "This project serves revision {{revision}} of the admin API: it filters only by one workflow and one status. Update the code of the tool, in the settings of the project, for the other conditions.",
     "query": "Query of the runs",
     "queryHint": "status:failed workflow:… since:24h, or words of the input",
     "clear": "Clear all"

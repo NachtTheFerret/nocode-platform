@@ -476,7 +476,7 @@ describe("the charts of an environment", () => {
     await expect
       .element(
         charts.getByText(
-          "Le projet ne compte pas ses runs dans le temps : il sert la révision 7 de l'API d'administration. Régénérez-le pour la révision 8.",
+          "Le projet ne compte pas ses runs dans le temps : il sert la révision 7 de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision 8.",
         ),
       )
       .toBeVisible();

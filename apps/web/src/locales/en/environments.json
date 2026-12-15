@@ -37,7 +37,7 @@
   "uncounted": {
     "notNow": "Its runs cannot be read right now.",
     "notInDatabase": "Its runs are not counted here: it declares workflows that the environment database does not know.",
-    "outdated": "Its runs are not counted separately: it does not describe its workflows. Regenerate the project for revision 2 of the admin API.",
+    "outdated": "Its runs are not counted separately: it does not describe its workflows. Update the code of the tool, in the settings of the project, to get revision 2 of the admin API.",
     "unread": "Its runs are not counted separately: its description cannot be read right now."
   },
   "counts": {
@@ -66,7 +66,7 @@
     "closed": "Admin API closed: no ADMIN_API_KEY key in its .env",
     "incompatible": "Unreadable response: the project follows another version of the admin API",
     "failed": "The project API failed",
-    "outdated": "Old version of the admin API: regenerate the project",
+    "outdated": "Old version of the admin API: update the code of the tool, in the settings of the project",
     "blocked": "Address blocked: the tool does not connect to this address",
     "mismatch": "Another application responds at this address"
   },

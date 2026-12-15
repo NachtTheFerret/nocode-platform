@@ -11,7 +11,7 @@
     "7j": "sur les 7 derniers jours",
     "30j": "sur les 30 derniers jours"
   },
-  "notCounted": "Le projet ne compte pas ses runs dans le temps : il sert la révision {{revision}} de l'API d'administration. Régénérez-le pour la révision {{needed}}.",
+  "notCounted": "Le projet ne compte pas ses runs dans le temps : il sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}.",
   "launches": {
     "started_one": "{{count, number}} lancé",
     "started_many": "{{count, number}} lancés",
@@ -121,7 +121,7 @@
     "lastFailure": "Dernier échec"
   },
   "engine": {
-    "outdated": "Le projet ne donne pas l'état de son moteur : il sert la révision {{revision}} de l'API d'administration. Régénérez-le pour la révision {{needed}}.",
+    "outdated": "Le projet ne donne pas l'état de son moteur : il sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}.",
     "oldest": "la plus vieille {{ago}}",
     "lateWakeUps": "Réveils en retard (plus de {{seconds}} s)",
     "due": "dû {{ago}}",

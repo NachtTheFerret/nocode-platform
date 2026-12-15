@@ -11,7 +11,7 @@
     "7j": "over the last 7 days",
     "30j": "over the last 30 days"
   },
-  "notCounted": "The project does not count its runs over time: it serves revision {{revision}} of the admin API. Regenerate it for revision {{needed}}.",
+  "notCounted": "The project does not count its runs over time: it serves revision {{revision}} of the admin API. Update the code of the tool, in the settings of the project, to get revision {{needed}}.",
   "launches": {
     "started_one": "{{count, number}} started",
     "started_other": "{{count, number}} started",
@@ -109,7 +109,7 @@
     "lastFailure": "Last failure"
   },
   "engine": {
-    "outdated": "The project does not give the state of its engine: it serves revision {{revision}} of the admin API. Regenerate it for revision {{needed}}.",
+    "outdated": "The project does not give the state of its engine: it serves revision {{revision}} of the admin API. Update the code of the tool, in the settings of the project, to get revision {{needed}}.",
     "oldest": "the oldest {{ago}}",
     "lateWakeUps": "Late wake-ups (more than {{seconds}} s)",
     "due": "due {{ago}}",

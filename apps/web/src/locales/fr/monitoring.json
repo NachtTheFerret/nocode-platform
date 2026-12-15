@@ -12,8 +12,8 @@
     "label": "Période des mesures"
   },
   "outdated": {
-    "measures": "{{name}} ne donne pas ses mesures : elle sert la révision {{revision}} de l'API d'administration. Régénérez le projet pour la révision {{needed}}.",
-    "logs": "{{name}} ne donne pas ses journaux : elle sert la révision {{revision}} de l'API d'administration. Régénérez le projet pour la révision {{needed}}."
+    "measures": "{{name}} ne donne pas ses mesures : elle sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}.",
+    "logs": "{{name}} ne donne pas ses journaux : elle sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}."
   },
   "noApi": {
     "measures": "Aucune API déployée : rien à mesurer.",

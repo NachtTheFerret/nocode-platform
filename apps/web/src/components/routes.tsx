@@ -350,7 +350,8 @@ export function RoutesSection({
         problemOf(routes.error) === "outdated" ? (
           <p className="text-sm text-muted-foreground">
             Cette API ne sert pas la documentation de ses routes (
-            <InlineCode>/docs-json</InlineCode>) : régénérez le projet.
+            <InlineCode>/docs-json</InlineCode>) : mettez à jour le code de l'outil, dans les
+            réglages du projet.
           </p>
         ) : (
           <LoadError onRetry={routes.refetch}>Ses routes n'ont pas pu se lire.</LoadError>

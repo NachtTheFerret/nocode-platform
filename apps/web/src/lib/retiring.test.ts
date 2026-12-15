@@ -95,7 +95,7 @@ describe("retiringOf", () => {
         { name: "Staging", why: "ne répond pas" },
         {
           name: "Production",
-          why: "ne compte pas encore ses runs par version : régénérez son code",
+          why: "ne compte pas encore ses runs par version : mettez à jour le code de l'outil, dans les réglages du projet",
         },
       ],
     });

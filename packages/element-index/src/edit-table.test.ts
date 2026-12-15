@@ -236,6 +236,83 @@ export const sitesTable = snakeCase.table("sites", {
   });
 });
 
+// Read only in the form: « Par défaut » was changed in the code (gardening test of 2026-12-15, K9).
+describe("the default of a column", () => {
+  const table = `import { boolean, date, integer, numeric, pgEnum, snakeCase, text, uuid } from "drizzle-orm/pg-core";
+
+export const statutEnum = pgEnum("statut", ["prévu", "fait"]);
+
+export const reservationsTable = snakeCase.table("reservations", {
+  id: uuid().primaryKey(),
+  note: text(),
+  quantite: integer()
+    .default(2)
+    .notNull(),
+  montant: numeric().notNull(),
+  prix: numeric({ mode: "number" }).default(1.5),
+  statut: statutEnum().notNull().default("prévu"),
+  actif: boolean().notNull(),
+  jour: date().defaultNow(),
+  code: text().$defaultFn(() => "x"),
+  rang: integer().default(sql\`1 + 1\`),
+  chantier_id: uuid().references(() => chantiersTable.id),
+});
+`;
+  const columnDefault = (column: string, value?: string | boolean) =>
+    ({
+      kind: "column-default",
+      table: 0,
+      column,
+      ...(value === undefined ? {} : { default: value }),
+    }) as const;
+  const lineOf = (text: string, name: string) =>
+    text.split("\n").find((line) => line.startsWith(`  ${name}:`));
+
+  it("is written at the end of its chain, replaced where it is, or taken off (K9)", () => {
+    expect(lineOf(edited(table, columnDefault("note", "à voir")), "note")).toBe(
+      '  note: text().default("à voir"),',
+    );
+    expect(lineOf(edited(table, columnDefault("montant", "12,5")), "montant")).toBe(
+      '  montant: numeric().notNull().default("12.5"),',
+    );
+    expect(lineOf(edited(table, columnDefault("prix", "2,5")), "prix")).toBe(
+      '  prix: numeric({ mode: "number" }).default(2.5),',
+    );
+    expect(lineOf(edited(table, columnDefault("statut", "fait")), "statut")).toBe(
+      '  statut: statutEnum().notNull().default("fait"),',
+    );
+    expect(lineOf(edited(table, columnDefault("actif", false)), "actif")).toBe(
+      "  actif: boolean().notNull().default(false),",
+    );
+    expect(lineOf(edited(table, columnDefault("jour")), "jour")).toBe("  jour: date(),");
+    expect(edited(table, columnDefault("quantite", "3"))).toContain(
+      "  quantite: integer()\n    .default(3)\n    .notNull(),",
+    );
+    expect(edited(table, columnDefault("quantite"))).toContain(
+      "  quantite: integer()\n    .notNull(),",
+    );
+    // Already as asked: nothing to write.
+    expect(editWorkflow(PATH, table, columnDefault("note"))).toEqual({ changes: [] });
+  });
+
+  it("is refused when the column would not hold it, and left to the code when it is code (K9)", () => {
+    expect(refusal(table, columnDefault("quantite", "beaucoup"))).toBe(
+      "La valeur par défaut de quantite, beaucoup, n'est pas un nombre entier.",
+    );
+    expect(refusal(table, columnDefault("statut", "perdu"))).toBe(
+      "La valeur par défaut de statut, perdu, n'est pas une de ses valeurs.",
+    );
+    for (const name of ["id", "code", "rang", "chantier_id"]) {
+      expect(refusal(table, columnDefault(name, "1"))).toBe(
+        `La valeur par défaut de ${name} se change dans la vue Code.`,
+      );
+    }
+    expect(refusal(table, columnDefault("absente", "1"))).toBe(
+      "La colonne absente n'est plus dans cette table : relisez le fichier.",
+    );
+  });
+});
+
 describe("a column taken off", () => {
   it("goes with its line, and the imports nothing else reads", () => {
     const withAmount = edited(chantiers, {

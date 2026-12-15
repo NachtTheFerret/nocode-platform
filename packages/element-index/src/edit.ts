@@ -374,6 +374,7 @@ function make(writer: Writer, edit: Edit) {
     case "column-remove":
     case "column-constraints":
     case "column-unique":
+    case "column-default":
       editTable(writer, edit);
       break;
     default:

@@ -1,3 +1,4 @@
+import { type DefaultKind, defaultCall } from "./column-default";
 import { type Creation, isSlug, type WrittenFile } from "./create-workflow";
 import { syncImports } from "./edit-imports";
 import { addToModule, aliasOf, APP_SOURCE, append, edited, moduleIn, pascal } from "./edit-module";
@@ -90,7 +91,10 @@ export interface NewColumn {
   type: NewColumnType;
   /** A row may leave it empty: no `.notNull()`. Required unless said (J2). */
   optional?: boolean;
-  /** What a row takes when it gives none: Oui or Non for a boolean, one of the values of a list. */
+  /**
+   * What a row takes when it gives none: Oui or Non for a boolean, one of the values of a list, a
+   * text or a number as typed, `now` for a day or a moment (K9).
+   */
   default?: boolean | string;
   /** The values of a list of choices, in their order. */
   values?: string[];
@@ -331,20 +335,30 @@ export function checkNewColumn(column: NewColumn): string | undefined {
   if (type === "relation" && column.references === undefined) {
     return `La relation ${name} ne dit pas vers quelle table.`;
   }
-  const value = column.default;
-  if (value === undefined) return undefined;
-  // A default here only where a value is picked, not typed: the others, in the code.
-  if (type === "boolean") {
-    return typeof value === "boolean"
-      ? undefined
-      : `La valeur par défaut de ${name} est Oui ou Non.`;
+  if (column.default === undefined) return undefined;
+  const written = newDefault(column, column.default);
+  if (!written) {
+    return `La colonne ${name} ne prend pas de valeur par défaut ici : écrivez-la dans le code.`;
   }
-  if (type === "enum") {
-    return typeof value === "string" && column.values?.includes(value)
-      ? undefined
-      : `La valeur par défaut de ${name}, ${String(value)}, n'est pas une de ses valeurs.`;
-  }
-  return `La colonne ${name} ne prend pas de valeur par défaut ici : écrivez-la dans le code.`;
+  return "refused" in written ? written.refused : undefined;
+}
+
+/** What the default of a new column is, by its type; none for a uuid, nor for a relation. */
+export const NEW_DEFAULTS: Partial<Record<NewColumnType, DefaultKind>> = {
+  string: "text",
+  int: "int",
+  decimal: "decimal",
+  number: "number",
+  boolean: "boolean",
+  date: "day",
+  datetime: "moment",
+  enum: "choice",
+};
+
+/** The call of a new column's default, or why it is refused; nothing for a type that takes none. */
+function newDefault({ name, type, values }: NewColumn, value: string | boolean) {
+  const kind = NEW_DEFAULTS[type];
+  return kind && defaultCall({ name, kind, values, amount: type === "decimal" }, value);
 }
 
 /** The text of a new event: its name and the schema of its payload. */
@@ -422,7 +436,8 @@ export function columnCode(column: NewColumn, table: string): ColumnCode {
     call = COLUMN_TYPES[column.type].call;
   }
   if (!column.optional) call += ".notNull()";
-  if (column.default !== undefined) call += `.default(${JSON.stringify(column.default)})`;
+  const written = column.default === undefined ? undefined : newDefault(column, column.default);
+  if (written && "call" in written) call += `.${written.call}`;
   if (code.references) call += `.references(() => ${code.references.declaredAs}.id)`;
   return { call, pg, ...code };
 }

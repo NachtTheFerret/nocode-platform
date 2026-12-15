@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
+import { columnDefaultOf, defaultCall } from "./column-default";
 import {
   checkNewColumn,
   columnCode,
@@ -27,7 +28,8 @@ import { calleeOf } from "./workflow";
 
 // The columns of a table as its form view changes them (gardening test of 2026-12-14, J3): one
 // added, written as « Nouvelle table » writes it, made optional or required, or taken off; its
-// constraints written as checks of the table, and whether its values are unique (J23). The rest
+// constraints written as checks of the table, whether its values are unique (J23), and what it
+// takes by default (K9). The rest
 // of the file stays as written. Renaming one is left to TypeScript's own rename, which renames
 // the code that reads it too: a column is a property of the table for the code.
 
@@ -55,7 +57,9 @@ export type TableEdit =
       from?: ColumnConstraints;
     }
   /** Whether no two rows may hold the same value: `.unique()` written or taken off. */
-  | { kind: "column-unique"; table: number; column: string; unique: boolean };
+  | { kind: "column-unique"; table: number; column: string; unique: boolean }
+  /** What a row takes when it gives none (K9), as typed; left out, none any more. */
+  | { kind: "column-default"; table: number; column: string; default?: string | boolean };
 
 const PG_CORE = "drizzle-orm/pg-core";
 
@@ -267,6 +271,25 @@ function setUnique(writer: Writer, place: number, name: string, unique: boolean)
   if (calls.length === 0) writer.change(definition.to, definition.to, ".unique()");
 }
 
+function setDefault(writer: Writer, edit: Extract<TableEdit, { kind: "column-default" }>) {
+  const { definition, name } = columnNamed(writer, edit.table, edit.column);
+  const { column } = indexedColumn(writer, edit.table, edit.column);
+  const now = columnDefaultOf(column);
+  if (!now) refuse(`La valeur par défaut de ${name} se change dans la vue Code.`);
+  const calls = ["default", "defaultNow"].flatMap((method) => callsOf(writer, definition, method));
+  if (edit.default === undefined) {
+    for (const { call, member } of calls) writer.change(member!.firstChild!.to, call.to, "");
+    return;
+  }
+  const { type, values } = column;
+  const written = defaultCall({ name, kind: now.kind, type, values }, edit.default);
+  if ("refused" in written) refuse(written.refused);
+  // In place of the one it had, on its line: the rest of the chain stays as written.
+  const [last] = calls;
+  if (last) writer.change(last.member!.lastChild!.from, last.call.to, written.call);
+  else writer.change(definition.to, definition.to, `.${written.call}`);
+}
+
 /** Where the comma before a property is, when there is one. */
 function previousComma(writer: Writer, table: Table, property: SyntaxNode) {
   let node = property.prevSibling;
@@ -363,6 +386,9 @@ export function editTable(writer: Writer, edit: TableEdit) {
       break;
     case "column-unique":
       setUnique(writer, edit.table, edit.column, edit.unique);
+      break;
+    case "column-default":
+      setDefault(writer, edit);
       break;
   }
 }

@@ -15,6 +15,7 @@ import {
   eventPathOf,
   functionPathOf,
   type NewEvent,
+  type NewColumn,
   type NewTable,
   SCHEMA_PATH,
   tablePathOf,
@@ -397,6 +398,66 @@ export * from "@repo/workflow/tables";
 `);
   });
 
+  // Only a boolean and a list of choices took one: `quantite` at 1 had to be written in the code
+  // (gardening test of 2026-12-15, K9).
+  it("writes the default typed for a text, a number, an amount, a day and a moment (K9)", () => {
+    const created = written(
+      createTable(
+        {
+          name: "reservations",
+          columns: [
+            { name: "note", type: "string", default: 'Dit "urgent"' },
+            { name: "quantite", type: "int", default: "1" },
+            { name: "montant", type: "decimal", default: "1 250,50" },
+            { name: "remise", type: "number", default: "-0,25" },
+            { name: "jour", type: "date", default: "now" },
+            { name: "debut", type: "datetime", default: "now" },
+          ],
+        },
+        { path: SCHEMA_PATH, text: schema },
+      ),
+    ).get("packages/db/src/tables/reservations.table.ts")!.text;
+    expect(created).toContain(`  note: text().notNull().default("Dit \\"urgent\\""),
+  quantite: integer().notNull().default(1),
+  montant: numeric({ precision: 12, scale: 2 }).notNull().default("1250.50"),
+  remise: doublePrecision().notNull().default(-0.25),
+  jour: date().notNull().defaultNow(),
+  debut: timestamp({ withTimezone: true }).notNull().defaultNow(),
+`);
+  });
+
+  it("refuses a default its column would not hold (K9)", () => {
+    const refusals: [NewColumn, string][] = [
+      [
+        { name: "quantite", type: "int", default: "1,5" },
+        "La valeur par défaut de quantite, 1,5, n'est pas un nombre entier.",
+      ],
+      [
+        { name: "quantite", type: "int", default: "3000000000" },
+        "La valeur par défaut de quantite, 3000000000, dépasse ce qu'un entier contient.",
+      ],
+      [
+        { name: "remise", type: "number", default: "dix" },
+        "La valeur par défaut de remise, dix, n'est pas un nombre.",
+      ],
+      [
+        { name: "montant", type: "decimal", default: "0,125" },
+        "La valeur par défaut de montant, 0,125, a plus de deux chiffres après la virgule.",
+      ],
+      [
+        { name: "montant", type: "decimal", default: "12345678901" },
+        "La valeur par défaut de montant, 12345678901, a plus de dix chiffres avant la virgule.",
+      ],
+      [
+        { name: "jour", type: "date", default: "2026-12-15" },
+        "La colonne jour ne prend par défaut que le moment de l'écriture : écrivez une autre valeur dans le code.",
+      ],
+    ];
+    for (const [column, refused] of refusals) {
+      expect(checkNewTable({ name: "reservations", columns: [column] })).toBe(refused);
+    }
+  });
+
   // Gardening test of 2026-12-14: every column came out required with no default (J2), a number
   // as a doublePrecision even for an amount (J4), and a relation, a list of choices or a day had
   // to be written in code (J1).
@@ -603,7 +664,7 @@ export * from "./tables/shipments.table";
         "La valeur par défaut de insured est Oui ou Non.",
       ],
       [
-        shipments([{ name: "carrier", type: "string", default: "post" }]),
+        shipments([{ name: "carrier", type: "uuid", default: "post" }]),
         "La colonne carrier ne prend pas de valeur par défaut ici : écrivez-la dans le code.",
       ],
       [

@@ -99,6 +99,15 @@ export function captures(first: string, second: string) {
   });
 }
 
+/**
+ * Whether two paths are one route for the server: each takes every request of the other, as their
+ * parameters only have other names (`/sites/:id`, `/sites/:siteId`).
+ */
+export function sameRoute(one: string, other: string) {
+  const [a, b] = [normalRoute(one), normalRoute(other)];
+  return a === b || (captures(a, b) && captures(b, a));
+}
+
 const sameMethod = (a: IndexedRoute, b: IndexedRoute) =>
   a.method === b.method || a.method === "ALL";
 
@@ -125,10 +134,14 @@ export function capturedRoutes(routes: readonly IndexedRoute[]): Problem[] {
     const before = takers.find((other) => other.path === route.path && other.order < route.order);
     const said = `${route.method} ${route.route}`;
     if (before) {
+      // In the other order, the first of two same routes would still take everything.
+      const why = sameRoute(before.route, route.route)
+        ? "est la même route, le nom d'un paramètre ne comptant pas. Donnez-lui un autre chemin."
+        : `les prend toutes. Déclarez ${said} avant elle.`;
       problems.push({
         severity: "error",
         code: "route-captured",
-        message: `La route ${said} ne reçoit jamais de requête : ${before.method} ${before.route}, déclarée avant elle dans ce contrôleur, les prend toutes. Déclarez ${said} avant elle.`,
+        message: `La route ${said} ne reçoit jamais de requête : ${before.method} ${before.route}, déclarée avant elle dans ce contrôleur, ${why}`,
         path: route.path,
         at: route.at,
       });

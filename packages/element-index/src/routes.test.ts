@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { captures, indexProject, normalRoute, readFile } from "./index";
+import { captures, indexProject, normalRoute, readFile, sameRoute } from "./index";
 
 // Step 9 of the conception: a route with a parameter that takes the requests of another, which
 // Express gives to the first route registered that matches.
@@ -65,6 +65,16 @@ describe("the routes of a controller", () => {
   });
 });
 
+describe("the same route", () => {
+  it("is one whose parameters only have other names, or whose slashes are written otherwise (K12)", () => {
+    expect(sameRoute("/sites/:id/bookings", "/sites/:siteId/bookings")).toBe(true);
+    expect(sameRoute("/Orders/", "orders")).toBe(true);
+    expect(sameRoute("/sites/:id/bookings", "/sites/export/bookings")).toBe(false);
+    expect(sameRoute("/sites/export", "/sites/:id")).toBe(false);
+    expect(sameRoute("/sites/:id", "/sites/:id/bookings")).toBe(false);
+  });
+});
+
 describe("a route another takes", () => {
   it("is an error when the other is declared before it in its controller, and nothing after", () => {
     const before = indexProject([
@@ -118,6 +128,30 @@ describe("a route another takes", () => {
         severity: "warning",
         path: REPORTS,
       }),
+    ]);
+  });
+
+  it("asks another path for the same route twice, whatever its parameters are called (K12)", () => {
+    const twice = indexProject([
+      {
+        path: ORDERS,
+        text: controller(
+          "",
+          [
+            route('@Post("/orders/:id/lines")', "add"),
+            route('@Post("/orders/:orderId/lines")', "append"),
+          ].join("\n"),
+        ),
+      },
+    ]);
+    expect(routesOf(twice.problems)).toEqual([
+      {
+        code: "route-captured",
+        severity: "error",
+        path: ORDERS,
+        message:
+          "La route POST /orders/:orderId/lines ne reçoit jamais de requête : POST /orders/:id/lines, déclarée avant elle dans ce contrôleur, est la même route, le nom d'un paramètre ne comptant pas. Donnez-lui un autre chemin.",
+      },
     ]);
   });
 

@@ -12,6 +12,7 @@ import {
   type NewRouteStatus,
   type NewWorkflow,
   pathParametersOf,
+  sameRoute,
   servesOperations,
   slugOf,
   workflowPathOf,
@@ -171,9 +172,12 @@ export function NewWorkflowDialog({
             inApp(known.path) &&
             known.trigger.type === "http" &&
             known.trigger.method === method &&
-            known.trigger.path === routePath,
+            known.trigger.path !== undefined &&
+            sameRoute(known.trigger.path, routePath),
         )
       : undefined;
+
+  const takenPath = routeTakenBy?.trigger.type === "http" ? routeTakenBy.trigger.path : undefined;
 
   // What the fields say wrong: once Créer was asked.
   const problem =
@@ -186,7 +190,11 @@ export function NewWorkflowDialog({
           ? `${fileName(file)} existe déjà dans ce dossier.`
           : undefined) ??
         (routeTakenBy
-          ? `${method} ${routePath} est déjà la route de ${routeTakenBy.slug ?? routeTakenBy.path}.`
+          ? `${method} ${routePath} est déjà la route de ${routeTakenBy.slug ?? routeTakenBy.path}${
+              takenPath === routePath
+                ? "."
+                : `, ${takenPath} : pour le serveur, c'est le même chemin, quel que soit le nom de ses paramètres.`
+            }`
           : undefined) ??
         (controller && "refused" in controller ? controller.refused : undefined));
 

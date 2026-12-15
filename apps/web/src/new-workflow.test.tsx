@@ -140,6 +140,16 @@ const index: ElementIndex = {
       waits: [],
     },
     {
+      kind: "workflow",
+      path: "apps/api/src/orders/workflows/add-line.workflow.ts",
+      at,
+      slug: "add-line",
+      version: 1,
+      trigger: { type: "http", method: "POST", path: "/orders/:id/lines" },
+      emits: [],
+      waits: [],
+    },
+    {
       kind: "event",
       path: ORDER_PAID,
       at,
@@ -697,6 +707,13 @@ describe("a new workflow", () => {
     await expect
       .element(dialog.getByRole("alert"))
       .toHaveTextContent("POST /checkout est déjà la route de checkout.");
+    // The same for the server, which does not read the names of the parameters (K12).
+    await dialog.getByRole("textbox", { name: "Chemin" }).fill("/orders/:orderId/lines");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "POST /orders/:orderId/lines est déjà la route de add-line, /orders/:id/lines : pour le serveur, c'est le même chemin, quel que soit le nom de ses paramètres.",
+      );
     expect(batches).toEqual([]);
 
     // A file the branch got meanwhile: the API refuses them all, the window stays.

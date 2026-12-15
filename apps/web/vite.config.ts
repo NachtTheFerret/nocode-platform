@@ -56,6 +56,9 @@ export default defineConfig({
     // No CI runs here: a stray `.only` would skip the rest of its file without a word.
     allowOnly: false,
     setupFiles: ["./src/test-setup.ts"],
+    // How long `expect.poll` and `expect.element` look: a second by default, which a page takes to
+    // show on a busy machine, or on the CI. A test that passes is no slower for it.
+    expect: { poll: { timeout: 5000 } },
     browser: {
       enabled: true,
       headless: true,

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,14 @@ import { listening, run, runOrFail, waitFor } from "#src/run";
 import { nextDelay, stopInOrder, Supervised, type Timing } from "#src/supervise";
 
 const quick: Timing = { first: 20, max: 80, stable: 5_000 };
+
+/**
+ * The end of a script whose signal handlers are in place: it says so in the file `ready`, then keeps
+ * running. Node may take a second to start on a busy machine, and a signal that comes before stops it.
+ */
+const keepRunning = (ready: string) =>
+  `require("fs").writeFileSync(${JSON.stringify(ready)}, ""); setInterval(() => {}, 1000);`;
+const isReady = (ready: string) => vi.waitFor(() => access(ready), { timeout: 10_000 });
 
 /** A service that is Node running `script`. */
 function node(name: string, script: string): Service {
@@ -72,40 +80,42 @@ describe("Supervised", () => {
 
   it("stops a service for good: no start after its stop", async () => {
     const marker = join(dir, "stopped");
+    const ready = join(dir, "ready");
     const service = new Supervised(
       node(
         "server",
-        `process.on("SIGTERM", () => { require("fs").writeFileSync(${JSON.stringify(marker)}, "yes"); process.exit(0); }); setInterval(() => {}, 1000); console.log("up");`,
+        `process.on("SIGTERM", () => { require("fs").writeFileSync(${JSON.stringify(marker)}, "yes"); process.exit(0); }); ${keepRunning(ready)}`,
       ),
       log,
       quick,
     );
     service.start();
-    await vi.waitFor(() => expect(service.running).toBe(true));
-    // Its handler is in place once it runs its first line.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await isReady(ready);
+    expect(service.running).toBe(true);
     await service.stop(5_000);
     expect(service.running).toBe(false);
     if (process.platform !== "win32") expect(await readFile(marker, "utf8")).toBe("yes");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(service.starts).toBe(1);
     expect(logs).toContain("server stopped");
-  });
+  }, 15_000);
 
   it.skipIf(process.platform === "win32")(
     "kills a service that does not stop in time",
     async () => {
+      const ready = join(dir, "ready");
       const service = new Supervised(
-        node("stubborn", `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);`),
+        node("stubborn", `process.on("SIGTERM", () => {}); ${keepRunning(ready)}`),
         log,
         quick,
       );
       service.start();
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await isReady(ready);
       await service.stop(200);
       expect(service.running).toBe(false);
       expect(logs).toContain("stubborn did not stop within 0.2 s: killed");
     },
+    15_000,
   );
 
   it("stops the groups one after the other", async () => {

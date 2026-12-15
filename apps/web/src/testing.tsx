@@ -6,6 +6,7 @@ import { Fragment, StrictMode } from "react";
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { showLanguage } from "#src/i18n/i18n";
 import { forgetDraftQueues } from "#src/lib/draft-queue";
 import {
   applyPreferences,
@@ -35,7 +36,7 @@ export interface RenderOptions {
  * The whole SPA, routes included, opened at `path`, as main.tsx makes it: the query client of the
  * app, its retries included (a 5xx is asked again three times), which come at once here.
  */
-export function renderApp(
+export async function renderApp(
   path: string,
   { keepPreferences = false, strict = false }: RenderOptions = {},
 ) {
@@ -49,6 +50,7 @@ export function renderApp(
     resetPreferences();
   }
   applyPreferences(getPreferences());
+  await showLanguage(getPreferences().language);
   // Everything at once: what a test reads is there, not on its way (styles.css, « Motion »). A
   // test of motion deletes it.
   document.documentElement.dataset.motionOff = "";
@@ -61,15 +63,14 @@ export function renderApp(
     queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 },
   });
   const Strict = strict ? StrictMode : Fragment;
-  return Promise.resolve(
-    render(
-      <Strict>
-        <QueryClientProvider client={queryClient}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </Strict>,
-    ),
-  ).then((screen) => Object.assign(screen, { queryClient, router }));
+  const screen = await render(
+    <Strict>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Strict>,
+  );
+  return Object.assign(screen, { queryClient, router });
 }
 
 /**

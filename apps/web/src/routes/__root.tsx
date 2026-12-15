@@ -8,6 +8,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { AppSidebar, NavigationDrawer, type Opens } from "#src/components/app-sidebar";
+import { showLanguage } from "#src/i18n/i18n";
 import { announce, prepareAnnouncements } from "#src/lib/announce";
 import { deferred, whenIdle } from "#src/lib/deferred";
 import { pageHeading } from "#src/lib/focus";
@@ -136,6 +137,12 @@ function Layout() {
     media.addEventListener("change", follow);
     return () => media.removeEventListener("change", follow);
   }, [theme, density, textSize]);
+
+  const language = usePreference((preferences) => preferences.language);
+  useEffect(() => {
+    // Texts that do not load leave the page in the language it has.
+    showLanguage(language).catch(() => {});
+  }, [language]);
 
   const [palette, setPalette, paletteFocus, paletteFailed] = useDialogState(
     "La palette n'a pas pu se charger.",

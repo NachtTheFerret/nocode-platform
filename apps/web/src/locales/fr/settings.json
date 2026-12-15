@@ -1,0 +1,57 @@
+{
+  "keptHere": "Gardés dans ce navigateur.",
+  "resetAll": "Tout réinitialiser",
+  "display": {
+    "title": "Affichage",
+    "language": "Langue",
+    "theme": "Thème",
+    "themes": { "dark": "Sombre", "light": "Clair", "system": "Système" },
+    "density": "Densité des tableaux",
+    "densities": { "compact": "Compacte", "comfort": "Confortable" },
+    "textSize": "Taille du texte",
+    "textSizes": { "small": "Petite", "medium": "Moyenne", "large": "Grande" }
+  },
+  "dates": {
+    "title": "Dates",
+    "format": "Format",
+    "formatLabel": "Format des dates",
+    "formats": { "relative": "Relatives", "absolute": "Absolues" },
+    "example": "Exemple : {{date}}",
+    "timeZone": "Fuseau",
+    "timeZoneLabel": "Fuseau des dates",
+    "timeZones": { "local": "Local", "utc": "UTC" },
+    "exactOnHover": "Au survol, une date montre toujours sa valeur exacte, locale et UTC.",
+    "exactWithAbsolute": "Le format « Absolues » montre chaque date exacte, dans ce fuseau."
+  },
+  "lists": {
+    "title": "Listes",
+    "live": "Direct",
+    "liveLabel": "Rythme du direct",
+    "liveHint": "Tant que l'onglet est visible, la première page de runs est relue à ce rythme.",
+    "liveOff": "Arrêté",
+    "liveSeconds": "{{seconds}} s",
+    "pageSize": "Runs par page",
+    "columns": "Colonnes",
+    "columnsHint": "L'ordre, la largeur, l'épinglage et les colonnes masquées des tableaux.",
+    "resetColumns": "Réinitialiser les colonnes"
+  },
+  "editor": {
+    "title": "Éditeur",
+    "secondaryFiles": "Fichiers secondaires",
+    "secondaryFilesHint": "Dans l'explorateur : la configuration à la racine, les dossiers tooling, docker et scripts, le verrou des paquets, les migrations et les fichiers .d.ts. Masqués, le fichier ouvert et ceux qui ont un brouillon restent.",
+    "secondaryFilesChoices": { "normal": "Normaux", "dimmed": "Grisés", "hidden": "Masqués" }
+  },
+  "commits": {
+    "title": "Commits",
+    "name": "Votre nom",
+    "nameHint": "Les commits de l'éditeur portent ce nom et cet e-mail, gardés dans ce navigateur jusqu'à l'arrivée des comptes.",
+    "email": "Votre e-mail"
+  },
+  "keyboard": {
+    "title": "Clavier",
+    "shortcuts": "Raccourcis à une touche",
+    "shortcutsHint": "j, k, c, g puis r… Ctrl et ⌘ marchent toujours. À désactiver si une aide technique utilise ces touches.",
+    "on": "Activés",
+    "off": "Désactivés"
+  }
+}

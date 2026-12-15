@@ -140,16 +140,6 @@ const worker = mockApi(
 
 const LIST = "/projects/boutique/merge-requests";
 
-/** A repository at Forgejo, whose merge requests the tool does not mirror yet. */
-const forgejoRepository: Repository = {
-  ...linkedRepository,
-  remote: {
-    ...linkedRepository.remote!,
-    url: "https://codeberg.org/equipe/boutique.git",
-    host: { kind: "forgejo", chosen: false },
-  },
-};
-
 describe("the merge requests of a project (ADR 0029)", () => {
   it("lists them under the overview of the project, the open ones first", async () => {
     worker.use(
@@ -192,8 +182,8 @@ describe("the merge requests of a project (ADR 0029)", () => {
     expect(items.elements()).toHaveLength(3);
   });
 
-  it("says the project has no repository yet, or that its host keeps its merge requests", async () => {
-    let read: Repository = { ...localRepository, createdAt: null, workspace: null };
+  it("says the project has no repository yet", async () => {
+    const read: Repository = { ...localRepository, createdAt: null, workspace: null };
     let listed = 0;
     worker.use(
       http.get("*/projects/:projectId/repository", () => HttpResponse.json(read)),
@@ -209,36 +199,6 @@ describe("the merge requests of a project (ADR 0029)", () => {
     await expect
       .element(none.getByRole("link", { name: "Créer le dépôt" }))
       .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
-    await none.unmount();
-
-    // A host the tool does not mirror yet (ADR 0029, steps 5 and 6).
-    read = forgejoRepository;
-    const forgejo = await renderApp(LIST);
-    await expect
-      .element(
-        forgejo.getByText("Les demandes de fusion de ce dépôt se font sur Forgejo", {
-          exact: false,
-        }),
-      )
-      .toBeVisible();
-    await expect
-      .element(forgejo.getByRole("link", { name: "Ouvrir sur Forgejo" }))
-      .toHaveAttribute("href", "https://codeberg.org/equipe/boutique/pulls");
-    expect(forgejo.getByRole("button", { name: "Nouvelle demande" }).query()).toBeNull();
-    await forgejo.unmount();
-
-    read = {
-      ...linkedRepository,
-      remote: {
-        ...linkedRepository.remote!,
-        url: "https://git.example.com/equipe/boutique.git",
-        host: { kind: "gitea", chosen: false },
-      },
-    };
-    const gitea = await renderApp(LIST);
-    await expect
-      .element(gitea.getByRole("link", { name: "Ouvrir sur Gitea" }))
-      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/pulls");
     expect(listed).toBe(0);
   });
 
@@ -326,7 +286,7 @@ describe("the merge requests of a project (ADR 0029)", () => {
     expect(getPreferences().author).toEqual(ADA);
   });
 
-  it("sends people to the host once opening a request finds it has its own", async () => {
+  it("says whose request it is once opening one recognized its host", async () => {
     let read: Repository = {
       ...repository,
       remote: {
@@ -336,14 +296,16 @@ describe("the merge requests of a project (ADR 0029)", () => {
         host: null,
       },
     };
+    const opened = request(12, { url: "https://git.example.com/equipe/boutique/pulls/12" });
     worker.use(
       http.get("*/projects/:projectId/repository", () => HttpResponse.json(read)),
       http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
       http.post("*/projects/:projectId/merge-requests", () => {
-        // Recognized on the way: a Gitea.
+        // Recognized on the way: a Gitea, which opens it.
         read = { ...read, remote: { ...read.remote!, host: { kind: "gitea", chosen: false } } };
-        return refused(409, "host_requests");
+        return HttpResponse.json(opened, { status: 201 });
       }),
+      http.get("*/projects/:projectId/merge-requests/12", () => HttpResponse.json(opened)),
     );
     setPreferences({ author: ADA });
     const screen = await renderApp(LIST, { keepPreferences: true });
@@ -354,13 +316,8 @@ describe("the merge requests of a project (ADR 0029)", () => {
       .click();
 
     await expect
-      .element(
-        screen.getByText("Les demandes de fusion de ce dépôt se font sur Gitea", { exact: false }),
-      )
-      .toBeVisible();
-    await expect
       .element(screen.getByRole("link", { name: "Ouvrir sur Gitea" }))
-      .toHaveAttribute("href", "https://git.example.com/equipe/boutique/pulls");
+      .toHaveAttribute("href", opened.url!);
   });
 });
 
@@ -760,22 +717,7 @@ describe("the promotion of an environment (ADR 0029)", () => {
     expect(card.getByRole("button").query()).toBeNull();
   });
 
-  it("sends a promotion to the host that has its own, and offers none on Dev", async () => {
-    worker.use(
-      http.get("*/projects/:projectId/repository", () =>
-        HttpResponse.json({ ...forgejoRepository, workspace: repository.workspace }),
-      ),
-    );
-    const staging = await renderApp("/projects/boutique/environments/staging");
-    await expect
-      .element(
-        staging
-          .getByRole("region", { name: "Promotion" })
-          .getByRole("link", { name: "Promouvoir sur Forgejo" }),
-      )
-      .toHaveAttribute("href", "https://codeberg.org/equipe/boutique/pulls");
-    await staging.unmount();
-
+  it("offers none on Dev", async () => {
     // What the dashboard of Dev reads besides (its deploy, its runs): not this test's.
     worker.use(
       http.get(
@@ -1215,5 +1157,57 @@ describe("the merge requests of GitLab, mirrored (ADR 0029)", () => {
     await expect
       .element(screen.getByText(/^Fusionnée par grace/))
       .toMatchTextContent(/ : sur GitLab · aa11bb2$/);
+  });
+});
+
+describe("the pull requests of Gitea and Forgejo, mirrored (ADR 0029)", () => {
+  it.each([
+    { kind: "gitea" as const, name: "Gitea", origin: "https://git.example.com" },
+    { kind: "forgejo" as const, name: "Forgejo", origin: "https://codeberg.org" },
+  ])("lists those of $name, and sends reviews there", async ({ kind, name, origin }) => {
+    const pulls = `${origin}/equipe/boutique/pulls`;
+    const merged = request(5, {
+      title: "Le panier",
+      source: "feature/panier",
+      target: "dev",
+      state: "merged",
+      mergedAt: "2026-12-15T09:00:00.000Z",
+      merge: { by: { name: "grace", email: "" }, commit: DEV_HEAD, method: "host" },
+      url: `${pulls}/5`,
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({
+          ...linkedRepository,
+          remote: {
+            ...linkedRepository.remote!,
+            url: `${origin}/equipe/boutique.git`,
+            host: { kind, chosen: false },
+          },
+          workspace: repository.workspace,
+        }),
+      ),
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json({ requests: [merged] }),
+      ),
+      http.get("*/projects/:projectId/merge-requests/5", () => HttpResponse.json(merged)),
+    );
+    const screen = await renderApp(LIST);
+    await expect
+      .element(
+        screen.getByText(`Ce sont celles de ${name}, relues à chaque ouverture`, { exact: false }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: `Ouvrir sur ${name}` }))
+      .toHaveAttribute("href", pulls);
+    await screen.getByRole("link", { name: "#5 Le panier" }).click();
+
+    await expect
+      .element(screen.getByRole("link", { name: `Ouvrir sur ${name}` }))
+      .toHaveAttribute("href", `${pulls}/5`);
+    await expect
+      .element(screen.getByText(/^Fusionnée par grace/))
+      .toMatchTextContent(` : sur ${name} · aa11bb2`);
   });
 });

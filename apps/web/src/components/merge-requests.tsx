@@ -221,34 +221,6 @@ function MergeRequestsOf({ project, repository }: { project: Project; repository
       </StateBlock>
     );
   }
-  if (mergeRequestsOf(repository) === "host") {
-    const remote = repository.remote!;
-    const host = remote.host!.kind as Host;
-    const url = hostRequestsUrl(remote.url, host);
-    return (
-      <StateBlock
-        icon={GitPullRequest}
-        className="py-8"
-        actions={
-          url !== null && (
-            <a
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Ouvrir sur {HOST_NAMES[host]} <ExternalLink aria-hidden />
-            </a>
-          )
-        }
-      >
-        <p>
-          Les demandes de fusion de ce dépôt se font sur {HOST_NAMES[host]}. L'outil ne les reflète
-          pas encore, et ne fusionne pas à sa place : la fusion échapperait à ses relectures.
-        </p>
-      </StateBlock>
-    );
-  }
   return <MergeRequestList project={project} repository={repository} />;
 }
 
@@ -493,16 +465,12 @@ function NewMergeRequest({
                 </>,
               );
             } else {
-              if (problem === "host_requests") {
-                // Its host was recognized on the way: the page sends people there.
-                void queryClient.invalidateQueries({
-                  queryKey: getGetRepositoryQueryKey(project.id),
-                });
-              }
               setFailure(repositoryRefusal(failed));
             }
           } finally {
             setSending(false);
+            // Its host may have been recognized on the way: the pages then say whose request it is.
+            void queryClient.invalidateQueries({ queryKey: getGetRepositoryQueryKey(project.id) });
           }
         }}
       >
@@ -1516,7 +1484,7 @@ export function PromotionCard({
   const read = repository.data;
   const held = read === undefined || read.createdAt === null ? undefined : mergeRequestsOf(read);
   const list = useListMergeRequests(project.id, {
-    query: { enabled: promotion !== null && held !== undefined && held !== "host" },
+    query: { enabled: promotion !== null && held !== undefined },
   });
   const [creating, setCreating] = useState(false);
   if (promotion === null || read === undefined || read.createdAt === null) return null;
@@ -1528,23 +1496,7 @@ export function PromotionCard({
     (request) => request.state === "open" && request.source === source && request.target === target,
   );
   let action: ReactNode = null;
-  if (held === "host") {
-    const host = read.remote!.host!.kind as Host;
-    const url = hostRequestsUrl(read.remote!.url, host);
-    action =
-      url === null ? (
-        <p className="text-sm text-muted-foreground">Elle se fait sur {HOST_NAMES[host]}.</p>
-      ) : (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className={buttonVariants({ variant: "outline" })}
-        >
-          Promouvoir sur {HOST_NAMES[host]} <ExternalLink aria-hidden />
-        </a>
-      );
-  } else if (open !== undefined) {
+  if (open !== undefined) {
     action = (
       <Link
         {...mergeRequestLink(project.slug, open.number)}
@@ -1588,7 +1540,7 @@ export function PromotionCard({
         </p>
       </div>
       {action !== null && <div className="shrink-0">{action}</div>}
-      {held !== "host" && read.workspace !== null && (
+      {read.workspace !== null && (
         <NewMergeRequest
           open={creating}
           onOpenChange={setCreating}

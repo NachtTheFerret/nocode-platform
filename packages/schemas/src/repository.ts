@@ -296,8 +296,6 @@ export const REPOSITORY_PROBLEMS = [
   "merge_request_exists",
   /** The merge request is merged or closed. */
   "merge_request_closed",
-  /** The host of the repository has merge requests of its own, which the tool does not keep. */
-  "host_requests",
   /**
    * The host refused the token its requests: a token that may push but not open or merge them, a
    * limit of calls reached, a repository it does not show to this token.

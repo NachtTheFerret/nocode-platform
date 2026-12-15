@@ -107,20 +107,16 @@ export const HOST_NAMES: Record<RepositoryHost, string> = {
   git: "Serveur git sans interface",
 };
 
-/** The hosts whose merge requests the tool mirrors (ADR 0029): Gitea and Forgejo come next. */
-const MIRRORED = new Set<RepositoryHost>(["github", "gitlab"]);
-
 /**
  * Who holds the merge requests of a repository (ADR 0029): the tool, with no remote or a git
- * server with none of its own; its host, which the tool mirrors; or its host alone, while the tool
- * does not mirror it yet. Null while its host is not recognized: it is at the first request.
+ * server with none of its own; or its host, which the tool mirrors. Null while its host is not
+ * recognized: it is at the first request.
  */
-export function mergeRequestsOf(repository: Repository): "tool" | "mirror" | "host" | null {
+export function mergeRequestsOf(repository: Repository): "tool" | "mirror" | null {
   const remote = repository.remote;
   if (remote === null) return "tool";
   if (remote.host === null) return null;
-  if (remote.host.kind === "git") return "tool";
-  return MIRRORED.has(remote.host.kind) ? "mirror" : "host";
+  return remote.host.kind === "git" ? "tool" : "mirror";
 }
 
 /**
@@ -312,6 +308,10 @@ function tokenRights(host: RepositoryHost | null) {
       // Its merge requests need the scope `api`, which reaches every project of its account: a
       // project's token keeps it to this one.
       return "Droits nécessaires : lire et pousser sur ce dépôt, et ses merge requests. Sur GitLab, un jeton avec la portée « api » ; un jeton de projet la limite à ce dépôt, avec un rôle qui peut fusionner dans ses branches protégées.";
+    case "gitea":
+    case "forgejo":
+      // Their pull requests are under the scope of repositories, with the files.
+      return `Droits nécessaires : lire et pousser sur ce dépôt, et ses pull requests. Sur ${HOST_NAMES[host]}, un jeton avec la portée « repository » en lecture et écriture, rien d'autre.`;
     default:
       return "Droits nécessaires : lire et pousser sur ce dépôt, rien d'autre.";
   }
@@ -451,7 +451,7 @@ function EnvironmentBranches({
                     <>
                       {" "}
                       <span className="font-sans text-xs text-muted-foreground">
-                        {(held === "tool" || held === "mirror") && PROMOTED.has(environment.slug)
+                        {held !== null && PROMOTED.has(environment.slug)
                           ? "absente : créée à la première promotion"
                           : "absente du dépôt"}
                       </span>
@@ -753,9 +753,7 @@ function RemoteDetails({ project, repository }: { project: Project; repository: 
               <span className="mt-0.5 block text-xs text-muted-foreground">
                 {remote.host.kind === "git"
                   ? "L'outil tient ses demandes de fusion, puis pousse la branche fusionnée."
-                  : MIRRORED.has(remote.host.kind)
-                    ? `Ses demandes de fusion sont celles de ${HOST_NAMES[remote.host.kind]} : l'outil les lit, les ouvre et les fusionne là-bas.`
-                    : `Ses demandes de fusion se font sur ${HOST_NAMES[remote.host.kind]}.`}
+                  : `Ses demandes de fusion sont celles de ${HOST_NAMES[remote.host.kind]} : l'outil les lit, les ouvre et les fusionne là-bas.`}
               </span>
             </>
           )}

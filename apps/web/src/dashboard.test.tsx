@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
+  getListHiddenStatsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
   getReadEnvironmentHealthMockHandler,
@@ -402,6 +403,25 @@ describe("the dashboard of an environment", () => {
     facets.length = 0;
     await screen.queryClient.invalidateQueries();
     expect(facets.map(String)).toEqual([]);
+  });
+
+  it("draws an API's runs by the hour without the workflows hidden from the statistics (ADR 0022)", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      getReadEnvironmentRunStatsMockHandler(day),
+      getListHiddenStatsMockHandler({ workflows: ["ship-order"] }),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    await expect
+      .element(
+        api.getByRole("img", {
+          name: "Runs d'API principale par heure sur 24 h : 10 terminés, 2 échoués.",
+        }),
+      )
+      .toBeVisible();
   });
 
   it("leads nowhere from a count of an API at zero", async () => {

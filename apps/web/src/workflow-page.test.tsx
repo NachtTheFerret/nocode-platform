@@ -428,6 +428,55 @@ export class ShipOrderWorkflow {
     });
   });
 
+  it("hides it from the statistics of the project, and shows it again, as the tool answers (ADR 0022)", async () => {
+    const hidden = new Set<string>();
+    const writes: string[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/hidden-stats", () =>
+        HttpResponse.json({ workflows: [...hidden].toSorted() }),
+      ),
+      http.put("*/projects/:projectId/hidden-stats/:workflow", ({ params }) => {
+        writes.push(`PUT ${params.workflow as string}`);
+        hidden.add(params.workflow as string);
+        return HttpResponse.json({ workflows: [...hidden].toSorted() });
+      }),
+      http.delete("*/projects/:projectId/hidden-stats/:workflow", ({ params }) => {
+        writes.push(`DELETE ${params.workflow as string}`);
+        hidden.delete(params.workflow as string);
+        return HttpResponse.json({ workflows: [...hidden].toSorted() });
+      }),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order`);
+    const setting = screen.getByRole("region", { name: "Statistiques" });
+    const toggle = setting.getByRole("switch", { name: "Masquer des statistiques" });
+    await expect.element(toggle).not.toBeChecked();
+    await expect.element(toggle).toHaveAccessibleDescription(/^Ses runs ne comptent plus/);
+
+    await toggle.click();
+    await expect.element(toggle).toBeChecked();
+    await toggle.click();
+    await expect.element(toggle).not.toBeChecked();
+    expect(writes).toEqual(["PUT ship-order", "DELETE ship-order"]);
+  });
+
+  it("says a setting of the statistics that could not be saved, and keeps it as it was", async () => {
+    worker.use(
+      http.put("*/projects/:projectId/hidden-stats/:workflow", () =>
+        HttpResponse.json({ message: "down" }, { status: 503 }),
+      ),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order`);
+    const setting = screen.getByRole("region", { name: "Statistiques" });
+    const toggle = setting.getByRole("switch", { name: "Masquer des statistiques" });
+    await expect.element(toggle).toBeEnabled();
+
+    await toggle.click();
+    await expect
+      .element(setting.getByRole("alert"))
+      .toHaveTextContent("Le réglage n'a pas pu s'enregistrer : réessayez.");
+    await expect.element(toggle).not.toBeChecked();
+  });
+
   it("opens the workflow in the editor from its main button, on the branch of the environment", async () => {
     worker.use(
       getListProjectsMockHandler({

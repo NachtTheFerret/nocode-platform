@@ -27,6 +27,7 @@ import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink } from "#src/components/ui/text-link";
 import { countOf, formatCount, formatMs } from "#src/lib/format";
+import { hiddenAmong, useHiddenStats } from "#src/lib/hidden-stats";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { environmentQuery, statsQuery } from "#src/lib/polling";
 import { usePreference } from "#src/lib/preferences";
@@ -71,6 +72,14 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
     query: { ...environmentQuery, enabled: counted },
   });
   const select = useId();
+  // « tous » leaves out the workflows hidden from the statistics (ADR 0022): the others are
+  // named, the project counting only those it is given. One chosen is shown, hidden or not.
+  const hidden = useHiddenStats(ids.projectId);
+  const known = workflows.data?.workflows.map((each) => each.slug);
+  const left = workflow === "" && hidden && known ? hiddenAmong(known, hidden) : [];
+  const shown = known?.filter((slug) => !left.includes(slug)) ?? [];
+  // Read once what is hidden is known; a list of the workflows that fails counts them all.
+  const ready = hidden !== undefined && (left.length === 0 || known !== undefined);
   const scope: StatWindow = {
     ids,
     period,
@@ -78,9 +87,9 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
     params: {
       from,
       bucket: PERIODS[period].bucket,
-      ...(workflow === "" ? {} : { workflow }),
+      ...(workflow !== "" ? { workflow } : left.length > 0 ? { workflow: shown.join(",") } : {}),
     },
-    enabled: counted,
+    enabled: counted && ready && (left.length === 0 || shown.length > 0),
   };
 
   return (
@@ -122,7 +131,14 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
           </div>
         )}
       </div>
-      {counted ? (
+      {counted && left.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {shown.length === 0
+            ? "Tous ses workflows sont masqués des statistiques."
+            : `Sans ${left.join(", ")}, ${left.length > 1 ? "masqués" : "masqué"} des statistiques.`}
+        </p>
+      )}
+      {counted && left.length > 0 && shown.length === 0 ? null : counted ? (
         <div className="grid gap-4 lg:grid-cols-2">
           <Launches scope={scope} className="lg:col-span-2" />
           <Durations scope={scope} />

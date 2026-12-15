@@ -640,6 +640,22 @@ export const saveViewSchema = z
 
 export type SavedView = z.infer<typeof savedViewSchema>;
 
+/** At most this many workflows hidden from the statistics of a project. */
+export const MAX_HIDDEN_STATS = 200;
+
+/** The slug of a workflow, as the definitions write it: kebab-case. */
+export const workflowSlugSchema = z
+  .string()
+  .max(100)
+  .regex(/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/, "Le slug d'un workflow");
+
+/**
+ * The workflows whose runs the statistics of the console leave out (ADR 0022, « Masquer des
+ * statistiques »), by project, by slug, in the order of their slugs.
+ */
+export const hiddenStatsSchema = z.object({ workflows: z.array(z.string()) });
+export type HiddenStats = z.infer<typeof hiddenStatsSchema>;
+
 /** A JSON Schema, as the OpenAPI of an API gives it: read by the console, never checked. */
 const jsonSchema = z.record(z.string(), z.unknown());
 

@@ -1,0 +1,146 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "f7a24688-93a4-4d3b-a0a8-627ad87c92d6",
+  "prevIds": [
+    "c5eea74e-da8c-48d0-b905-d7759e6d21eb"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "hidden_stats"
+      ],
+      "writes": [
+        "s|tbl|public.hidden_stats",
+        "n|tbl|public.hidden_stats",
+        "e|tbl|public.hidden_stats",
+        "n|rel|public.hidden_stats",
+        "n|type|public.hidden_stats",
+        "n|rel|public.hidden_stats_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "hidden_stats"
+      ],
+      "writes": [
+        "s|fk|public.hidden_stats.hidden_stats_project_id_projects_id_fkey",
+        "n|fk|public.hidden_stats.hidden_stats_project_id_projects_id_fkey",
+        "e|fk|public.hidden_stats.hidden_stats_project_id_projects_id_fkey",
+        "n|con|public.hidden_stats.hidden_stats_project_id_projects_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.hidden_stats",
+        "n|sch|public",
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.hidden_stats.project_id",
+        "n|col|public.projects.id",
+        "e|uniqueness|public.projects.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "hidden_stats",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "hidden_stats",
+        "name": "project_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "hidden_stats",
+        "name": "workflow",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "hidden_stats",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "hidden_stats",
+        "name": "hidden_stats_project_id_projects_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "projects",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "hidden_stats",
+        "name": "hidden_stats_pkey",
+        "columns": [
+          "project_id",
+          "workflow"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

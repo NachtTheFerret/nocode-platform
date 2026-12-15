@@ -9,6 +9,7 @@ import { Time } from "#src/components/time";
 import { activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { countOf, formatCount, ofName } from "#src/lib/format";
+import { NONE_HIDDEN, useHiddenStats } from "#src/lib/hidden-stats";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { sumPerBucket } from "#src/lib/stats";
 import { cn } from "#src/lib/utils";
@@ -40,6 +41,8 @@ export function useApplicationDays(ids: EnvironmentPlace, health: EnvironmentHea
     query: { enabled: counted, retry: false, staleTime: 60_000 },
   });
   const labels = useBucketLabels(stats.data);
+  // Summed without the workflows hidden from the statistics (ADR 0022).
+  const hidden = useHiddenStats(ids.projectId) ?? NONE_HIDDEN;
   return {
     counted,
     /** A read that failed, with nothing to show of it. */
@@ -51,7 +54,9 @@ export function useApplicationDays(ids: EnvironmentPlace, health: EnvironmentHea
       if (!stats.data || !workflows) {
         return undefined;
       }
-      const mine = stats.data.workflows.filter((workflow) => workflows.includes(workflow.slug));
+      const mine = stats.data.workflows.filter(
+        (workflow) => workflows.includes(workflow.slug) && !hidden.has(workflow.slug),
+      );
       const length = stats.data.buckets.length;
       return {
         workflows,

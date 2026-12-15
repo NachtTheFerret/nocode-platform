@@ -28,6 +28,7 @@ import { ACTIVE, activeFilter } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
+import { hiddenAmong, NONE_HIDDEN, statsWithout, useHiddenStats } from "#src/lib/hidden-stats";
 import {
   applicationLink,
   type EnvironmentPlace,
@@ -311,6 +312,14 @@ function RunsOfTheDay({
 }) {
   const counted = up !== undefined && up.revision >= STATS_REVISION;
   const { day, from } = useRunsOfTheDay(place, counted);
+  // Its runs without those of the workflows hidden from the statistics (ADR 0022).
+  const hidden = useHiddenStats(place.projectId) ?? NONE_HIDDEN;
+  const left = day.data
+    ? hiddenAmong(
+        day.data.workflows.map((each) => each.slug),
+        hidden,
+      )
+    : [];
   const unavailable = none ? (
     <p className="p-4 text-sm text-muted-foreground">
       Aucune API déployée : pas de runs à compter.
@@ -338,7 +347,17 @@ function RunsOfTheDay({
               Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
             </StaleNotice>
             <PanelQuery query={day} loading="Lecture des runs…" ghost={NO_RUN_STATS}>
-              {(data) => <LaunchesChart data={data} period="24h" />}
+              {(data) => (
+                <>
+                  {left.length > 0 && (
+                    <p className="px-4 pt-3 text-xs text-muted-foreground">
+                      Sans {left.join(", ")}, {left.length > 1 ? "masqués" : "masqué"} des
+                      statistiques.
+                    </p>
+                  )}
+                  <LaunchesChart data={statsWithout(data, hidden)} period="24h" />
+                </>
+              )}
             </PanelQuery>
           </>
         )}

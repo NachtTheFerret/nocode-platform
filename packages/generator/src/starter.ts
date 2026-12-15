@@ -75,3 +75,35 @@ export async function applicationFiles(
     file.path.startsWith(folder),
   );
 }
+
+/**
+ * What the tool writes today for a project it made: the base, named after `title`, and the folder
+ * of each of its applications, as if each were alone (ADR 0030). What a project has of it is
+ * brought up to date from there, so the order of their tests, which is the project's, is left out.
+ */
+export async function toolFiles(
+  title: string,
+  apps: readonly { id: string; port: number }[],
+  options?: BaseOptions,
+): Promise<GeneratedFile[]> {
+  const files = new Map<string, GeneratedFile>();
+  // The base needs an application; with none in the project, the base alone is kept.
+  for (const app of apps.length > 0 ? apps : [{ id: "api", port: 3000 }]) {
+    const { files: some } = generateMonorepo(
+      {
+        project: { format_version: 1, version: 1, name: title },
+        apps: [{ id: app.id, version: 1, type: "api", port: app.port }],
+        tables: [],
+        events: [],
+        workflows: [],
+        blocks: [],
+      },
+      undefined,
+      options,
+    );
+    for (const file of some) {
+      if (apps.length > 0 || !file.path.startsWith("apps/")) files.set(file.path, file);
+    }
+  }
+  return formatFiles([...files.values()]);
+}

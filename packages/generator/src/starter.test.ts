@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { formatFiles } from "./project";
-import { applicationFiles, starterFiles } from "./starter";
+import { applicationFiles, starterFiles, toolFiles } from "./starter";
 
 describe("starterFiles", () => {
   it("is the base and one application, formatted", async () => {
@@ -28,6 +28,29 @@ describe("starterFiles", () => {
     expect(await starterFiles("Boutique", "api", { base: copy })).toEqual(
       await starterFiles("Boutique", "api"),
     );
+  });
+});
+
+describe("toolFiles", () => {
+  it("is the starter of a project, and the folder of each application it has", async () => {
+    const files = await toolFiles("Boutique", [
+      { id: "api", port: 3000 },
+      { id: "shop", port: 3002 },
+    ]);
+    const byPath = (some: { path: string }[]) =>
+      some.toSorted((a, b) => (a.path < b.path ? -1 : 1));
+    expect(byPath(files)).toEqual(
+      byPath([
+        ...(await starterFiles("Boutique", "api")),
+        ...(await applicationFiles("Boutique", { id: "shop", port: 3002 }, [])),
+      ]),
+    );
+  });
+
+  it("is the base alone for a project whose applications are all gone", async () => {
+    const paths = (await toolFiles("Boutique", [])).map((file) => file.path);
+    expect(paths).toContain("packages/workflow/package.json");
+    expect(paths.filter((path) => path.startsWith("apps/"))).toEqual([]);
   });
 });
 

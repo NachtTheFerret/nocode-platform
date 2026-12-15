@@ -254,8 +254,8 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
     expect(workflow!.text).toContain('route: { method: "POST", path: "/orders/:id/ship" },');
     expect(controller!.text).toContain(`  @Post("/orders/:id/ship")
   async notifyCarrier(
-    @Param({ schema: notifyCarrierInput.pick({ id: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "id">,
-    @Body({ schema: notifyCarrierInput.omit({ id: true }) }) body: Omit<z.output<typeof notifyCarrierInput>, "id">,
+    @Param({ schema: z.object(notifyCarrierInput.shape).pick({ id: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "id">,
+    @Body({ schema: z.object(notifyCarrierInput.shape).omit({ id: true }) }) body: Omit<z.output<typeof notifyCarrierInput>, "id">,
   ) {
     return this.workflows.run(NotifyCarrierWorkflow, { ...body, ...params });
   }`);
@@ -305,11 +305,32 @@ export class NotifyCarrierWorkflow implements WorkflowRun<Input> {
     );
     expect(controller!.text).toContain(`  @Get("/orders/:orderId/lines/:line")
   async notifyCarrier(
-    @Param({ schema: notifyCarrierInput.pick({ orderId: true, line: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
-    @Query({ schema: notifyCarrierInput.omit({ orderId: true, line: true }) }) query: Omit<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
+    @Param({ schema: z.object(notifyCarrierInput.shape).pick({ orderId: true, line: true }) }) params: Pick<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
+    @Query({ schema: z.object(notifyCarrierInput.shape).omit({ orderId: true, line: true }) }) query: Omit<z.output<typeof notifyCarrierInput>, "orderId" | "line">,
   ) {
     return this.workflows.run(NotifyCarrierWorkflow, { ...query, ...params });
   }`);
+  });
+
+  it("needs z itself, not its type only, for the schemas of a route with parameters (K10)", () => {
+    const typed = (imports: string) => ({
+      ...listed,
+      text: ordersController.replace('import { z } from "zod";', imports),
+    });
+    const zodOf = (imports: string) =>
+      written(
+        notify({ type: "http", method: "POST", path: "/orders/:id/ship" }),
+        { path: ORDERS, text: ordersModule },
+        typed(imports),
+      )[2]!
+        .text.split("\n")
+        .filter((line) => line.endsWith('from "zod";'));
+
+    expect(zodOf('import type { z } from "zod";')).toEqual(['import { z } from "zod";']);
+    expect(zodOf('import type { z, ZodType } from "zod";')).toEqual([
+      'import { z, type ZodType } from "zod";',
+    ]);
+    expect(zodOf('import { type z } from "zod";')).toEqual(['import { z } from "zod";']);
   });
 
   it("makes the controller of a module that has none, and lists it before the providers", () => {

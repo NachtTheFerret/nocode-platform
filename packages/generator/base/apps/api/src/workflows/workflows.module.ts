@@ -9,6 +9,7 @@ import {
   Injectable,
   Logger,
   Module,
+  StandardSchemaValidationPipe,
   type Type,
 } from "@nestjs/common";
 import { APP_FILTER, BaseExceptionFilter, DiscoveryModule, DiscoveryService } from "@nestjs/core";
@@ -86,6 +87,9 @@ function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
   return { definitions, descriptions, events: [...events.values()] };
 }
 
+/** What the routes check their own part of a request with: the same refusal, in the same words. */
+const WHOLE_INPUT = new StandardSchemaValidationPipe({ transform: false });
+
 /** Runs a workflow of the app in the request: what it returns, or the refusal it throws. */
 @Injectable()
 export class Workflows {
@@ -99,6 +103,10 @@ export class Workflows {
     if (!definition) {
       throw new Error(`${workflow.name} is not a provider of a module of this app`);
     }
+    // A route whose path gives a part of the input checks it in two pieces, and a rule on the
+    // whole (« Contrainte sur l'ensemble ») in none: broken, it is a 400 here, not a 500 of the
+    // engine, which parses the input itself.
+    await WHOLE_INPUT.transform(input, { type: "body", schema: definition.input });
     return this.engine.runSync(definition as WorkflowDefinition<Output>, input);
   }
 }

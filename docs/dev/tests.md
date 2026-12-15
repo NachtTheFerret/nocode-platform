@@ -21,9 +21,10 @@ pnpm --filter @repo/e2e exec playwright test layout.spec.ts --project desktop
 
 ## The test plan
 
-[The plan](../plan-de-tests.md) lists each use case under eight conditions: nominal, bounds, invalid
+[The plan](../test-plan.md) lists each use case under eight conditions: nominal, bounds, invalid
 input, dependency down, interruption, concurrency, environment, security. Each row names the test
-that covers it, and a test checks that every test file is cited.
+that covers it, and a test checks that every test file is cited. One row holds one idea, in a
+sentence or two: the details stay in the tests.
 
 ## Rules
 

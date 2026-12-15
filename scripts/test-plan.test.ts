@@ -1,4 +1,4 @@
-// docs/plan-de-tests.md against the tests themselves (AGENTS.md: a new use case or test goes
+// docs/test-plan.md against the tests themselves (AGENTS.md: a new use case or test goes
 // there): each row says how it is checked, each test it cites exists, and each test is cited.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
-const planPath = "docs/plan-de-tests.md";
+const planPath = "docs/test-plan.md";
 const plan = readFileSync(join(root, planPath), "utf8").split("\n");
 const CONDITIONS = "NBIPXCES";
 const TEST_FILE = /\.(test|spec)\.tsx?$/;
@@ -68,7 +68,7 @@ const testFiles = execFileSync(
   .split("\n")
   .filter((path) => TEST_FILE.test(path) && existsSync(join(root, path)));
 
-describe("docs/plan-de-tests.md", () => {
+describe("docs/test-plan.md", () => {
   it("has rows of use cases", () => {
     expect(useCases.length).toBeGreaterThan(100);
   });

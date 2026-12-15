@@ -1,10 +1,12 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type {
   BranchComparison,
+  Job,
   MergeRequest,
   Project,
   Repository,
@@ -578,5 +580,201 @@ describe("a merge request (ADR 0029)", () => {
       .element(forged.getByText("Cette demande de fusion n'existe pas dans ce projet."))
       .toBeVisible();
     expect(read).toBe(1);
+  });
+});
+
+describe("the checks of a merge request's source (ADR 0029)", () => {
+  it("shows the checks of the source's last commit, runs them, and recalls a failure at the merge", async () => {
+    const started: unknown[] = [];
+    let jobs: Job[] = [
+      // Of an older commit, and of drafts: not those of the head.
+      {
+        id: "0198f0b2-0000-7000-8000-0000000000e1",
+        kind: "checks",
+        branch: "dev",
+        commit: MAIN_HEAD,
+        status: "passed",
+        createdAt: "2026-12-14T07:00:00.000Z",
+        startedAt: "2026-12-14T07:00:00.000Z",
+        endedAt: "2026-12-14T07:02:00.000Z",
+        steps: [],
+      },
+      {
+        id: "0198f0b2-0000-7000-8000-0000000000e2",
+        kind: "checks",
+        branch: "dev",
+        commit: DEV_HEAD,
+        status: "passed",
+        createdAt: "2026-12-15T07:00:00.000Z",
+        startedAt: "2026-12-15T07:00:00.000Z",
+        endedAt: "2026-12-15T07:02:00.000Z",
+        steps: [],
+        drafts: { count: 2, savedAt: "2026-12-15T06:59:00.000Z" },
+      },
+    ];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs })),
+      http.post("*/projects/:projectId/repository/checks", async ({ request: posted }) => {
+        started.push(await posted.json());
+        jobs = [
+          {
+            id: "0198f0b2-0000-7000-8000-0000000000e3",
+            kind: "checks",
+            branch: "dev",
+            commit: DEV_HEAD,
+            status: "failed",
+            createdAt: "2026-12-15T08:00:00.000Z",
+            startedAt: "2026-12-15T08:00:00.000Z",
+            endedAt: "2026-12-15T08:03:00.000Z",
+            steps: [
+              {
+                name: "checks",
+                status: "failed",
+                startedAt: "2026-12-15T08:01:00.000Z",
+                endedAt: "2026-12-15T08:03:00.000Z",
+                exitCode: 2,
+                output: "src/orders.ts(3,1): error TS2322",
+              },
+            ],
+          },
+          ...jobs,
+        ];
+        return HttpResponse.json(jobs[0], { status: 202 });
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/merge-requests/3?tab=checks", {
+      keepPreferences: true,
+    });
+    await expect
+      .element(screen.getByRole("tab", { name: "Vérifications" }))
+      .toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel");
+    await expect
+      .element(panel.getByText("Le dernier commit de dev (aa11bb2) n'a pas encore été vérifié."))
+      .toBeVisible();
+    await panel.getByRole("button", { name: "Vérifier" }).click();
+
+    await expect
+      .element(
+        panel.getByText("Les vérifications échouent sur aa11bb2 : vérifications (types, lint)."),
+      )
+      .toBeVisible();
+    expect(started).toEqual([{ branch: "dev", drafts: false }]);
+    await panel.getByRole("button", { name: "Voir le journal" }).click();
+    await expect
+      .element(screen.getByRole("dialog", { name: "Vérifications de dev" }))
+      .toMatchTextContent(/error TS2322/);
+    await userEvent.keyboard("{Escape}");
+
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    await expect
+      .element(screen.getByRole("alertdialog", { name: "Fusionner dev dans staging ?" }))
+      .toMatchTextContent(/Les vérifications de dev échouent sur ce commit/);
+  });
+});
+
+describe("the promotion of an environment (ADR 0029)", () => {
+  it("offers on Staging to promote dev, opening the request filled", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+      http.post("*/projects/:projectId/merge-requests", async ({ request: posted }) => {
+        sent.push(await posted.json());
+        return HttpResponse.json(request(3), { status: 201 });
+      }),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison()),
+      ),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp("/projects/boutique/environments/staging", {
+      keepPreferences: true,
+    });
+    const card = screen.getByRole("region", { name: "Promotion" });
+    await expect
+      .element(card)
+      .toMatchTextContent(
+        /Staging suit la branche staging, qui n'existe pas encore : la première promotion la crée\. Une promotion y fait entrer dev, la branche de Dev, par une demande de fusion\. Elle ne déploie rien\./,
+      );
+    await card.getByRole("button", { name: "Promouvoir dev vers Staging" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    await expect.element(dialog.getByRole("combobox", { name: "Source" })).toHaveValue("dev");
+    await expect.element(dialog.getByRole("combobox", { name: "Cible" })).toHaveValue("staging");
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Titre" }))
+      .toHaveValue("Promouvoir dev vers Staging");
+    await dialog.getByRole("button", { name: "Ouvrir la demande" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Promouvoir dev vers Staging #3", level: 1 }))
+      .toBeVisible();
+    expect(sent).toEqual([
+      { title: "Promouvoir dev vers Staging", source: "dev", target: "staging", author: ADA },
+    ]);
+  });
+
+  it("links the open promotion instead, and waits on Production for staging to exist", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () =>
+        HttpResponse.json({ requests: [request(3)] }),
+      ),
+    );
+    const staging = await renderApp("/projects/boutique/environments/staging");
+    await expect
+      .element(
+        staging
+          .getByRole("region", { name: "Promotion" })
+          .getByRole("link", { name: "Voir la promotion #3" }),
+      )
+      .toHaveAttribute("href", "/projects/boutique/merge-requests/3");
+    await staging.unmount();
+
+    const production = await renderApp("/projects/boutique/environments/production");
+    const card = production.getByRole("region", { name: "Promotion" });
+    await expect
+      .element(
+        card.getByText(
+          "La branche staging n'existe pas encore : promouvez d'abord dev vers Staging.",
+        ),
+      )
+      .toBeVisible();
+    expect(card.getByRole("button").query()).toBeNull();
+  });
+
+  it("sends a promotion to the host that has its own, and offers none on Dev", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () =>
+        HttpResponse.json({ ...linkedRepository, workspace: repository.workspace }),
+      ),
+    );
+    const staging = await renderApp("/projects/boutique/environments/staging");
+    await expect
+      .element(
+        staging
+          .getByRole("region", { name: "Promotion" })
+          .getByRole("link", { name: "Promouvoir sur GitHub" }),
+      )
+      .toHaveAttribute("href", "https://github.com/equipe/boutique/pulls");
+    await staging.unmount();
+
+    // What the dashboard of Dev reads besides (its deploy, its runs): not this test's.
+    worker.use(
+      http.get(
+        "*/projects/:projectId/environments/:environmentId/*",
+        () => new HttpResponse(null, { status: 404 }),
+      ),
+      http.get("*/projects/:projectId/hidden-stats", () => new HttpResponse(null, { status: 404 })),
+    );
+    const dev = await renderApp("/projects/boutique/environments/dev");
+    await expect
+      .element(dev.getByRole("heading", { name: "Tableau de bord", level: 1 }))
+      .toBeVisible();
+    expect(dev.getByRole("region", { name: "Promotion" }).query()).toBeNull();
   });
 });

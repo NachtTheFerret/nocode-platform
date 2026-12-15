@@ -53,7 +53,7 @@ export const mergeRequestsLink = (project: string) =>
 export const mergeRequestLink = (
   project: string,
   number: number,
-  search: { tab?: "commits" | "files" | "migrations" } = {},
+  search: { tab?: "commits" | "files" | "migrations" | "checks" } = {},
 ) =>
   linkOptions({
     to: "/projects/$project/merge-requests/$number",

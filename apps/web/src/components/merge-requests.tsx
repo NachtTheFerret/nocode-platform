@@ -20,19 +20,23 @@ import {
   getGetMergeRequestQueryKey,
   getGetRepositoryQueryKey,
   getListMergeRequestsQueryKey,
+  getListJobsQueryKey,
   mergeMergeRequest,
+  startChecks,
   useCompareMergeRequest,
   useGetMergeRequest,
   useGetRepository,
+  useListJobs,
   useListMergeRequests,
 } from "#src/api/generated/api";
 import type {
   BranchComparison,
+  Job,
   MergeRequest,
   Project,
   Repository,
 } from "#src/api/generated/api.schemas";
-import { WARNING_TEXT } from "#src/components/checks-status";
+import { JobDialog, running, STEP_NAMES, WARNING_TEXT } from "#src/components/checks-status";
 import { QueryState, StateBlock } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import {
@@ -95,6 +99,21 @@ export function promotionOf(project: Project, source: string) {
     }
   }
   return null;
+}
+
+/**
+ * The promotion into `environment`: the branch of the environment before it (`dev` into Staging,
+ * `staging` into Production) and that environment's name; null for an environment none goes into.
+ */
+export function promotionInto(
+  project: Project,
+  environment: { slug: string; branch: string | null },
+) {
+  const entry = PROMOTIONS.find(([, to]) => to === environment.slug);
+  if (!entry || environment.branch === null) return null;
+  const origin = project.environments.find((candidate) => candidate.slug === entry[0]);
+  if (!origin?.branch || origin.branch === environment.branch) return null;
+  return { source: origin.branch, origin };
 }
 
 const STATES: Record<MergeRequest["state"], { label: string; status: string; icon: LucideIcon }> = {
@@ -275,20 +294,33 @@ interface NewRequest {
   author: { name: string; email: string };
 }
 
-/** What a new request starts with: the promotion of `dev`, when the project has it. */
+/** A pair of branches a new request starts from: a promotion's. */
+type Pair = { source: string; target: string };
+
+/**
+ * What a new request starts with: `initial`, or the promotion of `dev` when the project has it;
+ * the title of a promotion when it is one.
+ */
 function newRequest(
   project: Project,
   workspace: NonNullable<Repository["workspace"]>,
   author: NewRequest["author"],
+  initial?: Pair,
 ): NewRequest {
   const names = workspace.branches.map((branch) => branch.name);
-  const source = names.includes("dev") ? "dev" : workspace.defaultBranch;
+  const source = initial?.source ?? (names.includes("dev") ? "dev" : workspace.defaultBranch);
   const promotion = promotionOf(project, source);
+  const target =
+    initial?.target ??
+    promotion?.target ??
+    (source === workspace.defaultBranch ? "" : workspace.defaultBranch);
   return {
-    title: promotion ? `Promouvoir ${source} vers ${promotion.environment}` : "",
+    title:
+      promotion && promotion.target === target
+        ? `Promouvoir ${source} vers ${promotion.environment}`
+        : "",
     source,
-    target:
-      promotion?.target ?? (source === workspace.defaultBranch ? "" : workspace.defaultBranch),
+    target,
     author,
   };
 }
@@ -313,18 +345,21 @@ function NewMergeRequest({
   project,
   workspace,
   requests,
+  initial,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   project: Project;
   workspace: NonNullable<Repository["workspace"]>;
   requests: MergeRequest[];
+  /** The pair it starts from: a promotion's, from the dashboard of its environment. */
+  initial?: Pair;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const savedAuthor = usePreference((preferences) => preferences.author);
-  const [value, setValue] = useState(() => newRequest(project, workspace, savedAuthor));
+  const [value, setValue] = useState(() => newRequest(project, workspace, savedAuthor, initial));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<ReactNode>();
   const [sending, setSending] = useState(false);
@@ -332,7 +367,7 @@ function NewMergeRequest({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setValue(newRequest(project, workspace, savedAuthor));
+      setValue(newRequest(project, workspace, savedAuthor, initial));
       setErrors({});
       setFailure(undefined);
     }
@@ -515,7 +550,7 @@ function NewMergeRequest({
   );
 }
 
-export const MERGE_REQUEST_TABS = ["commits", "files", "migrations"] as const;
+export const MERGE_REQUEST_TABS = ["commits", "files", "migrations", "checks"] as const;
 export type MergeRequestTab = (typeof MERGE_REQUEST_TABS)[number];
 
 /** One request: what it is, what merging it would do, and what it brings, in tabs. */
@@ -645,11 +680,12 @@ function OpenRequest({
 }) {
   const comparison = useCompareMergeRequest(project.id, request.number);
   const read = comparison.data;
+  const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         {read !== undefined && MERGEABLE.has(read.state) ? (
-          <MergeButton project={project} request={request} comparison={read} />
+          <MergeButton project={project} request={request} comparison={read} checks={checks.job} />
         ) : (
           <Button disabled>
             <GitMerge aria-hidden /> Fusionner
@@ -685,12 +721,151 @@ function OpenRequest({
               label="Ce que la fusion apporte"
               value={tab}
               onChange={onTab}
-              tabs={comparisonTabs(project, compared)}
+              tabs={[
+                ...comparisonTabs(project, compared),
+                {
+                  value: "checks",
+                  label: "Vérifications",
+                  content: (
+                    <SourceChecks
+                      projectId={project.id}
+                      branch={compared.source.name}
+                      head={compared.source.head}
+                      checks={checks}
+                    />
+                  ),
+                },
+              ]}
             />
           </>
         )}
       </QueryState>
     </>
+  );
+}
+
+/**
+ * The checks of the head of the source (ADR 0019), its commit alone: those « Vérifier » runs in the
+ * editor, read again while they run. A job not read yet has no commit: the latest of those that
+ * run stands for it.
+ */
+function useSourceChecks(projectId: string, branch: string, head: string | null) {
+  const of = (jobs: Job[] | undefined) => {
+    const checks = (jobs ?? []).filter((job) => job.kind === "checks" && job.drafts === undefined);
+    return (
+      checks.find((job) => head !== null && job.commit === head) ??
+      checks.find((job) => job.commit === null && running(job))
+    );
+  };
+  const jobs = useListJobs(
+    projectId,
+    { branch },
+    {
+      query: {
+        enabled: head !== null,
+        refetchInterval: (query) => (running(of(query.state.data?.jobs)) ? 2000 : false),
+      },
+    },
+  );
+  return { jobs, job: of(jobs.data?.jobs) };
+}
+
+function SourceChecks({
+  projectId,
+  branch,
+  head,
+  checks,
+}: {
+  projectId: string;
+  branch: string;
+  head: string;
+  checks: ReturnType<typeof useSourceChecks>;
+}) {
+  const queryClient = useQueryClient();
+  const [shown, setShown] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const [starting, setStarting] = useState(false);
+  const { jobs, job } = checks;
+  if (jobs.data === undefined) {
+    return (
+      <QueryState
+        query={jobs}
+        loading="Lecture des vérifications…"
+        error="Les vérifications n'ont pas pu se lire : le serveur d'exécution n'a pas répondu."
+      >
+        {() => null}
+      </QueryState>
+    );
+  }
+  const sha = (
+    <code className="font-mono" title={head}>
+      {short(head)}
+    </code>
+  );
+  const failed = job?.steps.find((step) => step.status === "failed");
+  const at = job?.steps.find((step) => step.status === "running");
+  const run = async () => {
+    setFailure(undefined);
+    setStarting(true);
+    try {
+      await startChecks(projectId, { branch, drafts: false });
+      await queryClient.invalidateQueries({
+        queryKey: getListJobsQueryKey(projectId, { branch }),
+      });
+    } catch (error) {
+      setFailure(repositoryRefusal(error));
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      <p>
+        {job === undefined ? (
+          <>
+            Le dernier commit de {branch} ({sha}) n'a pas encore été vérifié.
+          </>
+        ) : running(job) ? (
+          <>
+            Vérification de {sha} en cours : {STEP_NAMES[at?.name ?? "checkout"].toLowerCase()}.
+          </>
+        ) : job.status === "passed" ? (
+          <>Les vérifications passent sur {sha}.</>
+        ) : (
+          <>
+            Les vérifications échouent sur {sha} :{" "}
+            {failed ? STEP_NAMES[failed.name].toLowerCase() : "le serveur d'exécution s'est arrêté"}
+            .
+          </>
+        )}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {!running(job) && (
+          <Button variant="outline" size="sm" disabled={starting} onClick={() => void run()}>
+            {job === undefined ? "Vérifier" : "Relancer"}
+          </Button>
+        )}
+        {job !== undefined && (
+          <Button variant="ghost" size="sm" onClick={() => setShown(true)}>
+            Voir le journal
+          </Button>
+        )}
+      </div>
+      {failure !== undefined && <Failure>{failure}</Failure>}
+      <p className="text-xs text-muted-foreground">
+        Celles de la barre de l'éditeur (types, lint, construction), sur le commit seul : les
+        brouillons n'entrent pas dans une fusion. Leurs résultats se perdent quand le serveur
+        d'exécution redémarre.
+      </p>
+      {job !== undefined && (
+        <JobDialog
+          job={job}
+          open={shown}
+          onOpenChange={setShown}
+          title={`Vérifications de ${branch}`}
+        />
+      )}
+    </div>
   );
 }
 
@@ -863,10 +1038,13 @@ function MergeButton({
   project,
   request,
   comparison,
+  checks,
 }: {
   project: Project;
   request: MergeRequest;
   comparison: BranchComparison;
+  /** The checks of the head of the source, if they ran. */
+  checks: Job | undefined;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
@@ -963,6 +1141,12 @@ function MergeButton({
             {comparison.commits.total > 0 &&
               `${comparison.commits.total} commit${comparison.commits.total > 1 ? "s" : ""} entre${comparison.commits.total > 1 ? "nt" : ""} dans ${request.target}.`}
           </Dialog.Description>
+          {checks?.status === "failed" && (
+            <p className="text-sm text-destructive">
+              Les vérifications de {request.source} échouent sur ce commit : voyez l'onglet
+              Vérifications.
+            </p>
+          )}
           {(warnings.length > 0 || unread.length > 0) && (
             <div className="flex flex-col gap-1 text-sm">
               <p className="font-medium">
@@ -1109,5 +1293,107 @@ function CloseButton({ project, request }: { project: Project; request: MergeReq
         </div>
       </DialogShell>
     </>
+  );
+}
+
+/**
+ * On the dashboard of Staging and of Production (ADR 0029): what brings the branch of the
+ * environment before into theirs. A promotion is a merge request, opened filled; the one open is
+ * shown instead. It deploys nothing: the environment stays deployed by its developer (ADR 0020).
+ */
+export function PromotionCard({
+  project,
+  environment,
+}: {
+  project: Project;
+  environment: Project["environments"][number];
+}) {
+  const id = useId();
+  const promotion = promotionInto(project, environment);
+  const repository = useGetRepository(project.id, { query: { enabled: promotion !== null } });
+  const read = repository.data;
+  const keeps = read === undefined || read.createdAt === null ? false : keepsMergeRequests(read);
+  const list = useListMergeRequests(project.id, {
+    query: { enabled: promotion !== null && keeps !== false },
+  });
+  const [creating, setCreating] = useState(false);
+  if (promotion === null || read === undefined || read.createdAt === null) return null;
+  const target = environment.branch!;
+  const { source, origin } = promotion;
+  const names = read.workspace?.branches.map((branch) => branch.name);
+  const absent = names !== undefined && !names.includes(target);
+  const open = list.data?.requests.find(
+    (request) => request.state === "open" && request.source === source && request.target === target,
+  );
+  let action: ReactNode = null;
+  if (keeps === false) {
+    const host = read.remote!.host!.kind as Host;
+    const url = hostRequestsUrl(read.remote!.url, host);
+    action =
+      url === null ? (
+        <p className="text-sm text-muted-foreground">Elle se fait sur {HOST_NAMES[host]}.</p>
+      ) : (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className={buttonVariants({ variant: "outline" })}
+        >
+          Promouvoir sur {HOST_NAMES[host]} <ExternalLink aria-hidden />
+        </a>
+      );
+  } else if (open !== undefined) {
+    action = (
+      <Link
+        {...mergeRequestLink(project.slug, open.number)}
+        className={buttonVariants({ variant: "outline" })}
+      >
+        Voir la promotion #{open.number}
+      </Link>
+    );
+  } else if (names !== undefined && !names.includes(source)) {
+    // `staging` before its first promotion: Production waits for it.
+    const before = promotionInto(project, origin);
+    action = (
+      <p className="text-sm text-muted-foreground">
+        La branche {source} n'existe pas encore
+        {before === null ? "." : ` : promouvez d'abord ${before.source} vers ${origin.name}.`}
+      </p>
+    );
+  } else if (names !== undefined) {
+    action = (
+      <Button onClick={() => setCreating(true)}>
+        <GitPullRequest aria-hidden /> Promouvoir {source} vers {environment.name}
+      </Button>
+    );
+  }
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      className="flex flex-col gap-3 rounded-xl border bg-card p-4 @2xl/page:flex-row @2xl/page:items-center @2xl/page:justify-between"
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 id={`${id}-title`} className="text-base font-semibold">
+          Promotion
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {environment.name} suit la branche <code className="font-mono">{target}</code>
+          {absent ? ", qui n'existe pas encore : la première promotion la crée" : ""}. Une promotion
+          y fait entrer <code className="font-mono">{source}</code>, la branche de {origin.name},
+          par une demande de fusion. Elle ne déploie rien.
+        </p>
+      </div>
+      {action !== null && <div className="shrink-0">{action}</div>}
+      {keeps !== false && read.workspace !== null && (
+        <NewMergeRequest
+          open={creating}
+          onOpenChange={setCreating}
+          project={project}
+          workspace={read.workspace}
+          requests={list.data?.requests ?? []}
+          initial={{ source, target }}
+        />
+      )}
+    </section>
   );
 }

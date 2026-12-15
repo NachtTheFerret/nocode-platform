@@ -421,6 +421,30 @@ describe("the menu of the explorer", () => {
     ]);
   });
 
+  // Over the tree, « + » made a workflow only: a file was behind a right click (test of 2026-12-15,
+  // K35).
+  it("names a new file from the head of the explorer, in the folder of the file open (K35)", async () => {
+    const screen = await renderApp(`${editor}?path=${encodeURIComponent(ORDER)}`);
+    const add = screen
+      .getByRole("navigation", { name: "Explorateur" })
+      .getByRole("button", { name: "Nouveau fichier" });
+    await expect.element(add).toBeEnabled();
+    await add.click();
+    const folder = ORDER.slice(0, ORDER.lastIndexOf("/"));
+    const field = screen.getByRole("textbox", { name: `Nom du nouveau fichier dans ${folder}` });
+    await expect.element(field).toHaveFocus();
+
+    // Given up, then asked again: the field comes back.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    await add.click();
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("invoice-pdf.ts{Enter}");
+    await expect
+      .poll(() => batches)
+      .toEqual([[{ path: `${folder}/invoice-pdf.ts`, content: "", base: HEAD, baseSha: null }]]);
+  });
+
   it("puts the new file in the folder of a file, or at the root under the rows", async () => {
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "label-order.ts");

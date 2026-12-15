@@ -448,6 +448,7 @@ export function FileExplorer({
   elementPaths,
   expanded,
   readOnly = false,
+  newFile,
   onToggle,
   onOpen,
   onPlace,
@@ -481,6 +482,8 @@ export function FileExplorer({
   expanded: ReadonlySet<string>;
   /** Nothing is created on the branch: it is protected, or its drafts are not read yet. */
   readOnly?: boolean;
+  /** A file to name in a folder, asked from outside the tree, which opens it: a new one each time. */
+  newFile?: { folder: string } | undefined;
   onToggle: (folder: string, open: boolean) => void;
   /** Opens a file, by its path; at a place of it, if given. */
   onOpen: (path: string, at?: CodeTarget) => void;
@@ -543,6 +546,14 @@ export function FileExplorer({
   // The file renamed in its row, on its branch.
   const [renaming, setRenaming] = useState<{ branch: string; path: string }>();
   const renamingPath = renaming?.branch === branch ? renaming.path : undefined;
+  const [named, setNamed] = useState(newFile);
+  if (newFile !== named) {
+    setNamed(newFile);
+    if (newFile) {
+      setRenaming(undefined);
+      setNaming({ branch, folder: newFile.folder, what: "file" });
+    }
+  }
 
   const rows: Row[] = [];
   const walk = (folder: string, level: number) => {

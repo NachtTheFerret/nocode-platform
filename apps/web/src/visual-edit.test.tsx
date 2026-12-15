@@ -4263,6 +4263,10 @@ export class ChargeOrderWorkflow {
         '.where(and(eq(ordersTable.id, orderId), ilike(ordersTable.status, "%pa\\\\%d%")))',
       );
     expect(formats.at(-1)).toContain('import { and, eq, ilike } from "drizzle-orm";');
+    // Written once the code is read again with it: the next comparison starts from its value.
+    await expect
+      .poll(() => card.element().textContent, SOON)
+      .toMatch(/orders · où id = orderId et status contient "pa%d"$/);
 
     // « Est dans » a list: the value goes in one, and out of it again.
     await comparison.selectOptions("est dans");

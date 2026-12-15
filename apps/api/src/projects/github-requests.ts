@@ -1,6 +1,7 @@
 import type { MergeRequest } from "@repo/schemas";
 
 import { ExecutorError } from "#src/projects/executor-client";
+import type { HostRequest, HostRequests } from "#src/projects/host-requests";
 import { type HostAnswer, type HostClient, reasonOf } from "#src/projects/repository-hosts";
 
 /** A list of 100 pull requests is a few MB of JSON: past 16, the host is not answering one. */
@@ -116,7 +117,9 @@ function messageOf(answer: HostAnswer) {
  * The pull requests of a repository of GitHub (ADR 0029), asked with the token of its remote:
  * GitHub stays their reference, the tool keeps none of them.
  */
-export class GitHubRequests {
+export class GitHubRequests implements HostRequests {
+  readonly name = "GitHub";
+
   constructor(
     private readonly client: Pick<HostClient, "send">,
     private readonly repository: GitHubRepository,
@@ -196,7 +199,17 @@ export class GitHubRequests {
     ];
   }
 
-  async pull(number: number) {
+  async get(number: number): Promise<HostRequest> {
+    const pull = await this.pull(number);
+    return {
+      view: requestOf(pull),
+      source: pull.head.ref,
+      target: pull.base.ref,
+      fork: isFork(pull),
+    };
+  }
+
+  private async pull(number: number) {
     const answer = await this.call("GET", `pulls/${number}`);
     if (answer.status === 404) {
       throw new ExecutorError(404, "not_found", `No pull request #${number} on GitHub`);
@@ -264,7 +277,7 @@ export class GitHubRequests {
    * Merges by a merge commit of GitHub, on the head the page read: its protections and its checks
    * apply, and its refusal is said as it gives it.
    */
-  async mergeCommit(number: number, head: string) {
+  async merge(number: number, head: string) {
     const answer = await this.call("PUT", `pulls/${number}/merge`, {
       merge_method: "merge",
       sha: head,

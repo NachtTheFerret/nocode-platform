@@ -15,7 +15,8 @@ import { isUniqueViolation } from "#src/postgres-errors";
 import { bestEffort, inBackground } from "#src/projects/background";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
-import { gitHubRepository, GitHubRequests, isFork, requestOf } from "#src/projects/github-requests";
+import { gitHubRepository, GitHubRequests } from "#src/projects/github-requests";
+import type { HostRequest, HostRequests } from "#src/projects/host-requests";
 import { HostClient } from "#src/projects/repository-hosts";
 import { RepositoryService } from "#src/projects/repository.service";
 
@@ -37,7 +38,7 @@ const HOST_NAMES: Record<Exclude<RepositoryHost, "git" | "github">, string> = {
 /** Two branches that merge into nothing: refused as the executor refuses their merge. */
 const NOT_MERGEABLE: Record<
   Exclude<BranchComparison["state"], "fast_forward" | "merge">,
-  (compared: BranchComparison) => ExecutorError
+  (compared: BranchComparison, host: string) => ExecutorError
 > = {
   up_to_date: (compared) =>
     new ExecutorError(409, "up_to_date", `The branch ${compared.target.name} has it all`),
@@ -50,8 +51,8 @@ const NOT_MERGEABLE: Record<
     ),
   unrelated: () =>
     new ExecutorError(409, "unrelated_histories", "The branches have no commit in common"),
-  absent: (compared) =>
-    new ExecutorError(409, "target_absent", `GitHub has no branch ${compared.target.name}`),
+  absent: (compared, host) =>
+    new ExecutorError(409, "target_absent", `${host} has no branch ${compared.target.name}`),
 };
 
 /** The pushes the server turned down or the branch it moved on: the tool takes its branches. */
@@ -79,9 +80,9 @@ const viewOf = (row: Row): MergeRequest => ({
 
 /**
  * The merge requests of a project (ADR 0029). The tool keeps those of a project without a remote,
- * or whose remote is a git server with none. GitHub's are its pull requests, read there each time
- * and kept nowhere else. GitLab, Gitea and Forgejo have theirs too: until their mirror is built,
- * the console sends people to them, and the tool never merges in their place.
+ * or whose remote is a git server with none. A host it mirrors has its own, read there each time and
+ * kept nowhere else: GitHub's pull requests. GitLab, Gitea and Forgejo have theirs too: until their
+ * mirror is built, the console sends people to them, and the tool never merges in their place.
  */
 @Injectable()
 export class MergeRequestsService {
@@ -96,11 +97,11 @@ export class MergeRequestsService {
   ) {}
 
   /**
-   * Where the requests of a project are: GitHub's pull requests, asked with the token of the
-   * remote, or undefined for those the tool keeps. 409 `host_requests` for a host whose mirror is
-   * not built yet; the host recognized first when it is not yet (502 when it cannot be asked).
+   * Where the requests of a project are: those of the host the tool mirrors, asked with the token of
+   * the remote, or undefined for those the tool keeps. 409 `host_requests` for a host whose mirror
+   * is not built yet; the host recognized first when it is not yet (502 when it cannot be asked).
    */
-  private async github(projectId: string) {
+  private async mirror(projectId: string): Promise<HostRequests | undefined> {
     const host = await this.repositories.hostOf(projectId);
     if (host === "github") {
       const { remoteUrl, token } = await this.repositories.remoteAccess(projectId);
@@ -116,20 +117,25 @@ export class MergeRequestsService {
     return undefined;
   }
 
-  /** The open pull request `number` of GitHub, whose branch is one of the repository. */
-  private async openPull(github: GitHubRequests, number: number) {
-    const pull = await github.pull(number);
-    if (pull.state !== "open") {
-      throw new ExecutorError(409, "merge_request_closed", `#${number} is closed`);
-    }
-    if (isFork(pull)) {
+  /** A request of the host whose branch is one of the repository: a fork's is refused. */
+  private branchesOf(mirror: HostRequests, request: HostRequest) {
+    if (request.fork) {
       throw new ExecutorError(
         409,
         "fork_request",
-        `#${number} comes from ${pull.head.label}, a branch of another repository: see it on GitHub`,
+        `#${request.view.number} comes from ${request.view.source}, a branch of another repository: see it on ${mirror.name}`,
       );
     }
-    return pull;
+    return request;
+  }
+
+  /** Request `number` of the host, open, and whose branch is one of the repository. */
+  private async openRequest(mirror: HostRequests, number: number) {
+    const request = await mirror.get(number);
+    if (request.view.state !== "open") {
+      throw new ExecutorError(409, "merge_request_closed", `#${number} is closed`);
+    }
+    return this.branchesOf(mirror, request);
   }
 
   private async row(projectId: string, number: number) {
@@ -147,8 +153,8 @@ export class MergeRequestsService {
   /** The open ones first, then the merged and the closed, each the newest first. */
   async list(projectId: string) {
     await this.repositories.existing(projectId);
-    const github = await this.github(projectId);
-    if (github) return { requests: await github.list() };
+    const mirror = await this.mirror(projectId);
+    if (mirror) return { requests: await mirror.list() };
     const rows = await this.db
       .select()
       .from(mergeRequestsTable)
@@ -159,8 +165,8 @@ export class MergeRequestsService {
 
   async get(projectId: string, number: number) {
     await this.repositories.existing(projectId);
-    const github = await this.github(projectId);
-    if (github) return requestOf(await github.pull(number));
+    const mirror = await this.mirror(projectId);
+    if (mirror) return (await mirror.get(number)).view;
     return viewOf(await this.row(projectId, number));
   }
 
@@ -171,9 +177,9 @@ export class MergeRequestsService {
    */
   async create(projectId: string, body: z.output<typeof newMergeRequestSchema>) {
     await this.repositories.existing(projectId);
-    // Opened by the token's account: GitHub names who opens it, not the tool.
-    const github = await this.github(projectId);
-    if (github) return github.create(body);
+    // Opened by the token's account: the host names who opens it, not the tool.
+    const mirror = await this.mirror(projectId);
+    if (mirror) return mirror.create(body);
     // The executor says whether the source is there and the names are branches git takes.
     await this.executor.compare(projectId, body.source, body.target);
     for (let attempt = 1; ; attempt++) {
@@ -218,23 +224,16 @@ export class MergeRequestsService {
   }
 
   /**
-   * What merging it would do and bring, read again each time: the branches move. GitHub's, on its
+   * What merging it would do and bring, read again each time: the branches move. A host's, on its
    * branches as they are, taken first.
    */
   async compare(projectId: string, number: number) {
     await this.repositories.existing(projectId);
-    const github = await this.github(projectId);
-    if (github) {
-      const pull = await github.pull(number);
-      if (isFork(pull)) {
-        throw new ExecutorError(
-          409,
-          "fork_request",
-          `#${number} comes from ${pull.head.label}, a branch of another repository: see it on GitHub`,
-        );
-      }
+    const mirror = await this.mirror(projectId);
+    if (mirror) {
+      const request = this.branchesOf(mirror, await mirror.get(number));
       await this.repositories.fetch(projectId);
-      return this.executor.compare(projectId, pull.head.ref, pull.base.ref);
+      return this.executor.compare(projectId, request.source, request.target);
     }
     const row = await this.row(projectId, number);
     return this.executor.compare(projectId, row.source, row.target);
@@ -248,8 +247,8 @@ export class MergeRequestsService {
    */
   async merge(projectId: string, number: number, body: z.output<typeof mergeMergeRequestSchema>) {
     await this.repositories.existing(projectId);
-    const github = await this.github(projectId);
-    if (github) return this.mergeOnGitHub(projectId, github, number, body);
+    const mirror = await this.mirror(projectId);
+    if (mirror) return this.mergeOnHost(projectId, mirror, number, body);
     const row = await this.row(projectId, number);
     if (row.state !== "open") {
       throw new ExecutorError(409, "merge_request_closed", `#${number} is ${row.state}`);
@@ -299,20 +298,20 @@ export class MergeRequestsService {
   }
 
   /**
-   * Merges a pull request of GitHub as ADR 0029 says: a fast-forward is a push of the target to the
-   * source's commit, never forced, which GitHub then sees merged (its « Rebase and merge » would
-   * make new commits). A push its protections refuse, or two branches that went apart, go through
-   * GitHub's merge commit, its checks and protections applied; its refusal is said as it gives it.
-   * On the heads the page read: taken from GitHub first, and refused if either moved.
+   * Merges a request of a host as ADR 0029 says: a fast-forward is a push of the target to the
+   * source's commit, never forced, which the host then sees merged (GitHub's « Rebase and merge »
+   * would make new commits). A push its protections refuse, or two branches that went apart, go
+   * through the host's merge commit, its checks and protections applied; its refusal is said as it
+   * gives it. On the heads the page read: taken from the host first, and refused if either moved.
    */
-  private async mergeOnGitHub(
+  private async mergeOnHost(
     projectId: string,
-    github: GitHubRequests,
+    mirror: HostRequests,
     number: number,
     body: z.output<typeof mergeMergeRequestSchema>,
   ) {
-    const pull = await this.openPull(github, number);
-    const [source, target] = [pull.head.ref, pull.base.ref];
+    const request = await this.openRequest(mirror, number);
+    const { source, target } = request;
     await this.repositories.fetch(projectId);
     const compared = await this.executor.compare(projectId, source, target);
     if (
@@ -322,7 +321,7 @@ export class MergeRequestsService {
       throw new ExecutorError(409, "branch_moved", "A branch moved since it was read");
     }
     const ofHost = async () => {
-      const commit = await github.mergeCommit(number, compared.source.head);
+      const commit = await mirror.merge(number, compared.source.head);
       return { commit, method: "merge_commit" as const };
     };
     let merged: { commit: string; method: "fast_forward" | "merge_commit" };
@@ -338,7 +337,7 @@ export class MergeRequestsService {
         merged = { commit: pushed.commit, method: "fast_forward" };
       } catch (error) {
         if (!(error instanceof ExecutorError) || !REMOTE_REFUSALS.has(error.problem)) throw error;
-        // The tool's branches back to GitHub's, then GitHub's merge: refused if it moved.
+        // The tool's branches back to the host's, then the host's merge: refused if it moved.
         await this.repositories.fetch(projectId);
         if (error.problem === "remote_moved") throw error;
         merged = await ofHost();
@@ -347,14 +346,14 @@ export class MergeRequestsService {
       merged = await ofHost();
     } else {
       // Nothing to merge, a conflict, no commit in common: as the executor refuses them.
-      throw NOT_MERGEABLE[compared.state](compared);
+      throw NOT_MERGEABLE[compared.state](compared, mirror.name);
     }
     await bestEffort(this.logger, `Branches of ${projectId} not fetched`, () =>
       this.repositories.fetch(projectId),
     );
     this.afterMerge(projectId, target);
     return {
-      ...requestOf(pull),
+      ...request.view,
       state: "merged" as const,
       mergedAt: new Date().toISOString(),
       closedAt: null,
@@ -365,14 +364,14 @@ export class MergeRequestsService {
   /** Closes it without merging: 409 for one merged or closed already. */
   async close(projectId: string, number: number) {
     await this.repositories.existing(projectId);
-    const github = await this.github(projectId);
-    if (github) {
+    const mirror = await this.mirror(projectId);
+    if (mirror) {
       // A fork's too: closing it needs none of its branch.
-      const pull = await github.pull(number);
-      if (pull.state !== "open") {
+      const request = await mirror.get(number);
+      if (request.view.state !== "open") {
         throw new ExecutorError(409, "merge_request_closed", `#${number} is closed`);
       }
-      return github.close(number);
+      return mirror.close(number);
     }
     const row = await this.row(projectId, number);
     const [updated] = await this.db

@@ -6,6 +6,7 @@ import {
   Injectable,
 } from "@nestjs/common";
 import type {
+  BranchComparison,
   ElementIndex,
   Job,
   MigrationHint,
@@ -34,6 +35,8 @@ export class ExecutorError extends Error {
     readonly statusCode: number,
     readonly problem: RepositoryProblem,
     message: string,
+    /** The files a merge conflicts in. */
+    readonly paths?: string[],
   ) {
     super(message);
     this.name = "ExecutorError";
@@ -49,9 +52,12 @@ export class ExecutorErrorFilter implements ExceptionFilter {
       .getResponse<{ err?: unknown; status(code: number): { json(body: unknown): void } }>();
     // Logged by pino-http with the answer. The message never holds the token.
     response.err = error;
-    response
-      .status(error.statusCode)
-      .json({ statusCode: error.statusCode, problem: error.problem, message: error.message });
+    response.status(error.statusCode).json({
+      statusCode: error.statusCode,
+      problem: error.problem,
+      message: error.message,
+      ...(error.paths ? { paths: error.paths } : {}),
+    });
   }
 }
 
@@ -59,7 +65,9 @@ export class ExecutorErrorFilter implements ExceptionFilter {
 interface ExecutorProblem {
   title?: string;
   code?: string;
-  reason?: "auth" | "unreachable" | "other";
+  reason?: "auth" | "unreachable" | "refused" | "other";
+  /** The files a merge conflicts in. */
+  paths?: string[];
 }
 
 /** The codes of a conflict the executor gives, which the API passes on as they are. */
@@ -71,6 +79,9 @@ const CODES = new Set<RepositoryProblem>([
   "workspace_exists",
   "branch_exists",
   "branch_moved",
+  "merge_conflict",
+  "unrelated_histories",
+  "up_to_date",
 ]);
 
 /** The problem the API reports for an answer of the executor other than 2xx. */
@@ -85,7 +96,9 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
         ? "remote_auth"
         : body.reason === "unreachable"
           ? "remote_unreachable"
-          : "remote_failed",
+          : body.reason === "refused"
+            ? "remote_refused"
+            : "remote_failed",
     ];
   }
   if (status === 504) return [502, "remote_unreachable"];
@@ -100,6 +113,25 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
 interface ExecutorBranch {
   name: string;
   head: string;
+}
+
+/** A branch merged into another (ADR 0029), on the heads the page showed. */
+export interface ExecutorMergeInput {
+  source: string;
+  target: string;
+  /** Null: the target is absent, and the merge makes it. */
+  expected: { source: string; target: string | null };
+  message: string;
+  author: { name: string; email: string };
+}
+
+/** How a merge moved its target, and whether the remote has it. */
+export interface ExecutorMerge {
+  target: string;
+  commit: string;
+  previous: string | null;
+  method: "fast_forward" | "merge_commit" | "created";
+  pushed: boolean;
 }
 
 export interface ExecutorWorkspace {
@@ -221,6 +253,7 @@ export class ExecutorClient {
         status,
         code,
         problem.title ?? `The executor answered ${response.status}`,
+        Array.isArray(problem.paths) ? problem.paths : undefined,
       );
     }
     return parsed as T;
@@ -235,6 +268,18 @@ export class ExecutorClient {
 
   describeWorkspace(projectId: string) {
     return this.call<ExecutorWorkspace>("GET", projectId, "workspace");
+  }
+
+  /** What merging `source` into `target` would do and bring (ADR 0029). */
+  compare(projectId: string, source: string, target: string) {
+    return this.call<BranchComparison>("GET", projectId, "comparison", {
+      query: { source, target },
+    });
+  }
+
+  /** Merges a branch into another, then pushes the target when the project has a remote. */
+  mergeBranches(projectId: string, input: ExecutorMergeInput & { token?: string | undefined }) {
+    return this.call<ExecutorMerge>("POST", projectId, "branch-merges", { body: input });
   }
 
   deleteWorkspace(projectId: string) {

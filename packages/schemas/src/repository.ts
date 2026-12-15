@@ -284,6 +284,20 @@ export const REPOSITORY_PROBLEMS = [
   "draft_changed",
   /** The executor has no Postgres or no Valkey to make the bases of Dev in. */
   "dev_unavailable",
+  /** Merging conflicts, in the files of `paths` (ADR 0029). */
+  "merge_conflict",
+  /** Two branches with no commit in common: never merged. */
+  "unrelated_histories",
+  /** The target has every commit of the source: nothing to merge. */
+  "up_to_date",
+  /** The remote refused a push: a protected branch, a hook. */
+  "remote_refused",
+  /** A merge request open already brings this source into this target. */
+  "merge_request_exists",
+  /** The merge request is merged or closed. */
+  "merge_request_closed",
+  /** The host of the repository has merge requests of its own, which the tool does not keep. */
+  "host_requests",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);
@@ -292,6 +306,8 @@ export const repositoryErrorSchema = z.object({
   statusCode: z.int(),
   problem: repositoryProblemSchema,
   message: z.string(),
+  /** The files a merge conflicts in (`merge_conflict`). */
+  paths: z.array(z.string()).optional(),
 });
 
 export type Repository = z.infer<typeof repositorySchema>;
@@ -888,3 +904,128 @@ export const jobsQuerySchema = z.object({
 export type Job = z.infer<typeof jobSchema>;
 export type MigrationHint = z.infer<typeof migrationHintSchema>;
 export type DevState = z.infer<typeof devStateSchema>;
+
+/** A commit as the executor names it. */
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
+
+/** Who opens or merges: as the commits of the tool are signed, from the settings of the console. */
+const authorSchema = z.object({
+  name: z.string().trim().min(1, "Votre nom, pour l'auteur").max(200),
+  email: z.email("Une adresse e-mail").max(320),
+});
+
+/**
+ * What merging a branch into another would do (ADR 0029): `fast_forward` (the target takes the
+ * source's commit), `merge` (a merge commit), `conflicts` (in the files of `conflicts`),
+ * `up_to_date` (the target has it all), `absent` (the merge makes the target), `unrelated` (no
+ * commit in common: never merged).
+ */
+export const mergeStateSchema = z.enum([
+  "fast_forward",
+  "merge",
+  "conflicts",
+  "up_to_date",
+  "absent",
+  "unrelated",
+]);
+
+/** Two branches compared, as a merge request shows them before it merges. */
+export const branchComparisonSchema = z.object({
+  source: z.object({ name: z.string(), head: z.string() }),
+  /** Its head is null while it is absent. */
+  target: z.object({ name: z.string(), head: z.string().nullable() }),
+  /** Their last commit in common; null for an absent target or unrelated histories. */
+  base: z.string().nullable(),
+  state: mergeStateSchema,
+  conflicts: z.array(z.string()),
+  /** The commits of the source the target lacks, the newest first: the first 250, and how many. */
+  commits: z.object({
+    total: z.int(),
+    items: z.array(
+      z.object({
+        sha: z.string(),
+        parents: z.array(z.string()),
+        author: z.object({ name: z.string(), email: z.string() }),
+        date: datetime,
+        subject: z.string(),
+      }),
+    ),
+  }),
+  /** The files changed since their last commit in common: the first 1,000, and how many. */
+  files: z.object({
+    total: z.int(),
+    items: z.array(
+      z.object({
+        path: z.string(),
+        status: z.enum(["added", "modified", "deleted", "renamed"]),
+        /** Where a renamed file was. */
+        from: z.string().optional(),
+      }),
+    ),
+  }),
+  /** The migrations the target lacks, with what they may do to its rows (J33). */
+  migrations: z.array(
+    z.object({
+      path: z.string(),
+      warnings: z.array(migrationWarningSchema),
+      /** Over 2 MB, or not text: listed, not read. */
+      unread: z.literal(true).optional(),
+    }),
+  ),
+});
+
+export const mergeRequestStateSchema = z.enum(["open", "merged", "closed"]);
+
+/** A merge request the tool keeps (ADR 0029): of a project without a remote, or a git server's. */
+export const mergeRequestSchema = z.object({
+  /** In its project, from 1. */
+  number: z.int(),
+  title: z.string(),
+  source: z.string(),
+  target: z.string(),
+  state: mergeRequestStateSchema,
+  author: z.object({ name: z.string(), email: z.string() }),
+  createdAt: datetime,
+  mergedAt: datetime.nullable(),
+  closedAt: datetime.nullable(),
+  /** Who merged it, and how its target moved; null until it is merged. */
+  merge: z
+    .object({
+      by: z.object({ name: z.string(), email: z.string() }),
+      commit: z.string(),
+      method: z.enum(["fast_forward", "merge_commit", "created"]),
+    })
+    .nullable(),
+});
+
+/** The open ones first, then the others, each the newest first. */
+export const mergeRequestsSchema = z.object({ requests: z.array(mergeRequestSchema) });
+
+export const newMergeRequestSchema = z
+  .object({
+    title: z.string().trim().min(1, "Un titre").max(200, "200 caractères au plus"),
+    source: branchNameSchema,
+    target: branchNameSchema,
+    author: authorSchema,
+  })
+  .refine((request) => request.source !== request.target, {
+    message: "La source et la cible sont deux branches différentes",
+    path: ["target"],
+  });
+
+/**
+ * A merge on the heads the page showed: if either branch moved since, it is refused and the page
+ * reads them again. `target: null` makes an absent target.
+ */
+export const mergeMergeRequestSchema = z.object({
+  expected: z.object({ source: commitSha, target: commitSha.nullable() }),
+  author: authorSchema,
+});
+
+export const mergeRequestParamsSchema = z.object({
+  projectId: z.uuid(),
+  number: z.coerce.number().int().min(1).max(2_147_483_647),
+});
+
+export type BranchComparison = z.infer<typeof branchComparisonSchema>;
+export type MergeRequest = z.infer<typeof mergeRequestSchema>;

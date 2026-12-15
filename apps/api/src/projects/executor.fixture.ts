@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { indexProject, oldVersionUses, kindOfPath, readFile } from "@repo/element-index";
 import {
+  type BranchComparison,
   CONFLICT_MARKER,
   type Job,
   MAX_DRAFT_LENGTH,
@@ -17,6 +18,7 @@ import {
   type ExecutorCommit,
   type ExecutorDev,
   ExecutorError,
+  type ExecutorMergeInput,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
 
@@ -26,6 +28,8 @@ interface FakeRemote {
   branches: Map<string, string>;
   /** Undefined: anyone reads and pushes it. */
   token?: string;
+  /** The branches whose pushes it refuses, as a hook or a protected branch does. */
+  refuses?: string[];
 }
 
 interface FakeWorkspace {
@@ -85,6 +89,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.checks.length = 0;
     this.down = false;
     this.devUnavailable = false;
+    this.history.clear();
+    this.merges.length = 0;
   }
 
   private record(action: string, projectId: string, token?: string) {
@@ -358,6 +364,12 @@ export class FakeExecutor implements Public<ExecutorClient> {
     }
     const commit = sha();
     workspace.trees.set(commit, files);
+    this.history.set(commit, {
+      parents: current === null ? [] : [current],
+      subject: input.message.split("\n")[0]!,
+      author: input.author,
+      date: new Date().toISOString(),
+    });
     if (workspace.remote !== null) {
       this.remote(workspace.remote, input.token).branches.set(input.branch, commit);
     }
@@ -367,6 +379,193 @@ export class FakeExecutor implements Public<ExecutorClient> {
       branch: input.branch,
       commit,
       parent: input.parent,
+      pushed: workspace.remote !== null,
+    };
+  }
+
+  /** The merges asked, with their message and author, as the executor got them. */
+  readonly merges: (ExecutorMergeInput & { projectId: string })[] = [];
+
+  /** The parents of the commits the fake made, and what they say: what a comparison reads. */
+  private readonly history = new Map<
+    string,
+    { parents: string[]; subject: string; author: { name: string; email: string }; date: string }
+  >();
+
+  /** The commits a head reaches, the nearest first: itself, its parents, theirs. */
+  private ancestors(head: string) {
+    const reached: string[] = [];
+    const seen = new Set<string>();
+    const queue = [head];
+    while (queue.length > 0) {
+      const commit = queue.shift()!;
+      if (seen.has(commit)) continue;
+      seen.add(commit);
+      reached.push(commit);
+      queue.push(...(this.history.get(commit)?.parents ?? []));
+    }
+    return reached;
+  }
+
+  /**
+   * What merging `sourceHead` into `targetHead` would do, as the executor says it: from their
+   * last commit in common, a file both changed differently is a conflict.
+   */
+  private mergeOf(workspace: FakeWorkspace, sourceHead: string, targetHead: string | null) {
+    const none = { base: null, conflicts: [] as string[], tree: new Map<string, FakeFile>() };
+    if (targetHead === null) return { ...none, state: "absent" as const };
+    const inSource = new Set(this.ancestors(sourceHead));
+    const base = this.ancestors(targetHead).find((commit) => inSource.has(commit)) ?? null;
+    if (base === null) return { ...none, state: "unrelated" as const };
+    if (base === sourceHead) return { ...none, base, state: "up_to_date" as const };
+    if (base === targetHead) return { ...none, base, state: "fast_forward" as const };
+    const of = (commit: string) => workspace.trees.get(commit) ?? new Map<string, FakeFile>();
+    const [from, ours, theirs] = [of(base), of(targetHead), of(sourceHead)];
+    const tree = new Map(ours);
+    const conflicts: string[] = [];
+    for (const path of new Set([...from.keys(), ...theirs.keys()])) {
+      if (theirs.get(path) === from.get(path)) continue;
+      if (ours.get(path) !== from.get(path) && ours.get(path) !== theirs.get(path)) {
+        conflicts.push(path);
+      } else if (theirs.has(path)) tree.set(path, theirs.get(path)!);
+      else tree.delete(path);
+    }
+    return {
+      base,
+      conflicts: conflicts.toSorted(),
+      tree,
+      state: conflicts.length > 0 ? ("conflicts" as const) : ("merge" as const),
+    };
+  }
+
+  async compare(projectId: string, source: string, target: string): Promise<BranchComparison> {
+    this.record("compare", projectId);
+    const workspace = this.workspace(projectId);
+    if (source === target) {
+      throw new ExecutorError(400, "invalid", "A branch cannot be compared with itself");
+    }
+    const sourceHead = workspace.branches.get(source);
+    if (sourceHead === undefined) throw new ExecutorError(404, "not_found", `No branch ${source}`);
+    const targetHead = workspace.branches.get(target) ?? null;
+    const merge = this.mergeOf(workspace, sourceHead, targetHead);
+    const inTarget = new Set(targetHead === null ? [] : this.ancestors(targetHead));
+    const commits = this.ancestors(sourceHead)
+      .filter((commit) => !inTarget.has(commit))
+      .map((commit) => {
+        const known = this.history.get(commit);
+        return {
+          sha: commit,
+          parents: known?.parents ?? [],
+          author: known?.author ?? { name: "?", email: "?" },
+          date: known?.date ?? new Date(0).toISOString(),
+          subject: known?.subject ?? "",
+        };
+      });
+    const before =
+      workspace.trees.get(merge.base ?? targetHead ?? "") ?? new Map<string, FakeFile>();
+    const after = workspace.trees.get(sourceHead) ?? new Map<string, FakeFile>();
+    const files = [...new Set([...before.keys(), ...after.keys()])].toSorted().flatMap((path) =>
+      before.get(path) === after.get(path)
+        ? []
+        : [
+            {
+              path,
+              status: !before.has(path)
+                ? ("added" as const)
+                : !after.has(path)
+                  ? ("deleted" as const)
+                  : ("modified" as const),
+            },
+          ],
+    );
+    const inTargetTree = workspace.trees.get(targetHead ?? "") ?? new Map<string, FakeFile>();
+    const migrations = [...after.keys()]
+      .filter((path) => /^packages\/db\/migrations\/[^/]+\/migration\.sql$/.test(path))
+      .filter((path) => !inTargetTree.has(path))
+      .toSorted()
+      .map((path) => ({ path, warnings: [] }));
+    return {
+      source: { name: source, head: sourceHead },
+      target: { name: target, head: targetHead },
+      base: merge.base,
+      state: merge.state,
+      conflicts: merge.conflicts,
+      commits: { total: commits.length, items: commits },
+      files: { total: files.length, items: files },
+      migrations,
+    };
+  }
+
+  async mergeBranches(
+    projectId: string,
+    input: ExecutorMergeInput & { token?: string | undefined },
+  ) {
+    this.record("mergeBranches", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    if (input.source === input.target) {
+      throw new ExecutorError(400, "invalid", "A branch cannot be merged into itself");
+    }
+    const sourceHead = workspace.branches.get(input.source);
+    if (sourceHead === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${input.source}`);
+    }
+    const targetHead = workspace.branches.get(input.target) ?? null;
+    if (input.expected.source !== sourceHead || input.expected.target !== targetHead) {
+      throw new ExecutorError(409, "branch_moved", "A branch moved since it was read");
+    }
+    const merge = this.mergeOf(workspace, sourceHead, targetHead);
+    if (merge.state === "unrelated") {
+      throw new ExecutorError(409, "unrelated_histories", "The branches have no commit in common");
+    }
+    if (merge.state === "up_to_date") {
+      throw new ExecutorError(409, "up_to_date", `The branch ${input.target} has it all`);
+    }
+    if (merge.state === "conflicts") {
+      throw new ExecutorError(
+        409,
+        "merge_conflict",
+        `Merging ${input.source} into ${input.target} conflicts`,
+        merge.conflicts,
+      );
+    }
+    let commit = sourceHead;
+    const method =
+      merge.state === "absent"
+        ? ("created" as const)
+        : merge.state === "fast_forward"
+          ? ("fast_forward" as const)
+          : ("merge_commit" as const);
+    if (method === "merge_commit") {
+      commit = sha();
+      workspace.trees.set(commit, merge.tree);
+      this.history.set(commit, {
+        parents: [targetHead!, sourceHead],
+        subject: input.message.split("\n")[0]!,
+        author: input.author,
+        date: new Date().toISOString(),
+      });
+    }
+    if (workspace.remote !== null) {
+      const remote = this.remote(workspace.remote, input.token);
+      if (remote.refuses?.includes(input.target)) {
+        throw new ExecutorError(
+          502,
+          "remote_refused",
+          `The remote repository refused the push (pre-receive hook declined)`,
+        );
+      }
+      if ((remote.branches.get(input.target) ?? null) !== targetHead) {
+        throw new ExecutorError(409, "remote_moved", `The remote's ${input.target} moved`);
+      }
+      remote.branches.set(input.target, commit);
+    }
+    workspace.branches.set(input.target, commit);
+    this.merges.push({ ...input, projectId });
+    return {
+      target: input.target,
+      commit,
+      previous: targetHead,
+      method,
       pushed: workspace.remote !== null,
     };
   }

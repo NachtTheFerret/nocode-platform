@@ -10,6 +10,19 @@ import { expect } from "vitest";
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
 import { apiEnv, ENV } from "#src/env";
+import { HostClient } from "#src/projects/repository-hosts";
+
+/**
+ * The host of every remote the tests link, unless a test gives its own: one out of reach, as no
+ * test calls a server of the internet. Its host then stays not recognized.
+ */
+const NO_HOST: Pick<HostClient, "get"> = {
+  async get(url) {
+    throw new TypeError("fetch failed", {
+      cause: new Error(`no host in the tests: ${url.origin}`),
+    });
+  },
+};
 
 /**
  * A port of this machine nothing listens on, opened and closed for the tests: one the system
@@ -43,6 +56,8 @@ export async function startApp({
   override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 } = {}) {
   const builder = Test.createTestingModule({ imports: [AppModule], controllers })
+    .overrideProvider(HostClient)
+    .useValue(NO_HOST)
     .overrideProvider(ENV)
     .useValue(
       apiEnv({

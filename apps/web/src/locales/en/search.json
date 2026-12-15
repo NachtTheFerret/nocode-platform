@@ -38,5 +38,14 @@
     "oldest": "oldest",
     "longest": "longest",
     "shortest": "shortest"
+  },
+  "requestKeys": {
+    "state": "state",
+    "target": "target"
+  },
+  "requestStates": {
+    "open": "open",
+    "merged": "merged",
+    "closed": "closed"
   }
 }

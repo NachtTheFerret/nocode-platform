@@ -18,6 +18,32 @@
   "loading": "Chargement des demandes…",
   "failed": "Les demandes n'ont pas pu se lire : le serveur de l'outil n'a pas répondu.",
   "none": "Aucune demande de fusion pour l'instant.",
+  "stale": "Les demandes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.",
+  "search": "Chercher une demande de fusion",
+  "searchHint": "état:ouverte cible:…, ou des mots du titre",
+  "keyHints": {
+    "state": "Où elle en est",
+    "target": "Branche où elle fusionne"
+  },
+  "which": "Quelles demandes de fusion",
+  "filters": {
+    "all": "Toutes",
+    "open": "Ouvertes",
+    "merged": "Fusionnées",
+    "closed": "Fermées"
+  },
+  "allTargets": "Toutes les cibles",
+  "shown_one": "{{count, number}} demande affichée",
+  "shown_many": "{{count, number}} demandes affichées",
+  "shown_other": "{{count, number}} demandes affichées",
+  "noMatch": "Aucune demande ne répond à ces filtres.",
+  "clearFilters": "Retirer les filtres",
+  "columns": {
+    "request": "Demande",
+    "branches": "Branches",
+    "opened": "Ouverte",
+    "ended": "Fusionnée ou fermée"
+  },
   "author": "Auteur",
   "email": "E-mail de l'auteur",
   "one": {

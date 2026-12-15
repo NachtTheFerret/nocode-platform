@@ -59,6 +59,7 @@ import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { Textarea } from "#src/components/ui/textarea";
 import { cn } from "#src/lib/utils";
 
 // The values of a part in its drawer (V3-valeur): the condition of an if, what an emission sends,
@@ -129,7 +130,78 @@ const placed = (places: ValuePlaces, ...at: Place[]) => ({
 });
 
 type Mode = Value["kind"];
-type FixedType = "text" | "number" | "boolean" | "null" | Typed;
+type FixedType = "text" | "number" | "boolean" | "null" | Typed | ListType;
+
+/** How a list given as fixed values is typed: values to check, or one text, one number, per line. */
+type ListType = "choices" | "texts" | "numbers";
+
+/**
+ * What the list a value gives holds, when the value is one (« est dans »): some of these values,
+ * texts or numbers; or none a fixed value says (a Date, a yes or no).
+ */
+type ListOf = { values: readonly string[] } | "texts" | "numbers" | "none";
+
+/** What a list compared with a column holds, by the type of the column. */
+function listOfColumn(column: ValueType | undefined): ListOf {
+  if (column?.type === "enum" && column.values && column.values.length > 0) {
+    return { values: column.values };
+  }
+  if (column === undefined || column.type === "text") return "texts";
+  return column.type === "number" ? "numbers" : "none";
+}
+
+const listTypeOf = (list: Exclude<ListOf, "none">): ListType =>
+  typeof list === "string" ? list : "choices";
+
+const LIST_ITEM = String.raw`"(?:[^"\\\n]|\\.)*"|'[^'\\\n]*'|-?\d+(?:\.\d+)?`;
+const LIST = new RegExp(
+  String.raw`^\[\s*(?:(?:${LIST_ITEM})\s*(?:,\s*(?:${LIST_ITEM})\s*)*,?\s*)?\]$`,
+);
+
+/** What a list written in full in the code holds: `["paid", "shipped"]`; undefined for another. */
+function itemsOf(code: string): (string | number)[] | undefined {
+  const list = code.trim();
+  if (!LIST.test(list)) return undefined;
+  try {
+    return [...list.matchAll(new RegExp(LIST_ITEM, "g"))].map(([item]) =>
+      item.startsWith("'") ? item.slice(1, -1) : (JSON.parse(item) as string | number),
+    );
+  } catch {
+    // An escape of JavaScript that JSON has not (`\\x41`): left to the expression.
+    return undefined;
+  }
+}
+
+/** The fixed values of a list its control can show, all of them; undefined else. */
+function shownItems(value: Value | undefined, list: ListOf | undefined) {
+  if (list === undefined || list === "none" || value?.kind !== "expression") return undefined;
+  const items = itemsOf(value.code);
+  if (items === undefined) return undefined;
+  const fits =
+    list === "numbers"
+      ? (item: string | number) => typeof item === "number"
+      : (item: string | number) =>
+          typeof item === "string" &&
+          // A line of the control is a value: none on several lines, and no empty one.
+          (list === "texts" ? item !== "" && !/[\r\n]/.test(item) : list.values.includes(item));
+  return items.every(fits) ? items : undefined;
+}
+
+/** A list as the drawer writes it. */
+const listInput = (items: readonly (string | number)[]): ValueInput => ({
+  expression: `[${items.map((item) => JSON.stringify(item)).join(", ")}]`,
+});
+
+const EMPTY_CHOICES = "Cochez au moins une valeur.";
+const EMPTY_LIST = "Donnez au moins une valeur.";
+
+/** What each way of giving a list asks, under its field. */
+function listHint(mode: Mode, list: ListOf): string | undefined {
+  if (mode === "reference") return "Un nom qui tient une liste.";
+  if (mode === "expression") return 'Une liste, comme ["a", "b"].';
+  if (list === "texts") return "Une valeur par ligne.";
+  return list === "numbers" ? "Un nombre par ligne." : undefined;
+}
 
 /**
  * A fixed value with a control of its own, as the schema of its field or its column says it (P15):
@@ -307,7 +379,8 @@ const keyOfValue = (value: Value | undefined) =>
  * values of its list, a date) is shown there; a value that is no fixed one, or none yet, starts
  * from that control when it becomes fixed.
  */
-function draftsOf(value: Value | undefined, expected?: ValueType) {
+function draftsOf(value: Value | undefined, expected?: ValueType, list?: ListOf) {
+  const items = shownItems(value, list) ?? [];
   const fixed = value?.kind === "fixed" ? value.fixed : undefined;
   const typed = typedOf(expected);
   const text = typeof fixed === "string" ? fixed : "";
@@ -320,21 +393,23 @@ function draftsOf(value: Value | undefined, expected?: ValueType) {
         ? dateField(value.code)
         : "";
   const type: FixedType =
-    fixed === null
-      ? "null"
-      : typeof fixed === "number"
-        ? "number"
-        : typeof fixed === "boolean"
-          ? "boolean"
-          : fixed === undefined
-            ? (startOf(expected) ?? "text")
-            : choice !== ""
-              ? "enum"
-              : date !== ""
-                ? "date"
-                : moment !== ""
-                  ? "datetime"
-                  : "text";
+    list !== undefined && list !== "none"
+      ? listTypeOf(list)
+      : fixed === null
+        ? "null"
+        : typeof fixed === "number"
+          ? "number"
+          : typeof fixed === "boolean"
+            ? "boolean"
+            : fixed === undefined
+              ? (startOf(expected) ?? "text")
+              : choice !== ""
+                ? "enum"
+                : date !== ""
+                  ? "date"
+                  : moment !== ""
+                    ? "datetime"
+                    : "text";
   return {
     reference: value?.kind === "reference" ? value.code : "",
     type,
@@ -348,6 +423,9 @@ function draftsOf(value: Value | undefined, expected?: ValueType) {
           ? ""
           : "true",
     choice,
+    /** The values checked of a list, and the values typed of one, one per line. */
+    choices: items.map(String),
+    lines: items.join("\n"),
     date,
     moment,
     // What the code says, whatever it is: an expression starts from it.
@@ -359,10 +437,13 @@ function draftsOf(value: Value | undefined, expected?: ValueType) {
  * The mode a value opens in: its own, a Date of a moment in UTC as a fixed one when its field is
  * a Date, or a fixed one when its field has a control of its own.
  */
-const modeOf = (value: Value | undefined, expected: ValueType | undefined): Mode =>
-  value?.kind === "expression" && typedOf(expected) === "moment" && dateField(value.code) !== ""
+const modeOf = (value: Value | undefined, expected: ValueType | undefined, list?: ListOf): Mode =>
+  (value?.kind === "expression" &&
+    typedOf(expected) === "moment" &&
+    dateField(value.code) !== "") ||
+  shownItems(value, list) !== undefined
     ? "fixed"
-    : (value?.kind ?? (typedOf(expected) ? "fixed" : "reference"));
+    : (value?.kind ?? (typedOf(expected) || typeof list === "object" ? "fixed" : "reference"));
 
 type Drafts = ReturnType<typeof draftsOf>;
 
@@ -376,6 +457,23 @@ function numberFrom(typed: string): ValueInput | string {
   if (!/^-?\d+(?:\.\d+)?$/.test(decimal)) return NOT_A_NUMBER;
   const number = Number(decimal);
   return Math.abs(number) > Number.MAX_SAFE_INTEGER ? TOO_BIG : { fixed: number };
+}
+
+/** A list typed one value per line, or why one of them is none. */
+function inputFromLines(type: "texts" | "numbers", lines: string): ValueInput | string {
+  const items = lines
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (items.length === 0) return EMPTY_LIST;
+  if (type === "texts") return listInput(items);
+  const numbers: number[] = [];
+  for (const item of items) {
+    const number = numberFrom(item);
+    if (typeof number === "string") return number;
+    if ("fixed" in number) numbers.push(Number(number.fixed));
+  }
+  return listInput(numbers);
 }
 
 /** What the drafts of a mode give, why they cannot be written, or nothing yet. */
@@ -397,6 +495,11 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | string | undefined 
           return { fixed: null };
         case "enum":
           return drafts.choice === "" ? undefined : { fixed: drafts.choice };
+        case "choices":
+          return drafts.choices.length === 0 ? EMPTY_CHOICES : listInput(drafts.choices);
+        case "texts":
+        case "numbers":
+          return inputFromLines(drafts.type, drafts.lines);
         case "date":
           return drafts.date === "" ? undefined : { fixed: drafts.date };
         case "datetime":
@@ -563,9 +666,10 @@ export function ValueEditor({
   label,
   value,
   expected,
+  list,
   names,
   inputFields,
-  hint,
+  hint: given,
   disabled,
   complete,
   onShowCode,
@@ -580,6 +684,8 @@ export function ValueEditor({
    * opens on it.
    */
   expected?: ValueType | undefined;
+  /** What the list holds, when the value is one: given as fixed values, they are checked or typed. */
+  list?: ListOf | undefined;
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
@@ -596,8 +702,12 @@ export function ValueEditor({
   // Written from inside it: when the code reads the value back as another kind, the input it was
   // in goes, and the focus goes to the one there now, not to the page.
   const refocus = useRef(false);
-  const [mode, setMode] = useState<Mode>(() => modeOf(value, expected));
-  const [drafts, setDrafts] = useState(() => draftsOf(value, expected));
+  const [mode, setMode] = useState<Mode>(() => modeOf(value, expected, list));
+  const [drafts, setDrafts] = useState(() => draftsOf(value, expected, list));
+  const hint = list === undefined ? given : listHint(mode, list);
+  // The values checked, until the code has them all: one checked while the one before is written
+  // stays checked when the code is read again with that one only.
+  const [checked, setChecked] = useState<readonly string[]>();
   // Something typed since the value was last put back: only then does leaving the field write.
   const [touched, setTouched] = useState(false);
   const current = keyOfValue(value);
@@ -609,16 +719,23 @@ export function ValueEditor({
     onCommit: async (next) => {
       try {
         const why = await onCommit(next);
-        if (why !== undefined) refocus.current = false;
+        if (why !== undefined) {
+          refocus.current = false;
+          setChecked(undefined);
+        }
         return why;
       } catch (failure) {
         refocus.current = false;
+        setChecked(undefined);
         throw failure;
       }
     },
     onSync: () => {
-      setMode(modeOf(value, expected));
-      setDrafts(draftsOf(value, expected));
+      const read = draftsOf(value, expected, list);
+      const waiting = checked !== undefined && keyOf(listInput(checked)) !== current;
+      setMode(modeOf(value, expected, list));
+      setDrafts(waiting ? { ...read, choices: [...checked] } : read);
+      if (!waiting) setChecked(undefined);
       setTouched(false);
     },
   });
@@ -640,8 +757,8 @@ export function ValueEditor({
   );
   // Something to put back: a kind, a draft or a refusal the code does not say.
   const differs =
-    mode !== modeOf(value, expected) ||
-    JSON.stringify(drafts) !== JSON.stringify(draftsOf(value, expected)) ||
+    mode !== modeOf(value, expected, list) ||
+    JSON.stringify(drafts) !== JSON.stringify(draftsOf(value, expected, list)) ||
     error !== undefined;
   const draft = (change: Partial<Drafts>) => {
     setDrafts((now) => ({ ...now, ...change }));
@@ -660,18 +777,33 @@ export function ValueEditor({
       refocus.current = true;
     }
   };
-  const keys = (event: React.KeyboardEvent<HTMLElement>, list: ListState = CLOSED) => {
+  const keys = (event: React.KeyboardEvent<HTMLElement>, suggestions: ListState = CLOSED) => {
     if (event.key === "Enter") {
       // A name chosen in the list: picking it writes it, and only it.
-      if (list.highlighted) return;
+      if (suggestions.highlighted) return;
       event.preventDefault();
       write();
-    } else if (event.key === "Escape" && !list.open && differs) {
+    } else if (event.key === "Escape" && !suggestions.open && differs) {
       // The first Échap puts the value back; the next closes the drawer.
       event.preventDefault();
       event.stopPropagation();
       putBack();
+      setDrafts(draftsOf(value, expected, list));
+      setChecked(undefined);
     }
+  };
+  /** Written at once; a value still to give waits for its button, to be given with the others. */
+  const check = (choice: string, on: boolean) => {
+    if (typeof list !== "object") return;
+    const choices = list.values.filter((one) =>
+      one === choice ? on : drafts.choices.includes(one),
+    );
+    const next = { ...drafts, choices };
+    setDrafts(next);
+    setError(undefined);
+    if (value === undefined) return;
+    setChecked(choices.length === 0 ? undefined : choices);
+    write(inputFrom("fixed", next));
   };
   const leave = () => {
     if (touched) write();
@@ -714,7 +846,7 @@ export function ValueEditor({
           label={`${label} : sa sorte`}
           size="sm"
           value={mode}
-          options={MODES}
+          options={list === "none" ? MODES.filter((one) => one.value !== "fixed") : MODES}
           disabled={disabled}
           onChange={(next) => {
             setMode(next);
@@ -743,7 +875,50 @@ export function ValueEditor({
           }}
         />
       )}
-      {mode === "fixed" && (
+      {mode === "fixed" && typeof list === "object" && (
+        <div className="flex flex-col items-start gap-2">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {list.values.map((choice) => (
+              <label key={choice} className="flex items-center gap-2 font-mono text-xs">
+                <Checkbox
+                  checked={drafts.choices.includes(choice)}
+                  disabled={disabled}
+                  aria-invalid={field["aria-invalid"]}
+                  aria-describedby={field["aria-describedby"]}
+                  onChange={(event) => check(choice, event.target.checked)}
+                  onKeyDown={keys}
+                />
+                {choice}
+              </label>
+            ))}
+          </div>
+          {value === undefined && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={disabled || busy}
+              onClick={() => write(inputFrom("fixed", drafts))}
+            >
+              Valider
+            </Button>
+          )}
+        </div>
+      )}
+      {mode === "fixed" && (list === "texts" || list === "numbers") && (
+        <Textarea
+          {...field}
+          value={drafts.lines}
+          rows={3}
+          className="font-mono"
+          onChange={(event) => draft({ lines: event.target.value })}
+          onBlur={leave}
+          onKeyDown={(event) => {
+            // Entrée starts the next value.
+            if (event.key !== "Enter" || event.ctrlKey || event.metaKey) keys(event);
+          }}
+        />
+      )}
+      {mode === "fixed" && list === undefined && (
         <div className="flex gap-2">
           <Select
             aria-label={`${label} : son type`}
@@ -1669,8 +1844,12 @@ const OF_THE_COLUMN = new Set<DbOperator>(["eq", "ne", "gt", "gte", "lt", "lte"]
 /** What a comparison asks of its value, under its field. */
 const VALUE_HINTS: Partial<Record<DbOperator, string>> = {
   ilike: "Sans tenir compte des majuscules.",
-  inArray: 'Une liste, comme ["paid", "shipped"], ou un nom qui en tient une.',
 };
+/** The control of a value: another one starts afresh. */
+const keyOfControl = (expected: ValueType | undefined, list: ListOf | undefined) =>
+  list === undefined
+    ? (startOf(expected) ?? "")
+    : `list:${typeof list === "string" ? list : list.values.join()}`;
 /** `["paid"]`, `[orderId]`: a list of one string, number or name, which a comparison takes out. */
 const ONE_IN_A_LIST =
   /^\[\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*)\s*\]$/;
@@ -1855,6 +2034,7 @@ function WhereEditor({
     const symbol = DB_SYMBOLS[operator];
     const kept = condition.value && { value: inputOfValue(condition.value) };
     const expected = OF_THE_COLUMN.has(operator) ? columnType?.(column) : undefined;
+    const list = operator === "inArray" ? listOfColumn(columnType?.(column)) : undefined;
     /** Another comparison: with no value, or the value kept; « est vide » waits for one. */
     const compare = async (next: DbOperator) => {
       setChoosing(undefined);
@@ -1902,10 +2082,11 @@ function WhereEditor({
         {!NO_VALUE.has(operator) && (
           <ValueEditor
             // Another column, another control: a yes or no, a list, a moment.
-            key={startOf(expected) ?? ""}
+            key={keyOfControl(expected, list)}
             label={`${column} ${symbol}`}
             value={here ? undefined : condition.value}
             expected={expected}
+            list={list}
             names={names}
             inputFields={inputFields}
             hint={VALUE_HINTS[operator]}
@@ -1943,6 +2124,8 @@ function WhereEditor({
     const expected = OF_THE_COLUMN.has(state.operator)
       ? columnType?.(state.column.trim())
       : undefined;
+    const list =
+      state.operator === "inArray" ? listOfColumn(columnType?.(state.column.trim())) : undefined;
     const condition = (typed?: ValueInput): DbConditionInput => ({
       column: state.column.trim(),
       operator: state.operator,
@@ -2032,10 +2215,11 @@ function WhereEditor({
         ) : (
           <ValueEditor
             // It opens on the control of the column chosen, whatever was typed for another.
-            key={startOf(expected) ?? ""}
+            key={keyOfControl(expected, list)}
             label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
             value={undefined}
             expected={expected}
+            list={list}
             names={names}
             inputFields={inputFields}
             hint={VALUE_HINTS[state.operator]}

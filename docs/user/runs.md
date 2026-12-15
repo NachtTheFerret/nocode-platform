@@ -33,6 +33,9 @@ the steps. Other values are shown as they are: do not log what nobody should rea
 | **Retry**    | Takes up a failed run from the step that failed; the completed steps are not run again     |
 | **Relaunch** | Starts a new run, with the same input: every step runs again, payments and emails included |
 
+The page of a run keeps its attempts before each retry, and names the run it was relaunched from and
+those relaunched from it.
+
 On the page of a workflow, **Disable** stops new runs from starting. The runs in progress go on.
 
 ## Monitoring

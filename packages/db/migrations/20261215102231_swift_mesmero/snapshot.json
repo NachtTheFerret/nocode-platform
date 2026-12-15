@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d8f7c168-346b-4846-ad0d-fec537f28cf9",
+  "prevIds": [
+    "44947b62-a57f-4cd7-8cb1-0e6a70ee10db"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "merge_requests",
+        "merged_source"
+      ],
+      "writes": [
+        "s|col|public.merge_requests.merged_source",
+        "n|col|public.merge_requests.merged_source",
+        "e|col|public.merge_requests.merged_source"
+      ],
+      "reads": [
+        "n|tbl|public.merge_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "merge_requests",
+        "merged_target"
+      ],
+      "writes": [
+        "s|col|public.merge_requests.merged_target",
+        "n|col|public.merge_requests.merged_target",
+        "e|col|public.merge_requests.merged_target"
+      ],
+      "reads": [
+        "n|tbl|public.merge_requests",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "merge_requests",
+        "name": "merged_source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "merge_requests",
+        "name": "merged_target",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

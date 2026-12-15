@@ -441,15 +441,20 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
-  async compare(projectId: string, source: string, target: string): Promise<BranchComparison> {
+  async compare(
+    projectId: string,
+    source: string,
+    target: string,
+    at?: { source: string; target: string | null },
+  ): Promise<BranchComparison> {
     this.record("compare", projectId);
     const workspace = this.workspace(projectId);
     if (source === target) {
       throw new ExecutorError(400, "invalid", "A branch cannot be compared with itself");
     }
-    const sourceHead = workspace.branches.get(source);
+    const sourceHead = at?.source ?? workspace.branches.get(source);
     if (sourceHead === undefined) throw new ExecutorError(404, "not_found", `No branch ${source}`);
-    const targetHead = workspace.branches.get(target) ?? null;
+    const targetHead = at ? at.target : (workspace.branches.get(target) ?? null);
     const merge = this.mergeOf(workspace, sourceHead, targetHead);
     const inTarget = new Set(targetHead === null ? [] : this.ancestors(targetHead));
     const commits = this.ancestors(sourceHead)

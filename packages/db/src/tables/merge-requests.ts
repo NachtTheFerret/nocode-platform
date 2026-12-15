@@ -38,6 +38,12 @@ export const mergeRequestsTable = snakeCase.table(
     mergeCommit: text(),
     /** How it moved its target: `fast_forward`, `merge_commit`, or `created` an absent one. */
     mergeMethod: text(),
+    /**
+     * The commits its branches were at when it merged: what it brought is read between them, once
+     * both moved on. A null target was absent; a null source, merged before they were kept.
+     */
+    mergedSource: text(),
+    mergedTarget: text(),
   },
   (table) => [
     uniqueIndex().on(table.projectId, table.number),

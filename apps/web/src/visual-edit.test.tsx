@@ -5573,6 +5573,47 @@ ${shape}
     expect(popover.getByRole("textbox").query()).toBeNull();
   });
 
+  // Under Windows, a select changes at each arrow: the event was written at each one.
+  it("writes an event browsed with the arrows once the list is left, in one write", async () => {
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const event = screen.getByRole("combobox", { name: "Événement" });
+    await expect.element(event).toHaveValue("order.paid");
+    await event.click();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(event).toHaveValue("order.shipped");
+    expect(formatRequests).toBe(0);
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("event: orderShippedEvent.name");
+    expect(formats).toHaveLength(1);
+    await expect.poll(() => saves.at(-1), SOON).toContain("orderShippedEvent.schema");
+  });
+
+  it("writes a setting and the documentation as written when the formatter cannot be had, what is typed next kept", async () => {
+    formatter = "down";
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("combobox", { name: "Événement" }).selectOptions("order.shipped");
+    await expect.poll(code, SOON).toContain("event: orderShippedEvent.name");
+    expect(code()).not.toContain("// formatted");
+    // A formatter that cannot be had says nothing.
+    expect(formatStatus().textContent).toBe("");
+
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await source.click();
+    await userEvent.keyboard("Payer");
+    await expect.poll(code, SOON).toContain('description: "Payer",');
+    await userEvent.keyboard(" la commande");
+    await expect.poll(code, SOON).toContain('description: "Payer la commande",');
+    expect(source.element().textContent).toContain("Payer la commande");
+    expect(code()).not.toContain("// formatted");
+    expect(formatStatus().textContent).toBe("");
+    // Its save landed: left waiting, the pane gone would send it in the test after.
+    await expect.poll(() => saves.at(-1), SOON).toContain("Payer la commande");
+  });
+
   it("says the fields of the old event the new one has not: the code that reads them is to change", async () => {
     const screen = await open(PAY_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();

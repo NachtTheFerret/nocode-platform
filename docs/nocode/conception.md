@@ -49,7 +49,7 @@ Staging et Production ──▶ API d'administration ──▶ console de l'outi
 
 - **Un projet, un monorepo.** Un projet de l'éditeur contient plusieurs applications, de types différents ou non : deux API, un front, un bot. Elles vivent ensemble, dans le même monorepo.
 - **Comme écrit à la main.** Pas de dossier `generated/` : le code est rangé en dossiers (`apps/api/src/orders/`, `packages/db/src/tables/orders.ts`). Rien ne dépend de la plateforme : le monorepo est dans le dépôt git de l'utilisateur, et il vit sans elle.
-- **Le dépôt git est la référence (ADR 0019).** Le code TypeScript est la définition : il n'y a plus de régénération.
+- **Le dépôt git est la référence (ADR 0019).** Le code TypeScript est la définition : il n'y a plus de régénération. Ce que l'outil a écrit (le moteur, l'API d'administration, la configuration) se met à jour par une demande de fusion, quand le développeur le demande (ADR 0030).
   - L'outil lit le code, le réimprime après une modification visuelle, et le commite quand l'utilisateur le demande.
   - Ce que les développeurs poussent, l'outil le relit.
   - Un brouillon parti d'un commit plus ancien se fusionne à trois avec le code du moment (`git merge-file`).
@@ -617,7 +617,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés. Fait.
 2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`. Fait : `packages/generator/base`, avec sa propre copie du moteur.
 3. Plusieurs applications par projet, et les packages partagés. Fait : un document par application, le modèle d'API de la base copié pour chacune, un package par module dont plusieurs applications utilisent les événements ou les blocs. Le moteur de chaque application a sa file de réveil et ne prend que les runs de ses workflows ; les événements passent d'une application à l'autre par l'outbox.
-4. La régénération par fusion à trois. Fait, en local (`generate`) : la plateforme garde la base, et fusionne fichier par fichier par `git merge-file`. Remplacé par l'ADR 0019 : le dépôt git est la référence, et il n'y a plus de régénération. La fusion à trois ne sert plus qu'à un brouillon parti d'un commit plus ancien.
+4. La régénération par fusion à trois. Fait, en local (`generate`) : la plateforme garde la base, et fusionne fichier par fichier par `git merge-file`. Remplacé par l'ADR 0019 : le dépôt git est la référence, et il n'y a plus de régénération. La fusion à trois ne sert plus qu'à un brouillon parti d'un commit plus ancien. Depuis l'ADR 0030, le code de l'outil se met à jour dans un projet par une demande de fusion.
 
 **Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après. Décidé avec le propriétaire : l'outil centralise les runs de tous les projets, qu'ils tournent en local ou sur un serveur. Chaque projet généré a une API d'administration (`/admin/v1`, une clé par API, décrite dans son OpenAPI), que le serveur de l'outil appelle pour chaque environnement du projet (son URL et sa clé, gardée chiffrée) ; un utilisateur qui quitte l'outil la garde pour ses propres outils. Pas de comptes tant que l'outil ne tourne que sur la machine du propriétaire ; l'éditeur parle français. Dans cet ordre :
 

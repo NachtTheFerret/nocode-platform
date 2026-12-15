@@ -1104,10 +1104,8 @@ export class Repository {
     if (theirs === null) {
       return { head, sha: null, content: input.content, conflicts: 0, deleted: true };
     }
-    const write = async (text: string) =>
-      (await this.git(["hash-object", "-w", "--stdin"], { input: text })).stdout.toString().trim();
-    const ours = await write(input.content);
-    const ancestor = (await this.blobAt(base, file)) ?? (await write(""));
+    const ours = await this.writeText(input.content);
+    const ancestor = (await this.blobAt(base, file)) ?? (await this.writeText(""));
     const { stdout, exitCode } = await this.git(
       [
         "merge-file",
@@ -1338,20 +1336,7 @@ export class Repository {
             merged.conflicts,
           );
         }
-        const author = {
-          GIT_AUTHOR_NAME: input.author.name,
-          GIT_AUTHOR_EMAIL: input.author.email,
-          GIT_COMMITTER_NAME: input.author.name,
-          GIT_COMMITTER_EMAIL: input.author.email,
-        };
-        commit = (
-          await this.git(
-            ["commit-tree", merged.tree, "-p", targetHead, "-p", sourceHead, "-F", "-"],
-            { env: author, input: input.message },
-          )
-        ).stdout
-          .toString()
-          .trim();
+        commit = await this.mergeCommit(merged.tree, [targetHead, sourceHead], input);
         method = "merge_commit";
       }
     }
@@ -1365,6 +1350,34 @@ export class Repository {
       throw error;
     }
     return { target, commit, previous: targetHead, method };
+  }
+
+  /** A merge commit of a tree, signed by the person who merges. */
+  private async mergeCommit(
+    tree: string,
+    parents: string[],
+    { author, message }: Pick<MergeInput, "author" | "message">,
+  ) {
+    const { stdout } = await this.git(
+      ["commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-F", "-"],
+      {
+        env: {
+          GIT_AUTHOR_NAME: author.name,
+          GIT_AUTHOR_EMAIL: author.email,
+          GIT_COMMITTER_NAME: author.name,
+          GIT_COMMITTER_EMAIL: author.email,
+        },
+        input: message,
+      },
+    );
+    return stdout.toString().trim();
+  }
+
+  /** A text written in the repository: its blob, which nothing points to. */
+  private async writeText(text: string) {
+    return (await this.git(["hash-object", "-w", "--stdin"], { input: text })).stdout
+      .toString()
+      .trim();
   }
 
   /** The best commit two commits share, or null when their histories have none. */

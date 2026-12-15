@@ -5,6 +5,7 @@ import { Module } from "@nestjs/common";
 import { LOOKUP } from "#src/projects/addresses";
 import { AdminClient } from "#src/projects/admin-client";
 import { ApplicationsService } from "#src/projects/applications.service";
+import { BranchCommits } from "#src/projects/branch-commits.service";
 import { BranchesService } from "#src/projects/branches.service";
 import { ConnectionTestsController } from "#src/projects/connection-tests.controller";
 import { DevController } from "#src/projects/dev.controller";
@@ -59,6 +60,7 @@ import { ViewsService } from "#src/projects/views.service";
     RepositoryService,
     HostClient,
     MergeRequestsService,
+    BranchCommits,
     BranchesService,
     DraftsService,
     DevService,

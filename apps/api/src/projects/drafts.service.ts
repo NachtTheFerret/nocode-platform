@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { type Db, draftsTable, environmentsTable } from "@repo/db";
+import { type Db, draftsTable } from "@repo/db";
 import {
   CONFLICT_MARKER,
   type commitDraftsSchema,
@@ -22,18 +22,13 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import { bestEffort, inBackground } from "#src/projects/background";
+import { inBackground } from "#src/projects/background";
+import { BranchCommits } from "#src/projects/branch-commits.service";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
 
 type Row = typeof draftsTable.$inferSelect;
-
-/**
- * What drizzle-kit reads to write the migrations of a project, laid out as the generator writes
- * it: its schema, and the file of each table.
- */
-const SCHEMA_FILES = /^packages\/db\/src\/(?:schema\.ts$|tables\/)/;
 
 const kindOf = (row: Row): DraftSummary["kind"] =>
   row.content === null ? "deleted" : row.baseSha === null ? "added" : "modified";
@@ -75,6 +70,7 @@ export class DraftsService {
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
     @Inject(DevService) private readonly dev: DevService,
+    @Inject(BranchCommits) private readonly branchCommits: BranchCommits,
   ) {}
 
   private where(projectId: string, branch: string, path: string) {
@@ -93,28 +89,6 @@ export class DraftsService {
       sql`${draftsTable.content} is not distinct from ${row.content}`,
       eq(draftsTable.base, row.base),
     );
-  }
-
-  /** A protected environment's branch is read only in the tool: no draft, no merge, no commit. */
-  private async refuseProtected(projectId: string, branch: string) {
-    const [environment] = await this.db
-      .select({ name: environmentsTable.name })
-      .from(environmentsTable)
-      .where(
-        and(
-          eq(environmentsTable.projectId, projectId),
-          eq(environmentsTable.branch, branch),
-          eq(environmentsTable.protected, true),
-        ),
-      )
-      .limit(1);
-    if (environment) {
-      throw new ExecutorError(
-        409,
-        "branch_protected",
-        `The branch ${branch} is the one of ${environment.name}, which is protected`,
-      );
-    }
   }
 
   private async row(projectId: string, branch: string, path: string) {
@@ -249,7 +223,7 @@ export class DraftsService {
    */
   async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     const { previous, savedBy = null, ...draft } = body;
     return this.db.transaction(async (tx) => {
       await this.refuseChanged(tx, projectId, draft.branch, draft.path, previous);
@@ -281,7 +255,7 @@ export class DraftsService {
    */
   async saveMany(projectId: string, body: z.output<typeof saveDraftsSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     // A draft written over another one adds no file: its draft has it already.
     const creates = (draft: (typeof body.drafts)[number]) =>
       draft.baseSha === null && (draft.previous ?? null) === null;
@@ -369,7 +343,7 @@ export class DraftsService {
    */
   async move(projectId: string, body: z.output<typeof moveDraftSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     const { branch, from, to, rewrites } = body;
     const rewritten = rewrites.map((rewrite) => rewrite.path);
     const status = await this.executor.status(projectId, {
@@ -483,7 +457,7 @@ export class DraftsService {
    */
   async deleteFile(projectId: string, body: z.output<typeof deleteFileSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     const { branch, path, rewrites, deletes } = body;
     const status = await this.executor.status(projectId, {
       branch,
@@ -640,7 +614,7 @@ export class DraftsService {
    */
   async rebranch(projectId: string, from: string, to: string) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, to);
+    await this.branchCommits.refuseProtected(projectId, to);
     const workspace = await this.executor.describeWorkspace(projectId);
     if (!workspace.branches.some((branch) => branch.name === to)) {
       throw new ExecutorError(404, "not_found", `No branch ${to}`);
@@ -691,7 +665,7 @@ export class DraftsService {
    */
   async merge(projectId: string, branch: string, path: string) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, branch);
+    await this.branchCommits.refuseProtected(projectId, branch);
     const row = await this.row(projectId, branch, path);
     let content = row.content;
     let conflicts = 0;
@@ -743,7 +717,7 @@ export class DraftsService {
    */
   async commit(projectId: string, body: z.output<typeof commitDraftsSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     const problem = commitTitleProblem(
       body.message,
       await this.repositories.commitConvention(projectId),
@@ -810,29 +784,11 @@ export class DraftsService {
         await tx.delete(draftsTable).where(this.unchanged(row));
       }
     });
-    if (rows.some((row) => SCHEMA_FILES.test(row.path))) {
-      // Its tables changed: their migration is written and committed by the tool, as the board
-      // V3-nouvel-element said. Asked first, and awaited (the executor answers at once with the
-      // job queued), it runs before the checks and Dev, which the executor runs one after the
-      // other: they read the branch with it. A failure to start it takes nothing from the commit.
-      await bestEffort(
-        this.logger,
-        `Migrations of ${projectId} on ${body.branch} not started`,
-        () =>
-          this.repositories.startMigrations(
-            projectId,
-            body.branch,
-            `chore: migration de la base (${result.commit.slice(0, 7)})`,
-          ),
-      );
-    }
-    // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
-    // start it takes nothing from the commit.
-    inBackground(this.logger, `Checks of ${projectId} on ${body.branch} not started`, () =>
-      this.executor.startChecks(projectId, body.branch),
-    );
-    // Dev deploys each commit on its branch (ADR 0020), in the background as well.
-    this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
+    await this.branchCommits.follow(projectId, {
+      branch: body.branch,
+      commit: result.commit,
+      paths: rows.map((row) => row.path),
+    });
     return { ...result, committed: kept.map((row) => row.path).toSorted() };
   }
 
@@ -844,7 +800,7 @@ export class DraftsService {
    */
   async migrate(projectId: string, body: z.output<typeof startMigrationsSchema>) {
     await this.repositories.existing(projectId);
-    await this.refuseProtected(projectId, body.branch);
+    await this.branchCommits.refuseProtected(projectId, body.branch);
     const job = await this.repositories.startMigrations(
       projectId,
       body.branch,

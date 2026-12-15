@@ -45,6 +45,8 @@
     "@types/pg": "catalog:",
     "@types/supertest": "catalog:",
     "@types/ws": "catalog:",
+    "drizzle-kit": "catalog:",
+    "drizzle-orm": "catalog:",
     "supertest": "catalog:",
     "tsconfig-paths-webpack-plugin": "catalog:",
     "vite": "catalog:",

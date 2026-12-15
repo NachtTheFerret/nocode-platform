@@ -1100,6 +1100,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     name?: string;
     token?: string;
     hints?: MigrationHint[];
+    repair?: { message: string };
   }[] = [];
 
   async startMigrations(
@@ -1111,6 +1112,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       author: { name: string; email: string };
       token?: string | undefined;
       hints?: MigrationHint[];
+      repair?: { message: string };
     },
   ) {
     this.record("startMigrations", projectId, input.token);
@@ -1123,6 +1125,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       ...(input.name ? { name: input.name } : {}),
       ...(input.token ? { token: input.token } : {}),
       ...(input.hints ? { hints: input.hints } : {}),
+      ...(input.repair ? { repair: input.repair } : {}),
     });
     const job = this.queue(projectId, "migrations", input.branch);
     // As the real one: the answers it runs drizzle-kit with, on the job.

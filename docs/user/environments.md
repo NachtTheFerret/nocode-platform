@@ -22,6 +22,12 @@ keeps running.
 
 Dev holds test data: the test mode can reset it.
 
+### When a migration blocks Dev
+
+| The tool says              | What to do                                                                                                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Migrations in conflict** | Two merged branches changed the same thing in the tables. **Repair the migrations** puts them one after the other, in a commit: their SQL does not change |
+
 ## Staging and Production
 
 The tool does not host them: it reads them. To add one:

@@ -759,6 +759,16 @@ export function migrationRefusal(job: Job) {
 }
 
 /**
+ * Whether drizzle-kit stopped on two migrations that follow the same one and touch the same thing,
+ * as merging two branches leaves them: it then writes no migration at all, until their history is
+ * put in a row (test of 2026-12-15, L1).
+ */
+export function migrationConflict(job: Job) {
+  const generate = job.steps.find((step) => step.name === "generate");
+  return generate?.status === "failed" && /Conflicting migrations detected/.test(generate.output);
+}
+
+/**
  * The lockfile of the branch, which the tool writes and commits after a commit that changed a
  * package.json, in the header of the editor while it is written and when it could not be: until it
  * is, every install refuses the branch, its checks and Dev with it, and what they say of it sends
@@ -1098,14 +1108,16 @@ export function MigrationsStatus({
   // the same route of the executor, and say it.
   if (latest === undefined) return null;
   const refused = migrationRefusal(latest);
+  const conflict = migrationConflict(latest);
   const questions = latest.questions ?? [];
 
-  // Once more as it was, after a failure that was not a question: an install, the remote.
+  // Once more as it was, after a failure that was not a question: an install, the remote. After a
+  // conflict, once the migrations follow one another.
   const runAgain = async () => {
     setFailure(undefined);
     setStarting(true);
     try {
-      await startMigrations(projectId, { branch });
+      await startMigrations(projectId, { branch, ...(conflict && { repair: true }) });
       await queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
     } catch (error) {
       setFailure(repositoryRefusal(error));
@@ -1153,12 +1165,19 @@ export function MigrationsStatus({
               word: t("migration.refused"),
               message: t("migration.refusedHint"),
             }
-          : {
-              tone: "danger",
-              icon: <CircleX aria-hidden />,
-              word: t("migration.failed"),
-              message: failedMessage,
-            };
+          : conflict
+            ? {
+                tone: "warning",
+                icon: <TriangleAlert aria-hidden />,
+                word: t("migration.conflict"),
+                message: t("migration.conflictHint"),
+              }
+            : {
+                tone: "danger",
+                icon: <CircleX aria-hidden />,
+                word: t("migration.failed"),
+                message: failedMessage,
+              };
   return (
     <>
       <JobBadge
@@ -1199,12 +1218,18 @@ export function MigrationsStatus({
           ) : (
             <>
               {/* Refused waits for an answer, as its badge says: not a failure. */}
-              {refused ? (
+              {refused || conflict ? (
                 <TriangleAlert aria-hidden className="size-3.5 text-status-waiting" />
               ) : (
                 <CircleX aria-hidden className="size-3.5 text-destructive" />
               )}
-              <span>{refused ? t("migration.refused") : failedMessage}</span>
+              <span>
+                {refused
+                  ? t("migration.refused")
+                  : conflict
+                    ? t("migration.conflict")
+                    : failedMessage}
+              </span>
             </>
           )}
         </div>
@@ -1234,6 +1259,21 @@ export function MigrationsStatus({
               />
             </p>
           ))}
+        {conflict && (
+          <>
+            <p className="text-muted-foreground">{t("migration.conflictWhy")}</p>
+            <div>
+              <Button
+                size="sm"
+                className="h-7 text-xs"
+                disabled={starting}
+                onClick={() => void runAgain()}
+              >
+                {t("migration.repair")}
+              </Button>
+            </div>
+          </>
+        )}
         <div className="flex gap-1">
           <Button
             variant="ghost"
@@ -1247,7 +1287,7 @@ export function MigrationsStatus({
           >
             {t("details")}
           </Button>
-          {latest.status === "failed" && questions.length === 0 && (
+          {latest.status === "failed" && questions.length === 0 && !conflict && (
             <Button
               variant="ghost"
               size="sm"

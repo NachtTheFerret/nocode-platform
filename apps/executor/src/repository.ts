@@ -30,7 +30,8 @@ export type ConflictCode =
   | "unrelated_histories"
   | "up_to_date"
   | "default_branch"
-  | "branch_not_merged";
+  | "branch_not_merged"
+  | "migrations_unreadable";
 
 /**
  * What the API asked for clashes with the state of the repository: a 409, with its code, and the
@@ -1990,6 +1991,15 @@ export class Repository {
     return this.readMigrations(source, stdout, limits);
   }
 
+  /** The head of a branch, and the history of its migrations there: each `snapshot.json`. */
+  async snapshots(branch: string, limits: CompareLimits["migrations"]) {
+    const head = await this.requireHead(branch);
+    const folder = repoPath(limits.folder);
+    const { stdout } = await this.git(["ls-tree", "-r", "-z", "--name-only", head, "--", folder]);
+    const files = await this.readMigrationFiles(head, stdout, "snapshot.json", limits);
+    return { head, files };
+  }
+
   /** The `migration.sql` files a commit or a tree has, read as `migrationsBetween` reads them. */
   private async migrationsOf(tree: string, limits: CompareLimits["migrations"]) {
     const folder = repoPath(limits.folder);
@@ -2003,22 +2013,33 @@ export class Repository {
     listed: Buffer,
     limits: CompareLimits["migrations"],
   ): Promise<ComparedMigration[]> {
+    const files = await this.readMigrationFiles(tree, listed, "migration.sql", limits);
+    return files.map(({ path, text }) => ({ path, sql: text }));
+  }
+
+  /** The text of one file of each migration, `name`, among the paths git listed. */
+  private async readMigrationFiles(
+    tree: string,
+    listed: Buffer,
+    name: "migration.sql" | "snapshot.json",
+    limits: CompareLimits["migrations"],
+  ) {
     const folder = repoPath(limits.folder);
     const paths = listed
       .toString()
       .split("\0")
-      .filter(
-        (path) =>
-          path.startsWith(`${folder}/`) &&
-          /^[^/]+\/migration\.sql$/.test(path.slice(folder.length + 1)),
-      )
+      .filter((path) => {
+        if (!path.startsWith(`${folder}/`)) return false;
+        const [migration, file, ...deeper] = path.slice(folder.length + 1).split("/");
+        return migration !== "" && file === name && deeper.length === 0;
+      })
       .sort()
       .slice(0, limits.files);
     const texts = await this.readTexts(
       paths.map((path) => `${tree}:${path}`),
       limits.bytes,
     );
-    return paths.map((path, index) => ({ path, sql: texts[index] ?? null }));
+    return paths.map((path, index) => ({ path, text: texts[index] ?? null }));
   }
 }
 

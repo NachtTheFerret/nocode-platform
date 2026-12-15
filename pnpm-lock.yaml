@@ -714,6 +714,12 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      drizzle-kit:
+        specifier: 'catalog:'
+        version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(@types/pg@8.23.1)(pg@8.23.1)(zod@4.6.7))
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 1.0.0-rc.5(@types/pg@8.23.1)(pg@8.23.1)(zod@4.6.7)
       supertest:
         specifier: 'catalog:'
         version: 7.3.1(supports-color@7.2.0)

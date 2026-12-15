@@ -39,6 +39,7 @@ import {
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
+import { chained, UnknownHistory } from "#src/migration-history";
 import { type MigrationCheck, replayMigrations } from "#src/migration-replay";
 import { migrationWarnings, warningLines } from "#src/migration-warnings";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
@@ -166,6 +167,11 @@ export type MigrationsInput = {
   token?: string | undefined;
   /** The answers to the questions drizzle-kit asked the job before: rename or new. */
   hints?: MigrationHint[] | undefined;
+  /**
+   * Puts the migrations of two branches in a row first, in a commit of its own with this message:
+   * those drizzle-kit finds in conflict, and writes none after.
+   */
+  repair?: { message: string } | undefined;
 };
 
 /** drizzle-kit generate of a project, as its package has it. */
@@ -704,7 +710,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    * does on a developer's machine, and commits what it wrote on the branch: the first one after
    * the starter monorepo, which Dev needs to build, then one after each commit that changes the
    * tables. A job in the background, after those before it; the jobs after it (the checks, a
-   * deploy of Dev) find the commit.
+   * deploy of Dev) find the commit. A repair of their history is made at once, before the job:
+   * what refuses it is the answer.
    */
   async startMigrations(projectId: string, input: MigrationsInput) {
     const branch = branchName(input.branch);
@@ -712,6 +719,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       await repository.requireHead(branch);
     });
+    if (input.repair) await this.repairMigrations(projectId, { ...input, ...input.repair });
     const job = newJob(branch, "migrations");
     if (input.hints && input.hints.length > 0) job.hints = input.hints;
     this.board.add(projectId, job);
@@ -745,6 +753,34 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       }),
     );
     return job;
+  }
+
+  /**
+   * Commits the snapshots of a branch with its migrations one after the other (`chained`). No
+   * commit when they are already: repaired meanwhile, or never in conflict.
+   */
+  private async repairMigrations(projectId: string, input: LockfileInput) {
+    const { head, files } = await this.locks.read(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.snapshots(input.branch, COMPARE_LIMITS.migrations);
+    });
+    let changes: Change[];
+    try {
+      changes = chained(files);
+    } catch (error) {
+      if (!(error instanceof UnknownHistory)) throw error;
+      throw new Conflict(error.message, "migrations_unreadable", [error.path]);
+    }
+    if (changes.length === 0) return;
+    // On the commit it was read from: a branch that moved meanwhile refuses it.
+    await this.commit(projectId, {
+      branch: input.branch,
+      parent: head,
+      message: input.message,
+      author: input.author,
+      changes,
+      token: input.token,
+    });
   }
 
   /**

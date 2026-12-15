@@ -31,6 +31,7 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { textLink } from "#src/components/ui/text-link";
+import { Textarea } from "#src/components/ui/textarea";
 import { announce } from "#src/lib/announce";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
 import { draftQueue } from "#src/lib/draft-queue";
@@ -475,7 +476,7 @@ export function ChangesDialog({
       >
         <Field data-invalid={errors.message !== undefined}>
           <FieldLabel htmlFor={`${id}-message`}>Message du commit</FieldLabel>
-          <textarea
+          <Textarea
             id={`${id}-message`}
             value={message}
             rows={3}
@@ -483,7 +484,6 @@ export function ChangesDialog({
             aria-invalid={errors.message !== undefined}
             aria-describedby={convention.kind === "none" ? undefined : `${id}-convention`}
             onChange={(event) => setMessage(event.target.value)}
-            className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/14"
           />
           {convention.kind !== "none" && (
             <FieldDescription id={`${id}-convention`}>

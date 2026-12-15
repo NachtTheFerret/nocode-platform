@@ -15,6 +15,7 @@ import {
   SettingField,
   usePendingChoice,
 } from "#src/components/organigram/part-settings";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
@@ -110,13 +111,11 @@ export function CheckboxSetting({
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
       <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={choice}
           disabled={disabled}
           aria-describedby={error ? `${id}-error` : undefined}
           onChange={(event) => choose(event.target.checked)}
-          className="size-4 shrink-0 accent-primary"
         />
         {label}
       </label>

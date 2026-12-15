@@ -54,6 +54,7 @@ import { LoadError, StaleNotice } from "#src/components/load-state";
 import { ColumnsPanel } from "#src/components/table/columns-panel";
 import { ResizeHandle } from "#src/components/table/resize-handle";
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
@@ -894,15 +895,10 @@ function TableRows({
                         // The label is its target, 24 px (44 under a finger): a pseudo-element
                         // of a checkbox draws in Chromium only.
                         <label className={box}>
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             aria-label="Choisir les lignes de la page"
                             checked={shown.length > 0 && picked.length === shown.length}
-                            ref={(input) => {
-                              if (input)
-                                input.indeterminate =
-                                  picked.length > 0 && picked.length < shown.length;
-                            }}
+                            indeterminate={picked.length > 0 && picked.length < shown.length}
                             disabled={shown.length === 0}
                             onChange={(event) =>
                               setChosen(
@@ -911,7 +907,6 @@ function TableRows({
                                   : new Set(),
                               )
                             }
-                            className="size-4 accent-primary pointer-coarse:size-5"
                           />
                         </label>
                       ) : (
@@ -1024,12 +1019,10 @@ function TableRows({
                         <span className="flex items-center gap-1">
                           {writable && (
                             <label className={box}>
-                              <input
-                                type="checkbox"
+                              <Checkbox
                                 aria-label={`Choisir la ligne ${named}`}
                                 checked={pickedHere}
                                 onChange={(event) => choose(values, event.target.checked)}
-                                className="size-4 accent-primary pointer-coarse:size-5"
                               />
                             </label>
                           )}

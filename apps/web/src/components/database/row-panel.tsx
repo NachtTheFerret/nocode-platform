@@ -28,6 +28,7 @@ import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { Switch } from "#src/components/ui/switch";
+import { Textarea } from "#src/components/ui/textarea";
 import { pressable } from "#src/components/ui/toggle-chip";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -372,7 +373,7 @@ function JsonSide({
   return (
     <Field data-invalid={invalid !== undefined}>
       <FieldLabel htmlFor={id}>La ligne en JSON</FieldLabel>
-      <textarea
+      <Textarea
         id={id}
         value={text}
         rows={Math.min(24, Math.max(6, text.split("\n").length + 1))}
@@ -394,7 +395,7 @@ function JsonSide({
             setInvalid("Ce n'est pas du JSON : la ligne garde sa dernière forme valide.");
           }
         }}
-        className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs outline-none hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/14"
+        className="font-mono text-xs md:text-xs"
       />
       <FieldDescription id={`${id}-help`} className="text-xs">
         {invalid ??

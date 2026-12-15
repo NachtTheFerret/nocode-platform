@@ -7,6 +7,7 @@ import { useCommit } from "#src/components/organigram/part-settings";
 import { FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
+import { Textarea } from "#src/components/ui/textarea";
 import { cn } from "#src/lib/utils";
 
 // The documentation of a field (G3): the text of its `.describe("…")`, which zod gives to the JSON
@@ -125,7 +126,7 @@ function DocumentationField({
   const write = () => commit(plain(draft), plain(draft));
   return (
     <div className="flex flex-col gap-1">
-      <textarea
+      <Textarea
         id={id}
         aria-label={label}
         value={draft}
@@ -135,7 +136,7 @@ function DocumentationField({
         {...fieldProps(id, !disabled)}
         // Read only in a file that is: its text still reads and copies.
         readOnly={disabled || busy}
-        className="min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/14"
+        className="min-h-20"
         onChange={(event) => {
           setDraft(event.target.value);
           setError(undefined);

@@ -3,6 +3,7 @@ import type { ReactTable, RowData } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Columns3, Pin, PinOff, RotateCcw } from "lucide-react";
 
 import { Button } from "#src/components/ui/button";
+import { Checkbox } from "#src/components/ui/checkbox";
 import { IconButton } from "#src/components/ui/icon-button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import type { ColumnPreferences } from "#src/lib/preferences";
@@ -66,11 +67,9 @@ export function ColumnsPanel<TData extends RowData>({
                   className="flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-muted/50"
                 >
                   <label className="flex min-h-[max(1.5rem,24px)] min-w-0 flex-1 cursor-pointer items-center gap-2 px-1 pointer-coarse:min-h-11">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={column.getIsVisible()}
                       onChange={(event) => column.toggleVisibility(event.target.checked)}
-                      className="size-4 shrink-0 accent-primary pointer-coarse:size-5"
                     />
                     <span className="truncate">{label}</span>
                   </label>

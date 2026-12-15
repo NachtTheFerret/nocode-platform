@@ -1,11 +1,9 @@
 import type { MergeRequest } from "@repo/schemas";
 
 import { ExecutorError } from "#src/projects/executor-client";
+import { HostApi } from "#src/projects/host-api";
 import type { HostRequest, HostRequests } from "#src/projects/host-requests";
-import { type HostAnswer, type HostClient, reasonOf } from "#src/projects/repository-hosts";
-
-/** A list of 100 pull requests is a few MB of JSON: past 16, the host is not answering one. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+import type { HostAnswer, HostClient } from "#src/projects/repository-hosts";
 
 /** The most pull requests listed: GitHub's largest page. Older ones are read on GitHub. */
 export const LISTED_PULLS = 100;
@@ -117,63 +115,23 @@ function messageOf(answer: HostAnswer) {
  * The pull requests of a repository of GitHub (ADR 0029), asked with the token of its remote:
  * GitHub stays their reference, the tool keeps none of them.
  */
-export class GitHubRequests implements HostRequests {
+export class GitHubRequests extends HostApi implements HostRequests {
   readonly name = "GitHub";
 
   constructor(
-    private readonly client: Pick<HostClient, "send">,
+    client: Pick<HostClient, "send">,
     private readonly repository: GitHubRepository,
-    private readonly token: string | undefined,
-  ) {}
-
-  private async call(method: string, path: string, body?: unknown) {
-    let answer: HostAnswer;
-    try {
-      answer = await this.client.send(
-        method,
-        new URL(path, this.repository.api),
-        {
-          accept: "application/vnd.github+json",
-          "x-github-api-version": "2022-11-28",
-          ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
-        },
-        body,
-        MAX_ANSWER_BYTES,
-      );
-    } catch (error) {
-      throw new ExecutorError(
-        502,
-        "remote_unreachable",
-        `GitHub could not be asked: ${reasonOf(error)}`,
-      );
-    }
-    if (answer.status === 401) {
-      throw new ExecutorError(502, "remote_auth", "GitHub refused the token of the repository");
-    }
-    if (answer.status === 403 || answer.status === 429) {
-      // A token that may push but not open requests, or the limit of calls reached: its words
-      // tell them apart.
-      const said = messageOf(answer).message;
-      throw new ExecutorError(
-        502,
-        "host_forbidden",
-        `GitHub refused the request: ${said}`,
-        undefined,
-        said || undefined,
-      );
-    }
-    if (answer.status >= 500 || answer.text === null) {
-      throw new ExecutorError(
-        502,
-        "remote_failed",
-        `GitHub failed: ${answer.text === null ? "an answer too large" : messageOf(answer).message}`,
-      );
-    }
-    return answer;
+    token: string | undefined,
+  ) {
+    super(client, repository.api, {
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    });
   }
 
-  private static json<T>(answer: HostAnswer): T {
-    return JSON.parse(answer.text!) as T;
+  protected saidIn(answer: HostAnswer) {
+    return messageOf(answer).message;
   }
 
   /** The 100 latest pull requests, the open ones first. */
@@ -191,7 +149,7 @@ export class GitHubRequests implements HostRequests {
       );
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    const pulls = GitHubRequests.json<Pull[]>(answer);
+    const pulls = this.json<Pull[]>(answer);
     const requests = pulls.map(requestOf);
     return [
       ...requests.filter((request) => request.state === "open"),
@@ -215,7 +173,7 @@ export class GitHubRequests implements HostRequests {
       throw new ExecutorError(404, "not_found", `No pull request #${number} on GitHub`);
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    return GitHubRequests.json<Pull>(answer);
+    return this.json<Pull>(answer);
   }
 
   /** The open one of a pair of branches, if any. */
@@ -226,7 +184,7 @@ export class GitHubRequests implements HostRequests {
       `pulls?state=open&head=${encodeURIComponent(`${owner}:${source}`)}&base=${encodeURIComponent(target)}`,
     );
     if (answer.status !== 200) return undefined;
-    return GitHubRequests.json<Pull[]>(answer)[0];
+    return this.json<Pull[]>(answer)[0];
   }
 
   /** Opens a pull request, by the token's account: GitHub names its author. */
@@ -236,7 +194,7 @@ export class GitHubRequests implements HostRequests {
       head: input.source,
       base: input.target,
     });
-    if (answer.status === 201) return requestOf(GitHubRequests.json<Pull>(answer));
+    if (answer.status === 201) return requestOf(this.json<Pull>(answer));
     if (answer.status === 422) {
       const { message, errors } = messageOf(answer);
       if (/already exists/i.test(message)) {
@@ -270,7 +228,7 @@ export class GitHubRequests implements HostRequests {
       throw new ExecutorError(404, "not_found", `No pull request #${number} on GitHub`);
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    return requestOf(GitHubRequests.json<Pull>(answer));
+    return requestOf(this.json<Pull>(answer));
   }
 
   /**
@@ -282,22 +240,10 @@ export class GitHubRequests implements HostRequests {
       merge_method: "merge",
       sha: head,
     });
-    if (answer.status === 200) return GitHubRequests.json<{ sha: string }>(answer).sha;
+    if (answer.status === 200) return this.json<{ sha: string }>(answer).sha;
     if (answer.status === 409) {
       throw new ExecutorError(409, "branch_moved", "The branch of the pull request moved");
     }
     throw this.refusal(answer);
-  }
-
-  /** A refusal GitHub gave, said as it gave it. */
-  private refusal(answer: HostAnswer) {
-    const said = messageOf(answer).message;
-    return new ExecutorError(
-      409,
-      "host_refused",
-      `GitHub refused: ${said}`,
-      undefined,
-      said || undefined,
-    );
   }
 }

@@ -1,11 +1,9 @@
 import type { MergeRequest } from "@repo/schemas";
 
 import { ExecutorError } from "#src/projects/executor-client";
+import { HostApi } from "#src/projects/host-api";
 import type { HostRequest, HostRequests } from "#src/projects/host-requests";
-import { type HostAnswer, type HostClient, reasonOf } from "#src/projects/repository-hosts";
-
-/** A list of 100 merge requests is a few MB of JSON: past 16, the host is not answering one. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+import type { HostAnswer, HostClient } from "#src/projects/repository-hosts";
 
 /** The most merge requests listed: GitLab's largest page. Older ones are read on GitLab. */
 export const LISTED_MERGE_REQUESTS = 100;
@@ -132,63 +130,23 @@ export function messageOf(answer: HostAnswer) {
  * The merge requests of a project of GitLab (ADR 0029), asked with the token of its remote:
  * GitLab stays their reference, the tool keeps none of them.
  */
-export class GitLabRequests implements HostRequests {
+export class GitLabRequests extends HostApi implements HostRequests {
   readonly name = "GitLab";
 
   constructor(
-    private readonly client: Pick<HostClient, "send">,
+    client: Pick<HostClient, "send">,
     private readonly project: GitLabProject,
-    private readonly token: string | undefined,
-  ) {}
-
-  private async call(method: string, path: string, body?: unknown) {
-    let answer: HostAnswer;
-    try {
-      answer = await this.client.send(
-        method,
-        new URL(path, this.project.api),
-        {
-          accept: "application/json",
-          // As recognizing GitLab sends it, its own header.
-          ...(this.token === undefined ? {} : { "private-token": this.token }),
-        },
-        body,
-        MAX_ANSWER_BYTES,
-      );
-    } catch (error) {
-      throw new ExecutorError(
-        502,
-        "remote_unreachable",
-        `GitLab could not be asked: ${reasonOf(error)}`,
-      );
-    }
-    if (answer.status === 401) {
-      throw new ExecutorError(502, "remote_auth", "GitLab refused the token of the repository");
-    }
-    if (answer.status === 403 || answer.status === 429) {
-      // A token without the scope `api`, a role that may not, or the limit of calls reached: its
-      // words tell them apart.
-      const said = messageOf(answer);
-      throw new ExecutorError(
-        502,
-        "host_forbidden",
-        `GitLab refused the request: ${said}`,
-        undefined,
-        said,
-      );
-    }
-    if (answer.status >= 500 || answer.text === null) {
-      throw new ExecutorError(
-        502,
-        "remote_failed",
-        `GitLab failed: ${answer.text === null ? "an answer too large" : messageOf(answer)}`,
-      );
-    }
-    return answer;
+    token: string | undefined,
+  ) {
+    super(client, project.api, {
+      accept: "application/json",
+      // As recognizing GitLab sends it, its own header.
+      ...(token === undefined ? {} : { "private-token": token }),
+    });
   }
 
-  private static json<T>(answer: HostAnswer): T {
-    return JSON.parse(answer.text!) as T;
+  protected saidIn(answer: HostAnswer) {
+    return messageOf(answer);
   }
 
   /** The 100 latest merge requests, the open ones first. */
@@ -206,7 +164,7 @@ export class GitLabRequests implements HostRequests {
       );
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    const requests = GitLabRequests.json<GitLabRequest[]>(answer).map(requestOf);
+    const requests = this.json<GitLabRequest[]>(answer).map(requestOf);
     return [
       ...requests.filter((request) => request.state === "open"),
       ...requests.filter((request) => request.state !== "open"),
@@ -229,7 +187,7 @@ export class GitLabRequests implements HostRequests {
       throw new ExecutorError(404, "not_found", `No merge request !${number} on GitLab`);
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    return GitLabRequests.json<GitLabRequest>(answer);
+    return this.json<GitLabRequest>(answer);
   }
 
   /** The open one of a pair of branches, if any. */
@@ -239,7 +197,7 @@ export class GitLabRequests implements HostRequests {
       `merge_requests?state=opened&source_branch=${encodeURIComponent(source)}&target_branch=${encodeURIComponent(target)}`,
     );
     if (answer.status !== 200) return undefined;
-    return GitLabRequests.json<GitLabRequest[]>(answer)[0];
+    return this.json<GitLabRequest[]>(answer)[0];
   }
 
   /**
@@ -252,7 +210,7 @@ export class GitLabRequests implements HostRequests {
       source_branch: input.source,
       target_branch: input.target,
     });
-    if (answer.status === 201) return requestOf(GitLabRequests.json<GitLabRequest>(answer));
+    if (answer.status === 201) return requestOf(this.json<GitLabRequest>(answer));
     const said = messageOf(answer);
     if (/already exists/i.test(said)) {
       const number =
@@ -282,7 +240,7 @@ export class GitLabRequests implements HostRequests {
       throw new ExecutorError(404, "not_found", `No merge request !${number} on GitLab`);
     }
     if (answer.status !== 200) throw this.refusal(answer);
-    return requestOf(GitLabRequests.json<GitLabRequest>(answer));
+    return requestOf(this.json<GitLabRequest>(answer));
   }
 
   /**
@@ -312,18 +270,12 @@ export class GitLabRequests implements HostRequests {
       throw error;
     }
     if (answer.status === 200) {
-      const merged = GitLabRequests.json<GitLabRequest>(answer);
+      const merged = this.json<GitLabRequest>(answer);
       return merged.merge_commit_sha ?? merged.squash_commit_sha ?? merged.sha;
     }
     if (answer.status === 409) {
       throw new ExecutorError(409, "branch_moved", "The branch of the merge request moved");
     }
     throw this.refusal(answer);
-  }
-
-  /** A refusal GitLab gave, said as it gave it. */
-  private refusal(answer: HostAnswer) {
-    const said = messageOf(answer);
-    return new ExecutorError(409, "host_refused", `GitLab refused: ${said}`, undefined, said);
   }
 }

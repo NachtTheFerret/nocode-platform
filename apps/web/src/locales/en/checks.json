@@ -1,0 +1,142 @@
+{
+  "steps": {
+    "checkout": "Fetching the code",
+    "install": "Installation (pnpm install)",
+    "checks": "Checks (types, lint)",
+    "build": "Build",
+    "database": "Database and Valkey",
+    "migrate": "Database migrations",
+    "start": "Starting the applications",
+    "generate": "Migrations (drizzle-kit)",
+    "commit": "Commit of the migrations"
+  },
+  "states": {
+    "pending": "to come",
+    "running": "in progress",
+    "passed": "passed",
+    "failed": "failed",
+    "skipped": "skipped"
+  },
+  "drafts_one": "{{count, number}} draft",
+  "drafts_other": "{{count, number}} drafts",
+  "running": {
+    "word": "Checks running",
+    "alone": "Checks running: {{step}}",
+    "withDrafts": "Checks running with {{drafts}}: {{step}}"
+  },
+  "passed": {
+    "alone": "Checks passed",
+    "withDrafts": "Checks passed with {{drafts}}"
+  },
+  "failed": {
+    "alone": "Checks failed",
+    "aloneAt": "Checks failed: {{step}}",
+    "withDrafts": "Checks failed with {{drafts}}",
+    "withDraftsAt": "Checks failed with {{drafts}}: {{step}}"
+  },
+  "job": {
+    "started": "Commit <code>{{commit}}</code>, started <when/>.",
+    "startedWithDrafts": "Commit <code>{{commit}}</code> with {{drafts}}, started <when/>.",
+    "waiting": "Waiting for the execution server.",
+    "step": "<name>{{step}}</name>: <state>{{state}}</state>",
+    "stepWithCode": "<name>{{step}}</name>: <state>{{state}}</state> (code {{code}})"
+  },
+  "takes": {
+    "commit": "the commit alone",
+    "drafts": "the commit and {{drafts}}"
+  },
+  "hint": {
+    "first": "“Check” takes {{takes}}.",
+    "commitOnly": "This result is for the commit alone: “Run again” takes {{takes}}.",
+    "changed": "The drafts have changed since: “Run again” takes {{takes}}."
+  },
+  "loading": "Reading the checks…",
+  "unreadable": "Checks unreadable",
+  "unchecked": {
+    "word": "Not checked",
+    "message": "Not checked: no checks on this branch."
+  },
+  "ofBranch": "Checks of the branch {{branch}}",
+  "loadFailed": "The checks could not be read.",
+  "none": "No checks on this branch.",
+  "details": "See the details",
+  "check": "Check",
+  "runAgain": "Run again",
+  "ofCode": "Checks of <code>{{branch}}</code>",
+  "open": "Open {{name}}",
+  "deploy": {
+    "running": "{{environment}} deploying",
+    "failed": "Deployment of {{environment}} failed",
+    "of": "Deployment of {{environment}}",
+    "codeBefore": "{{environment}} runs the previous code.",
+    "ofCode": "Deployment of <code>{{branch}}</code>"
+  },
+  "answers": {
+    "missing": "Choose for each one: renamed or added.",
+    "notStarted": "Nothing was started: {{why}}",
+    "label": "Renames of the migration",
+    "hint": "drizzle-kit cannot tell whether these changes are renames or additions: say which for each one.",
+    "choose": "Choose…",
+    "rename": "Renamed from {{name}}",
+    "add": "Added",
+    "dropped": "To be deleted, data included: {{things}}.",
+    "starting": "Starting…",
+    "write": "Write the migration"
+  },
+  "warnings": {
+    "title": "What it may do to the rows already there:",
+    "notNullWithoutDefault": "added as required, without a default value: the migration fails if “{{table}}” has rows",
+    "setNotNull": "made required: the migration fails if a row of “{{table}}” has none",
+    "typeChange": "type changed: the migration fails if a value cannot be converted",
+    "dropColumn": "deleted, with its values",
+    "dropTable": "deleted, with its rows",
+    "addCheck": "rule “{{constraint}}” added: the migration fails if a row of “{{table}}” breaks it",
+    "addUnique": "made unique: the migration fails if two rows of “{{table}}” have the same value"
+  },
+  "rows": {
+    "statementGone": "The migration no longer has this statement as drizzle-kit writes it: fix it in the editor.",
+    "giveTo": "Give a value to the existing rows of {{name}}",
+    "give": "Give a value to the existing rows",
+    "value": "Value of the existing rows of <code>{{name}}</code>",
+    "write": "Write in the migration",
+    "hint": "Postgres converts it to the type of the column: a number, a day (2026-12-14), true, a value of the enum. The migration becomes a draft, to commit."
+  },
+  "migration": {
+    "open": "Open the migration",
+    "running": "Migration running",
+    "runningAt": "Migration running: {{step}}",
+    "databaseRunningAt": "Database migration running: {{step}}",
+    "toCheck": "Migration to check",
+    "committedToCheck": "Database migration committed, to check",
+    "committedAsToCheck": "Database migration committed: {{commit}}, to check",
+    "committedAs": "Database migration committed: {{commit}}",
+    "committedCode": "Database migration committed: <code>{{commit}}</code>",
+    "upToDate": "Database up to date: no migration to write",
+    "refused": "Migration refused",
+    "refusedHint": "Migration refused: say what is renamed or added",
+    "failed": "Migration failed",
+    "failedAt": "Migration failed: {{step}}",
+    "ofBranch": "Migration of the branch {{branch}}",
+    "details": "See the details of the migration",
+    "runAgain": "Run the migration again",
+    "onBranch": "Database migration on <code>{{branch}}</code>",
+    "write": "drizzle-kit cannot tell whether these changes are renames or additions. Write this migration on your machine (<code>pnpm --filter @repo/db db:generate</code>), then commit it.",
+    "writeThese": "drizzle-kit cannot tell whether these changes are renames or additions: {{things}}. Write this migration on your machine (<code>pnpm --filter @repo/db db:generate</code>), then commit it."
+  },
+  "things": {
+    "table": "the table {{name}}",
+    "column": "the column {{name}}",
+    "default": "the default value of {{name}}",
+    "enum": "the enum {{name}}",
+    "view": "the view {{name}}",
+    "index": "the index {{name}}",
+    "sequence": "the sequence {{name}}",
+    "schema": "the schema {{name}}",
+    "role": "the role {{name}}",
+    "policy": "the policy {{name}}",
+    "check": "the constraint {{name}}",
+    "unique": "the unique constraint {{name}}",
+    "primary_key": "the primary key {{name}}",
+    "foreign key": "the foreign key {{name}}"
+  }
+}

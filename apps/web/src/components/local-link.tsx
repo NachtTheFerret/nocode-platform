@@ -1,7 +1,8 @@
 import { adminKeySchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useState, useSyncExternalStore } from "react";
+import { Fragment, useId, useState, useSyncExternalStore } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import { getReadRepositoryArchiveUrl, useGetRepository } from "#src/api/generated/api";
 import { Time } from "#src/components/time";
@@ -9,7 +10,9 @@ import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
+import { Shown } from "#src/components/ui/shown";
 import { sentenceLink } from "#src/components/ui/text-link";
+import { listOf, listOfNodes } from "#src/lib/format";
 import { projectSettingsLink } from "#src/lib/links";
 import { forgetLocalKey, keepLocalKey, localKey, onLocalKeys } from "#src/lib/local/key";
 import { cn } from "#src/lib/utils";
@@ -59,6 +62,7 @@ export function LocalLink({
   checkedAt: string | undefined;
   onRetry: () => void;
 }) {
+  const { t } = useTranslation(["environments", "common"]);
   const queryClient = useQueryClient();
   const key = useLocalKey(projectId, environmentId);
   const repository = useGetRepository(projectId);
@@ -77,7 +81,7 @@ export function LocalLink({
   const id = useId();
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string>();
-  const addresses = applications.map((application) => application.url).join(" et ");
+  const addresses = listOf(applications.map((application) => application.url));
   // Read again with the key it has now: what was read with the one before, or with none, is not
   // shown meanwhile. The relay, told of the key as it changes, already forgot the health it shares.
   const refresh = () =>
@@ -90,15 +94,11 @@ export function LocalLink({
     const link = () => {
       const parsed = adminKeySchema.safeParse(typed);
       if (!parsed.success) {
-        setError(
-          "La clé ADMIN_API_KEY du .env d'une application : 32 caractères au moins, sans espace",
-        );
+        setError(t("local.keyInvalid"));
         return;
       }
       if (!keepLocalKey(projectId, environmentId, parsed.data)) {
-        setError(
-          "Ce navigateur ne garde rien : autorisez le stockage de ce site, puis recommencez.",
-        );
+        setError(t("local.notKept"));
         return;
       }
       setTyped("");
@@ -112,26 +112,22 @@ export function LocalLink({
       >
         <div className="flex flex-col gap-1">
           <h2 id={`${id}-title`} className="text-base font-semibold">
-            Relier votre projet local
+            {t("local.title")}
           </h2>
           <p className="text-muted-foreground">
-            Local, c'est le projet qui tourne sur votre machine. Ce navigateur le lit directement
-            sur <code className="font-mono">localhost</code> : ses données ne passent pas par le
-            serveur de l'outil.
+            <Trans
+              t={t}
+              i18nKey="local.hint"
+              components={{ code: <code className="font-mono" /> }}
+            />
           </p>
         </div>
         <ol className="flex flex-col gap-3">
           <li className="flex flex-col gap-1">
             {withoutRemote ? (
               <>
-                <span className="font-medium">
-                  1. Mettez le projet sur votre machine, puis lancez-le
-                </span>
-                <span className="text-muted-foreground">
-                  Son code n'est que sur le serveur d'exécution de l'outil : votre machine ne peut
-                  pas l'avoir tel quel. Téléchargez-le, ou reliez-le à un dépôt distant (GitHub,
-                  GitLab…) et clonez ce dépôt sur votre machine. Puis, dans son dossier :
-                </span>
+                <span className="font-medium">{t("local.steps.getAndStart")}</span>
+                <span className="text-muted-foreground">{t("local.withoutRemote")}</span>
                 <span className="flex flex-wrap gap-x-4 gap-y-1">
                   {archived !== undefined && (
                     <a
@@ -139,20 +135,19 @@ export function LocalLink({
                       download
                       className={cn("hit-area w-fit", sentenceLink)}
                     >
-                      Télécharger le code de {archived} (.zip)
+                      {t("local.download", { branch: archived })}
                     </a>
                   )}
                   <Link
                     {...projectSettingsLink(projectSlug, "repository")}
                     className={cn("hit-area w-fit", sentenceLink)}
                   >
-                    Relier un dépôt distant
+                    {t("local.linkRemote")}
                   </Link>
                 </span>
                 {archived !== undefined && (
                   <span className="text-muted-foreground">
-                    L'archive contient le code commité de {archived}, sans les changements pas
-                    encore commités.
+                    {t("local.archiveHint", { branch: archived })}
                   </span>
                 )}
                 <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
@@ -161,7 +156,7 @@ export function LocalLink({
               </>
             ) : (
               <>
-                <span className="font-medium">1. Lancez votre projet sur votre machine</span>
+                <span className="font-medium">{t("local.steps.start")}</span>
                 <code className="w-fit rounded-md border bg-muted/40 px-2 py-1 font-mono">
                   pnpm dev
                 </code>
@@ -169,21 +164,21 @@ export function LocalLink({
             )}
             <span className="text-muted-foreground">
               {applications
-                .map((application) => `${application.name} sur le port ${portOf(application.url)}`)
+                .map((application) =>
+                  t("local.onPort", { name: application.name, port: portOf(application.url) }),
+                )
                 .join(", ")}
               .
             </span>
           </li>
           <li className="flex flex-col gap-1">
-            <span className="font-medium">2. Autorisez ce site à lire votre machine</span>
-            <span className="text-muted-foreground">
-              Votre navigateur vous demandera une fois l'accès au réseau local : acceptez-le.
-            </span>
+            <span className="font-medium">{t("local.steps.allow")}</span>
+            <span className="text-muted-foreground">{t("local.allowHint")}</span>
           </li>
           <li className="flex flex-col gap-1">
             <Field data-invalid={error !== undefined}>
               <FieldLabel htmlFor={`${id}-key`} className="font-medium">
-                3. Collez la clé d'administration locale
+                {t("local.steps.key")}
               </FieldLabel>
               <div className="flex flex-wrap gap-2">
                 <Input
@@ -200,12 +195,10 @@ export function LocalLink({
                     if (event.key === "Enter") link();
                   }}
                 />
-                <Button onClick={link}>Relier</Button>
+                <Button onClick={link}>{t("local.link")}</Button>
               </div>
               <FieldDescription id={`${id}-key-description`}>
-                <InlineCode>ADMIN_API_KEY</InlineCode>, dans le <InlineCode>.env</InlineCode> de vos
-                applications. Elle reste dans ce navigateur : le serveur de l'outil ne la voit
-                jamais.
+                <Trans t={t} i18nKey="local.keyHint" components={{ code: <InlineCode /> }} />
               </FieldDescription>
               {error !== undefined && <FieldError errors={[{ message: error }]} />}
             </Field>
@@ -216,28 +209,40 @@ export function LocalLink({
   }
 
   return (
-    <section aria-label="Votre projet local" className="flex flex-col gap-2 text-sm">
+    <section aria-label={t("local.yours")} className="flex flex-col gap-2 text-sm">
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-muted-foreground">
-        <span title={`Local est lu par ce navigateur sur ${addresses}`}>
-          Sur votre machine · lu par ce navigateur sur{" "}
-          {applications.map((application, index) => (
-            <span key={application.url}>
-              {index > 0 && " et "}
-              <code className="font-mono">{application.url}</code>
-            </span>
-          ))}
+        <span title={t("local.readAtHint", { addresses })}>
+          <Trans
+            t={t}
+            i18nKey="local.readAt"
+            components={{
+              addresses: (
+                <Shown
+                  what={listOfNodes(applications).map((part, index) =>
+                    typeof part === "string" ? (
+                      <Fragment key={index}>{part}</Fragment>
+                    ) : (
+                      <code key={part.url} className="font-mono">
+                        {part.url}
+                      </code>
+                    ),
+                  )}
+                />
+              ),
+            }}
+          />
         </span>
         <Button
           variant="ghost"
           size="sm"
           className="h-7 px-2 text-xs"
-          title="Oublier la clé d'administration locale gardée dans ce navigateur : il faudra la coller de nouveau"
+          title={t("local.forgetHint")}
           onClick={() => {
             forgetLocalKey(projectId, environmentId);
             void refresh();
           }}
         >
-          Oublier la clé de ce navigateur
+          {t("local.forget")}
         </Button>
       </p>
       {unreachable && (
@@ -245,26 +250,42 @@ export function LocalLink({
           role="alert"
           className="flex flex-col gap-2 rounded-xl border border-status-waiting/40 bg-status-waiting/10 p-4"
         >
-          <p className="font-medium">Votre projet local ne répond pas</p>
+          <p className="font-medium">{t("local.silent")}</p>
           <p>
-            Rien ne répond sur{" "}
-            {applications.map((application, index) => (
-              <span key={application.url}>
-                {index > 0 && ", "}
-                <code className="font-mono">{new URL(application.url).host}</code>
-              </span>
-            ))}
-            . Lancez <code className="font-mono">pnpm dev</code>, puis Réessayer.
+            <Trans
+              t={t}
+              i18nKey="local.silentHint"
+              components={{
+                code: <code className="font-mono" />,
+                addresses: (
+                  <Shown
+                    what={listOfNodes(applications).map((part, index) =>
+                      typeof part === "string" ? (
+                        <Fragment key={index}>{part}</Fragment>
+                      ) : (
+                        <code key={part.url} className="font-mono">
+                          {new URL(part.url).host}
+                        </code>
+                      ),
+                    )}
+                  />
+                ),
+              }}
+            />
             {checkedAt && (
               <>
                 {" "}
-                Essayé <Time value={checkedAt} />.
+                <Trans
+                  t={t}
+                  i18nKey="local.tried"
+                  components={{ when: <Time value={checkedAt} /> }}
+                />
               </>
             )}
           </p>
           <div>
             <Button variant="outline" size="sm" onClick={onRetry}>
-              Réessayer
+              {t("common:actions.retry")}
             </Button>
           </div>
         </div>

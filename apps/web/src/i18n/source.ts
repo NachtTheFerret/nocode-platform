@@ -1,4 +1,5 @@
 import application from "../locales/en/application.json";
+import checks from "../locales/en/checks.json";
 import common from "../locales/en/common.json";
 import dashboard from "../locales/en/dashboard.json";
 import environments from "../locales/en/environments.json";
@@ -21,6 +22,7 @@ import workflows from "../locales/en/workflows.json";
 /** The English texts, by part: their keys are those TypeScript accepts (i18next.d.ts). */
 export const SOURCE_WORDS = {
   application,
+  checks,
   common,
   dashboard,
   environments,

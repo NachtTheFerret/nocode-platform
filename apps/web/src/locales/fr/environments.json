@@ -161,5 +161,70 @@
     "testing": "Test en cours…",
     "keyFirst": "La clé de l'environnement d'abord",
     "none": "Non déployée : l'outil n'a pas d'adresse pour elle dans {{where}}."
+  },
+  "dev": {
+    "status": {
+      "running": "en marche",
+      "restarting": "redémarre",
+      "stopped": "arrêtée"
+    },
+    "logs": {
+      "of": "Journaux de {{name}}",
+      "open": "Journaux",
+      "hint": "La fin de ce qu'elle a écrit dans Dev, les dernières lignes en bas.",
+      "hintStarted": "La fin de ce qu'elle a écrit dans Dev, les dernières lignes en bas. Elle a démarré <when/>.",
+      "none": "Elle n'a rien écrit."
+    },
+    "title": "Code déployé",
+    "redeploy": "Redéployer",
+    "loading": "Lecture de Dev…",
+    "stale": "Dev n'a pas pu être relu : il est montré tel qu'il était.",
+    "never": "· pas encore déployé",
+    "deployed": "· déployé <when/>",
+    "behind": "<code>{{branch}}</code> a avancé depuis : <code>{{commit}}</code> n'est pas encore déployé.",
+    "checksFailed": "Le commit <code>{{commit}}</code> que Dev fait tourner a échoué à ses vérifications.",
+    "checksFailedAt": "Le commit <code>{{commit}}</code> que Dev fait tourner a échoué à ses vérifications : {{step}}.",
+    "seeChecks": "Voir les vérifications",
+    "checksOf": "Vérifications de <code>{{commit}}</code>",
+    "deploying": "Déploiement en cours : {{step}}",
+    "succeeded": "Dernier déploiement réussi <when/>",
+    "failed": "Dernier déploiement en échec.",
+    "failedAt": "Dernier déploiement en échec : {{step}}.",
+    "codeBefore": "Dev fait tourner le code d'avant.",
+    "details": "Voir le détail",
+    "deployOf": "Déploiement de <code>{{branch}}</code>",
+    "noApi": "Le projet n'a pas encore d'API à faire tourner.",
+    "restarts_one": "· relancée {{count, number}} fois",
+    "restarts_many": "· relancée {{count, number}} fois",
+    "restarts_other": "· relancée {{count, number}} fois",
+    "started": "· démarrée <when/>"
+  },
+  "local": {
+    "keyInvalid": "La clé ADMIN_API_KEY du .env d'une application : 32 caractères au moins, sans espace",
+    "notKept": "Ce navigateur ne garde rien : autorisez le stockage de ce site, puis recommencez.",
+    "title": "Relier votre projet local",
+    "hint": "Local, c'est le projet qui tourne sur votre machine. Ce navigateur le lit directement sur <code>localhost</code> : ses données ne passent pas par le serveur de l'outil.",
+    "steps": {
+      "getAndStart": "1. Mettez le projet sur votre machine, puis lancez-le",
+      "start": "1. Lancez votre projet sur votre machine",
+      "allow": "2. Autorisez ce site à lire votre machine",
+      "key": "3. Collez la clé d'administration locale"
+    },
+    "withoutRemote": "Son code n'est que sur le serveur d'exécution de l'outil : votre machine ne peut pas l'avoir tel quel. Téléchargez-le, ou reliez-le à un dépôt distant (GitHub, GitLab…) et clonez ce dépôt sur votre machine. Puis, dans son dossier :",
+    "download": "Télécharger le code de {{branch}} (.zip)",
+    "linkRemote": "Relier un dépôt distant",
+    "archiveHint": "L'archive contient le code commité de {{branch}}, sans les changements pas encore commités.",
+    "onPort": "{{name}} sur le port {{port}}",
+    "allowHint": "Votre navigateur vous demandera une fois l'accès au réseau local : acceptez-le.",
+    "link": "Relier",
+    "keyHint": "<code>ADMIN_API_KEY</code>, dans le <code>.env</code> de vos applications. Elle reste dans ce navigateur : le serveur de l'outil ne la voit jamais.",
+    "yours": "Votre projet local",
+    "readAtHint": "Local est lu par ce navigateur sur {{addresses}}",
+    "readAt": "Sur votre machine · lu par ce navigateur sur <addresses/>",
+    "forgetHint": "Oublier la clé d'administration locale gardée dans ce navigateur : il faudra la coller de nouveau",
+    "forget": "Oublier la clé de ce navigateur",
+    "silent": "Votre projet local ne répond pas",
+    "silentHint": "Rien ne répond sur <addresses/>. Lancez <code>pnpm dev</code>, puis Réessayer.",
+    "tried": "Essayé <when/>."
   }
 }

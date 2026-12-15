@@ -13,6 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   getListDraftsQueryKey,
@@ -38,36 +39,57 @@ import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
+import { wordsOf } from "#src/i18n/words";
 import { withoutAnsi } from "#src/lib/ansi";
 import { overviewLink } from "#src/lib/links";
 import { withValueForRows } from "#src/lib/migration-values";
 import { cn } from "#src/lib/utils";
 
-export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
-  checkout: "Récupération du code",
-  install: "Installation (pnpm install)",
-  checks: "Vérifications (types, lint)",
-  build: "Construction",
-  database: "Base et Valkey",
-  migrate: "Migrations de la base",
-  start: "Démarrage des applications",
-  generate: "Migrations (drizzle-kit)",
-  commit: "Commit des migrations",
-};
+export const STEP_NAMES = wordsOf<Job["steps"][number]["name"]>(
+  ["checkout", "install", "checks", "build", "database", "migrate", "start", "generate", "commit"],
+  (step) => i18n.t(`checks:steps.${step}`),
+);
 
-const STEP_STATES: Record<Job["steps"][number]["status"], string> = {
-  pending: "à venir",
-  running: "en cours",
-  passed: "réussie",
-  failed: "en échec",
-  skipped: "sautée",
-};
+const STEP_STATES = wordsOf<Job["steps"][number]["status"]>(
+  ["pending", "running", "passed", "failed", "skipped"],
+  (state) => i18n.t(`checks:states.${state}`),
+);
 
 /** A number of drafts, as a sentence counts them. */
-const draftCount = (count: number) => (count === 1 ? "1 brouillon" : `${count} brouillons`);
+const draftCount = (count: number) => i18n.t("checks:drafts", { count });
 
-/** What a job checked besides its commit: its drafts, said after its state. */
-const withDrafts = (job: Job) => (job.drafts ? ` avec ${draftCount(job.drafts.count)}` : "");
+/** What the checks are at, with the drafts they took besides their commit. */
+const runningText = (job: Job) =>
+  job.drafts
+    ? i18n.t("checks:running.withDrafts", {
+        drafts: draftCount(job.drafts.count),
+        step: stepAt(job),
+      })
+    : i18n.t("checks:running.alone", { step: stepAt(job) });
+
+const passedText = (job: Job) =>
+  job.drafts
+    ? i18n.t("checks:passed.withDrafts", { drafts: draftCount(job.drafts.count) })
+    : i18n.t("checks:passed.alone");
+
+/** That the checks failed, and the step that did when one is known. */
+function failedText(job: Job) {
+  const step = failedStepOf(job);
+  const drafts = job.drafts && draftCount(job.drafts.count);
+  if (step === undefined) {
+    return drafts ? i18n.t("checks:failed.withDrafts", { drafts }) : i18n.t("checks:failed.alone");
+  }
+  return drafts
+    ? i18n.t("checks:failed.withDraftsAt", { drafts, step })
+    : i18n.t("checks:failed.aloneAt", { step });
+}
+
+/** The step a job failed at, as a sentence ends with it. */
+function failedStepOf(job: Job) {
+  const failed = job.steps.find((step) => step.status === "failed");
+  return failed && STEP_NAMES[failed.name].toLowerCase();
+}
 
 /** A job that has not ended yet: its page reads it again. */
 export const running = (job: Job | null | undefined) =>
@@ -88,6 +110,7 @@ export function JobDialog({
   /** What takes the focus once it closes, when what opened it is gone. */
   finalFocus?: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation(["checks", "common"]);
   return (
     <DialogShell
       open={open}
@@ -98,28 +121,46 @@ export function JobDialog({
       <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
       <Dialog.Description className="text-sm text-muted-foreground">
         {job.commit ? (
-          <>
-            Commit <code className="font-mono">{job.commit.slice(0, 7)}</code>
-            {withDrafts(job)}, lancé <Time value={job.createdAt} />.
-          </>
+          <Trans
+            t={t}
+            i18nKey={job.drafts ? "job.startedWithDrafts" : "job.started"}
+            values={{
+              commit: job.commit.slice(0, 7),
+              drafts: job.drafts && draftCount(job.drafts.count),
+            }}
+            components={{
+              code: <code className="font-mono" />,
+              when: <Time value={job.createdAt} />,
+            }}
+          />
         ) : (
-          "En attente du serveur d'exécution."
+          t("job.waiting")
         )}
       </Dialog.Description>
       <ol className="flex min-h-0 flex-col gap-3 overflow-auto">
         {job.steps.map((step) => (
           <li key={step.name} className="flex flex-col gap-1">
             <span className="text-sm">
-              <span className="font-medium">{STEP_NAMES[step.name]}</span> :{" "}
-              <span
-                className={cn(
-                  step.status === "failed" && "text-destructive",
-                  step.status === "passed" && "text-status-completed",
-                )}
-              >
-                {STEP_STATES[step.status]}
-              </span>
-              {step.exitCode !== null && step.exitCode !== 0 && ` (code ${step.exitCode})`}
+              <Trans
+                t={t}
+                i18nKey={step.exitCode ? "job.stepWithCode" : "job.step"}
+                values={{
+                  step: STEP_NAMES[step.name],
+                  state: STEP_STATES[step.status],
+                  code: String(step.exitCode),
+                }}
+                components={{
+                  name: <span className="font-medium" />,
+                  state: (
+                    <span
+                      className={cn(
+                        step.status === "failed" && "text-destructive",
+                        step.status === "passed" && "text-status-completed",
+                      )}
+                    />
+                  ),
+                }}
+              />
             </span>
             {step.output !== "" && (
               <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap">
@@ -130,7 +171,7 @@ export function JobDialog({
         ))}
       </ol>
       <div className="flex justify-end">
-        <Dialog.Close render={<Button variant="ghost" />}>Fermer</Dialog.Close>
+        <Dialog.Close render={<Button variant="ghost" />}>{t("common:actions.close")}</Dialog.Close>
       </div>
     </DialogShell>
   );
@@ -199,6 +240,7 @@ const stepAt = (job: Job) =>
  * and its steps with what they wrote in a dialog.
  */
 export function ChecksStatus({ projectId, branch }: { projectId: string; branch: string }) {
+  const { t } = useTranslation(["checks", "common"]);
   const queryClient = useQueryClient();
   const jobs = useListJobs(
     projectId,
@@ -223,8 +265,8 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
     now === undefined
       ? undefined
       : now.length === 0
-        ? "le commit seul"
-        : `le commit et ${draftCount(now.length)}`;
+        ? t("takes.commit")
+        : t("takes.drafts", { drafts: draftCount(now.length) });
   const savedAt = Math.max(0, ...(now ?? []).map((draft) => Date.parse(draft.updatedAt)));
   const changed =
     latest?.drafts === undefined
@@ -236,13 +278,13 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
       ? undefined
       : latest === undefined
         ? now?.length
-          ? `« Vérifier » prend ${takes}.`
+          ? t("hint.first", { takes })
           : undefined
         : !changed
           ? undefined
           : latest.drafts === undefined
-            ? `Ce résultat est celui du commit seul : « Relancer » prend ${takes}.`
-            : `Les brouillons ont changé depuis : « Relancer » prend ${takes}.`;
+            ? t("hint.commitOnly", { takes })
+            : t("hint.changed", { takes });
 
   const run = async () => {
     setFailure(undefined);
@@ -259,7 +301,6 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
     }
   };
 
-  const failedStep = latest?.steps.find((step) => step.status === "failed");
   // The jobs first: a later read that fails keeps them. Without them, reading or failed is not
   // « none ».
   const badge: { tone: Tone; icon: ReactNode; word?: string; message: string } =
@@ -268,45 +309,48 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
         ? {
             tone: "neutral",
             icon: <LoaderCircle aria-hidden className="animate-spin" />,
-            message: "Lecture des vérifications…",
+            message: t("loading"),
           }
         : {
             tone: "warning",
             icon: <TriangleAlert aria-hidden />,
-            word: "Vérifications illisibles",
-            message: `Vérifications illisibles : ${repositoryRefusal(jobs.error)}`,
+            word: t("unreadable"),
+            message: t("common:labelled", {
+              label: t("unreadable"),
+              text: repositoryRefusal(jobs.error),
+            }),
           }
       : latest === undefined
         ? {
             tone: "neutral",
             icon: <ListChecks aria-hidden />,
-            word: "Non vérifiée",
-            message: "Non vérifiée : aucune vérification sur cette branche.",
+            word: t("unchecked.word"),
+            message: t("unchecked.message"),
           }
         : running(latest)
           ? {
               tone: "neutral",
               icon: <LoaderCircle aria-hidden className="animate-spin" />,
-              word: "Vérifications en cours",
-              message: `Vérifications en cours${withDrafts(latest)} : ${stepAt(latest)}`,
+              word: t("running.word"),
+              message: runningText(latest),
             }
           : latest.status === "passed"
             ? {
                 tone: "ok",
                 icon: <ListChecks aria-hidden />,
-                message: `Vérifications réussies${withDrafts(latest)}`,
+                message: passedText(latest),
               }
             : {
                 tone: "danger",
                 icon: <CircleX aria-hidden />,
-                word: "Vérifications en échec",
-                message: `Vérifications en échec${withDrafts(latest)}${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+                word: t("failed.alone"),
+                message: failedText(latest),
               };
   return (
     <>
       <JobBadge
         {...badge}
-        label={`Vérifications de la branche ${branch}`}
+        label={t("ofBranch", { branch })}
         open={shown}
         onOpenChange={setShown}
         trigger={trigger}
@@ -314,11 +358,11 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
       >
         {jobs.data === undefined ? (
           jobs.isPending ? (
-            <Loading>Lecture des vérifications…</Loading>
+            <Loading>{t("loading")}</Loading>
           ) : (
             <>
               <p className="text-destructive">
-                Les vérifications n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
+                {t("loadFailed")} {repositoryRefusal(jobs.error)}
               </p>
               <div className="flex gap-1">
                 <Button
@@ -327,7 +371,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
                   className="h-6 px-1.5 text-xs"
                   onClick={() => void jobs.refetch()}
                 >
-                  <RefreshCw aria-hidden /> Réessayer
+                  <RefreshCw aria-hidden /> {t("common:actions.retry")}
                 </Button>
               </div>
             </>
@@ -336,33 +380,26 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
           <>
             <div className="flex items-center gap-1.5">
               {latest === undefined ? (
-                <span className="text-muted-foreground">
-                  Aucune vérification sur cette branche.
-                </span>
+                <span className="text-muted-foreground">{t("none")}</span>
               ) : running(latest) ? (
                 <>
                   <LoaderCircle
                     aria-hidden
                     className="size-3.5 animate-spin text-muted-foreground"
                   />
-                  <span>
-                    Vérifications en cours{withDrafts(latest)} : {stepAt(latest)}
-                  </span>
+                  <span>{runningText(latest)}</span>
                 </>
               ) : latest.status === "passed" ? (
                 <>
                   <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
                   <span>
-                    Vérifications réussies{withDrafts(latest)} <Time value={latest.endedAt} />
+                    {passedText(latest)} <Time value={latest.endedAt} />
                   </span>
                 </>
               ) : (
                 <>
                   <CircleX aria-hidden className="size-3.5 text-destructive" />
-                  <span>
-                    Vérifications en échec{withDrafts(latest)}
-                    {failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}
-                  </span>
+                  <span>{failedText(latest)}</span>
                 </>
               )}
             </div>
@@ -378,7 +415,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
                     setOpen(true);
                   }}
                 >
-                  Voir le détail
+                  {t("details")}
                 </Button>
               )}
               <Button
@@ -388,7 +425,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
                 disabled={starting || running(latest)}
                 onClick={() => void run()}
               >
-                <Play aria-hidden /> {latest === undefined ? "Vérifier" : "Relancer"}
+                <Play aria-hidden /> {latest === undefined ? t("check") : t("runAgain")}
               </Button>
             </div>
             {failure !== undefined && <p className="text-destructive">{failure}</p>}
@@ -398,7 +435,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
       {/* Said as it runs, the popover closed too, as the line in the explorer said it. */}
       {latest !== undefined && running(latest) && (
         <span role="status" className="sr-only">
-          Vérifications en cours{withDrafts(latest)} : {stepAt(latest)}
+          {runningText(latest)}
         </span>
       )}
       {latest !== undefined && (
@@ -408,9 +445,12 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
           onOpenChange={setOpen}
           finalFocus={trigger}
           title={
-            <>
-              Vérifications de <code className="font-mono">{branch}</code>
-            </>
+            <Trans
+              t={t}
+              i18nKey="ofCode"
+              values={{ branch }}
+              components={{ code: <code className="font-mono" /> }}
+            />
           }
         />
       )}
@@ -430,6 +470,7 @@ export function DevStatus({
   project: Pick<Project, "id" | "slug">;
   environment: Pick<Project["environments"][number], "id" | "slug" | "name">;
 }) {
+  const { t } = useTranslation(["checks", "common"]);
   const dev = useReadDev(project.id, environment.id, {
     query: {
       refetchInterval: (query) => (running(query.state.data?.job) ? 2000 : 15_000),
@@ -441,10 +482,12 @@ export function DevStatus({
   const job = dev.data?.job ?? undefined;
   // A read that fails says nothing here: the home of the editor and the page of Dev say it.
   if (job === undefined || job.status === "passed") return null;
-  const failedStep = job.steps.find((step) => step.status === "failed");
-  const message = running(job)
-    ? `Déploiement de ${environment.name} en cours : ${stepAt(job)}`
-    : `Déploiement de ${environment.name} en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`;
+  const failedAt = failedStepOf(job);
+  const word = running(job)
+    ? t("deploy.running", { environment: environment.name })
+    : t("deploy.failed", { environment: environment.name });
+  const at = running(job) ? stepAt(job) : failedAt;
+  const message = at === undefined ? word : t("common:labelled", { label: word, text: at });
   return (
     <>
       <JobBadge
@@ -456,13 +499,9 @@ export function DevStatus({
             <CircleX aria-hidden />
           )
         }
-        word={
-          running(job)
-            ? `Déploiement de ${environment.name} en cours`
-            : `Déploiement de ${environment.name} en échec`
-        }
+        word={word}
         message={message}
-        label={`Déploiement de ${environment.name}`}
+        label={t("deploy.of", { environment: environment.name })}
         open={shown}
         onOpenChange={setShown}
         trigger={trigger}
@@ -472,7 +511,7 @@ export function DevStatus({
           {message}.
           {!running(job) &&
             dev.data?.commit != null &&
-            ` ${environment.name} fait tourner le code d'avant.`}
+            ` ${t("deploy.codeBefore", { environment: environment.name })}`}
         </p>
         <div className="flex items-center gap-1">
           <Button
@@ -484,13 +523,13 @@ export function DevStatus({
               setOpen(true);
             }}
           >
-            Voir le détail
+            {t("details")}
           </Button>
           <Link
             {...overviewLink({ project: project.slug, environment: environment.slug })}
             className={cn("px-1.5", textLink)}
           >
-            Ouvrir {environment.name}
+            {t("open", { name: environment.name })}
           </Link>
         </div>
       </JobBadge>
@@ -500,9 +539,12 @@ export function DevStatus({
         onOpenChange={setOpen}
         finalFocus={trigger}
         title={
-          <>
-            Déploiement de <code className="font-mono">{job.branch}</code>
-          </>
+          <Trans
+            t={t}
+            i18nKey="deploy.ofCode"
+            values={{ branch: job.branch }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         }
       />
     </>
@@ -510,28 +552,33 @@ export function DevStatus({
 }
 
 /** The things of a schema drizzle-kit names, as a sentence names them. */
-const SCHEMA_THINGS: Record<string, string> = {
-  table: "la table",
-  column: "la colonne",
-  default: "la valeur par défaut de",
-  enum: "l'enum",
-  view: "la vue",
-  index: "l'index",
-  sequence: "la séquence",
-  schema: "le schéma",
-  role: "le rôle",
-  policy: "la politique",
-  check: "la contrainte",
-  unique: "la contrainte d'unicité",
-  primary_key: "la clé primaire",
-  "foreign key": "la clé étrangère",
-};
+const SCHEMA_THINGS = [
+  "table",
+  "column",
+  "default",
+  "enum",
+  "view",
+  "index",
+  "sequence",
+  "schema",
+  "role",
+  "policy",
+  "check",
+  "unique",
+  "primary_key",
+  "foreign key",
+] as const;
+
+/** « la colonne orders.total », or the kind as drizzle-kit writes it when it is not one of these. */
+function thingNamed(kind: string, name: string) {
+  const known = SCHEMA_THINGS.find((thing) => thing === kind);
+  return known === undefined ? `${kind} ${name}` : i18n.t(`checks:things.${known}`, { name });
+}
 
 /** A thing of the schema as a sentence names it: its table and its name, the schema if not public. */
 const schemaName = (entity: string[]) => entity.join(".").replace(/^public\./, "");
 
-const thingOf = (kind: string, entity: string[]) =>
-  `${SCHEMA_THINGS[kind] ?? kind} ${schemaName(entity)}`;
+const thingOf = (kind: string, entity: string[]) => thingNamed(kind, schemaName(entity));
 
 type MigrationQuestion = NonNullable<Job["questions"]>[number];
 type MigrationHint = NonNullable<Job["hints"]>[number];
@@ -554,6 +601,7 @@ function MigrationAnswers({
   branch: string;
   job: Job;
 }) {
+  const { t } = useTranslation("checks");
   const questions = job.questions ?? [];
   const queryClient = useQueryClient();
   const id = useId();
@@ -576,7 +624,7 @@ function MigrationAnswers({
     event.preventDefault();
     setFailure(undefined);
     if (!answered) {
-      setFailure("Choisissez pour chacun : renommage ou ajout.");
+      setFailure(t("answers.missing"));
       return;
     }
     const hints: MigrationHint[] = [
@@ -598,7 +646,7 @@ function MigrationAnswers({
       // Its job, and the checks that follow it.
       await queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
     } catch (error) {
-      setFailure(`Rien n'est lancé : ${repositoryRefusal(error)}`);
+      setFailure(t("answers.notStarted", { why: repositoryRefusal(error) }));
     } finally {
       setSending(false);
     }
@@ -607,14 +655,11 @@ function MigrationAnswers({
   return (
     <form
       noValidate
-      aria-label="Renommages de la migration"
+      aria-label={t("answers.label")}
       onSubmit={(event) => void submit(event)}
       className="flex flex-col gap-2"
     >
-      <p className="text-muted-foreground">
-        drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts :
-        dites-le pour chacun.
-      </p>
+      <p className="text-muted-foreground">{t("answers.hint")}</p>
       {questions.map((question: MigrationQuestion, index) => (
         <div key={JSON.stringify(question.entity)} className="flex flex-col gap-1">
           <label htmlFor={`${id}-${index}`}>{thingOf(question.kind, question.entity)}</label>
@@ -628,7 +673,7 @@ function MigrationAnswers({
             }}
           >
             <option value="" disabled>
-              Choisir…
+              {t("answers.choose")}
             </option>
             {question.from.map((entity) => {
               const value = JSON.stringify(entity);
@@ -638,17 +683,19 @@ function MigrationAnswers({
                   value={value}
                   disabled={taken.has(value) && answers[index] !== value}
                 >
-                  Renommage de {question.kind === "column" ? entity.at(-1) : schemaName(entity)}
+                  {t("answers.rename", {
+                    name: question.kind === "column" ? entity.at(-1) : schemaName(entity),
+                  })}
                 </option>
               );
             })}
-            <option value={NEW}>Ajout</option>
+            <option value={NEW}>{t("answers.add")}</option>
           </Select>
         </div>
       ))}
       {answered && dropped.length > 0 && (
         <p role="note" className="text-muted-foreground">
-          À supprimer, données comprises : {dropped.join(", ")}.
+          {t("answers.dropped", { things: dropped.join(", ") })}
         </p>
       )}
       {failure !== undefined && (
@@ -658,7 +705,7 @@ function MigrationAnswers({
       )}
       <div>
         <Button type="submit" size="sm" className="h-7 text-xs" disabled={sending}>
-          {sending ? "Lancement…" : "Écrire la migration"}
+          {sending ? t("answers.starting") : t("answers.write")}
         </Button>
       </div>
     </form>
@@ -677,7 +724,7 @@ export function migrationRefusal(job: Job) {
     return undefined;
   }
   return [...generate.output.matchAll(/Rename or create\s+\S+\s+(.+?)\s{2,}(\S+)/g)].map(
-    ([, kind, entity]) => `${SCHEMA_THINGS[kind!] ?? kind} ${entity!.replace(/^public\./, "")}`,
+    ([, kind, entity]) => thingNamed(kind!, schemaName([entity!])),
   );
 }
 
@@ -692,18 +739,14 @@ export const WARNING_TEXT: Record<
   MigrationWarning["kind"],
   (table: string, constraint?: string) => string
 > = {
-  not_null_without_default: (table) =>
-    `ajoutée obligatoire, sans valeur par défaut : la migration échoue si « ${table} » a des lignes`,
-  set_not_null: (table) =>
-    `rendue obligatoire : la migration échoue si une ligne de « ${table} » n'en a pas`,
-  type_change: () => "type changé : la migration échoue si une valeur ne se convertit pas",
-  drop_column: () => "supprimée, avec ses valeurs",
-  drop_table: () => "supprimée, avec ses lignes",
+  not_null_without_default: (table) => i18n.t("checks:warnings.notNullWithoutDefault", { table }),
+  set_not_null: (table) => i18n.t("checks:warnings.setNotNull", { table }),
+  type_change: () => i18n.t("checks:warnings.typeChange"),
+  drop_column: () => i18n.t("checks:warnings.dropColumn"),
+  drop_table: () => i18n.t("checks:warnings.dropTable"),
   // A constraint of a column, written from its popover (J23).
-  add_check: (table, constraint) =>
-    `règle « ${constraint} » ajoutée : la migration échoue si une ligne de « ${table} » ne la respecte pas`,
-  add_unique: (table) =>
-    `rendue sans doublon : la migration échoue si deux lignes de « ${table} » ont la même valeur`,
+  add_check: (table, constraint) => i18n.t("checks:warnings.addCheck", { table, constraint }),
+  add_unique: (table) => i18n.t("checks:warnings.addUnique", { table }),
 };
 
 /**
@@ -722,6 +765,7 @@ function RowsValue({
   warning: MigrationWarning & { column: string };
   onOpen?: (path: string) => void;
 }) {
+  const { t } = useTranslation("checks");
   const queryClient = useQueryClient();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -750,9 +794,7 @@ function RowsValue({
           ? undefined
           : withValueForRows(content, warning.table, warning.column, value);
       if (written === undefined) {
-        setFailure(
-          "La migration n'a plus cette instruction telle que drizzle-kit l'écrit : corrigez-la dans l'éditeur.",
-        );
+        setFailure(t("rows.statementGone"));
         return;
       }
       const saved = await saveDraft(projectId, {
@@ -781,17 +823,22 @@ function RowsValue({
         variant="ghost"
         size="sm"
         className="h-6 self-start px-1.5 text-xs"
-        aria-label={`Donner une valeur aux lignes existantes de ${name}`}
+        aria-label={t("rows.giveTo", { name })}
         onClick={() => setOpen(true)}
       >
-        Donner une valeur aux lignes existantes
+        {t("rows.give")}
       </Button>
     );
   }
   return (
     <form className="flex flex-col gap-1" onSubmit={(event) => void write(event)}>
       <label htmlFor={id}>
-        Valeur des lignes existantes de <code className="font-mono">{name}</code>
+        <Trans
+          t={t}
+          i18nKey="rows.value"
+          values={{ name }}
+          components={{ code: <code className="font-mono" /> }}
+        />
       </label>
       <div className="flex gap-1">
         <Input
@@ -802,13 +849,10 @@ function RowsValue({
           onChange={(event) => setValue(event.target.value)}
         />
         <Button type="submit" size="sm" className="h-7 text-xs" disabled={value === "" || writing}>
-          Écrire dans la migration
+          {t("rows.write")}
         </Button>
       </div>
-      <p className="text-muted-foreground">
-        Postgres la convertit au type de la colonne : un nombre, un jour (2026-12-14), true, une
-        valeur de l'enum. La migration devient un brouillon, à commiter.
-      </p>
+      <p className="text-muted-foreground">{t("rows.hint")}</p>
       {failure !== undefined && <p className="text-destructive">{failure}</p>}
     </form>
   );
@@ -829,10 +873,11 @@ function MigrationWarnings({
   warnings: MigrationWarning[];
   onOpen?: (path: string) => void;
 }) {
+  const { t } = useTranslation(["checks", "common"]);
   const paths = [...new Set(warnings.map((warning) => warning.path))];
   return (
     <div className="flex flex-col gap-1">
-      <p>Ce qu'elle peut faire aux lignes déjà là :</p>
+      <p>{t("warnings.title")}</p>
       <ul className="flex list-disc flex-col gap-0.5 pl-4 text-muted-foreground">
         {warnings.map((warning) => (
           <li
@@ -840,8 +885,10 @@ function MigrationWarnings({
           >
             <code className="font-mono text-foreground">
               {warning.column === undefined ? warning.table : `${warning.table}.${warning.column}`}
-            </code>{" "}
-            : {WARNING_TEXT[warning.kind](warning.table, warning.constraint)}
+            </code>
+            {t("common:afterLabel", {
+              text: WARNING_TEXT[warning.kind](warning.table, warning.constraint),
+            })}
             {warning.kind === "not_null_without_default" && warning.column !== undefined && (
               <RowsValue
                 projectId={projectId}
@@ -865,8 +912,8 @@ function MigrationWarnings({
             >
               {/* The folder names it when the commit wrote more than one. */}
               {paths.length === 1
-                ? "Ouvrir la migration"
-                : `Ouvrir ${path.split("/").at(-2) ?? path}`}
+                ? t("migration.open")
+                : t("open", { name: path.split("/").at(-2) ?? path })}
             </Button>
           </div>
         ))}
@@ -891,6 +938,7 @@ export function MigrationsStatus({
   /** Opens a file of the branch in the editor: the migration a warning is about. */
   onOpen?: (path: string) => void;
 }) {
+  const { t } = useTranslation("checks");
   const jobs = useListJobs(
     projectId,
     { branch, kind: "migrations" },
@@ -926,7 +974,9 @@ export function MigrationsStatus({
       setStarting(false);
     }
   };
-  const failedStep = latest.steps.find((step) => step.status === "failed");
+  const failedAt = failedStepOf(latest);
+  const failedMessage =
+    failedAt === undefined ? t("migration.failed") : t("migration.failedAt", { step: failedAt });
   const commit = /^Commit ([0-9a-f]{7,40})/m.exec(
     latest.steps.find((step) => step.name === "commit")?.output ?? "",
   )?.[1];
@@ -935,15 +985,18 @@ export function MigrationsStatus({
     ? {
         tone: "neutral",
         icon: <LoaderCircle aria-hidden className="animate-spin" />,
-        word: "Migration en cours",
-        message: `Migration en cours : ${stepAt(latest)}`,
+        word: t("migration.running"),
+        message: t("migration.runningAt", { step: stepAt(latest) }),
       }
     : latest.status === "passed" && warnings.length > 0
       ? {
           tone: "warning",
           icon: <TriangleAlert aria-hidden />,
-          word: "Migration à vérifier",
-          message: `Migration de la base commitée${commit === undefined ? "" : ` : ${commit.slice(0, 7)}`}, à vérifier`,
+          word: t("migration.toCheck"),
+          message:
+            commit === undefined
+              ? t("migration.committedToCheck")
+              : t("migration.committedAsToCheck", { commit: commit.slice(0, 7) }),
         }
       : latest.status === "passed"
         ? {
@@ -951,27 +1004,27 @@ export function MigrationsStatus({
             icon: <Database aria-hidden />,
             message:
               commit === undefined
-                ? "Base à jour : aucune migration à écrire"
-                : `Migration de la base commitée : ${commit.slice(0, 7)}`,
+                ? t("migration.upToDate")
+                : t("migration.committedAs", { commit: commit.slice(0, 7) }),
           }
         : refused
           ? {
               tone: "warning",
               icon: <TriangleAlert aria-hidden />,
-              word: "Migration refusée",
-              message: "Migration refusée : renommages ou ajouts à préciser",
+              word: t("migration.refused"),
+              message: t("migration.refusedHint"),
             }
           : {
               tone: "danger",
               icon: <CircleX aria-hidden />,
-              word: "Migration en échec",
-              message: `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+              word: t("migration.failed"),
+              message: failedMessage,
             };
   return (
     <>
       <JobBadge
         {...badge}
-        label={`Migration de la branche ${branch}`}
+        label={t("migration.ofBranch", { branch })}
         open={shown}
         onOpenChange={setShown}
         trigger={trigger}
@@ -981,7 +1034,7 @@ export function MigrationsStatus({
           {running(latest) ? (
             <>
               <LoaderCircle aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
-              <span>Migration de la base en cours : {stepAt(latest)}</span>
+              <span>{t("migration.databaseRunningAt", { step: stepAt(latest) })}</span>
             </>
           ) : latest.status === "passed" ? (
             <>
@@ -992,12 +1045,14 @@ export function MigrationsStatus({
               )}
               <span>
                 {commit === undefined ? (
-                  "Base à jour : aucune migration à écrire"
+                  t("migration.upToDate")
                 ) : (
-                  <>
-                    Migration de la base commitée :{" "}
-                    <code className="font-mono">{commit.slice(0, 7)}</code>
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="migration.committedCode"
+                    values={{ commit: commit.slice(0, 7) }}
+                    components={{ code: <code className="font-mono" /> }}
+                  />
                 )}{" "}
                 <Time value={latest.endedAt} />
               </span>
@@ -1010,11 +1065,7 @@ export function MigrationsStatus({
               ) : (
                 <CircleX aria-hidden className="size-3.5 text-destructive" />
               )}
-              <span>
-                {refused
-                  ? "Migration refusée"
-                  : `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`}
-              </span>
+              <span>{refused ? t("migration.refused") : failedMessage}</span>
             </>
           )}
         </div>
@@ -1036,10 +1087,12 @@ export function MigrationsStatus({
             <MigrationAnswers key={latest.id} projectId={projectId} branch={branch} job={latest} />
           ) : (
             <p className="text-muted-foreground">
-              drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
-              {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur
-              votre poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>),
-              puis commitez-la.
+              <Trans
+                t={t}
+                i18nKey={refused.length > 0 ? "migration.writeThese" : "migration.write"}
+                values={{ things: refused.join(", ") }}
+                components={{ code: <code className="font-mono" /> }}
+              />
             </p>
           ))}
         <div className="flex gap-1">
@@ -1047,24 +1100,24 @@ export function MigrationsStatus({
             variant="ghost"
             size="sm"
             className="h-6 px-1.5 text-xs"
-            aria-label="Voir le détail de la migration"
+            aria-label={t("migration.details")}
             onClick={() => {
               setShown(false);
               setOpen(true);
             }}
           >
-            Voir le détail
+            {t("details")}
           </Button>
           {latest.status === "failed" && questions.length === 0 && (
             <Button
               variant="ghost"
               size="sm"
               className="h-6 px-1.5 text-xs"
-              aria-label="Relancer la migration"
+              aria-label={t("migration.runAgain")}
               disabled={starting}
               onClick={() => void runAgain()}
             >
-              <Play aria-hidden /> Relancer
+              <Play aria-hidden /> {t("runAgain")}
             </Button>
           )}
         </div>
@@ -1073,7 +1126,7 @@ export function MigrationsStatus({
       {/* Said as it runs, the popover closed too, as the line in the explorer said it. */}
       {running(latest) && (
         <span role="status" className="sr-only">
-          Migration de la base en cours : {stepAt(latest)}
+          {t("migration.databaseRunningAt", { step: stepAt(latest) })}
         </span>
       )}
       <JobDialog
@@ -1082,9 +1135,12 @@ export function MigrationsStatus({
         onOpenChange={setOpen}
         finalFocus={trigger}
         title={
-          <>
-            Migration de la base sur <code className="font-mono">{branch}</code>
-          </>
+          <Trans
+            t={t}
+            i18nKey="migration.onBranch"
+            values={{ branch }}
+            components={{ code: <code className="font-mono" /> }}
+          />
         }
       />
     </>

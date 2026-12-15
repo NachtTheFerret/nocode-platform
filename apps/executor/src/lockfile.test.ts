@@ -290,15 +290,51 @@ describe("the lockfile of a project", { timeout: 60_000 }, () => {
     expect(await headOf(id)).toBe(changed);
   });
 
-  it("gives none to a project that has none: its installs resolve by themselves", async () => {
-    const { "pnpm-lock.yaml": _, ...files } = MONOREPO;
-    const { id, head } = await project(files);
+  // As the tool makes a project: the install of its first checks left a lockfile in their folder,
+  // which git does not have. The job committed that one, behind the manifests (test of 2026-12-15,
+  // M2).
+  describe("of a project git has none of", () => {
+    const { "pnpm-lock.yaml": _, ...WITHOUT } = MONOREPO;
 
-    const written = await lockfile(id);
+    it("writes its first one, with the application added (M2)", async () => {
+      const { id, head } = await project(WITHOUT);
+      expect((await run(id, { kind: "checks" })).job.status).toBe("passed");
+      const added = await commit(id, head, APPLICATION);
 
-    expect(written.job.status).toBe("passed");
-    expect(written.step("lock").output).toBe("The project has no pnpm-lock.yaml\n");
-    expect(await headOf(id)).toBe(head);
+      const written = await lockfile(id);
+
+      expect(written.job).toMatchObject({ status: "passed", commit: added });
+      expect(written.step("commit").output).toMatch(/^pnpm-lock\.yaml\nCommit [0-9a-f]{40}\n$/);
+      const text = await read(id, "pnpm-lock.yaml");
+      expect(text).toContain("apps/livraison:");
+      expect(text).toContain("marque@1.2.0:");
+      expect((await run(id, { kind: "checks" })).job).toMatchObject({
+        status: "passed",
+        commit: await headOf(id),
+      });
+    });
+
+    it("installs it whatever the install before left, for a commit made elsewhere (M2)", async () => {
+      const { id, head } = await project(WITHOUT);
+      expect((await run(id, { kind: "checks" })).job.status).toBe("passed");
+      await commit(id, head, APPLICATION);
+
+      const checked = await run(id, { kind: "checks" });
+
+      expect(checked.step("install").output).not.toContain("ERR_PNPM");
+      expect(checked.job.status).toBe("passed");
+    });
+
+    it("gives none to a project that keeps it out of git", async () => {
+      const { id } = await project({ ...WITHOUT, ".gitignore": "node_modules\npnpm-lock.yaml\n" });
+      const head = await headOf(id);
+
+      const written = await lockfile(id);
+
+      expect(written.job.status).toBe("passed");
+      expect(written.step("commit").output).toBe("The project has no pnpm-lock.yaml\n");
+      expect(await headOf(id)).toBe(head);
+    });
   });
 
   it("says why a package does not resolve, and leaves the branch where it was", async () => {

@@ -352,6 +352,8 @@
       "inDev": "What this commit does to the data of Dev:",
       "later": "What the migration of this commit will do to the data, once applied:",
       "agree": "I understand: this data will be erased from Dev as soon as this is committed.",
+      "agreeAltered": "I understand: these values will be changed for good in Dev as soon as this is committed.",
+      "agreeBoth": "I understand: this data will be erased or changed for good in Dev as soon as this is committed.",
       "agreeFirst": "Check this box to confirm, or discard the change of the table.",
       "dropTable": {
         "said": "The table <code>{{name}}</code> is dropped, with its rows.",
@@ -386,6 +388,39 @@
         "said": "<code>{{name}}</code> changes type: the migration fails if a value does not convert.",
         "counted_one": "<code>{{name}}</code> changes type: {{count, number}} row of Dev has a value, and the migration fails if it does not convert.",
         "counted_other": "<code>{{name}}</code> changes type: {{count, number}} rows of Dev have a value, and the migration fails if one of them does not convert."
+      },
+      "typeLoss": {
+        "fails": "The migration fails if a value does not convert.",
+        "integer": {
+          "said": "<code>{{name}}</code> becomes a whole number: its values will be rounded to the unit.",
+          "counted_one": "<code>{{name}}</code> becomes a whole number: {{count, number}} row of Dev has a value, which will be rounded to the unit.",
+          "counted_other": "<code>{{name}}</code> becomes a whole number: {{count, number}} rows of Dev have a value, which will be rounded to the unit."
+        },
+        "decimals": {
+          "said": "<code>{{name}}</code> keeps fewer decimals ({{size}}): a value that has more will be rounded.",
+          "counted_one": "<code>{{name}}</code> keeps fewer decimals ({{size}}): {{count, number}} row of Dev has a value, which will be rounded if it has more.",
+          "counted_other": "<code>{{name}}</code> keeps fewer decimals ({{size}}): {{count, number}} rows of Dev have a value, which will be rounded if it has more."
+        },
+        "digits": {
+          "said": "<code>{{name}}</code> only keeps about {{size}} digits per number: a value that has more will be rounded.",
+          "counted_one": "<code>{{name}}</code> only keeps about {{size}} digits per number: {{count, number}} row of Dev has a value, which will be rounded if it has more.",
+          "counted_other": "<code>{{name}}</code> only keeps about {{size}} digits per number: {{count, number}} rows of Dev have a value, which will be rounded if it has more."
+        },
+        "length": {
+          "said": "<code>{{name}}</code> gets shorter (characters kept: {{size}}): a longer value will be cut.",
+          "counted_one": "<code>{{name}}</code> gets shorter (characters kept: {{size}}): {{count, number}} row of Dev has a value, which will be cut if it is longer.",
+          "counted_other": "<code>{{name}}</code> gets shorter (characters kept: {{size}}): {{count, number}} rows of Dev have a value, which will be cut if it is longer."
+        },
+        "date": {
+          "said": "<code>{{name}}</code> only keeps the date: the time of its values will be erased.",
+          "counted_one": "<code>{{name}}</code> only keeps the date: {{count, number}} row of Dev has a value, whose time will be erased.",
+          "counted_other": "<code>{{name}}</code> only keeps the date: {{count, number}} rows of Dev have a value, whose time will be erased."
+        },
+        "time": {
+          "said": "<code>{{name}}</code> only keeps the time: the date of its values will be erased.",
+          "counted_one": "<code>{{name}}</code> only keeps the time: {{count, number}} row of Dev has a value, whose date will be erased.",
+          "counted_other": "<code>{{name}}</code> only keeps the time: {{count, number}} rows of Dev have a value, whose date will be erased."
+        }
       },
       "addUnique": {
         "said": "<code>{{name}}</code> no longer takes duplicates: the migration fails if two rows have the same value."

@@ -16,6 +16,20 @@ export type TableChangeKind =
   | "add_unique"
   | "add_check";
 
+/**
+ * What the conversion to another type takes from the values it takes in: Postgres rounds or cuts
+ * them without a word, as drizzle-kit always writes it as a cast (test of 2026-12-16, N2).
+ * `integer`, to the unit; `decimals` and `digits`, to so many of them; `length`, to so many
+ * characters; `date`, without the time; `time`, without the date.
+ */
+export interface TypeLoss {
+  to: "integer" | "decimals" | "digits" | "length" | "date" | "time";
+  /** How many decimals, digits or characters it keeps. */
+  size?: number;
+  /** It also fails on a value that does not convert: they are texts. */
+  fails?: true;
+}
+
 export interface TableChange {
   kind: TableChangeKind;
   /** The file of the table, as it was before. */
@@ -26,6 +40,8 @@ export interface TableChange {
   column?: string;
   /** The value an enum no longer takes. */
   value?: string;
+  /** What the new type of a column takes from its values; none when it converts them whole. */
+  loss?: TypeLoss;
   /**
    * What comes as this table or this column goes, of the same kind: drizzle-kit then asks whether
    * it is a rename before it writes anything.
@@ -54,6 +70,88 @@ const TEXTS = new Set(["text", "varchar", "char"]);
 
 /** The values of a column whose type is a `pgEnum` of its file: Postgres holds it to them. */
 const enumOf = (column: TableColumn) => (TEXTS.has(column.type) ? undefined : column.values);
+
+/** The digits a number holds, and those after its point; undefined for what is no number. */
+function digitsOf({ type, size }: TableColumn) {
+  switch (SAME_TYPE[type] ?? type) {
+    case "smallint":
+      return { digits: 5, decimals: 0 };
+    case "integer":
+      return { digits: 10, decimals: 0 };
+    case "bigint":
+      return { digits: 19, decimals: 0 };
+    case "real":
+      return { digits: 6, decimals: Infinity };
+    case "doublePrecision":
+      return { digits: 15, decimals: Infinity };
+    case "numeric":
+      // Without a precision, Postgres keeps them all; with one, none after the point by default.
+      return size?.precision === undefined
+        ? { digits: Infinity, decimals: Infinity }
+        : { digits: size.precision, decimals: size.scale ?? 0 };
+    default:
+      return undefined;
+  }
+}
+
+/** The most characters a value takes once written as a text, for the types that have a bound. */
+const WIDTHS: Record<string, number> = {
+  boolean: 5,
+  smallint: 6,
+  integer: 11,
+  bigint: 20,
+  uuid: 36,
+  date: 10,
+  time: 15,
+  timestamp: 32,
+};
+
+function widthOf(column: TableColumn) {
+  const type = SAME_TYPE[column.type] ?? column.type;
+  if (type === "text") return Infinity;
+  if (type === "varchar") return column.size?.length ?? Infinity;
+  if (type === "char") return column.size?.length ?? 1;
+  const values = enumOf(column);
+  // Counted in code points, as Postgres counts its characters.
+  if (values) return Math.max(0, ...values.map((value) => Array.from(value).length));
+  const digits = type === "numeric" ? digitsOf(column)?.digits : undefined;
+  // Its sign, its point, and the zero before it.
+  return WIDTHS[type] ?? (digits === undefined ? Infinity : digits + 3);
+}
+
+/** What a column loses of its values as it takes another type or size, if anything. */
+function lossOf(former: TableColumn, column: TableColumn): TypeLoss | undefined {
+  // One value made a list, or a list one value: another thing than a size.
+  if (former.array !== column.array) return undefined;
+  const text = TEXTS.has(former.type);
+  const type = SAME_TYPE[column.type] ?? column.type;
+  if (type === "varchar" || type === "char") {
+    const size = widthOf(column);
+    return widthOf(former) > size ? { to: "length", size } : undefined;
+  }
+  const fails = text ? { fails: true as const } : {};
+  if (type === "date" || type === "time") {
+    return text || former.type === "timestamp" ? { to: type, ...fails } : undefined;
+  }
+  const to = digitsOf(column);
+  const from = text ? { digits: Infinity, decimals: Infinity } : digitsOf(former);
+  if (!to || !from) return undefined;
+  if (type === "real" || type === "doublePrecision") {
+    return from.digits > to.digits ? { to: "digits", size: to.digits, ...fails } : undefined;
+  }
+  // A text that holds decimals is refused by an integer, where it is rounded by a decimal.
+  if (from.decimals <= to.decimals || (text && type !== "numeric")) return undefined;
+  return to.decimals === 0
+    ? { to: "integer", ...fails }
+    : { to: "decimals", size: to.decimals, ...fails };
+}
+
+/** Whether a decimal keeps its name and takes fewer digits before its point: a large one fails. */
+function narrows(former: TableColumn, column: TableColumn) {
+  const [from, to] = [digitsOf(former), digitsOf(column)];
+  if (!from || !to || to.digits === Infinity) return false;
+  return from.digits === Infinity || to.digits - to.decimals < from.digits - from.decimals;
+}
 
 const holdsNull = (column: TableColumn) => !column.notNull && !column.primaryKey;
 
@@ -105,7 +203,12 @@ function changesOf(before: IndexedTable, after: IndexedTable, table: string): Ta
     const former = was.get(column.name);
     if (!former) continue;
     const [from, to] = [typeOf(former), typeOf(column)];
-    if (from !== undefined && to !== undefined && from !== to) add("type_change", column.name);
+    if (from !== undefined && to !== undefined) {
+      const loss = lossOf(former, column);
+      if (from !== to || loss || narrows(former, column)) {
+        add("type_change", column.name, loss && { loss });
+      }
+    }
     const [held, taken] = [enumOf(former), enumOf(column)];
     if (held && taken) {
       for (const value of held) {

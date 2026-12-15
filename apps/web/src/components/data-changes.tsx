@@ -4,6 +4,7 @@ import {
   readFile,
   type TableChange,
   tableChanges,
+  type TypeLoss,
 } from "@repo/element-index";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -75,9 +76,22 @@ function countOf(change: TableChange, tables: readonly AdminTablesTablesItem[]) 
 /** Whether it takes a table or a column out, with what its rows hold. */
 const takesOut = ({ kind }: TableChange) => kind === "drop_table" || kind === "drop_column";
 
-/** Whether the commit loses them: for what may be a rename, the tool asks before it writes. */
+/**
+ * Whether the commit loses them, or a part of each: rounded or cut to the new type of their column
+ * (test of 2026-12-16, N2). For what may be a rename, the tool asks before it writes.
+ */
 export const loses = (change: DataChange) =>
-  takesOut(change) && change.arrives === undefined && change.rows !== 0;
+  ((takesOut(change) && change.arrives === undefined) || change.loss !== undefined) &&
+  change.rows !== 0;
+
+/** What to agree to before a commit that loses them: erased, changed for good, or both. */
+export function agreementTo(lost: readonly DataChange[]) {
+  const altered = lost.some((change) => change.loss !== undefined);
+  if (!altered) return "commit.data.agree" as const;
+  return lost.some(takesOut)
+    ? ("commit.data.agreeBoth" as const)
+    : ("commit.data.agreeAltered" as const);
+}
 
 /**
  * What the files of a commit do to the rows there, with those of Dev counted when the commit
@@ -151,16 +165,46 @@ const SAID = {
   add_check: "addCheck",
 } as const satisfies Record<TableChange["kind"], string>;
 
+/** What the new type of a column takes from its values, and whether one may stop the migration. */
+function SaidLoss({ change, loss }: { change: DataChange; loss: TypeLoss }) {
+  const { t } = useTranslation("editor");
+  const { rows } = change;
+  const values = { name: `${change.table}.${change.column}`, size: loss.size };
+  const components = { code: <code className="font-mono" /> };
+  return (
+    <>
+      {rows === undefined ? (
+        <Trans
+          t={t}
+          i18nKey={`commit.data.typeLoss.${loss.to}.said`}
+          values={values}
+          components={components}
+        />
+      ) : (
+        <Trans
+          t={t}
+          i18nKey={`commit.data.typeLoss.${loss.to}.counted`}
+          count={rows}
+          values={values}
+          components={components}
+        />
+      )}
+      {loss.fails && ` ${t("commit.data.typeLoss.fails")}`}
+    </>
+  );
+}
+
 /** One change, in a sentence. */
 function Said({ change }: { change: DataChange }) {
   const { t } = useTranslation("editor");
-  const { kind, rows, arrives } = change;
+  const { kind, rows, arrives, loss } = change;
   const values = {
     name: change.column === undefined ? change.table : `${change.table}.${change.column}`,
     value: change.value,
     others: listOf(arrives ?? []),
   };
   const components = { code: <code className="font-mono" /> };
+  if (loss) return <SaidLoss change={change} loss={loss} />;
   if (kind === "drop_table" || kind === "drop_column") {
     const said = SAID[kind];
     if (arrives) {

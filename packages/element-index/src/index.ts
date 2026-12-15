@@ -124,7 +124,12 @@ export {
   oldVersionUses,
   oldVersionsUsing,
 } from "./old-versions";
-export { tableChanges, type TableChange, type TableChangeKind } from "./table-changes";
+export {
+  tableChanges,
+  type TableChange,
+  type TableChangeKind,
+  type TypeLoss,
+} from "./table-changes";
 export {
   combine,
   type DeclarationGap,

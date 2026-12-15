@@ -131,6 +131,79 @@ describe("what a change of the tables does to the rows there", () => {
     ]);
   });
 
+  // 3.50 became 4 and « inconnu » « inc », where the tool said the migration might fail (test of
+  // 2026-12-16, N2). Each read from what Postgres 18 makes of such a cast.
+  describe("what the new type of a column takes from its values (N2)", () => {
+    /** The change of a column from a type to another; undefined when nothing is said. */
+    const retyped = (before: string, after: string) => {
+      const code = (type: string) =>
+        `export const rayonEnum = pgEnum("rayon", ["frais", "boisson"]);\n${table(`id: uuid().primaryKey(), prix: ${type},`)}`;
+      const said = changes(code(before), code(after));
+      expect(said.length).toBeLessThan(2);
+      if (said[0]) {
+        expect(said[0]).toMatchObject({ kind: "type_change", path: PATH, column: "prix" });
+      }
+      return said[0] && (said[0].loss ?? "whole");
+    };
+
+    it.each([
+      // Numbers: rounded to the unit, to fewer decimals, to the digits a float holds.
+      ["numeric({ precision: 12, scale: 2 })", "integer()", { to: "integer" }],
+      ["doublePrecision()", 'bigint({ mode: "number" })', { to: "integer" }],
+      ["numeric({ precision: 12, scale: 2 })", "numeric({ precision: 12 })", { to: "integer" }],
+      [
+        "numeric({ precision: 12, scale: 2 })",
+        "numeric({ precision: 12, scale: 1 })",
+        { to: "decimals", size: 1 },
+      ],
+      ["numeric()", "numeric({ precision: 12, scale: 2 })", { to: "decimals", size: 2 }],
+      ["numeric({ precision: 12, scale: 2 })", "real()", { to: "digits", size: 6 }],
+      ['bigint({ mode: "number" })', "doublePrecision()", { to: "digits", size: 15 }],
+      // Texts: cut, whatever was written as one.
+      ["text()", "varchar({ length: 3 })", { to: "length", size: 3 }],
+      ["varchar({ length: 20 })", "varchar({ length: 3 })", { to: "length", size: 3 }],
+      ["text()", "char()", { to: "length", size: 1 }],
+      ["uuid()", "varchar({ length: 8 })", { to: "length", size: 8 }],
+      ["rayonEnum()", "varchar({ length: 5 })", { to: "length", size: 5 }],
+      ["text().array()", "varchar({ length: 3 }).array()", { to: "length", size: 3 }],
+      // Dates.
+      ["timestamp({ withTimezone: true })", "date()", { to: "date" }],
+      ["timestamp()", "time()", { to: "time" }],
+      // A text may be no number and no date at all, besides.
+      ["text()", "numeric({ precision: 12, scale: 2 })", { to: "decimals", size: 2, fails: true }],
+      ["text()", "date()", { to: "date", fails: true }],
+    ])("from %s to %s", (before, after, loss) => {
+      expect(retyped(before, after)).toEqual(loss);
+    });
+
+    it.each([
+      ["integer()", "numeric({ precision: 12, scale: 2 })"],
+      ["integer()", "text()"],
+      ["integer()", "varchar({ length: 20 })"],
+      ["smallint()", "integer()"],
+      ["numeric({ precision: 12, scale: 2 })", "doublePrecision()"],
+      ["uuid()", "varchar({ length: 36 })"],
+      ["rayonEnum()", "varchar({ length: 7 })"],
+      ["date()", "timestamp()"],
+      // Refused, never changed: « 3.5 » is no integer, and a large number has no room left.
+      ["text()", "integer()"],
+      ['bigint({ mode: "number" })', "integer()"],
+      ["numeric({ precision: 12, scale: 2 })", "numeric({ precision: 8, scale: 2 })"],
+      ["text()", "text().array()"],
+    ])("from %s to %s, which keeps them whole or fails", (before, after) => {
+      expect(retyped(before, after)).toBe("whole");
+    });
+
+    it.each([
+      ["varchar({ length: 3 })", "varchar({ length: 20 })"],
+      ["varchar({ length: 3 })", "varchar()"],
+      ["numeric({ precision: 8, scale: 2 })", "numeric({ precision: 12, scale: 2 })"],
+      ["numeric({ precision: 8, scale: 2 })", "numeric()"],
+    ])("from %s to %s, which only gives them room: nothing to say", (before, after) => {
+      expect(retyped(before, after)).toBeUndefined();
+    });
+  });
+
   it("says the column two rows may no longer share", () => {
     expect(
       changes(

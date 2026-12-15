@@ -243,6 +243,24 @@ export class MergeRequestsService {
   }
 
   /**
+   * Whether its migrations apply once merged (K29), replayed by the executor on the branches as it
+   * has them: those of a host were taken by the comparison. An open request only: 409 otherwise.
+   */
+  async checkMigrations(projectId: string, number: number) {
+    await this.repositories.existing(projectId);
+    const mirror = await this.mirror(projectId);
+    if (mirror) {
+      const { source, target } = await this.openRequest(mirror, number);
+      return this.executor.checkMigrations(projectId, source, target);
+    }
+    const row = await this.row(projectId, number);
+    if (row.state !== "open") {
+      throw new ExecutorError(409, "merge_request_closed", `#${number} is ${row.state}`);
+    }
+    return this.executor.checkMigrations(projectId, row.source, row.target);
+  }
+
+  /**
    * Merges it on the heads the page showed (ADR 0029): a fast-forward, else a merge commit by the
    * person who merges, then the target pushed when there is a remote. A push the server refuses,
    * or a branch it moved, leaves the request open, and the tool takes the server's branches. The

@@ -38,6 +38,7 @@ import {
   type AdminWorkflows,
   MAX_DRAFT_LENGTH,
   MAX_REWRITES,
+  type MigrationCheck,
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
@@ -9311,6 +9312,30 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
       .expect(201);
     await api().get(`/projects/${body.id}/merge-requests`).expect(404);
     await api().get(`/projects/${randomUUID()}/merge-requests`).expect(404);
+  });
+
+  it("says whether the migrations of an open request apply once merged (K29)", async () => {
+    const id = await project();
+    await change(id, "dev", { "a.ts": "a\n" }, "feat: a");
+    await open(id, "dev", "main").expect(201);
+    const check = () => api().get(`/projects/${id}/merge-requests/1/migration-check`);
+
+    const failed: MigrationCheck = {
+      state: "failed",
+      on: "target",
+      path: "packages/db/migrations/20261203080000_b/migration.sql",
+      message: 'column "note" of relation "customers" already exists',
+    };
+    executor.migrationCheck = failed;
+    expect((await check().expect(200)).body).toEqual(failed);
+    expect(executor.replayed).toEqual([{ source: "dev", target: "main" }]);
+
+    // An executor with no Postgres for Dev: said, and the merge still goes.
+    executor.devUnavailable = true;
+    expect((await check().expect(503)).body.problem).toBe("dev_unavailable");
+    answered(await merge(id, 1), 200);
+    expect((await check().expect(409)).body.problem).toBe("merge_request_closed");
+    await api().get(`/projects/${id}/merge-requests/2/migration-check`).expect(404);
   });
 
   describe("deleting a branch (K32)", () => {

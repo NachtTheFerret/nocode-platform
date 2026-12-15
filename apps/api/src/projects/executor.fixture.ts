@@ -6,6 +6,7 @@ import {
   CONFLICT_MARKER,
   type Job,
   MAX_DRAFT_LENGTH,
+  type MigrationCheck,
   type MigrationHint,
   type RepositorySearch,
   type VersionHistory,
@@ -94,6 +95,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.devAnswers = Promise.resolve();
     this.history.clear();
     this.merges.length = 0;
+    this.migrationCheck = { state: "passed" };
+    this.replayed.length = 0;
   }
 
   private record(action: string, projectId: string, token?: string) {
@@ -555,6 +558,22 @@ export class FakeExecutor implements Public<ExecutorClient> {
       files: { total: files.length, items: files },
       migrations,
     };
+  }
+
+  /** What its replay of migrations answers, and the branches it was asked for. */
+  migrationCheck: MigrationCheck = { state: "passed" };
+  readonly replayed: { source: string; target: string }[] = [];
+
+  async checkMigrations(projectId: string, source: string, target: string) {
+    this.record("checkMigrations", projectId);
+    if (this.devUnavailable) {
+      throw new ExecutorError(503, "dev_unavailable", "This needs DEV_DATABASE_URL");
+    }
+    if (!this.workspace(projectId).branches.has(source)) {
+      throw new ExecutorError(404, "not_found", `No branch ${source}`);
+    }
+    this.replayed.push({ source, target });
+    return this.migrationCheck;
   }
 
   async mergeBranches(

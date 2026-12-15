@@ -10,6 +10,7 @@ import type {
   BranchDeletion,
   ElementIndex,
   Job,
+  MigrationCheck,
   MigrationHint,
   RepositoryFile,
   RepositoryProblem,
@@ -293,6 +294,13 @@ export class ExecutorClient {
         ...(at && { sourceCommit: at.source }),
         ...(at?.target && { targetCommit: at.target }),
       },
+    });
+  }
+
+  /** Whether the migrations apply once a branch is merged into another (K29). */
+  checkMigrations(projectId: string, source: string, target: string) {
+    return this.call<MigrationCheck>("GET", projectId, "migration-check", {
+      query: { source, target },
     });
   }
 

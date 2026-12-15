@@ -27,10 +27,12 @@ import {
 import { type KeyboardEvent, type ReactNode, useId, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { useTranslation } from "react-i18next";
 
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
-import { countOf, formatCount } from "#src/lib/format";
+import { i18n } from "#src/i18n/i18n";
+import { formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 // The search panel of every editor of code (the files, the values of a run): one line of icon
@@ -58,15 +60,15 @@ export function countMatches(state: EditorState, query: SearchQuery) {
 function countLabel(state: EditorState, query: SearchQuery) {
   if (query.search === "") return "";
   // A search that is not empty is invalid only as a regular expression.
-  if (!query.valid) return "Expression invalide";
+  if (!query.valid) return i18n.t("values:find.invalid");
   const { total, current, more } = countMatches(state, query);
-  if (total === 0) return "Aucun résultat";
+  if (total === 0) return i18n.t("values:find.none");
   const all = `${formatCount(total)}${more ? "+" : ""}`;
   return current > 0
-    ? `${formatCount(current)} sur ${all}`
+    ? i18n.t("values:find.position", { current: formatCount(current), all })
     : more
-      ? `${all} résultats`
-      : countOf(total, "résultat");
+      ? i18n.t("values:find.more", { all })
+      : i18n.t("values:find.results", { count: total });
 }
 
 /** An option of the search, on or off, as an icon button that says so. */
@@ -95,6 +97,7 @@ function Toggle({
 }
 
 function SearchBar({ panel }: { panel: SearchPanel }) {
+  const { t } = useTranslation("values");
   // Drawn again on each change of the editor's text, selection or query: its count follows.
   useSyncExternalStore(panel.subscribe, panel.snapshot);
   const view = panel.view;
@@ -141,8 +144,8 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
       <div className="flex flex-wrap items-center gap-0.5">
         {editable && (
           <IconButton
-            label="Remplacer"
-            title={replacing ? "Masquer le remplacement" : "Remplacer"}
+            label={t("find.replace")}
+            title={replacing ? t("find.hideReplace") : t("find.replace")}
             size="icon-sm"
             aria-expanded={replacing}
             onClick={() => setReplacing(!replacing)}
@@ -155,8 +158,8 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           main-field="true"
           value={query.search}
           onChange={(event) => commit({ search: event.target.value })}
-          placeholder="Chercher"
-          aria-label="Chercher"
+          placeholder={t("search")}
+          aria-label={t("search")}
           aria-describedby={countId}
           aria-invalid={invalid || undefined}
           autoComplete="off"
@@ -164,21 +167,21 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           className="mr-1 h-7 min-w-32 flex-1 font-mono text-xs md:text-xs"
         />
         <Toggle
-          label="Respecter la casse"
+          label={t("find.matchCase")}
           pressed={query.caseSensitive}
           onPressedChange={(caseSensitive) => commit({ caseSensitive })}
         >
           <CaseSensitive aria-hidden />
         </Toggle>
         <Toggle
-          label="Mot entier"
+          label={t("find.wholeWord")}
           pressed={query.wholeWord}
           onPressedChange={(wholeWord) => commit({ wholeWord })}
         >
           <WholeWord aria-hidden />
         </Toggle>
         <Toggle
-          label="Expression régulière"
+          label={t("find.regexp")}
           pressed={query.regexp}
           onPressedChange={(regexp) => commit({ regexp })}
         >
@@ -194,8 +197,8 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           {countLabel(state, query)}
         </span>
         <IconButton
-          label="Occurrence précédente"
-          title="Occurrence précédente (Maj Entrée)"
+          label={t("find.previous")}
+          title={t("find.previousKey")}
           size="icon-sm"
           disabled={!found}
           onClick={() => findPrevious(view)}
@@ -203,8 +206,8 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           <ChevronUp aria-hidden />
         </IconButton>
         <IconButton
-          label="Occurrence suivante"
-          title="Occurrence suivante (Entrée)"
+          label={t("find.next")}
+          title={t("find.nextKey")}
           size="icon-sm"
           disabled={!found}
           onClick={() => findNext(view)}
@@ -212,7 +215,7 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           <ChevronDown aria-hidden />
         </IconButton>
         <IconButton
-          label="Sélectionner toutes les occurrences"
+          label={t("find.selectAll")}
           size="icon-sm"
           disabled={!found}
           onClick={() => selectMatches(view)}
@@ -220,8 +223,8 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
           <SquareDashedText aria-hidden />
         </IconButton>
         <IconButton
-          label="Fermer la recherche"
-          title="Fermer la recherche (Échap)"
+          label={t("find.close")}
+          title={t("find.closeKey")}
           size="icon-sm"
           onClick={() => closeSearchPanel(view)}
         >
@@ -234,15 +237,15 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
             name="replace"
             value={query.replace}
             onChange={(event) => commit({ replace: event.target.value })}
-            placeholder="Remplacer par"
-            aria-label="Remplacer par"
+            placeholder={t("find.replaceWith")}
+            aria-label={t("find.replaceWith")}
             autoComplete="off"
             spellCheck={false}
             className="mr-1 h-7 min-w-32 flex-1 font-mono text-xs md:text-xs"
           />
           <IconButton
-            label="Remplacer"
-            title="Remplacer l'occurrence (Entrée)"
+            label={t("find.replace")}
+            title={t("find.replaceKey")}
             size="icon-sm"
             disabled={!found}
             onClick={() => replaceNext(view)}
@@ -250,7 +253,7 @@ function SearchBar({ panel }: { panel: SearchPanel }) {
             <Replace aria-hidden />
           </IconButton>
           <IconButton
-            label="Tout remplacer"
+            label={t("find.replaceAll")}
             size="icon-sm"
             disabled={!found}
             onClick={() => replaceAll(view)}

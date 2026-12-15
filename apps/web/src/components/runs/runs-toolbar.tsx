@@ -22,13 +22,14 @@ import {
   type RunQuery,
   spanKept,
 } from "#src/lib/run-query";
-import { RUN_STATUS } from "#src/lib/runs";
+import { runStatus } from "#src/lib/runs";
 
-const STATUS_OPTIONS = FILTERED_STATUSES.map((status) => ({
-  value: status,
-  label: RUN_STATUS[status].label,
-  icon: <RunStatusIcon status={status} className="size-3.5" />,
-}));
+const statusOptions = () =>
+  FILTERED_STATUSES.map((status) => ({
+    value: status,
+    label: runStatus(status).label,
+    icon: <RunStatusIcon status={status} className="size-3.5" />,
+  }));
 
 /** The orders the facet offers: the default one, the most recent first, is its « Tous ». */
 const orders = () =>
@@ -107,7 +108,7 @@ export function RunsToolbar({
             <FacetMenu
               label={t("facets.status")}
               values={valuesOf(query.status)}
-              options={counted(STATUS_OPTIONS, facets?.status)}
+              options={counted(statusOptions(), facets?.status)}
               onChange={(values) => set({ status: values.join(",") || undefined })}
             />
             <FacetMenu
@@ -123,7 +124,7 @@ export function RunsToolbar({
             <FacetMenu
               single
               label={t("facets.period")}
-              empty="toute"
+              empty={t("facets.anyPeriod")}
               values={query.since ? [spanKept(query.since)] : []}
               options={periods()}
               onChange={([since]) => set({ since })}
@@ -131,7 +132,7 @@ export function RunsToolbar({
             <FacetMenu
               single
               label={t("facets.duration")}
-              empty="toute"
+              empty={t("facets.anyDuration")}
               values={query.duration ? [query.duration] : []}
               options={durations()}
               onChange={([duration]) => set({ duration })}
@@ -140,7 +141,7 @@ export function RunsToolbar({
               <FacetMenu
                 single
                 label={t("facets.version")}
-                empty="toutes"
+                empty={t("facets.allVersions")}
                 values={query.version === undefined ? [] : [String(query.version)]}
                 options={versions.map((version) => ({
                   value: version,
@@ -174,7 +175,7 @@ export function RunsToolbar({
                 single
                 label={t("facets.status")}
                 values={valuesOf(query.status).slice(0, 1)}
-                options={STATUS_OPTIONS}
+                options={statusOptions()}
                 onChange={([status]) => set({ status: runStatusSchema.safeParse(status).data })}
               />
             </>

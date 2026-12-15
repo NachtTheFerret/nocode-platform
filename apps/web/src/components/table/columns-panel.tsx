@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import type { ReactTable, RowData } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Columns3, Pin, PinOff, RotateCcw } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "#src/components/ui/button";
 import { Checkbox } from "#src/components/ui/checkbox";
@@ -22,6 +23,7 @@ export function ColumnsPanel<TData extends RowData>({
   save: (change: Partial<ColumnPreferences>) => void;
   reset: () => void;
 }) {
+  const { t } = useTranslation("common");
   const columns = new Map(table.getAllLeafColumns().map((column) => [column.id, column]));
   const { pinned, free } = columnGroups(table);
   const move = (id: string, by: -1 | 1) => {
@@ -36,11 +38,7 @@ export function ColumnsPanel<TData extends RowData>({
     <PopoverRoot>
       <Popover.Trigger
         render={
-          <IconButton
-            size="icon-sm"
-            label="Colonnes : afficher, masquer, ordonner, épingler"
-            title="Colonnes"
-          />
+          <IconButton size="icon-sm" label={t("table.columnsHint")} title={t("table.columns")} />
         }
       >
         <Columns3 aria-hidden />
@@ -51,7 +49,7 @@ export function ColumnsPanel<TData extends RowData>({
         className="max-h-(--available-height) w-80 overflow-y-auto overscroll-contain"
       >
         <Popover.Title className="px-2 pt-1 pb-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          Colonnes
+          {t("table.columns")}
         </Popover.Title>
         <ul className="space-y-0.5">
           {[...pinned, ...free]
@@ -76,21 +74,21 @@ export function ColumnsPanel<TData extends RowData>({
                   {/* At the end of its kind, an arrow says it goes no further, and keeps the focus
                       and the keys (Escape): `aria-disabled` only, not a disabled button. */}
                   <IconButton
-                    label={`Monter ${label}`}
+                    label={t("table.moveUp", { label })}
                     aria-disabled={index <= 0 || undefined}
                     onClick={() => move(column.id, -1)}
                   >
                     <ArrowUp aria-hidden />
                   </IconButton>
                   <IconButton
-                    label={`Descendre ${label}`}
+                    label={t("table.moveDown", { label })}
                     aria-disabled={index === group.length - 1 || undefined}
                     onClick={() => move(column.id, 1)}
                   >
                     <ArrowDown aria-hidden />
                   </IconButton>
                   <IconButton
-                    label={isPinned ? `Désépingler ${label}` : `Épingler ${label} à gauche`}
+                    label={isPinned ? t("table.unpin", { label }) : t("table.pin", { label })}
                     aria-pressed={isPinned}
                     onClick={() => column.pin(isPinned ? false : "start")}
                   >
@@ -106,7 +104,7 @@ export function ColumnsPanel<TData extends RowData>({
           className="mt-2 w-full justify-start text-muted-foreground"
           onClick={reset}
         >
-          <RotateCcw aria-hidden /> Colonnes par défaut
+          <RotateCcw aria-hidden /> {t("table.defaults")}
         </Button>
       </PopoverPopup>
     </PopoverRoot>

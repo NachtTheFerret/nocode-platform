@@ -9,10 +9,10 @@ import {
 import { i18n } from "#src/i18n/i18n";
 import { wordsOf } from "#src/i18n/words";
 import { causeWords } from "#src/lib/error-causes";
-import { plural, shortId } from "#src/lib/format";
+import { shortId } from "#src/lib/format";
 import { absolute, ago, fromNow } from "#src/lib/time";
 
-// The words of the runs, in French, in one place: the statuses, the problems of an environment,
+// The words of the runs, in one place: the statuses, the problems of an environment,
 // why a run is where it is.
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -25,34 +25,40 @@ export function own<T>(record: Readonly<Record<string, T>>, key: string): T | un
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
-  pending: { label: "En file", tone: "neutral" },
-  running: { label: "En cours", tone: "info" },
-  sleeping: { label: "En sommeil", tone: "neutral" },
-  waiting: { label: "Attend un événement", tone: "warning" },
-  paused: { label: "En pause", tone: "warning" },
-  blocked: { label: "Bloqué · version absente", tone: "danger" },
-  completed: { label: "Terminé", tone: "success" },
-  failed: { label: "Échoué", tone: "danger" },
-  cancelled: { label: "Annulé", tone: "neutral" },
+const RUN_TONE: Record<RunStatus, Tone> = {
+  pending: "neutral",
+  running: "info",
+  sleeping: "neutral",
+  waiting: "warning",
+  paused: "warning",
+  blocked: "danger",
+  completed: "success",
+  failed: "danger",
+  cancelled: "neutral",
 };
 
 /** A status the engine adds one day reads as itself, rather than breaking the page. */
 export function runStatus(status: string): { label: string; tone: Tone } {
-  return own(RUN_STATUS, status) ?? { label: status, tone: "neutral" };
+  const tone = own(RUN_TONE, status);
+  return tone
+    ? { label: i18n.t(`runs:status.${status as RunStatus}`), tone }
+    : { label: status, tone: "neutral" };
 }
 
-const STEP_STATUS: Record<string, { label: string; tone: Tone }> = {
-  pending: { label: "En attente", tone: "neutral" },
-  running: { label: "En cours", tone: "info" },
-  completed: { label: "Fait", tone: "success" },
-  failed: { label: "Échoué", tone: "danger" },
-  skipped: { label: "Ignoré", tone: "neutral" },
-};
+const STEP_TONE = {
+  pending: "neutral",
+  running: "info",
+  completed: "success",
+  failed: "danger",
+  skipped: "neutral",
+} as const satisfies Record<string, Tone>;
 
 /** The status of a step: any string the project sends, read as itself when it is not known. */
 export function stepStatus(status: string): { label: string; tone: Tone } {
-  return own(STEP_STATUS, status) ?? { label: status, tone: "neutral" };
+  const tone = own<Tone>(STEP_TONE, status);
+  return tone
+    ? { label: i18n.t(`runs:stepStatus.${status as keyof typeof STEP_TONE}`), tone }
+    : { label: status, tone: "neutral" };
 }
 
 /** A run that will not move any more: completed, failed or cancelled. */
@@ -66,13 +72,10 @@ export function isMoving(status: string) {
 }
 
 /** What a row of the journal stands for: compensations and emissions are rows too. */
-export const STEP_ROLE: Record<StepRole, string> = {
-  step: "Étape",
-  sleep: "Sommeil",
-  wait: "Attente d'un événement",
-  emit: "Émission",
-  undo: "Compensation",
-};
+export const STEP_ROLE: Record<StepRole, string> = wordsOf(
+  ["step", "sleep", "wait", "emit", "undo"],
+  (role) => i18n.t(`runs:role.${role}`),
+);
 
 /** The role of a step, as the project says it, or as its key and kind say it before revision 1. */
 export function roleOf(step: { key: string; kind: string; role?: StepRole | undefined }): StepRole {
@@ -112,13 +115,13 @@ export const PROBLEM_SHORT: Record<EnvironmentProblem, string> = wordsOf(PROBLEM
 );
 
 /** A run the environment does not have (404), on its page and in the side pane. */
-export const NO_SUCH_RUN = "Cet environnement n'a pas de run avec cet identifiant.";
+export const noSuchRun = () => i18n.t("runs:noSuchRun");
 
 /** A run kept as it was when it could not be read again, on its page and in the side pane. */
-export const STALE_RUN = "Le run n'a pas pu être relu : il est montré tel qu'il était.";
+export const staleRun = () => i18n.t("runs:staleRun");
 
 /** A run whose journal has no row yet, in its timeline and in the side pane. */
-export const NO_STEPS_YET = "Aucune étape pour l'instant.";
+export const noStepsYet = () => i18n.t("runs:noStepsYet");
 
 /** The problem of an environment, when the platform answered 502 for it. */
 export function problemOf(error: unknown): EnvironmentProblem | undefined {
@@ -129,7 +132,7 @@ export function problemOf(error: unknown): EnvironmentProblem | undefined {
 /** What a failed read of an environment shows: its problem, or the failure of the platform. */
 export function failureOf(error: unknown) {
   const problem = problemOf(error);
-  return problem ? PROBLEM[problem] : "L'outil n'a pas pu lire cet environnement.";
+  return problem ? PROBLEM[problem] : i18n.t("runs:environmentUnread");
 }
 
 /**
@@ -214,17 +217,23 @@ export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
  * run, or a request. One paused or blocked keeps its turn until somebody acts: a warning then.
  */
 function turnWords({ value, behind }: NonNullable<AdminRun["turn"]>): { tone: Tone; text: string } {
-  const who = behind
-    ? `le run ${shortId(behind.id)}, pas encore fini (${runStatus(behind.status).label.toLowerCase()})`
-    : "une demande en cours";
-  // A long value is known by its hash, which says nothing to a reader.
-  const said = value.startsWith("sha256:") ? "" : ` (${value})`;
+  const { status, id } = behind ?? {};
+  const who =
+    status && id
+      ? i18n.t("runs:diagnosis.turn.run", {
+          id: shortId(id),
+          status: runStatus(status).label.toLowerCase(),
+        })
+      : i18n.t("runs:diagnosis.turn.request");
   return {
-    tone: behind?.status === "paused" || behind?.status === "blocked" ? "warning" : "neutral",
+    tone: status === "paused" || status === "blocked" ? "warning" : "neutral",
     text:
       value === ""
-        ? `Attend son tour : les runs de ce workflow vont un par un, et ${who}, passe avant lui.`
-        : `Attend son tour derrière ${who} : les runs de même valeur${said} vont un par un.`,
+        ? i18n.t("runs:diagnosis.turn.oneByOne", { who })
+        : // A long value is known by its hash, which says nothing to a reader.
+          value.startsWith("sha256:")
+          ? i18n.t("runs:diagnosis.turn.sameValue", { who })
+          : i18n.t("runs:diagnosis.turn.value", { who, value }),
   };
 }
 
@@ -243,13 +252,15 @@ export function diagnosis(
   if (absentIn !== undefined && !isFinal(run.status) && run.status !== "blocked") {
     return {
       tone: "danger",
-      text: `Le code de la v${run.version} n'est plus dans ${absentIn} : ce run ne peut plus avancer. Il repart seul quand ce code y revient ; sinon, annulez-le.`,
+      text: i18n.t("runs:diagnosis.absent", { version: run.version, name: absentIn }),
     };
   }
   const open = [...run.steps]
     .reverse()
     .find((step) => !["completed", "skipped"].includes(step.status));
   const at = (iso: string) => absolute(iso, timeZone);
+  // « (étape pay) », or nothing: where the run stands, in the sentences that say it aside.
+  const where = open ? i18n.t("runs:diagnosis.inStep", { step: open.key }) : "";
   const late = (iso: string | null) => iso !== null && Date.parse(iso) < now - 5000;
   switch (run.status) {
     case "pending":
@@ -257,23 +268,34 @@ export function diagnosis(
       return late(run.wakeAt)
         ? {
             tone: "warning",
-            text: `Dû ${ago(run.wakeAt, now)} et pas encore pris : aucun worker de son application ne tourne, ou le réveil s'est perdu (le rattrapage le reprend chaque seconde).`,
+            text: i18n.t("runs:diagnosis.due", { ago: ago(run.wakeAt, now) }),
           }
-        : { tone: "neutral", text: "En file : un worker va le prendre." };
+        : { tone: "neutral", text: i18n.t("runs:diagnosis.queued") };
     case "running": {
-      const where = open
-        ? ` à l'étape ${open.key}${open.attempts > 1 ? `, essai ${open.attempts}` : ""}`
+      const step = open
+        ? i18n.t(open.attempts > 1 ? "runs:diagnosis.atStepAgain" : "runs:diagnosis.atStep", {
+            step: open.key,
+            attempt: open.attempts,
+          })
         : "";
-      const owner = run.leaseOwner ? ` par ${workerOf(run.leaseOwner)}` : "";
+      const owner = run.leaseOwner
+        ? i18n.t("runs:diagnosis.by", { worker: workerOf(run.leaseOwner) })
+        : "";
       if (run.leaseUntil && Date.parse(run.leaseUntil) < now) {
         return {
           tone: "warning",
-          text: `Pris${owner}${where}, mais son bail a expiré ${ago(run.leaseUntil, now)} : un autre worker va le reprendre.`,
+          text: i18n.t("runs:diagnosis.leaseOver", {
+            owner,
+            step,
+            ago: ago(run.leaseUntil, now),
+          }),
         };
       }
       return {
         tone: "info",
-        text: `En cours${owner}${where}${run.leaseUntil ? ` ; bail jusqu'à ${at(run.leaseUntil)}` : ""}.`,
+        text: run.leaseUntil
+          ? i18n.t("runs:diagnosis.runningUntil", { owner, step, date: at(run.leaseUntil) })
+          : i18n.t("runs:diagnosis.running", { owner, step }),
       };
     }
     case "sleeping":
@@ -284,38 +306,67 @@ export function diagnosis(
         if (late(run.wakeAt)) {
           return {
             tone: "warning",
-            text: `Son essai ${next} de l'étape ${open.key} aurait dû partir ${ago(run.wakeAt!, now)} : réveil en retard.`,
+            text: i18n.t("runs:diagnosis.tryLate", {
+              attempt: next,
+              step: open.key,
+              ago: ago(run.wakeAt!, now),
+            }),
           };
         }
-        const why = open.error?.message;
+        const failure = open.error?.message
+          ? i18n.t("runs:diagnosis.tryFailedWhy", {
+              attempt: open.attempts,
+              message: open.error.message,
+            })
+          : i18n.t("runs:diagnosis.tryFailed", { attempt: open.attempts });
         return {
           tone: "neutral",
-          text: `Prochain essai de l'étape ${open.key}${run.wakeAt ? ` ${fromNow(run.wakeAt, now)} (essai ${next}, à ${at(run.wakeAt)})` : ` (essai ${next})`} : l'essai ${open.attempts} a échoué${why ? `, ${why}` : ""}.`,
+          text: run.wakeAt
+            ? i18n.t("runs:diagnosis.nextTryAt", {
+                step: open.key,
+                fromNow: fromNow(run.wakeAt, now),
+                attempt: next,
+                date: at(run.wakeAt),
+                failure,
+              })
+            : i18n.t("runs:diagnosis.nextTry", { step: open.key, attempt: next, failure }),
         };
       }
       return late(run.wakeAt)
         ? {
             tone: "warning",
-            text: `Aurait dû se réveiller ${ago(run.wakeAt, now)} : réveil en retard.`,
+            text: i18n.t("runs:diagnosis.wakeLate", { ago: ago(run.wakeAt, now) }),
           }
         : {
             tone: "neutral",
-            text: `Dort${open ? ` (étape ${open.key})` : ""} jusqu'au ${run.wakeAt ? `${at(run.wakeAt)}, ${fromNow(run.wakeAt, now)}` : "—"}.`,
+            text: run.wakeAt
+              ? i18n.t("runs:diagnosis.asleepUntil", {
+                  where,
+                  date: at(run.wakeAt),
+                  fromNow: fromNow(run.wakeAt, now),
+                })
+              : i18n.t("runs:diagnosis.asleep", { where }),
           };
     case "waiting":
       return {
         tone: "warning",
-        text: `Attend un événement${open ? ` (étape ${open.key})` : ""}${run.wakeAt ? ` ; abandonne le ${at(run.wakeAt)}, ${fromNow(run.wakeAt, now)}, et continue alors avec null` : ""}.`,
+        text: run.wakeAt
+          ? i18n.t("runs:diagnosis.waitingUntil", {
+              where,
+              date: at(run.wakeAt),
+              fromNow: fromNow(run.wakeAt, now),
+            })
+          : i18n.t("runs:diagnosis.waiting", { where }),
       };
     case "paused":
-      return { tone: "warning", text: "En pause : il continue quand on le reprend." };
+      return { tone: "warning", text: i18n.t("runs:diagnosis.paused") };
     case "blocked":
       return {
         tone: "danger",
-        text: `Bloqué : la version ${run.version} de ce workflow n'est dans le code d'aucune instance en marche. Il repart seul quand une instance qui la garde démarre ; sinon, annulez-le.`,
+        text: i18n.t("runs:diagnosis.blocked", { version: run.version }),
       };
     case "failed": {
-      const { step: failed, message: said = "sans message", cause } = failureIn(run);
+      const { step: failed, message: said = i18n.t("errors:noMessage"), cause } = failureIn(run);
       // Drizzle names the statement, which says nothing of why: what Postgres said is enough (J37).
       const message = cause
         ? said.startsWith("Failed query:")
@@ -325,15 +376,23 @@ export function diagnosis(
       return {
         tone: "danger",
         text: failed
-          ? `Échoué à l'étape ${failed.key} après ${failed.attempts} ${plural(failed.attempts, "essai")} : ${message}`
-          : `Échoué : ${message}`,
+          ? i18n.t("runs:diagnosis.failedAt", {
+              step: failed.key,
+              count: failed.attempts,
+              message,
+            })
+          : i18n.t("runs:diagnosis.failed", { message }),
       };
     }
-    case "cancelled":
+    case "cancelled": {
+      const why = (run.error as { message?: string } | null)?.message;
       return {
         tone: "neutral",
-        text: `Annulé${(run.error as { message?: string } | null)?.message ? ` : ${(run.error as { message: string }).message}` : "."}`,
+        text: why
+          ? i18n.t("runs:diagnosis.cancelledWhy", { message: why })
+          : i18n.t("runs:diagnosis.cancelled"),
       };
+    }
     default:
       return null;
   }

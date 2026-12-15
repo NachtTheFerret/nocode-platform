@@ -1,14 +1,17 @@
-// The refusals of Postgres in French: the tab Données says them of a write, the page of a run
+// The refusals of Postgres in words: the tab Données says them of a write, the page of a run
 // of a step that failed on one.
+
+import { i18n } from "#src/i18n/i18n";
 
 /** What a value refused is not, by the type Postgres names. */
 function notOfType(type: string) {
-  if (/^(?:smallint|integer|bigint)$/.test(type)) return "un nombre entier";
-  if (/^(?:real|double precision|numeric|decimal)/.test(type)) return "un nombre";
-  if (type === "uuid") return "un uuid";
-  if (type === "boolean") return "vrai ou faux";
-  if (/^jsonb?$/.test(type)) return "du JSON";
-  if (/^(?:date|time|timestamp)/.test(type)) return "une date ou une heure";
+  if (/^(?:smallint|integer|bigint)$/.test(type)) return i18n.t("errors:postgres.type.integer");
+  if (/^(?:real|double precision|numeric|decimal)/.test(type))
+    return i18n.t("errors:postgres.type.number");
+  if (type === "uuid") return i18n.t("errors:postgres.type.uuid");
+  if (type === "boolean") return i18n.t("errors:postgres.type.boolean");
+  if (/^jsonb?$/.test(type)) return i18n.t("errors:postgres.type.json");
+  if (/^(?:date|time|timestamp)/.test(type)) return i18n.t("errors:postgres.type.date");
   return undefined;
 }
 
@@ -42,30 +45,31 @@ function foreignKeyNamed(table: WrittenTable | undefined, constraint: string) {
   });
 }
 
-/** The refusals of Postgres that a form meets most, in French; undefined for the others. */
+/** The refusals of Postgres that a form meets most, in words; undefined for the others. */
 const POSTGRES: {
   match: RegExp;
   say: (found: RegExpExecArray, table?: WrittenTable) => string;
 }[] = [
   {
     match: /^null value in column "([^"]+)"(?: of relation "[^"]+")? violates not-null constraint/,
-    say: ([, column]) => `${column} est obligatoire : donnez-lui une valeur.`,
+    say: ([, column]) => i18n.t("errors:postgres.required", { column }),
   },
   {
     match: /^invalid input syntax for type ([^:]+): "(.*)"$/s,
     say: ([, type, value]) => {
       const not = notOfType(type!);
-      return not ? `« ${value} » n'est pas ${not}.` : `« ${value} » ne se lit pas en ${type}.`;
+      return not
+        ? i18n.t("errors:postgres.notOfType", { value, type: not })
+        : i18n.t("errors:postgres.unreadable", { value, type });
     },
   },
   {
     match: /^invalid input value for enum ([^:]+): "(.*)"$/s,
-    say: ([, list, value]) => `« ${value} » n'est pas une des valeurs de ${list}.`,
+    say: ([, list, value]) => i18n.t("errors:postgres.notInList", { value, list }),
   },
   {
     match: /^duplicate key value violates unique constraint "([^"]+)"/,
-    say: ([, constraint]) =>
-      `Une autre ligne a déjà cette valeur, que la table veut unique (${constraint}).`,
+    say: ([, constraint]) => i18n.t("errors:postgres.duplicate", { constraint }),
   },
   {
     match: /^insert or update on table "[^"]+" violates foreign key constraint "([^"]+)"/,
@@ -73,38 +77,38 @@ const POSTGRES: {
       // Its columns, which the form shows, rather than a name only the migration gave.
       const key = foreignKeyNamed(table, constraint!);
       if (key === undefined) {
-        return `Une valeur renvoie à une ligne qui n'existe pas dans la table liée (${constraint}).`;
+        return i18n.t("errors:postgres.noLinkedRow", { constraint });
       }
-      return key.columns.length === 1
-        ? `${key.columns[0]} ne renvoie à aucune ligne de ${key.table}.`
-        : `${key.columns.join(", ")} ne renvoient à aucune ligne de ${key.table}.`;
+      return i18n.t(
+        key.columns.length === 1 ? "errors:postgres.noRow" : "errors:postgres.noRowMany",
+        { columns: key.columns.join(", "), table: key.table },
+      );
     },
   },
   {
     match:
       /^update or delete on table "[^"]+" violates foreign key constraint "[^"]+" on table "([^"]+)"/,
-    say: ([, table]) =>
-      `Des lignes de ${table} renvoient à celle-ci : changez-les ou supprimez-les d'abord.`,
+    say: ([, table]) => i18n.t("errors:postgres.pointedBy", { table }),
   },
   {
     match: /^value too long for type (.+)$/,
-    say: ([, type]) => `Une valeur est trop longue pour sa colonne (${type}).`,
+    say: ([, type]) => i18n.t("errors:postgres.tooLong", { type }),
   },
   {
     match: /^new row for relation "[^"]+" violates check constraint "([^"]+)"/,
-    say: ([, constraint]) => `Une valeur ne respecte pas une règle de la table (${constraint}).`,
+    say: ([, constraint]) => i18n.t("errors:postgres.check", { constraint }),
   },
   {
     match: /^(?:numeric field overflow|value "[^"]*" is out of range for type .+)/,
-    say: () => "Un nombre dépasse ce que sa colonne peut tenir.",
+    say: () => i18n.t("errors:postgres.overflow"),
   },
 ];
 
 /**
- * A refusal of Postgres said in French, from its message; undefined for one it does not know.
+ * A refusal of Postgres in words, from its message; undefined for one it does not know.
  * Given the table written, a foreign key is said by its columns.
  */
-export function frenchPostgres(message: string, table?: WrittenTable) {
+export function postgresRefusal(message: string, table?: WrittenTable) {
   for (const rule of POSTGRES) {
     const found = rule.match.exec(message);
     if (found) return rule.say(found, table);

@@ -2,6 +2,7 @@ import type { StepRole } from "@repo/schemas";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
 import { type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRun, AdminRunStepsItem } from "#src/api/generated/api.schemas";
 import { statusClass, StepRoleIcon, StepStatusIcon } from "#src/components/status";
@@ -13,7 +14,7 @@ import { type Change, useChanges } from "#src/lib/changes";
 import { formatMs } from "#src/lib/format";
 import { usePhone } from "#src/lib/media";
 import { usePreference } from "#src/lib/preferences";
-import { NO_STEPS_YET, roleOf, STEP_ROLE, stepEnd, stepStatus } from "#src/lib/runs";
+import { noStepsYet, roleOf, STEP_ROLE, stepEnd, stepStatus } from "#src/lib/runs";
 import { absolute, duration, milliseconds } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -218,6 +219,7 @@ export function RunTimeline({
   selected: string | undefined;
   onSelect: (key: string) => void;
 }) {
+  const { t } = useTranslation("run");
   const [compress, setCompress] = useState(true);
   const [text, setText] = useState("");
   const [roles, setRoles] = useState<Set<string>>(new Set());
@@ -346,17 +348,17 @@ export function RunTimeline({
       {/* On a phone: the title and the axis, then the filter across, then the chips. */}
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h2 id="timeline" className="mr-auto text-sm font-semibold @2xl:mr-2">
-          Chronologie
+          {t("timeline.title")}
         </h2>
         <Segmented
           size="sm"
           className="@2xl:order-last @2xl:ml-auto"
-          label="Axe du temps"
+          label={t("timeline.axis")}
           value={compress}
           onChange={setCompress}
           options={[
-            { value: true, label: "Temps compressé" },
-            { value: false, label: "Linéaire" },
+            { value: true, label: t("timeline.compressed") },
+            { value: false, label: t("timeline.linear") },
           ]}
         />
         <label className="relative basis-full @2xl:basis-auto">
@@ -369,12 +371,12 @@ export function RunTimeline({
             type="search"
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder="Filtrer les clés"
-            aria-label="Filtrer les étapes par leur clé"
+            placeholder={t("timeline.filterKeys")}
+            aria-label={t("timeline.filterSteps")}
             className="h-7 min-h-[28px] rounded-md pr-2 pl-7 text-xs md:text-xs @2xl:w-44 pointer-coarse:h-11"
           />
         </label>
-        <div role="group" aria-label="Rôle des étapes" className="flex flex-wrap gap-1">
+        <div role="group" aria-label={t("timeline.roles")} className="flex flex-wrap gap-1">
           {[...facets.role].map(([role, count]) => (
             <ToggleChip
               key={role}
@@ -390,7 +392,7 @@ export function RunTimeline({
             </ToggleChip>
           ))}
         </div>
-        <div role="group" aria-label="Statut des étapes" className="flex flex-wrap gap-1">
+        <div role="group" aria-label={t("timeline.statuses")} className="flex flex-wrap gap-1">
           {[...facets.status].map(([status, count]) => (
             <ToggleChip
               key={status}
@@ -408,11 +410,11 @@ export function RunTimeline({
       </div>
 
       {run.steps.length === 0 ? (
-        <p className="p-4 text-sm text-muted-foreground">{NO_STEPS_YET}</p>
+        <p className="p-4 text-sm text-muted-foreground">{noStepsYet()}</p>
       ) : (
         <div
           role="table"
-          aria-label="Étapes du run"
+          aria-label={t("timeline.steps")}
           aria-rowcount={rows.length + 1}
           className="text-xs"
         >
@@ -435,21 +437,18 @@ export function RunTimeline({
                 "sticky top-0 z-20 items-center border-b bg-card py-1.5 text-muted-foreground pointer-coarse:py-[max(0.625rem,10px)]",
               )}
             >
-              {sortHeader("key", "Étape")}
-              <span role="columnheader">Essais</span>
-              {sortHeader("duration", "Durée")}
-              {sortHeader("start", "Début", {
+              {sortHeader("key", t("timeline.step"))}
+              <span role="columnheader">{t("timeline.attempts")}</span>
+              {sortHeader("duration", t("peek.duration"))}
+              {sortHeader("start", t("timeline.start"), {
                 className: cn(AXIS_CELL, "flex items-center justify-between"),
                 // The end of the axis: a sleep or a wait draws it to when it wakes. Before then it
                 // is no duration of the run, which « Durée totale » gives: said as the wake, not as
                 // a total longer than the run (test of 2026-12-13).
                 children:
                   !run.finishedAt && axis.end > now ? (
-                    <span
-                      className="font-mono"
-                      title="Le réveil prévu, compté depuis le début du run"
-                    >
-                      réveil à {formatMs(axis.end - axis.start)}
+                    <span className="font-mono" title={t("timeline.wakeHint")}>
+                      {t("timeline.wakeAt", { duration: formatMs(axis.end - axis.start) })}
                     </span>
                   ) : (
                     <span className="font-mono">{formatMs(axis.end - axis.start)}</span>
@@ -513,15 +512,13 @@ export function RunTimeline({
               ))}
             </div>
             {rows.length === 0 && (
-              <p className="p-4 text-muted-foreground">Aucune étape avec ces filtres.</p>
+              <p className="p-4 text-muted-foreground">{t("timeline.noMatch")}</p>
             )}
           </div>
         </div>
       )}
       {run.truncated && (
-        <p className="border-t px-3 py-2 text-xs text-status-waiting">
-          Seules les 2 000 premières étapes sont montrées.
-        </p>
+        <p className="border-t px-3 py-2 text-xs text-status-waiting">{t("timeline.truncated")}</p>
       )}
       <TimelineLegend folded={compress && axis.gaps.length > 0} />
     </section>
@@ -530,23 +527,24 @@ export function RunTimeline({
 
 /** What the bars of the timeline draw, and the mark of a folded gap while the axis folds one. */
 function TimelineLegend({ folded }: { folded: boolean }) {
+  const { t } = useTranslation("run");
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 border-t px-3 py-2 text-[0.7rem] text-muted-foreground">
       <span className="inline-flex items-center gap-1">
-        <i className="inline-block h-2 w-4 rounded-sm bg-status-completed" /> Étape
+        <i className="inline-block h-2 w-4 rounded-sm bg-status-completed" /> {t("timeline.step")}
       </span>
       <span className="inline-flex items-center gap-1">
         <i className="inline-block h-2 w-4 rounded-sm bg-[repeating-linear-gradient(135deg,var(--status-sleeping)_0_2px,transparent_2px_4px)] ring-1 ring-status-sleeping" />{" "}
-        Sommeil, jusqu'au réveil
+        {t("timeline.sleepLegend")}
       </span>
       <span className="inline-flex items-center gap-1">
         <i className="inline-block h-2 w-4 rounded-sm border border-dashed border-status-waiting" />{" "}
-        Attente, jusqu'au délai
+        {t("timeline.waitLegend")}
       </span>
       {folded && (
         <span className="inline-flex items-center gap-1">
           <i className="inline-block h-3 w-0 border-l border-dashed border-muted-foreground/70 @max-2xl:hidden" />{" "}
-          Temps compressé entre les étapes
+          {t("timeline.gap")}
         </span>
       )}
     </div>
@@ -584,6 +582,7 @@ function StepRow({
   measure?: ((element: HTMLDivElement | null) => void) | undefined;
   style?: CSSProperties;
 }) {
+  const { t } = useTranslation("run");
   const timeZone = usePreference((preferences) => preferences.timeZone);
   const started = step.startedAt ? Date.parse(step.startedAt) : null;
   const left = started === null ? 0 : axis.x(started);
@@ -592,11 +591,17 @@ function StepRow({
   const kind = step.kind;
   const until =
     !step.finishedAt && step.wakeAt && (kind === "sleep" || kind === "wait")
-      ? `, ${kind === "sleep" ? "dort" : "attend"} jusqu'au ${absolute(step.wakeAt, timeZone)}`
+      ? t(kind === "sleep" ? "timeline.asleepUntil" : "timeline.waitsUntil", {
+          date: absolute(step.wakeAt, timeZone),
+        })
       : "";
   const label = step.startedAt
-    ? `commencée le ${absolute(step.startedAt, timeZone, { milliseconds: true })}, ${duration(step.startedAt, stepEnd(step), now)}${step.finishedAt ? "" : " jusqu'à maintenant"}${until}`
-    : "pas commencée";
+    ? t(step.finishedAt ? "timeline.started" : "timeline.startedSoFar", {
+        date: absolute(step.startedAt, timeZone, { milliseconds: true }),
+        duration: duration(step.startedAt, stepEnd(step), now),
+        until,
+      })
+    : t("timeline.notStarted");
   return (
     <div
       ref={measure}
@@ -678,7 +683,7 @@ function StepRow({
             // Centred on the time it marks, set off from the bar by a ring of the card.
             className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 bg-foreground ring-2 ring-card transition-[left] duration-slow ease-move motion-reduce:transition-none"
             style={{ left: `${axis.x(now)}%` }}
-            title="maintenant"
+            title={t("timeline.now")}
           />
         )}
       </span>

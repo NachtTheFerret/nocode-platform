@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { History } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { textLink } from "#src/components/ui/text-link";
 import { versionsHelpLink } from "#src/lib/links";
@@ -18,16 +19,18 @@ export function OldVersion({
   /** The version new runs take, as `useRunVersion` read it. */
   current: number | undefined;
 }) {
+  const { t } = useTranslation("run");
   if (current === undefined || run.version >= current) return null;
-  const keeps = isFinal(run.status) ? "a gardé" : "garde";
   return (
     <p className="flex items-start gap-2 text-sm text-muted-foreground">
       <History aria-hidden className="mt-[0.1em] size-[1.15em] shrink-0" />
       <span>
-        v{run.version} · ancienne version : ce run {keeps} le code avec lequel il a démarré. La
-        version courante est la v{current}.{" "}
+        {t(isFinal(run.status) ? "oldVersion.kept" : "oldVersion.keeps", {
+          version: run.version,
+          current,
+        })}{" "}
         <Link {...versionsHelpLink()} className={textLink}>
-          Comment marchent les versions
+          {t("oldVersion.help")}
         </Link>
       </span>
     </p>

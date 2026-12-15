@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, Maximize2, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { LongValue, ShortId } from "#src/components/copy-button";
 import { JsonPreview } from "#src/components/json-preview";
@@ -9,17 +10,9 @@ import { useRunVersion } from "#src/components/run/use-run-version";
 import { RunStatusPill, StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { IconButton } from "#src/components/ui/icon-button";
-import { formatCount, plural } from "#src/lib/format";
 import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import {
-  isClientError,
-  isFinal,
-  NO_STEPS_YET,
-  NO_SUCH_RUN,
-  STALE_RUN,
-  stepEnd,
-} from "#src/lib/runs";
+import { isClientError, isFinal, noStepsYet, noSuchRun, staleRun, stepEnd } from "#src/lib/runs";
 import { duration, useEngineNow } from "#src/lib/time";
 
 /** The steps the pane lists: the page of the run has them all. */
@@ -52,6 +45,7 @@ export function RunPeek({
   hasPrevious: boolean;
   hasNext: boolean;
 }) {
+  const { t } = useTranslation("run");
   // The same read as the page of the run, and the same pace: they share its cache.
   const run = useRun(place.projectId, place.environmentId, runId);
   const version = useRunVersion(place, run.data);
@@ -62,18 +56,18 @@ export function RunPeek({
   const ids = { ...place, runId };
   return (
     <aside
-      aria-label="Le run choisi"
+      aria-label={t("peek.label")}
       className="flex h-full min-h-0 min-w-0 flex-col border-l bg-card"
     >
       <div className="flex items-center gap-2 border-b px-3 py-2">
-        <span className={LABEL}>Run</span>
+        <span className={LABEL}>{t("peek.run")}</span>
         <ShortId id={runId} />
         <span className="ml-auto flex items-center gap-1">
           {/* Off at an end, said by `aria-disabled` only: a disabled button of Base UI keeps the
               focus but swallows every key, Escape and j included. */}
           <IconButton
             size="icon-sm"
-            label="Run précédent"
+            label={t("peek.previous")}
             shortcut="previous"
             aria-disabled={!hasPrevious || undefined}
             onClick={() => hasPrevious && onMove(-1)}
@@ -82,7 +76,7 @@ export function RunPeek({
           </IconButton>
           <IconButton
             size="icon-sm"
-            label="Run suivant"
+            label={t("peek.next")}
             shortcut="next"
             aria-disabled={!hasNext || undefined}
             onClick={() => hasNext && onMove(1)}
@@ -91,14 +85,14 @@ export function RunPeek({
           </IconButton>
           <IconButton
             size="icon-sm"
-            label="Ouvrir en pleine page"
+            label={t("peek.fullPage")}
             shortcut="open"
             nativeButton={false}
             render={<Link {...runLink(ids)} />}
           >
             <Maximize2 aria-hidden />
           </IconButton>
-          <IconButton size="icon-sm" label="Fermer le panneau" shortcut="close" onClick={onClose}>
+          <IconButton size="icon-sm" label={t("peek.close")} shortcut="close" onClick={onClose}>
             <X aria-hidden />
           </IconButton>
         </span>
@@ -109,8 +103,8 @@ export function RunPeek({
         {/* A run the environment does not have is said without a retry: it would not come. */}
         <QueryState
           query={run}
-          loading="Chargement du run…"
-          missing={(error) => (isClientError(error) ? NO_SUCH_RUN : undefined)}
+          loading={t("peek.loading")}
+          missing={(error) => (isClientError(error) ? noSuchRun() : undefined)}
         >
           {(data) => (
             <>
@@ -123,20 +117,20 @@ export function RunPeek({
                   <RunStatusPill key={data.id} status={data.status} live={!isFinal(data.status)} />
                 </div>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-                  <dt className="text-muted-foreground">Démarré</dt>
+                  <dt className="text-muted-foreground">{t("facts.started")}</dt>
                   <dd>
                     <Time value={data.createdAt} />
                   </dd>
-                  <dt className="text-muted-foreground">Durée</dt>
+                  <dt className="text-muted-foreground">{t("peek.duration")}</dt>
                   <dd className="font-mono">{duration(data.createdAt, data.finishedAt, now)}</dd>
                   {data.trigger && (
                     <>
-                      <dt className="text-muted-foreground">Déclenché par</dt>
+                      <dt className="text-muted-foreground">{t("facts.triggeredBy")}</dt>
                       <dd className="min-w-0 font-mono">
                         {data.trigger.event ?? (
                           <LongValue
                             value={data.trigger.occurrenceId}
-                            label="Copier l'identifiant de l'émission"
+                            label={t("facts.copyEmission")}
                           />
                         )}
                       </dd>
@@ -145,19 +139,21 @@ export function RunPeek({
                 </dl>
               </div>
               <StaleNotice query={run} className="text-xs">
-                {STALE_RUN}
+                {staleRun()}
               </StaleNotice>
               <Diagnosis
                 run={data}
                 absentIn={version.absent ? environment : undefined}
                 className="text-xs"
               />
-              <section aria-label="Étapes" className="space-y-1">
+              <section aria-label={t("peek.stepsLabel")} className="space-y-1">
                 <h3 className={LABEL}>
-                  Étapes ({data.truncated ? "2 000 premières" : formatCount(steps)})
+                  {data.truncated
+                    ? t("peek.firstSteps", { count: 2000 })
+                    : t("peek.steps", { count: steps })}
                 </h3>
                 {steps === 0 ? (
-                  <p className="text-xs text-muted-foreground">{NO_STEPS_YET}</p>
+                  <p className="text-xs text-muted-foreground">{noStepsYet()}</p>
                 ) : (
                   <ol className="space-y-0.5">
                     {data.steps.slice(0, SHOWN_STEPS).map((step) => (
@@ -171,7 +167,7 @@ export function RunPeek({
                           <span className="min-w-0 flex-1 truncate font-mono">{step.key}</span>
                           {step.attempts > 1 && (
                             <span className="shrink-0 rounded border px-1 font-mono text-[0.7rem] text-muted-foreground">
-                              {step.attempts} essais
+                              {t("peek.attempts", { count: step.attempts })}
                             </span>
                           )}
                           <span className="shrink-0 font-mono text-muted-foreground">
@@ -182,19 +178,19 @@ export function RunPeek({
                     ))}
                     {more > 0 && (
                       <li className="px-1.5 text-xs text-muted-foreground">
-                        {`… ${formatCount(more)} ${plural(more, "autre")} sur la page du run.`}
+                        {t("peek.moreSteps", { count: more })}
                       </li>
                     )}
                   </ol>
                 )}
               </section>
-              <section aria-label="Entrée" className="space-y-1">
-                <h3 className={LABEL}>Entrée</h3>
+              <section aria-label={t("values.input")} className="space-y-1">
+                <h3 className={LABEL}>{t("values.input")}</h3>
                 <JsonPreview value={data.input} wrap />
               </section>
               {data.output !== null && (
-                <section aria-label="Sortie" className="space-y-1">
-                  <h3 className={LABEL}>Sortie</h3>
+                <section aria-label={t("values.output")} className="space-y-1">
+                  <h3 className={LABEL}>{t("values.output")}</h3>
                   <JsonPreview value={data.output} wrap />
                 </section>
               )}

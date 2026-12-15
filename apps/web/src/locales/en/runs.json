@@ -41,6 +41,149 @@
     "period": "Period",
     "duration": "Duration",
     "version": "Version",
-    "sort": "Sort"
-  }
+    "sort": "Sort",
+    "anyPeriod": "any",
+    "anyDuration": "any",
+    "allVersions": "all"
+  },
+  "status": {
+    "pending": "Queued",
+    "running": "Running",
+    "sleeping": "Asleep",
+    "waiting": "Waiting for an event",
+    "paused": "Paused",
+    "blocked": "Blocked · version missing",
+    "completed": "Completed",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
+  "stepStatus": {
+    "pending": "Pending",
+    "running": "Running",
+    "completed": "Done",
+    "failed": "Failed",
+    "skipped": "Skipped"
+  },
+  "role": {
+    "step": "Step",
+    "sleep": "Sleep",
+    "wait": "Wait for an event",
+    "emit": "Emission",
+    "undo": "Compensation"
+  },
+  "noSuchRun": "This environment has no run with this id.",
+  "staleRun": "The run could not be refreshed: it is shown as it was.",
+  "noStepsYet": "No step yet.",
+  "environmentUnread": "The tool could not read this environment.",
+  "diagnosis": {
+    "absent": "The code of v{{version}} is no longer in {{name}}: this run cannot go any further. It goes on by itself once that code is back; otherwise, cancel it.",
+    "inStep": " (step {{step}})",
+    "by": " on {{worker}}",
+    "atStep": " at step {{step}}",
+    "atStepAgain": " at step {{step}}, attempt {{attempt}}",
+    "due": "Due {{ago}} and not taken yet: no worker of its application is running, or its wake-up was lost (the engine looks for such runs every second).",
+    "queued": "Queued: a worker is about to take it.",
+    "leaseOver": "Was running{{owner}}{{step}}, but its lease expired {{ago}}: another worker will take it over.",
+    "running": "Running{{owner}}{{step}}.",
+    "runningUntil": "Running{{owner}}{{step}}; lease until {{date}}.",
+    "tryLate": "Attempt {{attempt}} of step {{step}} should have started {{ago}}: its wake-up is late.",
+    "tryFailed": "attempt {{attempt}} failed",
+    "tryFailedWhy": "attempt {{attempt}} failed, {{message}}",
+    "nextTry": "Next attempt of step {{step}} (attempt {{attempt}}): {{failure}}.",
+    "nextTryAt": "Next attempt of step {{step}} {{fromNow}} (attempt {{attempt}}, at {{date}}): {{failure}}.",
+    "wakeLate": "Should have woken up {{ago}}: its wake-up is late.",
+    "asleep": "Asleep{{where}}, with no wake-up set.",
+    "asleepUntil": "Asleep{{where}} until {{date}}, {{fromNow}}.",
+    "waiting": "Waiting for an event{{where}}.",
+    "waitingUntil": "Waiting for an event{{where}}; gives up on {{date}}, {{fromNow}}, and then goes on with null.",
+    "paused": "Paused: it goes on when it is resumed.",
+    "blocked": "Blocked: version {{version}} of this workflow is in the code of no running instance. It goes on by itself when an instance that has it starts; otherwise, cancel it.",
+    "failedAt_one": "Failed at step {{step}} after {{count}} attempt: {{message}}",
+    "failedAt_other": "Failed at step {{step}} after {{count}} attempts: {{message}}",
+    "failed": "Failed: {{message}}",
+    "cancelled": "Cancelled.",
+    "cancelledWhy": "Cancelled: {{message}}",
+    "turn": {
+      "run": "run {{id}}, not finished yet ({{status}})",
+      "request": "a request in progress",
+      "oneByOne": "Waiting for its turn: the runs of this workflow go one at a time, and {{who}}, goes first.",
+      "sameValue": "Waiting for its turn behind {{who}}: runs with the same value go one at a time.",
+      "value": "Waiting for its turn behind {{who}}: runs with the same value ({{value}}) go one at a time."
+    }
+  },
+  "left": {
+    "said_one": "{{runs}} still uses v{{version}} of <slug>{{slug}}</slug>: without this file, it will be blocked.",
+    "said_other": "{{runs}} still use v{{version}} of <slug>{{slug}}</slug>: without this file, they will be blocked.",
+    "ofEnvironment_one": "{{count, number}} run of {{name}}",
+    "ofEnvironment_other": "{{count, number}} runs of {{name}}"
+  },
+  "retiring": {
+    "down": "is not responding",
+    "outdated": "does not count its runs by version yet: update the code of the tool, in the project settings"
+  },
+  "columns": {
+    "status": "Status",
+    "workflow": "Workflow",
+    "createdAt": "Started",
+    "duration": "Duration",
+    "id": "Id",
+    "version": "Version",
+    "finishedAt": "Finished",
+    "wakeAt": "Next wake-up",
+    "unfinished": "So far: it has not finished"
+  },
+  "empty": {
+    "filtered": "No run matches these filters.",
+    "clear": "Remove the filters",
+    "older": "No older runs.",
+    "none": "No runs yet: they will appear here as soon as the application starts some."
+  },
+  "newRuns_one": "{{count, number}} new run: show it",
+  "newRuns_other": "{{count, number}} new runs: show them",
+  "wakesUp": "wakes up <date/>",
+  "rowMenu": {
+    "only": "Only {{workflow}}",
+    "label": "Actions on run {{id}}",
+    "hint": "Actions on this run",
+    "open": "Open",
+    "openInTab": "Open in a new tab",
+    "idCopied": "Id copied",
+    "copyId": "Copy the id",
+    "linkCopied": "Link copied",
+    "copyLink": "Copy the link"
+  },
+  "refresh": "Refresh now",
+  "pager": {
+    "label": "Pages of runs",
+    "newest": "Most recent",
+    "older": "Older runs"
+  },
+  "views": {
+    "nameTaken": "A view of this project already has this name.",
+    "saveFailed": "The view could not be saved: {{why}}",
+    "current": "Views: {{name}}",
+    "title": "Views",
+    "stale": "The views could not be refreshed: they are shown as they were.",
+    "loadFailed": "The views could not be loaded.",
+    "none": "No view: save the query of the page to find it again.",
+    "saveQueryMore": "Save the query…",
+    "manage": "Manage the views…",
+    "saveQuery": "Save the query",
+    "name": "Name of the view",
+    "scope": "It applies to every environment of the project, for everyone who opens the tool.",
+    "ofProject": "The views of the project",
+    "renameNamed": "Rename the view {{name}}",
+    "rename": "Rename",
+    "deleteNamed": "Delete the view {{name}}",
+    "deleteFailed": "The view could not be deleted: {{why}}"
+  },
+  "searchTooWide": {
+    "why": "Without a period, this search reads every run, which can take longer than the 4 s an environment gives it.",
+    "bound": "Search the last 7 days"
+  },
+  "loading": "Loading runs…",
+  "loadFailed": "The runs could not be loaded.",
+  "stale": "The runs could not be refreshed: the list is shown as it was.",
+  "liveFirstPage": "Live only refreshes the first page.",
+  "paneWidth": "Width of the pane of the run"
 }

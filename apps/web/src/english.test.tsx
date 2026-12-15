@@ -12,10 +12,14 @@ import {
   getReadEnvironmentErrorStatsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
+  getListEnvironmentRunsMockHandler,
+  getReadEnvironmentRunMockHandler,
   getReadEnvironmentRunStatsMockHandler,
+  getReadEnvironmentStepMockHandler,
   getReadEnvironmentStepStatsMockHandler,
 } from "#src/api/generated/api.msw";
 import type {
+  AdminRun,
   Environment,
   EnvironmentHealth,
   EnvironmentPlan,
@@ -23,7 +27,19 @@ import type {
 import { showLanguage } from "#src/i18n/i18n";
 import { DEFAULT_LANGUAGE } from "#src/i18n/languages";
 import { setPreferences } from "#src/lib/preferences";
-import { healthFrom, linkedRepository, MAIN_API, project, up, workflows } from "#src/test-fixtures";
+import {
+  healthFrom,
+  linkedRepository,
+  MAIN_API,
+  OTHER_RUN,
+  project,
+  RUN,
+  run,
+  runs,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // Each page moved to the files of texts, opened in English: nothing of it is left in French, its
@@ -197,6 +213,71 @@ const counting = () =>
     }),
   );
 
+/** A run as it is, its older version said, and its last step of each kind still open. */
+const running = (changes: Partial<AdminRun>) => () => {
+  counting();
+  worker.use(
+    getListEnvironmentRunsMockHandler(runs),
+    getReadEnvironmentRunMockHandler({ ...run, relaunches: [], ...changes }),
+    getReadEnvironmentStepMockHandler(step),
+  );
+};
+const OPEN = { finishedAt: null, error: null, wakeAt: "2026-11-10T11:00:00.000Z" };
+const lastStep = (changes: Partial<AdminRun["steps"][number]>) => [
+  run.steps[0]!,
+  { ...run.steps[0]!, key: "last", finishedAt: null, ...changes },
+];
+const RUNS: Record<string, Partial<AdminRun>> = {
+  failed: { relaunchOf: OTHER_RUN, relaunches: [{ id: OTHER_RUN, status: "completed" }] as never },
+  completed: { status: "completed", error: null, output: { ok: true } },
+  cancelled: { status: "cancelled", error: null },
+  queued: { ...OPEN, status: "pending", steps: [], input: null },
+  running: {
+    ...OPEN,
+    status: "running",
+    leaseOwner: "worker-1:1",
+    leaseUntil: "2026-11-10T12:00:30.000Z",
+    steps: lastStep({ status: "running", attempts: 2 }),
+  },
+  retrying: {
+    ...OPEN,
+    status: "sleeping",
+    wakeAt: "2026-11-10T12:05:00.000Z",
+    steps: lastStep({ status: "pending", attempts: 1 }),
+  },
+  asleep: {
+    ...OPEN,
+    status: "sleeping",
+    wakeAt: "2026-11-10T12:05:00.000Z",
+    steps: lastStep({
+      kind: "sleep",
+      role: "sleep",
+      status: "pending",
+      attempts: 0,
+      wakeAt: "2026-11-10T12:05:00.000Z",
+    }),
+  },
+  waiting: {
+    ...OPEN,
+    status: "waiting",
+    wakeAt: "2026-11-10T12:05:00.000Z",
+    steps: lastStep({
+      kind: "wait",
+      role: "wait",
+      status: "pending",
+      attempts: 0,
+      wakeAt: "2026-11-10T12:05:00.000Z",
+    }),
+  },
+  paused: {
+    ...OPEN,
+    status: "paused",
+    leaseOwner: "worker-1:1",
+    leaseUntil: "2026-11-10T12:00:30.000Z",
+  },
+  blocked: { ...OPEN, status: "blocked" },
+};
+
 /** What the project of the tests says itself, in the language of its author. */
 const DATA = [
   project.name,
@@ -230,7 +311,13 @@ function frenchOnPage(root: Element = document.body) {
 
 const [local, production] = project.environments as [Environment, Environment];
 
-const PAGES: { path: string; heading: string; region?: string; given?: () => void }[] = [
+const PAGES: {
+  path: string;
+  heading: string | RegExp;
+  region?: string;
+  given?: () => void;
+  called?: string;
+}[] = [
   { path: "/", heading: "Projects" },
   { path: "/projects/new", heading: "New project" },
   { path: `/projects/${project.slug}`, heading: project.name },
@@ -267,6 +354,18 @@ const PAGES: { path: string; heading: string; region?: string; given?: () => voi
     heading: "Flow",
     given: counting,
   },
+  // The list with a run beside it, then the page of a run in each state.
+  {
+    path: `/projects/${project.slug}/environments/${local.slug}/runs?run=${RUN}`,
+    heading: "Runs",
+    given: running({}),
+  },
+  ...Object.entries(RUNS).map(([called, changes]) => ({
+    path: `/projects/${project.slug}/environments/${local.slug}/runs/${RUN}`,
+    heading: /^fulfill-order/,
+    given: running(changes),
+    called,
+  })),
   // Its charts alone: the rest of the dashboard is not moved yet.
   {
     path: `/projects/${project.slug}/environments/${local.slug}`,
@@ -278,8 +377,8 @@ const PAGES: { path: string; heading: string; region?: string; given?: () => voi
 ];
 
 describe("in English", () => {
-  for (const { path, heading, region, given } of PAGES) {
-    it(`${path}${region ? `, ${region}` : ""}${given ? ", counting its runs" : ""}, says nothing in French`, async () => {
+  for (const { path, heading, region, given, called } of PAGES) {
+    it(`${path}${region ? `, ${region}` : ""}${given ? `, ${called ?? "counting its runs"}` : ""}, says nothing in French`, async () => {
       worker.use(
         http.get("*/projects/:projectId/repository", () => HttpResponse.json(linkedRepository)),
       );

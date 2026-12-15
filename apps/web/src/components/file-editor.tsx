@@ -24,7 +24,7 @@ import {
 import type { OutlineNode } from "@repo/element-index";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { editorWords, highlight, theme } from "#src/components/codemirror-look";
 import { searchPanel } from "#src/components/codemirror-search";
 import {
   fileServer,
@@ -256,7 +256,7 @@ export default function FileEditor({
       doc,
       extensions: [
         lock.current.of(lockOf(options.readOnly)),
-        FRENCH,
+        editorWords(),
         // Left of the numbers, as the marks of an IDE: the icon of each part of a workflow.
         stepMarks((node) => latest.current.onOpenPart?.(node)),
         lineNumbers(),

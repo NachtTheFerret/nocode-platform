@@ -1,4 +1,5 @@
 import type { AdminWorkflows, EnvironmentHealth } from "#src/api/generated/api.schemas";
+import { i18n } from "#src/i18n/i18n";
 import { upOf } from "#src/lib/environment";
 
 /** The admin API revision whose workflows say their unfinished runs by version (ADR 0022). */
@@ -61,7 +62,7 @@ export function retiringOf(
   for (const environment of environments) {
     const { health, workflows } = environment;
     if (health.isError) {
-      waiting.push({ name: environment.name, why: "ne répond pas" });
+      waiting.push({ name: environment.name, why: i18n.t("runs:retiring.down") });
       continue;
     }
     if (!health.data) {
@@ -72,18 +73,18 @@ export function retiringOf(
     if (state === "none") continue;
     const up = upOf(health);
     if (!up) {
-      waiting.push({ name: environment.name, why: "ne répond pas" });
+      waiting.push({ name: environment.name, why: i18n.t("runs:retiring.down") });
       continue;
     }
     if (up.revision < UNFINISHED_REVISION) {
       waiting.push({
         name: environment.name,
-        why: "ne compte pas encore ses runs par version : mettez à jour le code de l'outil, dans les réglages du projet",
+        why: i18n.t("runs:retiring.outdated"),
       });
       continue;
     }
     if (workflows.isError) {
-      waiting.push({ name: environment.name, why: "ne répond pas" });
+      waiting.push({ name: environment.name, why: i18n.t("runs:retiring.down") });
       continue;
     }
     if (!workflows.data) {

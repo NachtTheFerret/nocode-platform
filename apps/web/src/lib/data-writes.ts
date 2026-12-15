@@ -1,5 +1,5 @@
 import { formatCount } from "#src/lib/format";
-import { frenchPostgres, type WrittenTable } from "#src/lib/postgres-words";
+import { postgresRefusal, type WrittenTable } from "#src/lib/postgres-words";
 import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
 
 /** What the tool adds before the words of the project when it relays a refusal. */
@@ -34,12 +34,12 @@ export function writeFailure(
     const numbered = /^Row (\d+): ([\s\S]*)$/.exec(message);
     if (numbered) {
       const [, row, why] = numbered as unknown as [string, string, string];
-      const said = frenchPostgres(why, table) ?? why;
+      const said = postgresRefusal(why, table) ?? why;
       return before === 0
         ? `Le projet refuse la ligne ${row} : ${said} Aucune ligne n'est ajoutée.`
         : `Le projet refuse la ligne ${formatCount(before + Number(row))}, la ${row} de celles qui restent : ${said}`;
     }
-    return `Le projet refuse : ${frenchPostgres(message, table) ?? message}`;
+    return `Le projet refuse : ${postgresRefusal(message, table) ?? message}`;
   }
   if (status === 403) {
     return /protected/.test(messageOf(error))

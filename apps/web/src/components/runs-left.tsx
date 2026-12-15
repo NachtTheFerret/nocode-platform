@@ -1,4 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
+import { useTranslation, Trans } from "react-i18next";
 
 import {
   getListEnvironmentWorkflowsQueryOptions,
@@ -7,7 +8,7 @@ import {
 import type { Project } from "#src/api/generated/api.schemas";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { upOf } from "#src/lib/environment";
-import { countOf } from "#src/lib/format";
+import { listOf } from "#src/lib/format";
 import { type EnvironmentReading, type RunsLeft } from "#src/lib/retiring";
 
 /**
@@ -44,8 +45,6 @@ export function useEnvironmentReadings(
   }));
 }
 
-const names = new Intl.ListFormat("fr", { type: "conjunction" });
-
 /** The runs a deletion leaves without the code of their version, in words. */
 export function RunsLeftSaid({
   slug,
@@ -56,12 +55,25 @@ export function RunsLeftSaid({
   version: number;
   left: RunsLeft[];
 }) {
-  const alone = left.length === 1 && left[0]!.unfinished === 1;
+  const { t } = useTranslation("runs");
+  const runs = left.reduce((sum, { unfinished }) => sum + unfinished, 0);
   return (
     <>
-      {names.format(left.map(({ name, unfinished }) => `${countOf(unfinished, "run")} de ${name}`))}{" "}
-      {alone ? "utilise" : "utilisent"} encore la v{version} de <InlineCode>{slug}</InlineCode> :
-      sans ce fichier, {alone ? "il sera bloqué" : "ils seront bloqués"}.
+      <Trans
+        t={t}
+        i18nKey="left.said"
+        count={runs}
+        values={{
+          runs: listOf(
+            left.map(({ name, unfinished }) =>
+              t("left.ofEnvironment", { count: unfinished, name }),
+            ),
+          ),
+          version,
+          slug,
+        }}
+        components={{ slug: <InlineCode /> }}
+      />
     </>
   );
 }

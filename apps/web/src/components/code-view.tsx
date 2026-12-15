@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { EditorHandle } from "#src/components/code-view-editor";
 import { CopyButton } from "#src/components/copy-button";
@@ -26,7 +27,7 @@ import { highlightJson } from "#src/components/json-preview";
 import { IconButton } from "#src/components/ui/icon-button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { copyAndAnnounce } from "#src/lib/clipboard";
-import { countOf, sizeOf } from "#src/lib/format";
+import { sizeOf } from "#src/lib/format";
 import { usePhone } from "#src/lib/media";
 import { cn } from "#src/lib/utils";
 
@@ -80,6 +81,7 @@ export function CodeView({
   /** Inside another panel: its border and its corners. */
   className?: string;
 }) {
+  const { t } = useTranslation("values");
   // Once per value, not per render: a large value is long to write out, and a slow render would
   // keep the page from answering (the query keeps the identity of data that did not change).
   const { text, size, lines, minified } = useMemo(() => {
@@ -132,25 +134,25 @@ export function CodeView({
             {title}
           </h3>
           <span className="truncate font-mono text-[0.7rem] text-muted-foreground">
-            {countOf(lines, "ligne")} · {sizeOf(size)}
+            {t("lines", { count: lines })} · {sizeOf(size)}
           </span>
         </div>
         <div ref={toolbar} className="hidden shrink-0 items-center gap-0.5 @xl:flex">
           <IconButton
-            label="Chercher dans la valeur"
-            title="Chercher (Ctrl F dans la valeur)"
+            label={t("searchLabel")}
+            title={t("searchHint")}
             onClick={() => handle.current?.search()}
           >
             <Search aria-hidden />
           </IconButton>
-          <IconButton label="Tout replier" onClick={() => handle.current?.foldAll()}>
+          <IconButton label={t("foldAll")} onClick={() => handle.current?.foldAll()}>
             <FoldVertical aria-hidden />
           </IconButton>
-          <IconButton label="Tout déplier" onClick={() => handle.current?.unfoldAll()}>
+          <IconButton label={t("unfoldAll")} onClick={() => handle.current?.unfoldAll()}>
             <UnfoldVertical aria-hidden />
           </IconButton>
           <IconButton
-            label="Retour à la ligne"
+            label={t("wrap")}
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
             className={cn(wrap && "bg-muted text-foreground")}
@@ -159,7 +161,7 @@ export function CodeView({
           </IconButton>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <CopyButton value={text} label="Copier la valeur" />
+          <CopyButton value={text} label={t("copy")} />
           <MenuRoot
             onOpenChange={(open) => {
               if (open) {
@@ -167,37 +169,35 @@ export function CodeView({
               }
             }}
           >
-            <Menu.Trigger
-              render={<IconButton label="Plus d'actions sur la valeur" title="Plus d'actions" />}
-            >
+            <Menu.Trigger render={<IconButton label={t("moreLabel")} title={t("moreActions")} />}>
               <Ellipsis aria-hidden />
             </Menu.Trigger>
             <MenuPopup align="end" sideOffset={4} className="min-w-56">
               {compact && (
                 <>
                   <Menu.Item className={item} onClick={() => handle.current?.search()}>
-                    <Search aria-hidden /> Chercher
+                    <Search aria-hidden /> {t("search")}
                   </Menu.Item>
                   <Menu.Item className={item} onClick={() => handle.current?.foldAll()}>
-                    <FoldVertical aria-hidden /> Tout replier
+                    <FoldVertical aria-hidden /> {t("foldAll")}
                   </Menu.Item>
                   <Menu.Item className={item} onClick={() => handle.current?.unfoldAll()}>
-                    <UnfoldVertical aria-hidden /> Tout déplier
+                    <UnfoldVertical aria-hidden /> {t("unfoldAll")}
                   </Menu.Item>
                   <Menu.CheckboxItem className={item} checked={wrap} onCheckedChange={setWrap}>
-                    <WrapText aria-hidden /> Retour à la ligne
+                    <WrapText aria-hidden /> {t("wrap")}
                   </Menu.CheckboxItem>
                   <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
                 </>
               )}
               <Menu.Item className={item} onClick={download}>
-                <Download aria-hidden /> Télécharger en JSON
+                <Download aria-hidden /> {t("download")}
               </Menu.Item>
               <Menu.Item
                 className={item}
-                onClick={() => void copyAndAnnounce(minified, "Valeur copiée sans espaces")}
+                onClick={() => void copyAndAnnounce(minified, t("copiedCompact"))}
               >
-                <Minimize2 aria-hidden /> Copier sans espaces
+                <Minimize2 aria-hidden /> {t("copyCompact")}
               </Menu.Item>
             </MenuPopup>
           </MenuRoot>
@@ -215,10 +215,10 @@ export function CodeView({
       {/* The path under the caret, once the reader has placed it: « $ » alone says nothing. */}
       {path !== "$" && (
         <div className="flex items-center gap-2 border-t py-0.5 pr-1.5 pl-3 text-[0.7rem] text-muted-foreground">
-          <span className="min-w-0 truncate font-mono" title="Le chemin sous le curseur">
+          <span className="min-w-0 truncate font-mono" title={t("path")}>
             {path}
           </span>
-          <CopyButton value={path} label="Copier le chemin" className="ml-auto" />
+          <CopyButton value={path} label={t("copyPath")} className="ml-auto" />
         </div>
       )}
     </section>

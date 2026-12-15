@@ -4,6 +4,7 @@ import { newSavedViewSchema, saveViewSchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Check, ChevronDown, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   createSavedView,
@@ -20,6 +21,7 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
+import { i18n } from "#src/i18n/i18n";
 import { isFiltered, queryText, type RunQuery } from "#src/lib/run-query";
 import { statusOf } from "#src/lib/runs";
 
@@ -43,8 +45,8 @@ const same = (a: RunQuery, b: RunQuery) => {
 /** Why a view could not be saved: its name is taken, or what the API said. */
 function saveFailure(failed: unknown) {
   return statusOf(failed) === 409
-    ? "Une vue de ce projet porte déjà ce nom."
-    : `La vue n'a pas pu s'enregistrer : ${errorMessage(failed as Error)}`;
+    ? i18n.t("runs:views.nameTaken")
+    : i18n.t("runs:views.saveFailed", { why: errorMessage(failed as Error) });
 }
 
 /** Reads the views of the project again, once one changed. */
@@ -67,6 +69,7 @@ export function ViewsMenu({
   query: RunQuery;
   onApply: (query: RunQuery) => void;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   const views = useListSavedViews(projectId, { query: { enabled: projectId !== "" } });
   const [saving, setSaving] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -76,25 +79,23 @@ export function ViewsMenu({
       <MenuRoot>
         <Menu.Trigger
           render={<Button variant="outline" />}
-          aria-label={current ? `Vues : ${current.name}` : "Vues"}
+          aria-label={current ? t("views.current", { name: current.name }) : t("views.title")}
         >
           <Bookmark aria-hidden />
-          <span className="max-w-40 truncate">{current?.name ?? "Vues"}</span>
+          <span className="max-w-40 truncate">{current?.name ?? t("views.title")}</span>
           <ChevronDown aria-hidden className="text-muted-foreground" />
         </Menu.Trigger>
         <MenuPopup className="max-h-(--available-height) min-w-60 overflow-y-auto overscroll-contain">
           {/* The data first: a read again that fails keeps the views, said stale. */}
           <StaleNotice query={views} why={toolFailed()} className="px-2 py-1.5 text-xs">
-            Les vues n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+            {t("views.stale")}
           </StaleNotice>
           {!views.data ? (
             <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
-              {views.isError ? "Les vues n'ont pas pu se charger." : "Chargement…"}
+              {views.isError ? t("views.loadFailed") : t("common:loading.default")}
             </p>
           ) : views.data.views.length === 0 ? (
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">
-              Aucune vue : enregistrez la requête de la page pour la retrouver.
-            </p>
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("views.none")}</p>
           ) : (
             views.data.views.map((view) => (
               <Menu.Item
@@ -118,7 +119,7 @@ export function ViewsMenu({
             onClick={() => setSaving(true)}
           >
             <span className="size-4" />
-            Enregistrer la requête…
+            {t("views.saveQueryMore")}
           </Menu.Item>
           <Menu.Item
             closeOnClick
@@ -127,7 +128,7 @@ export function ViewsMenu({
             onClick={() => setManaging(true)}
           >
             <span className="size-4" />
-            Gérer les vues…
+            {t("views.manage")}
           </Menu.Item>
         </MenuPopup>
       </MenuRoot>
@@ -154,6 +155,7 @@ function SaveDialog({
   projectId: string;
   query: RunQuery;
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   const id = useId();
   const refresh = useRefreshViews(projectId);
   const [name, setName] = useState("");
@@ -187,12 +189,12 @@ function SaveDialog({
           }
         }}
       >
-        <Dialog.Title className="text-base font-semibold">Enregistrer la requête</Dialog.Title>
+        <Dialog.Title className="text-base font-semibold">{t("views.saveQuery")}</Dialog.Title>
         <Dialog.Description className="font-mono text-xs break-words text-muted-foreground">
           {queryText(query)}
         </Dialog.Description>
         <Field data-invalid={error !== undefined}>
-          <FieldLabel htmlFor={`${id}-name`}>Nom de la vue</FieldLabel>
+          <FieldLabel htmlFor={`${id}-name`}>{t("views.name")}</FieldLabel>
           <Input
             id={`${id}-name`}
             value={name}
@@ -202,14 +204,14 @@ function SaveDialog({
           />
           {error !== undefined && <FieldError errors={[{ message: error }]} />}
         </Field>
-        <p className="text-xs text-muted-foreground">
-          Elle vaut dans chaque environnement du projet, pour tous ceux qui ouvrent l'outil.
-        </p>
+        <p className="text-xs text-muted-foreground">{t("views.scope")}</p>
         <FormError message={failure} />
         <div className="flex justify-end gap-2">
-          <Dialog.Close render={<Button type="button" variant="ghost" />}>Annuler</Dialog.Close>
+          <Dialog.Close render={<Button type="button" variant="ghost" />}>
+            {t("common:actions.cancel")}
+          </Dialog.Close>
           <Button type="submit" disabled={sending}>
-            Enregistrer
+            {t("common:actions.save")}
           </Button>
         </div>
       </form>
@@ -229,17 +231,20 @@ function ManageDialog({
   projectId: string;
   views: SavedView[];
 }) {
+  const { t } = useTranslation(["runs", "common"]);
   return (
     <DialogShell open={open} onOpenChange={onOpenChange} className="max-w-[32rem] p-5">
       <div className="flex flex-col gap-4">
-        <Dialog.Title className="text-base font-semibold">Les vues du projet</Dialog.Title>
+        <Dialog.Title className="text-base font-semibold">{t("views.ofProject")}</Dialog.Title>
         <ul className="flex flex-col gap-3">
           {views.map((view) => (
             <ViewRow key={view.id} projectId={projectId} view={view} />
           ))}
         </ul>
         <div className="flex justify-end">
-          <Dialog.Close render={<Button type="button" variant="ghost" />}>Fermer</Dialog.Close>
+          <Dialog.Close render={<Button type="button" variant="ghost" />}>
+            {t("common:actions.close")}
+          </Dialog.Close>
         </div>
       </div>
     </DialogShell>
@@ -247,6 +252,7 @@ function ManageDialog({
 }
 
 function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
+  const { t } = useTranslation("runs");
   const id = useId();
   const refresh = useRefreshViews(projectId);
   const [name, setName] = useState(view.name);
@@ -283,7 +289,7 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
         <div className="flex items-end gap-2">
           <Field className="min-w-0 flex-1" data-invalid={error !== undefined}>
             <FieldLabel htmlFor={`${id}-name`} className="sr-only">
-              Nom de la vue
+              {t("views.name")}
             </FieldLabel>
             <Input
               id={`${id}-name`}
@@ -297,16 +303,16 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
           <Button
             type="submit"
             variant="outline"
-            aria-label={`Renommer la vue ${view.name}`}
+            aria-label={t("views.renameNamed", { name: view.name })}
             disabled={sending || name.trim() === view.name}
           >
-            Renommer
+            {t("views.rename")}
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={`Supprimer la vue ${view.name}`}
+            aria-label={t("views.deleteNamed", { name: view.name })}
             disabled={sending}
             onClick={async () => {
               setFailure(undefined);
@@ -315,7 +321,7 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
                 await deleteSavedView(projectId, view.id);
                 await refresh();
               } catch (failed) {
-                setFailure(`La vue n'a pas pu se supprimer : ${errorMessage(failed as Error)}`);
+                setFailure(t("views.deleteFailed", { why: errorMessage(failed as Error) }));
                 setSending(false);
               }
             }}

@@ -182,5 +182,24 @@
     "notADuration": "« {{value}} » : une durée comme >5s, <1m ou 2s..10s.",
     "notAnOrder": "« {{value}} » : un tri parmi {{orders}}."
   },
-  "noApiIn": "Aucune API n'est déployée dans {{name}}."
+  "noApiIn": "Aucune API n'est déployée dans {{name}}.",
+  "table": {
+    "width": "Largeur de la colonne {{column}}",
+    "columnsHint": "Colonnes : afficher, masquer, ordonner, épingler",
+    "columns": "Colonnes",
+    "moveUp": "Monter {{label}}",
+    "moveDown": "Descendre {{label}}",
+    "unpin": "Désépingler {{label}}",
+    "pin": "Épingler {{label}} à gauche",
+    "defaults": "Colonnes par défaut"
+  },
+  "facet": {
+    "all": "tous",
+    "allOption": "Tous",
+    "chosen_one": "{{count, number}} choisi",
+    "chosen_many": "{{count, number}} choisis",
+    "chosen_other": "{{count, number}} choisis",
+    "failed": "La liste n'a pas pu se charger.",
+    "remove": "Retirer le filtre {{label}}"
+  }
 }

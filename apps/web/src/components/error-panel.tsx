@@ -1,10 +1,10 @@
 import { ChevronRight, CircleX, FileCode } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { CodeView } from "#src/components/code-view";
 import { CopyButton } from "#src/components/copy-button";
 import { causesOf, codeWords } from "#src/lib/error-causes";
-import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 /** A frame of a V8 stack trace, and whose code it is. */
@@ -104,14 +104,6 @@ export function parseStack(stack: string): { head: string; frames: Frame[]; cut:
   return { head, frames, cut };
 }
 
-const OWNER: Record<Frame["owner"], string> = {
-  app: "du projet",
-  engine: "du moteur",
-  dependency: "des dépendances",
-  node: "de Node",
-  bundle: "du bundle, sans source map",
-};
-
 /**
  * The fields of an error: only an object has some. A string, a number or an array that a project
  * sends is its message, never a field per character.
@@ -127,7 +119,8 @@ function fieldsOf(error: unknown): Record<string, unknown> {
  * An error of the journal: its name, message and status first, then its stack trace with the
  * frames of the project's code standing out, those of the engine, the dependencies and Node folded.
  */
-export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?: string }) {
+export function ErrorPanel({ error, title }: { error: unknown; title?: string }) {
+  const { t } = useTranslation(["errors", "common"]);
   // Once per error, not per render: a run that moves renders every 2 s.
   const { name, message, status, stack, parsed, rest } = useMemo(() => {
     const fields = fieldsOf(error);
@@ -136,7 +129,7 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
     return {
       name: typeof fields.name === "string" ? fields.name : "Error",
       // Its other fields are listed under it: not written out a second time in its message.
-      message: typeof fields.message === "string" ? fields.message : "sans message",
+      message: typeof fields.message === "string" ? fields.message : undefined,
       status: typeof fields.status === "number" ? fields.status : null,
       stack: text,
       parsed: text ? parseStack(text) : null,
@@ -152,21 +145,25 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
           them, a narrow panel included. */}
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 border-b border-status-failed/30 px-3 py-2">
         <CircleX aria-hidden className="size-4 shrink-0 text-status-failed" />
-        <h3 className="text-xs font-medium">{title}</h3>
-        {stack ? <CopyButton value={stack} label="Copier la pile brute" /> : <span />}
+        <h3 className="text-xs font-medium">{title ?? t("title")}</h3>
+        {stack ? <CopyButton value={stack} label={t("copyStack")} /> : <span />}
         <p className="col-span-2 col-start-2 font-mono text-(length:--code-size) wrap-anywhere text-status-failed">
           <span className="font-semibold">{name}</span>
-          {status !== null && <span className="ml-1 opacity-80">({status})</span>} : {message}
+          {status !== null && <span className="ml-1 opacity-80">({status})</span>}
+          {t("common:afterLabel", { text: message ?? t("noMessage") })}
         </p>
         {/* What caused it: « fetch failed » says nothing of an address that does not exist (J29). */}
         {causes.length > 0 && (
           <ul
-            aria-label="Causée par"
+            aria-label={t("causedBy")}
             className="col-span-2 col-start-2 flex flex-col gap-0.5 font-mono text-(length:--code-size) wrap-anywhere text-status-failed/85"
           >
             {causes.map((cause, index) => (
               <li key={index} style={{ paddingLeft: `${index}ch` }}>
-                {`${cause.name}${cause.code ? ` (${cause.code})` : ""} : ${cause.message || codeWords(cause.code) || "sans message"}`}
+                {t("common:labelled", {
+                  label: cause.code ? `${cause.name} (${cause.code})` : cause.name,
+                  text: cause.message || codeWords(cause.code) || t("noMessage"),
+                })}
                 {/* Which row Postgres refused: « Key (number)=(F-1) already exists. » (J37). */}
                 {cause.detail && <span className="block opacity-80">{cause.detail}</span>}
               </li>
@@ -178,7 +175,7 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
       {extra && (
         <CodeView
           value={rest}
-          title="Tous les champs de l'erreur"
+          title={t("allFields")}
           filename="erreur"
           className="rounded-none border-x-0 border-t border-b-0 border-status-failed/30"
         />
@@ -188,6 +185,7 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
 }
 
 function Frames({ frames, cut }: { frames: Frame[]; cut: boolean }) {
+  const { t } = useTranslation("errors");
   const shown = frames.slice(0, FRAME_LIMIT);
   const more = frames.length - shown.length;
   // The frames in runs of the same owner: the project's code shown, the others folded.
@@ -213,8 +211,8 @@ function Frames({ frames, cut }: { frames: Frame[]; cut: boolean }) {
       {(more > 0 || cut) && (
         <li className="px-1.5 py-0.5 font-sans text-muted-foreground">
           {more > 0
-            ? `… et ${cut ? "au moins " : ""}${countOf(more, "autre cadre", "autres cadres")} : copiez la pile brute pour les lire.`
-            : "… la pile continue : copiez-la pour la lire en entier."}
+            ? t(cut ? "moreFramesAtLeast" : "moreFrames", { count: more })
+            : t("stackGoesOn")}
         </li>
       )}
     </ol>
@@ -222,6 +220,7 @@ function Frames({ frames, cut }: { frames: Frame[]; cut: boolean }) {
 }
 
 function FrameLine({ frame }: { frame: Frame }) {
+  const { t } = useTranslation("errors");
   const at = frame.line !== null ? `:${frame.line}:${frame.column}` : "";
   const location = frame.file ? `${frame.file}${at}` : "";
   return (
@@ -238,7 +237,7 @@ function FrameLine({ frame }: { frame: Frame }) {
         className="min-w-0 flex-1 wrap-anywhere @md:max-w-[45%] @md:flex-none @md:truncate"
         title={frame.fn ?? undefined}
       >
-        {frame.fn ?? "(anonyme)"}
+        {frame.fn ?? t("anonymous")}
       </span>
       {location && (
         <>
@@ -256,7 +255,11 @@ function FrameLine({ frame }: { frame: Frame }) {
             </span>
             <span className="@md:shrink-0">{at}</span>
           </span>
-          <CopyButton value={location} label={`Copier ${location}`} className="ml-auto shrink-0" />
+          <CopyButton
+            value={location}
+            label={t("copyLocation", { location })}
+            className="ml-auto shrink-0"
+          />
         </>
       )}
     </li>
@@ -278,6 +281,7 @@ function Path({ file }: { file: string }) {
 }
 
 function Folded({ owner, frames }: { owner: Frame["owner"]; frames: Frame[] }) {
+  const { t } = useTranslation("errors");
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -294,7 +298,7 @@ function Folded({ owner, frames }: { owner: Frame["owner"]; frames: Frame[] }) {
             open && "rotate-90",
           )}
         />
-        {countOf(frames.length, "cadre")} {OWNER[owner]}
+        {t(`frames.${owner}`, { count: frames.length })}
       </button>
       {open && (
         <ol className="ml-4 space-y-0.5">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { frenchPostgres, type WrittenTable } from "#src/lib/postgres-words";
+import { postgresRefusal, type WrittenTable } from "#src/lib/postgres-words";
 
 const works: WrittenTable = {
   name: "works",
@@ -18,16 +18,16 @@ const pointsAtNothing = (constraint: string) =>
 // The refusal named the constraint, not the column (gardening test of 2026-12-13).
 describe("a foreign key refused, said by its columns", () => {
   it("knows the names Drizzle and Postgres give a constraint", () => {
-    expect(frenchPostgres(pointsAtNothing("works_client_id_clients_id_fk"), works)).toBe(
+    expect(postgresRefusal(pointsAtNothing("works_client_id_clients_id_fk"), works)).toBe(
       "client_id ne renvoie à aucune ligne de clients.",
     );
-    expect(frenchPostgres(pointsAtNothing("works_client_id_clients_id_fkey"), works)).toBe(
+    expect(postgresRefusal(pointsAtNothing("works_client_id_clients_id_fkey"), works)).toBe(
       "client_id ne renvoie à aucune ligne de clients.",
     );
-    expect(frenchPostgres(pointsAtNothing("works_client_id_2_fkey"), works)).toBe(
+    expect(postgresRefusal(pointsAtNothing("works_client_id_2_fkey"), works)).toBe(
       "client_id_2 ne renvoie à aucune ligne de clients.",
     );
-    expect(frenchPostgres(pointsAtNothing("works_site_lot_lots_site_number_fk"), works)).toBe(
+    expect(postgresRefusal(pointsAtNothing("works_site_lot_lots_site_number_fk"), works)).toBe(
       "site, lot ne renvoient à aucune ligne de lots.",
     );
   });
@@ -48,7 +48,7 @@ describe("a foreign key refused, said by its columns", () => {
       63,
     );
     expect(
-      frenchPostgres(
+      postgresRefusal(
         `insert or update on table "interventions_planifiees" violates foreign key constraint "${cut}"`,
         long,
       ),
@@ -56,10 +56,10 @@ describe("a foreign key refused, said by its columns", () => {
   });
 
   it("says the constraint of a key it does not know, or with no table given", () => {
-    expect(frenchPostgres(pointsAtNothing("custom_name"), works)).toBe(
+    expect(postgresRefusal(pointsAtNothing("custom_name"), works)).toBe(
       "Une valeur renvoie à une ligne qui n'existe pas dans la table liée (custom_name).",
     );
-    expect(frenchPostgres(pointsAtNothing("works_client_id_clients_id_fk"))).toBe(
+    expect(postgresRefusal(pointsAtNothing("works_client_id_clients_id_fk"))).toBe(
       "Une valeur renvoie à une ligne qui n'existe pas dans la table liée (works_client_id_clients_id_fk).",
     );
   });

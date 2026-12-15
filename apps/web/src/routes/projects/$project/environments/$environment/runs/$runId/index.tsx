@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { List, SearchX } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { LongValue } from "#src/components/copy-button";
@@ -35,10 +36,11 @@ import { RunValues } from "#src/components/run/run-values";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
 import { useRunVersion } from "#src/components/run/use-run-version";
 import { RunStatusPill } from "#src/components/status";
+import { i18n } from "#src/i18n/i18n";
 import { shortId } from "#src/lib/format";
 import { type EnvironmentPlace, runLink, runsLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import { failureOf, isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
+import { failureOf, isFinal, noSuchRun, runStatus, staleRun, statusOf } from "#src/lib/runs";
 import { useEngineNow } from "#src/lib/time";
 
 // In `$runId/index.tsx` and not `$runId.tsx`: a route file whose name starts with `$` reloads the
@@ -52,9 +54,9 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 function missingOf(error: unknown) {
   // A 400 is the platform refusing the ids of the link, before it asks the environment.
   return statusOf(error) === 404
-    ? NO_SUCH_RUN
+    ? noSuchRun()
     : statusOf(error) === 400
-      ? "Ce lien ne désigne aucun run : son identifiant n'est pas valide."
+      ? i18n.t("run:page.badLink")
       : undefined;
 }
 
@@ -65,6 +67,7 @@ type Place = ReturnType<typeof usePlace>;
  * loads, that it failed, or that the environment is not there.
  */
 function RunPage() {
+  const { t } = useTranslation(["run", "common"]);
   const { runId, ...params } = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -82,20 +85,23 @@ function RunPage() {
     return (
       <>
         <PageTitle
-          parts={[missing ? "Environnement introuvable" : `Run ${shortId(runId)}`, project?.name]}
+          parts={[
+            missing ? t("common:missing.environment") : t("page.title", { id: shortId(runId) }),
+            project?.name,
+          ]}
         />
         <PageHeader crumbs={crumbs} />
         <MissingEnvironment
           query={projects}
           heading={
             <>
-              Run <span className="text-muted-foreground">{shortId(runId)}</span>
+              {t("peek.run")} <span className="text-muted-foreground">{shortId(runId)}</span>
             </>
           }
           // In the font of the heading to come while the projects load: nothing jumps.
           headingClassName="font-mono"
-          loading="Chargement du run…"
-          error="Le run n'a pas pu se charger."
+          loading={t("peek.loading")}
+          error={t("page.loadFailed")}
         />
       </>
     );
@@ -116,6 +122,7 @@ function RunView({
   project: NonNullable<Place["project"]>;
   environment: NonNullable<Place["environment"]>;
 }) {
+  const { t } = useTranslation("run");
   const projectName = project.name;
   const { step } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -152,7 +159,7 @@ function RunView({
         missing === undefined && (
           <HeaderAction
             icon={<List aria-hidden />}
-            label="Dans la liste"
+            label={t("page.inList")}
             link={runsLink(ids, { run: runId })}
           />
         )
@@ -166,27 +173,30 @@ function RunView({
     // In the font of the heading to come: nothing jumps when the run arrives.
     const heading = (
       <PageHeading className="font-mono">
-        Run <span className="text-muted-foreground">{shortId(runId)}</span>
+        {t("peek.run")} <span className="text-muted-foreground">{shortId(runId)}</span>
       </PageHeading>
     );
     return (
       <>
         <PageTitle
-          parts={[missing ? "Run introuvable" : `Run ${shortId(runId)}`, environment.name]}
+          parts={[
+            missing ? t("page.missing") : t("page.title", { id: shortId(runId) }),
+            environment.name,
+          ]}
         />
         {header}
         {missing ? (
           <PageState
             icon={SearchX}
-            heading={<PageHeading>Run introuvable</PageHeading>}
-            actions={<BackLink {...runsLink(ids)}>Revenir aux runs</BackLink>}
+            heading={<PageHeading>{t("page.missing")}</PageHeading>}
+            actions={<BackLink {...runsLink(ids)}>{t("page.back")}</BackLink>}
           >
             <p>{missing}</p>
           </PageState>
         ) : run.isPending ? (
           <PageBody>
             {heading}
-            <Loading>Chargement du run…</Loading>
+            <Loading>{t("peek.loading")}</Loading>
           </PageBody>
         ) : (
           <PageLoadError heading={heading} onRetry={run.refetch}>
@@ -214,7 +224,7 @@ function RunView({
             {/* The id and its button stay together, on one line, the id cut if need be. */}
             <LongValue
               value={data.id}
-              label="Copier l'identifiant du run"
+              label={t("page.copyId")}
               className="text-xs text-muted-foreground"
             />
             <div className="ml-auto">
@@ -228,7 +238,7 @@ function RunView({
             environment={environment}
           />
           {operator.dialog}
-          <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
+          <StaleNotice query={run}>{staleRun()}</StaleNotice>
           <RunFacts run={data} now={now} />
           <OldVersion run={data} current={version.current} />
           <Diagnosis run={data} absentIn={version.absent ? environment.name : undefined} />
@@ -267,9 +277,7 @@ function RunView({
                 now={now}
               />
             ) : (
-              <p className={PLACEHOLDER}>
-                Choisissez une étape dans la chronologie pour voir ce sur quoi elle a travaillé.
-              </p>
+              <p className={PLACEHOLDER}>{t("page.chooseStep")}</p>
             )}
           </div>
         </div>

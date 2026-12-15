@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { ArrowRight, Copy, Ellipsis, ExternalLink, Filter } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
 import { ACTION_ICONS, actionable, type OperatorActions } from "#src/components/run/run-actions";
@@ -36,6 +37,7 @@ export function RowMenuTrigger({
   size?: "icon-xs" | "icon-sm";
   className?: string;
 }) {
+  const { t } = useTranslation("runs");
   return (
     <Menu.Trigger
       handle={menu}
@@ -43,8 +45,8 @@ export function RowMenuTrigger({
       render={
         <IconButton
           size={size}
-          label={`Actions sur le run ${run.id}`}
-          title="Actions sur ce run"
+          label={t("rowMenu.label", { id: run.id })}
+          title={t("rowMenu.hint")}
           tabIndex={tabIndex}
         />
       }
@@ -74,6 +76,7 @@ export function RowMenu({
   /** The actions on the runs of the environment (ADR 0028), offered by the status of each. */
   operator?: OperatorActions;
 }) {
+  const { t } = useTranslation("runs");
   const item = cn(menuItem, "[&_svg]:size-4 [&_svg]:text-muted-foreground");
   return (
     <MenuRoot handle={menu}>
@@ -91,28 +94,33 @@ export function RowMenu({
             className="max-h-(--available-height) min-w-56 overflow-y-auto overscroll-contain"
           >
             <Menu.Item className={item} onClick={() => onOpen(run.id)}>
-              <ArrowRight aria-hidden /> Ouvrir
+              <ArrowRight aria-hidden /> {t("rowMenu.open")}
             </Menu.Item>
             <Menu.LinkItem className={item} href={link} target="_blank" rel="noopener">
-              <ExternalLink aria-hidden /> Ouvrir dans un nouvel onglet
+              <ExternalLink aria-hidden /> {t("rowMenu.openInTab")}
             </Menu.LinkItem>
             <Menu.Item
               className={item}
-              onClick={() => void copyAndAnnounce(run.id, "Identifiant copié")}
+              onClick={() => void copyAndAnnounce(run.id, t("rowMenu.idCopied"))}
             >
-              <Copy aria-hidden /> Copier l'identifiant
+              <Copy aria-hidden /> {t("rowMenu.copyId")}
             </Menu.Item>
             <Menu.Item
               className={item}
-              onClick={() => void copyAndAnnounce(new URL(link, location.href).href, "Lien copié")}
+              onClick={() =>
+                void copyAndAnnounce(new URL(link, location.href).href, t("rowMenu.linkCopied"))
+              }
             >
-              <Copy aria-hidden /> Copier le lien
+              <Copy aria-hidden /> {t("rowMenu.copyLink")}
             </Menu.Item>
             <Menu.Separator className="my-1 h-px bg-border" />
             <Menu.Item className={item} onClick={() => onFilterWorkflow(run.workflow)}>
               <Filter aria-hidden />
-              <span title={`Seulement ${run.workflow}`} className="min-w-0 truncate">
-                Seulement {run.workflow}
+              <span
+                title={t("rowMenu.only", { workflow: run.workflow })}
+                className="min-w-0 truncate"
+              >
+                {t("rowMenu.only", { workflow: run.workflow })}
               </span>
             </Menu.Item>
             {actions.length > 0 && <Menu.Separator className="my-1 h-px bg-border" />}

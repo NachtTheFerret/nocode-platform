@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { History } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   listDrafts,
@@ -15,6 +16,7 @@ import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { textLink } from "#src/components/ui/text-link";
+import { i18n } from "#src/i18n/i18n";
 import { announce } from "#src/lib/announce";
 import { fileName } from "#src/lib/files";
 import { projectEditorLink } from "#src/lib/links";
@@ -49,6 +51,7 @@ export function RestoreVersion({
   version: number;
   runs?: number;
 }) {
+  const { t } = useTranslation(["run", "common"]);
   const queryClient = useQueryClient();
   const repository = useGetRepository(project.id, { query: { retry: false } });
   const [sending, setSending] = useState(false);
@@ -61,11 +64,6 @@ export function RestoreVersion({
     (candidate) => candidate.protected && candidate.branch === branch,
   );
 
-  const [go, cancel] =
-    runs > 1
-      ? ["les runs repartiront", "annulez les runs"]
-      : ["le run repartira", "annulez le run"];
-
   const restore = async () => {
     setSaid(undefined);
     setSending(true);
@@ -76,23 +74,29 @@ export function RestoreVersion({
       } catch (error) {
         if ((error as { status?: number }).status !== 404) throw error;
         setSaid({
-          text: `Aucun commit de ${branch} ne garde la version ${version} de ${workflow} : ${cancel}.`,
+          text: i18n.t("run:restore.none", { branch, version, workflow, count: runs }),
           failed: true,
         });
         return;
       }
       if (source.inHead) {
         setSaid({
-          text: `La version ${version} est déjà dans ${branch} (${fileName(source.path)}) : déployez ${branch} sur ${environment.name}, et ${go}.`,
+          text: i18n.t("run:restore.inHead", {
+            version,
+            branch,
+            file: fileName(source.path),
+            name: environment.name,
+            count: runs,
+          }),
           failed: false,
           open: { branch, path: source.path },
         });
         return;
       }
-      const found = `La version ${version} est dans le commit ${source.commit.slice(0, 7)} (${source.path})`;
+      const found = { version, commit: source.commit.slice(0, 7), path: source.path, branch };
       if (protectedBy) {
         setSaid({
-          text: `${found}. La branche ${branch} est protégée par ${protectedBy.name} : restaurez-la sur une autre branche, puis fusionnez-la.`,
+          text: i18n.t("run:restore.protected", { ...found, name: protectedBy.name }),
           failed: true,
         });
         return;
@@ -105,7 +109,7 @@ export function RestoreVersion({
       const modulePath = current?.kind === "workflow" ? current.modules?.[0] : undefined;
       if (modulePath === undefined) {
         setSaid({
-          text: `${found}, mais aucun module de ${branch} ne déclare ${workflow} : restaurez le fichier à la main.`,
+          text: i18n.t("run:restore.noModule", { ...found, workflow }),
           failed: true,
         });
         return;
@@ -119,7 +123,7 @@ export function RestoreVersion({
         return;
       }
       if (!moduleSettled.shown) {
-        setSaid({ text: `${modulePath} ne se lit pas : rien n'est restauré.`, failed: true });
+        setSaid({ text: i18n.t("run:restore.unreadable", { path: modulePath }), failed: true });
         return;
       }
       const restored = restoreVersion({
@@ -140,11 +144,20 @@ export function RestoreVersion({
         read: new Map([[modulePath, moduleSettled.shown]]),
         queryClient,
       });
-      const text = `Code de la version ${version} restauré en brouillon dans ${fileName(restored.keptPath)}, sur ${branch}. Commitez-le, puis déployez ${branch} sur ${environment.name} : ${go}.`;
+      const text = i18n.t("run:restore.done", {
+        version,
+        file: fileName(restored.keptPath),
+        branch,
+        name: environment.name,
+        count: runs,
+      });
       setSaid({ text, failed: false, open: { branch, path: restored.keptPath } });
       announce(text);
     } catch (error) {
-      setSaid({ text: `Rien n'est restauré : ${repositoryRefusal(error)}`, failed: true });
+      setSaid({
+        text: i18n.t("run:restore.failed", { why: repositoryRefusal(error) }),
+        failed: true,
+      });
     } finally {
       setSending(false);
     }
@@ -154,7 +167,7 @@ export function RestoreVersion({
     <div className="flex flex-col items-start gap-1.5">
       <Button size="sm" variant="outline" disabled={sending} onClick={() => void restore()}>
         <History aria-hidden />
-        {sending ? "Recherche du code…" : `Restaurer le code de la v${version}`}
+        {sending ? t("restore.searching") : t("restore.action", { version })}
       </Button>
       {said !== undefined && (
         <p
@@ -164,7 +177,7 @@ export function RestoreVersion({
           {said.text}{" "}
           {said.open && (
             <Link {...projectEditorLink(project.slug, said.open)} className={textLink}>
-              Ouvrir dans l'éditeur
+              {t("common:actions.openInEditor")}
             </Link>
           )}
         </p>

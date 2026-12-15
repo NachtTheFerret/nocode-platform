@@ -1,6 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
-import { GitCommitHorizontal, ListFilter, Plus } from "lucide-react";
+import { FilePlus, GitCommitHorizontal, ListFilter, Plus } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
@@ -216,6 +216,7 @@ export function EditorWorkspace({
   // The width given to the explorer, kept in this browser as the drawers' are (F-deplacer).
   const explorerWidth = useDrawerWidth("explorer");
   const [searchRequest, setSearchRequest] = useState<SearchRequest>();
+  const [newFile, setNewFile] = useState<{ folder: string }>();
   // Ctrl Maj E: the tree takes the focus once it shows.
   const [treeRequest, setTreeRequest] = useState(0);
   const filesPanel = useRef<HTMLDivElement>(null);
@@ -521,6 +522,23 @@ export function EditorWorkspace({
                 <ListFilter aria-hidden />
               </IconButton>
             )}
+            {side === "files" && (
+              // It was only in the menu of the right click (test of 2026-12-15, K35), where it stays
+              // on a touch screen: a third target of 44 px would cut « Rechercher » off.
+              <IconButton
+                label="Nouveau fichier"
+                className="pointer-coarse:hidden"
+                disabled={creationRefused}
+                onClick={() => {
+                  const folder = place ?? (path ? folderOf(path) : "");
+                  const above = folder === "" ? [] : [...foldersAbove(folder), folder];
+                  setExpanded((current) => new Set([...current, ...above]));
+                  setNewFile({ folder });
+                }}
+              >
+                <FilePlus aria-hidden />
+              </IconButton>
+            )}
             <IconButton
               label="Nouveau workflow"
               disabled={creationRefused}
@@ -556,6 +574,7 @@ export function EditorWorkspace({
                 })
               }
               readOnly={creationRefused}
+              newFile={newFile}
               onOpen={onOpen}
               onPlace={setPlace}
               onCreateFile={createFile}

@@ -1,7 +1,7 @@
 import type { INestApplication, NestApplicationOptions } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Logger } from "nestjs-pino";
-import type { z } from "zod";
+import { z } from "zod";
 import { createSchema } from "zod-openapi";
 
 import { RUN_ACTIONS } from "#src/admin/actions.controller";
@@ -23,6 +23,9 @@ export const APP_OPTIONS = {
 
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
+  // What a schema refuses, said in French as what the database refuses is (database-errors.ts):
+  // the caller reads both. A message given to a rule of a schema stays as written.
+  z.config(z.locales.fr());
   app.useLogger(app.get(Logger));
   // Nest keeps the logs of an HTTP app back until it listens; server.ts migrates before, and a
   // failed migration stopped the API without a word: Dev showed only its exit code (test of

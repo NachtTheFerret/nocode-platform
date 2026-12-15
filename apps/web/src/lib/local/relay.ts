@@ -227,9 +227,14 @@ function keepPlan(deploymentId: string, url: string, app: AdminApp) {
 /**
  * How this browser calls Local. The admin API and its document answer a page of any site in
  * development (CORS); the page of a web app does not: it is asked without CORS, and an answer
- * that cannot be read says only that the app answers.
+ * that cannot be read says only that the app answers. `lost`: called when Local did not answer.
  */
-async function transport(target: AdminTarget, url: URL, sent?: Sent): Promise<Answer> {
+async function transport(
+  lost: () => void,
+  target: AdminTarget,
+  url: URL,
+  sent?: Sent,
+): Promise<Answer> {
   const page = target.key === "" && !url.pathname.endsWith("/docs-json");
   const { method, headers, body, signal, redirect } = requestOf(target, undefined, sent);
   let response: Response;
@@ -251,7 +256,7 @@ async function transport(target: AdminTarget, url: URL, sent?: Sent): Promise<An
     // applications are told to answer no more than they do. Not after the page of a web app,
     // which says nothing of its APIs.
     if (!page) {
-      admin.forget();
+      lost();
     }
     throw new EnvironmentError(
       "unreachable",
@@ -270,39 +275,48 @@ async function transport(target: AdminTarget, url: URL, sent?: Sent): Promise<An
   return response;
 }
 
-const admin = new AdminReader({ transport, lost: (error) => error instanceof TypeError });
+/** What reads Local, and what it holds of it. */
+function localReaders() {
+  const admin: AdminReader = new AdminReader({
+    transport: (...asked) => transport(() => admin.forget(), ...asked),
+    lost: (error) => error instanceof TypeError,
+  });
 
-const reader = new EnvironmentReader({
-  admin,
-  // The environments of this relay are those this browser reads, Local: its test mode is driven
-  // from here, as the API of the tool drives Dev's.
-  testable: () => true,
-  deployed: ({ environmentId }) => {
-    const local = registry.get(environmentId);
-    if (!local) {
-      return Promise.reject(new RelayRefusal(404, "No such environment in this project"));
-    }
-    return Promise.resolve(
-      local.deployed.map((item) => ({
-        ...item,
-        kept: () => keptPlan(item.deploymentId, item.url),
-        target: () => {
-          const key = localKey(local.projectId, local.environmentId);
-          if (key === null) {
-            return Promise.reject(
-              new EnvironmentError(
-                "refused",
-                "This browser has not the key of Local: link your local project",
-              ),
-            );
-          }
-          return Promise.resolve({ url: item.url, key });
-        },
-      })),
-    );
-  },
-  keepPlan,
-});
+  const reader = new EnvironmentReader({
+    admin,
+    // The environments of this relay are those this browser reads, Local: its test mode is driven
+    // from here, as the API of the tool drives Dev's.
+    testable: () => true,
+    deployed: ({ environmentId }) => {
+      const local = registry.get(environmentId);
+      if (!local) {
+        return Promise.reject(new RelayRefusal(404, "No such environment in this project"));
+      }
+      return Promise.resolve(
+        local.deployed.map((item) => ({
+          ...item,
+          kept: () => keptPlan(item.deploymentId, item.url),
+          target: () => {
+            const key = localKey(local.projectId, local.environmentId);
+            if (key === null) {
+              return Promise.reject(
+                new EnvironmentError(
+                  "refused",
+                  "This browser has not the key of Local: link your local project",
+                ),
+              );
+            }
+            return Promise.resolve({ url: item.url, key });
+          },
+        })),
+      );
+    },
+    keepPlan,
+  });
+  return { admin, reader };
+}
+
+let { admin, reader } = localReaders();
 
 // A key given or forgotten, in this tab or another: the health read with the one before no longer
 // holds, and is read again.
@@ -881,6 +895,7 @@ export function forgetLocal() {
   registry.clear();
   unlisted ??= waitingForList();
   plans.clear();
-  admin.forget();
-  reader.forget();
+  // Others in their place, rather than emptied: a read on its way goes on in those it began with,
+  // and the next ones never share what it asks then.
+  ({ admin, reader } = localReaders());
 }

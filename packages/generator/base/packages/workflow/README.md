@@ -176,6 +176,12 @@ createOrder(@Body({ schema: createOrderInput }) body: CreateOrderInput) {
 Pour refuser une requête, lancez `new WorkflowError(404, "Produit inconnu")` : l'API répond avec ce
 statut et ce message.
 
+Réglages de `@Workflow`, en plus de son déclencheur et de son entrée :
+
+- `version` : monte quand un changement casserait les runs en cours.
+- `rollbackOnFailure` : `false` pour qu'un run en échec ne défasse rien.
+- `oneAtATime` : un seul run à la fois, voir [l'exemple](#nexécuter-quun-run-à-la-fois).
+
 ## Plusieurs applications
 
 Les applications du projet partagent la base, et chacune crée son moteur avec son nom
@@ -289,6 +295,32 @@ flowchart LR
 
 Dans une étape transactionnelle, `stepAwareDb(db)` écrit dans la transaction de l'étape, avec ses
 émissions ; ailleurs, c'est la base elle-même.
+
+### N'exécuter qu'un run à la fois
+
+Un workflow qui lit (« ce matériel est-il libre ? »), décide, puis écrit se trompe quand deux
+runs le font ensemble : les deux le trouvent libre. Une transaction n'y change rien, les deux lisent
+avant que l'autre ait écrit.
+
+```ts
+@Workflow({
+  slug: "book-equipment",
+  trigger: { type: "http" },
+  input: z.object({ equipmentId: z.string(), from: z.iso.date(), to: z.iso.date() }),
+  oneAtATime: "equipmentId",
+})
+```
+
+- `"equipmentId"`, ou `"order.id"` pour un champ dans un autre : un run à la fois pour chaque valeur
+  de ce champ de l'entrée. `true` : un run à la fois pour tout le workflow.
+- Un run garde son tour jusqu'à sa fin, ses pauses (`sleep`) et ses attentes (`waitFor`) comprises.
+  Les suivants passent dans l'ordre de leur création.
+- Les runs dont l'entrée n'a pas ce champ passent l'un après l'autre, eux aussi.
+- La file est celle d'un workflow : deux workflows qui écrivent la même table ne s'attendent pas.
+- Dans la requête, la demande attend son tour. Après 30 secondes, elle est refusée : 409, « Une autre
+  demande est déjà en cours : réessayez dans un instant. »
+
+Une contrainte de la table (`unique`) reste plus sûre quand elle suffit à dire la règle.
 
 ## Gérer les échecs
 
@@ -428,6 +460,12 @@ faire tourner en même temps.
   Quand un réveil n'a pas pu partir, le dispatcher n'en envoie plus d'autres jusqu'à sa prochaine
   passe : leurs runs restent dus dans Postgres, et le rattrapage les réveille.
 
+Un workflow `oneAtATime` prend son tour avant son premier pas, dans `wf.turns` : une ligne par valeur,
+au nom du run qui l'a. Un run dont ce n'est pas le tour est rendu `pending`, sans réveil : celui qui
+finit réveille le suivant, et le rattrapage le fait à sa place s'il n'a pas pu. Une requête, qui n'a
+pas de run, tient son tour pour un temps qu'elle prolonge : si son processus meurt, le suivant passe
+au plus 15 secondes après.
+
 Les délais et les baux suivent la seule horloge de Postgres, jamais celle du worker. Un réveil porte
 l'heure à laquelle Postgres a rendu le run dû : si cette horloge recule ensuite, comme celle d'une
 machine virtuelle que son hôte remet à l'heure (sous Docker Desktop par exemple), le worker prend
@@ -470,6 +508,7 @@ sequenceDiagram
 | `registry.ts`        | `defineWorkflow` et `defineEvent`                          |
 | `runner.ts`          | L'exécution et le rejeu d'un run                           |
 | `store.ts`           | Toutes les requêtes SQL                                    |
+| `turns.ts`           | Le tour d'un run, quand son workflow en fait un à la fois  |
 | `dispatcher.ts`      | La distribution des événements                             |
 | `wake.ts`            | La file de réveil BullMQ, une par application              |
 | `runtime.ts`         | Les blocs, les appels HTTP, les réponses                   |

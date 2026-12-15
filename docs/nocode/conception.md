@@ -355,7 +355,7 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 
 **Inclus :** étapes mémorisées, retries par étape avec backoff, `sleep`, `waitFor` avec délai, `emit`, journal du run (entrées, sorties, durée et erreur de chaque étape).
 
-**Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning, purge des runs terminés et des émissions anciennes (section 5). La gestion des échecs par étape et par bloc est décrite en section 4.7.
+**Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning, purge des runs terminés et des émissions anciennes (section 5). La gestion des échecs par étape et par bloc est décrite en section 4.7. Fait depuis : un run à la fois par valeur (`oneAtATime`, ADR 0031).
 
 ### 4.6 Tests de robustesse (écrits avant le moteur)
 
@@ -385,6 +385,8 @@ Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrô
 `onFailure` concerne l'étape qui vient d'échouer : que fait-on maintenant ? `undo` concerne une étape qui a réussi : comment la défaire si quelque chose échoue plus tard ?
 
 **Réglage du workflow :** si le run échoue, défaire automatiquement (par défaut) ou ne rien défaire : `rollbackOnFailure` dans son décorateur. Cela ne concerne que les étapes qui ont un `undo`.
+
+**Un seul à la fois :** un workflow qui lit, décide puis écrit se trompe quand deux runs le font ensemble. `oneAtATime` dans son décorateur les fait passer l'un après l'autre, tous ou par la valeur d'un champ de l'entrée (ADR 0031).
 
 **Deux blocs de plus**, au même niveau que `if` et la boucle :
 

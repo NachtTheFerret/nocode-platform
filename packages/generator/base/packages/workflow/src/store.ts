@@ -15,6 +15,7 @@ import {
   wfWorkflows,
   wfWorkflowVersions,
 } from "./tables";
+import type { Turn } from "./turns";
 import type { WakeUp } from "./wake";
 
 export type RunRow = typeof wfRuns.$inferSelect;
@@ -105,6 +106,17 @@ const LEASE_HELD = sql<boolean>`(${wfRuns.leaseOwner} is not null and ${wfRuns.l
 
 /** What an action of the admin API gives back: the run as it now is. */
 const ACTED = { status: wfRuns.status, stopping: sql<boolean>`(${STOPPED} and ${LEASE_HELD})` };
+
+/**
+ * Whether someone has the turn of a row `t` of `wf.turns`: a run until it is over, its step in
+ * flight included when it was cancelled during it; the call of a request for the time it renews.
+ */
+const TURN_HELD = sql`(case when t.until is not null then t.until > ${CLOCK} else exists (
+    select 1 from wf.runs h
+    where h.id = t.holder
+      and (h.status in (${sql.raw(UNFINISHED_STATUSES.map((status) => `'${status}'`).join(", "))})
+        or coalesce(h.lease_until > ${CLOCK}, false))
+  ) end)`;
 
 function clockPlus(milliseconds: number): SQL {
   return sql`${CLOCK} + ${milliseconds}::double precision * interval '1 millisecond'`;
@@ -498,6 +510,139 @@ export class Store {
       .update(wfRuns)
       .set({ wakeAt: null, leaseOwner: null, leaseUntil: null })
       .where(eq(wfRuns.id, runId));
+  }
+
+  // Turns: the workflows whose runs go one at a time.
+
+  /**
+   * Takes the turn of a line, or keeps it. The row of the line is locked before this looks at who
+   * has it: in one statement, the status of the holder would be read as it was before the wait for
+   * that lock, and a run that took the turn meanwhile could look over.
+   */
+  private async takeTurn(
+    tx: WorkflowDb,
+    { slug, value }: Turn,
+    holder: string,
+    until: SQL | null,
+  ): Promise<boolean> {
+    for (;;) {
+      const { rows: added } = await tx.execute<{ slug: string }>(sql`
+        insert into wf.turns (slug, value, holder, until)
+        values (${slug}, ${value}, ${holder}::uuid, ${until})
+        on conflict (slug, value) do nothing
+        returning slug
+      `);
+      if (added.length > 0) {
+        return true;
+      }
+      const { rows: there } = await tx.execute<{ slug: string }>(
+        sql`select slug from wf.turns where slug = ${slug} and value = ${value} for update`,
+      );
+      // Given back in between: the line is there to take again.
+      if (there.length > 0) {
+        const { rows: taken } = await tx.execute<{ slug: string }>(sql`
+          update wf.turns t set holder = ${holder}::uuid, until = ${until}
+          where t.slug = ${slug} and t.value = ${value}
+            and (t.holder = ${holder}::uuid or not ${TURN_HELD})
+          returning t.slug
+        `);
+        return taken.length > 0;
+      }
+    }
+  }
+
+  /**
+   * Whether it is the turn of a run just claimed, which it then keeps until it is over. If not, the
+   * run is given back with no time to be due: the one before wakes it. Those that wait go in the
+   * order they were created, before a run that just came.
+   */
+  async takeRunTurn(run: ClaimedRun, turn: Turn): Promise<boolean> {
+    return this.transaction(async (tx) => {
+      const { rows: ahead } = await tx.execute<{ id: string }>(sql`
+        select o.id from wf.runs o
+        where o.workflow_id = ${run.workflowId} and o.turn_key = ${turn.value}
+          and o.status = 'pending'
+          and (o.created_at, o.id) < (select r.created_at, r.id from wf.runs r where r.id = ${run.id})
+          -- The run whose turn it is keeps it, whoever came back before it: a failed run retried.
+          and not exists (
+            select 1 from wf.turns t
+            where t.slug = ${turn.slug} and t.value = ${turn.value} and t.holder = ${run.id}
+          )
+        limit 1
+      `);
+      if (ahead.length === 0 && (await this.takeTurn(tx, turn, run.id, null))) {
+        return true;
+      }
+      await this.guard(tx, run.id, run.leaseOwner);
+      await tx
+        .update(wfRuns)
+        .set({
+          // Paused or cancelled since it was claimed, it stays so.
+          status: sql`case when ${STOPPED} then ${wfRuns.status} else 'pending' end`,
+          turnKey: turn.value,
+          wakeAt: null,
+          leaseOwner: null,
+          leaseUntil: null,
+        })
+        .where(eq(wfRuns.id, run.id));
+      return false;
+    });
+  }
+
+  /** Gives back the turn of a run that is over, and makes the next of its line due. */
+  async passTurn(runId: string, { slug, value }: Turn): Promise<WakeUp[]> {
+    await this.db.execute(sql`
+      delete from wf.turns
+      where slug = ${slug} and value = ${value} and holder = ${runId}::uuid and until is null
+    `);
+    return this.wakeNextInLine(1, sql`w.slug = ${slug} and r.turn_key = ${value}`);
+  }
+
+  /**
+   * Makes due the first run of each line where nobody has the turn. The catch-up task asks it for
+   * all of them: the run before may have been cancelled, or its worker may have died as it ended. A
+   * run already due is left alone, with those behind it.
+   */
+  async wakeNextInLine(limit: number, line: SQL = sql`true`): Promise<WakeUp[]> {
+    const { rows } = await this.db.execute<{ id: string; due_at: string }>(sql`
+      update wf.runs set wake_at = ${CLOCK}
+      where status = 'pending' and wake_at is null and id in (
+        select first.id from (
+          select distinct on (r.workflow_id, r.turn_key) r.id, r.turn_key, r.wake_at, w.slug
+          from wf.runs r join wf.workflows w on w.id = r.workflow_id
+          where r.status = 'pending' and r.turn_key is not null and ${line} and ${this.own}
+          order by r.workflow_id, r.turn_key, r.created_at, r.id
+        ) first
+        where first.wake_at is null and not exists (
+          select 1 from wf.turns t
+          where t.slug = first.slug and t.value = first.turn_key and ${TURN_HELD}
+        )
+        limit ${limit}
+      )
+      returning id, ${dueAtOf(sql`wake_at`)} as due_at
+    `);
+    return rows.map((row) => ({ runId: row.id, dueAt: row.due_at }));
+  }
+
+  /** Takes the turn of a line for the call of a request, for `leaseMs` unless it is renewed. */
+  takeRequestTurn(turn: Turn, holder: string, leaseMs: number): Promise<boolean> {
+    return this.transaction((tx) => this.takeTurn(tx, turn, holder, clockPlus(leaseMs)));
+  }
+
+  /** Whether the call of a request still had its turn, now renewed. */
+  async renewRequestTurn({ slug, value }: Turn, holder: string, leaseMs: number) {
+    const { rows } = await this.db.execute<{ slug: string }>(sql`
+      update wf.turns set until = ${clockPlus(leaseMs)}
+      where slug = ${slug} and value = ${value} and holder = ${holder}::uuid and until > ${CLOCK}
+      returning slug
+    `);
+    return rows.length > 0;
+  }
+
+  async releaseRequestTurn({ slug, value }: Turn, holder: string) {
+    await this.db.execute(
+      sql`delete from wf.turns where slug = ${slug} and value = ${value} and holder = ${holder}::uuid`,
+    );
   }
 
   /** Gives the run back until its step `stepKey` is due. */

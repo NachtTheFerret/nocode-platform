@@ -14,6 +14,7 @@ import { executeRun, type RunnerDeps } from "./runner";
 import { type RunRow, Store } from "./store";
 import { runSync } from "./sync-context";
 import type { TestTools } from "./test-tools";
+import { RequestTurns } from "./turns";
 import { createWakeQueue, wakeJobOf, type WakeUp } from "./wake";
 
 /** Nest's Logger and pino have this shape. */
@@ -67,6 +68,8 @@ export type ExecutionOutcome =
   | "failed"
   /** Asleep or waiting, with the lease given back. */
   | "suspended"
+  /** Its workflow runs one at a time, and it is not its turn: the run before wakes it. */
+  | "not-its-turn"
   /** Paused or cancelled from the admin API: stopped before a step, the lease given back. */
   | "stopped"
   /** The lease was lost during the execution: its writes were rejected. */
@@ -215,11 +218,18 @@ export function createEngine(options: EngineOptions): Engine {
     return results.length - failures.length;
   }
 
+  // Half of a lease, so that a request still waits when the turn of a dead process ends.
+  const requestTurns = new RequestTurns(store, logger, {
+    leaseMs: Math.floor(leaseMs / 2),
+    waitMs: leaseMs,
+  });
+
   const runnerDeps: RunnerDeps = {
     store,
     registry,
     faults,
     logger,
+    wake,
     heartbeatMs: options.heartbeatMs ?? Math.floor(leaseMs / 3),
     maxOutputBytes: options.maxOutputBytes ?? 256 * 1024,
     testTools: options.testTools,
@@ -242,6 +252,9 @@ export function createEngine(options: EngineOptions): Engine {
         "No process alive has the code of the version of these runs: they are blocked",
       );
     }
+    // Those whose turn came and whom nobody woke: the run before was cancelled, or its worker died
+    // as it ended. Due from now on, they are in what follows.
+    await store.wakeNextInLine(CATCH_UP_BATCH);
     if ((await wakeQueue.backlog()) >= CATCH_UP_BATCH) {
       return 0;
     }
@@ -472,7 +485,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
 
     execute: (runId) => executeRun(runnerDeps, runId),
-    runSync: (workflow, input) => runSync({ store, registry, logger }, workflow, input),
+    runSync: (workflow, input) =>
+      runSync({ store, registry, logger, requestTurns }, workflow, input),
     dispatchOnce: () => dispatcher.dispatchOnce(),
     catchUpOnce,
   };

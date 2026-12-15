@@ -19,6 +19,8 @@ import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
 import type { Registry } from "./registry";
 import { type ClaimedRun, LeaseLost, type StepRow, type Store } from "./store";
 import type { TestTools } from "./test-tools";
+import { turnOf, type Turn } from "./turns";
+import type { WakeUp } from "./wake";
 
 /** Stops a replay at a sleep or a wait: nothing stays in memory, a wake-up starts over. */
 class Suspend extends Error {}
@@ -173,6 +175,7 @@ export interface RunnerDeps {
   registry: Registry;
   faults: Faults | undefined;
   logger: EngineLogger;
+  wake: (wakeUps: WakeUp[]) => Promise<unknown>;
   heartbeatMs: number;
   maxOutputBytes: number;
   /** The breakpoints of the test mode, in development only. */
@@ -898,6 +901,18 @@ async function recordEnd(
   }
 }
 
+/** Once a run is over, the next of its line goes. Not done, the catch-up task does it. */
+async function passTurn({ store, logger, wake }: RunnerDeps, runId: string, turn: Turn) {
+  try {
+    const next = await store.passTurn(runId, turn);
+    if (next.length > 0) {
+      await wake(next);
+    }
+  } catch (error) {
+    logger.warn({ err: error, runId }, "The next run of a line could not be woken: catch-up will");
+  }
+}
+
 /**
  * Claims a run and replays it as far as it can go. Never throws for what the workflow does.
  * `dueAt` comes with a wake-up: see `Store.claim`.
@@ -956,6 +971,16 @@ export async function executeRun(
     );
   }, heartbeatMs);
 
+  let turn: Turn | undefined;
+  /** Its end recorded, the turn of the run goes to the next. */
+  const end = async (write: () => Promise<boolean>, outcome: ExecutionOutcome) => {
+    const recorded = await recordEnd(execution, write, outcome);
+    if (turn && recorded === outcome) {
+      await passTurn(deps, runId, turn);
+    }
+    return recorded;
+  };
+
   try {
     await engineCall(execution, async () => {
       await faults?.at({ point: "after-claim", runId });
@@ -964,6 +989,13 @@ export async function executeRun(
       }
     });
     const input = workflow.input.parse(decode(run.input));
+    const line = turnOf(workflow, input);
+    if (line) {
+      if (!(await engineCall(execution, () => store.takeRunTurn(run, line)))) {
+        return "not-its-turn";
+      }
+      turn = line;
+    }
     // After a halt, the code of the workflow waits forever: the runner goes on without it.
     const ended = await Promise.race([
       inPlace(context, () => workflow.run(context, input as never)).then((value) => ({ value })),
@@ -976,11 +1008,7 @@ export async function executeRun(
       throw execution.fatal;
     }
     const output = encode(ended.value);
-    return await recordEnd(
-      execution,
-      () => store.completeRun(runId, run.leaseOwner, output),
-      "completed",
-    );
+    return await end(() => store.completeRun(runId, run.leaseOwner, output), "completed");
   } catch (error) {
     // Only a failure undoes anything: after a pause or a crash, the run resumes.
     if (!execution.halt && workflow.rollbackOnFailure) {
@@ -993,11 +1021,7 @@ export async function executeRun(
     }
     // An error of the engine the workflow caught is what the run fails on.
     const failure = execution.fatal ?? error;
-    return await recordEnd(
-      execution,
-      () => store.failRun(runId, run.leaseOwner, serializeError(failure)),
-      "failed",
-    );
+    return await end(() => store.failRun(runId, run.leaseOwner, serializeError(failure)), "failed");
   } finally {
     clearInterval(heartbeat);
   }

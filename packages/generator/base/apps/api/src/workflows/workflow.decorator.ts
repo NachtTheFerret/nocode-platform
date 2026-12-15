@@ -41,6 +41,11 @@ export interface WorkflowOptions extends WorkflowDescription {
   input: z.ZodType;
   /** True by default: the undos of its steps run when the run fails. */
   rollbackOnFailure?: boolean;
+  /**
+   * One run at a time: `true` for the whole workflow, or by the value of a field of its input
+   * (`"equipmentId"`, `"order.id"`). What it read is still true when it writes.
+   */
+  oneAtATime?: boolean | string;
 }
 
 /**

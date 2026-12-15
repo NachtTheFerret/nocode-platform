@@ -2,6 +2,7 @@ import common from "../locales/en/common.json";
 import dashboard from "../locales/en/dashboard.json";
 import environments from "../locales/en/environments.json";
 import events from "../locales/en/events.json";
+import flow from "../locales/en/flow.json";
 import monitoring from "../locales/en/monitoring.json";
 import projects from "../locales/en/projects.json";
 import repository from "../locales/en/repository.json";
@@ -17,6 +18,7 @@ export const SOURCE_WORDS = {
   dashboard,
   environments,
   events,
+  flow,
   monitoring,
   projects,
   repository,

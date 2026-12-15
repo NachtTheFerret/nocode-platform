@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
@@ -15,7 +16,6 @@ import { type Crumb, environmentCrumbs, PageHeader } from "#src/components/page-
 import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { unverified, upOf } from "#src/lib/environment";
-import { countOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 
@@ -38,6 +38,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
  * to the last event, as each API describes itself.
  */
 function FluxPage() {
+  const { t } = useTranslation(["flow", "common"]);
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
@@ -47,20 +48,16 @@ function FluxPage() {
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
-    { label: "Flux" },
+    { label: t("common:nav.flow") },
   );
 
   if (!project || !environment || !place) {
-    const title = missing ? "Environnement introuvable" : "Flux";
+    const title = missing ? t("common:missing.environment") : t("common:nav.flow");
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <MissingEnvironment
-          query={projects}
-          heading={title}
-          error="Le flux n'a pas pu se charger."
-        />
+        <MissingEnvironment query={projects} heading={title} error={t("loadFailed")} />
       </>
     );
   }
@@ -87,6 +84,7 @@ function FluxBody({
   place: EnvironmentPlace;
   crumbs: Crumb[];
 }) {
+  const { t } = useTranslation(["flow", "common", "events"]);
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const health = useEnvironmentHealth(place);
@@ -137,35 +135,34 @@ function FluxBody({
 
   return (
     <>
-      <PageTitle parts={["Flux", environment.name, project.name]} />
+      <PageTitle parts={[t("common:nav.flow"), environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <PageHeading>Flux</PageHeading>
+          <PageHeading>{t("common:nav.flow")}</PageHeading>
           <p className="text-sm text-muted-foreground">
-            {countOf(model.chains.length, "chaîne")} · {countOf(graph.rows.size, "workflow")} ·{" "}
-            {countOf(graph.events.length, "événement")}
+            {t("chains", { count: model.chains.length })} ·{" "}
+            {t("common:counts.workflow", { count: graph.rows.size })} ·{" "}
+            {t("common:counts.event", { count: graph.events.length })}
           </p>
         </div>
         <StaleNotice query={health} why={unverified()}>
-          L'état de l'environnement n'a pas pu être relu : le flux est montré tel qu'il était.
+          {t("stale")}
         </StaleNotice>
         {health.data === undefined ? (
           health.isError ? (
             <LoadError onRetry={health.refetch}>{unverified()}.</LoadError>
           ) : (
-            <Loading>Lecture des descriptions…</Loading>
+            <Loading>{t("events:loading")}</Loading>
           )
         ) : plan.isPending ? (
-          <Loading>Lecture des descriptions…</Loading>
+          <Loading>{t("events:loading")}</Loading>
         ) : graph.boxes.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Aucune application n'est déployée dans {environment.name}.
+            {t("noApplication", { name: environment.name })}
           </p>
         ) : model.groups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Aucune API n'est déployée dans {environment.name} : le flux suit les workflows des API.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("noApi", { name: environment.name })}</p>
         ) : (
           <FluxChainsView
             model={model}

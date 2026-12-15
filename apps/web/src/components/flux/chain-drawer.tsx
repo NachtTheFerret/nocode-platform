@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CodeXml, Hourglass, List, Workflow, X, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { useTranslation, Trans } from "react-i18next";
 
 import type { AdminWorkflowsWorkflowsItem } from "#src/api/generated/api.schemas";
 import { MethodPill } from "#src/components/routes";
@@ -8,9 +9,10 @@ import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
+import { Shown } from "#src/components/ui/shown";
 import { textLink } from "#src/components/ui/text-link";
 import { ACTIVE } from "#src/components/workflow-view";
-import { countOf, formatCount, plural } from "#src/lib/format";
+import { listOfNodes } from "#src/lib/format";
 import {
   applicationLink,
   type EnvironmentPlace,
@@ -63,6 +65,7 @@ export function ChainDrawer({
   onSelect: (key: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(["flow", "common", "workflows"]);
   const heading = useRef<HTMLHeadingElement>(null);
   const size = useDrawerWidth("flux");
   useEffect(() => {
@@ -101,7 +104,7 @@ export function ChainDrawer({
       className="fixed top-(--header-h) right-0 bottom-0 z-20 flex w-[min(var(--pane-w,26rem),calc(100vw-2rem))] flex-col border-l bg-card pr-(--safe-right) pb-(--safe-bottom) shadow-[-16px_0_40px_-8px_var(--pane-shadow)] [--pane-shadow:var(--edge-shadow)] dark:[--pane-shadow:oklch(0_0_0/0.85)]"
       style={size.width === undefined ? undefined : { width: size.width }}
     >
-      <DrawerEdge label="Largeur du détail" size={size} />
+      <DrawerEdge label={t("drawer.width")} size={size} />
       <div className="flex items-start gap-2 border-b p-3">
         <Workflow aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
         <h2
@@ -118,13 +121,19 @@ export function ChainDrawer({
           </Link>
           {row.name !== row.slug && <span className="text-muted-foreground"> · {row.name}</span>}
         </h2>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Fermer" onClick={onClose}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("common:actions.close")}
+          onClick={onClose}
+        >
           <X aria-hidden />
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3" data-scroll="">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-          <Fact term="Application">
+          <Fact term={t("common:words.application")}>
             <Link
               {...applicationLink(place, row.application.slug)}
               className={cn("hit-area self-start", textLink)}
@@ -132,7 +141,7 @@ export function ChainDrawer({
               {row.application.name}
             </Link>
           </Fact>
-          <Fact term="Déclencheur">
+          <Fact term={t("workflows:columns.trigger")}>
             {row.listens ? (
               <span className="inline-flex items-center gap-1.5">
                 <Zap aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
@@ -148,11 +157,9 @@ export function ChainDrawer({
             )}
           </Fact>
           {heard && (
-            <Fact term="Lancé par">
+            <Fact term={t("drawer.startedBy")}>
               {heard.emitters.length === 0 ? (
-                <span className="text-muted-foreground">
-                  de l'extérieur : aucun workflow décrit ne l'émet
-                </span>
+                <span className="text-muted-foreground">{t("drawer.startedOutside")}</span>
               ) : (
                 heard.emitters.map((emitter) => {
                   const chains = chainsOf(emitter.key);
@@ -161,13 +168,24 @@ export function ChainDrawer({
                       {pick(emitter)}
                       {chains.length > 0 && (
                         <span className="text-xs text-muted-foreground">
-                          {chains.length > 1 ? "dans les chaînes " : "dans la chaîne "}
-                          {chains.map((chain, index) => (
-                            <span key={chain.key}>
-                              {index > 0 && (index === chains.length - 1 ? " et " : ", ")}
-                              <span className="font-mono">{startText(chain.start)}</span>
-                            </span>
-                          ))}
+                          <Trans
+                            t={t}
+                            i18nKey="inChains"
+                            count={chains.length}
+                            components={{
+                              names: (
+                                <Shown
+                                  what={listOfNodes(
+                                    chains.map((chain) => (
+                                      <span key={chain.key} className="font-mono">
+                                        {startText(chain.start)}
+                                      </span>
+                                    )),
+                                  )}
+                                />
+                              ),
+                            }}
+                          />
                         </span>
                       )}
                     </span>
@@ -177,7 +195,7 @@ export function ChainDrawer({
             </Fact>
           )}
           {row.emits.length > 0 && (
-            <Fact term="Émet">
+            <Fact term={t("drawer.emits")}>
               {row.emits.map((name) => {
                 const listeners = eventOf(name)?.listeners ?? [];
                 // The workflows that wait for it: it unblocks them, in a chain of their own (J39).
@@ -188,7 +206,7 @@ export function ChainDrawer({
                     <span className="font-mono">{name}</span>
                     {listeners.length === 0 ? (
                       waiters.length === 0 && (
-                        <span className="text-xs text-muted-foreground">personne n'écoute</span>
+                        <span className="text-xs text-muted-foreground">{t("drawer.unheard")}</span>
                       )
                     ) : (
                       <>
@@ -203,7 +221,9 @@ export function ChainDrawer({
                     )}
                     {waiters.length > 0 && (
                       <>
-                        <span className="text-xs text-muted-foreground">débloque</span>
+                        <span className="text-xs text-muted-foreground">
+                          {t("drawer.unblocks")}
+                        </span>
                         {waiters.map((waiter, index) => (
                           <span key={waiter.key}>
                             {index > 0 && ", "}
@@ -218,7 +238,7 @@ export function ChainDrawer({
             </Fact>
           )}
           {row.waits.length > 0 && (
-            <Fact term="Attend">
+            <Fact term={t("drawer.waits")}>
               {row.waits.map((name) => {
                 const emitters = eventOf(name)?.emitters ?? [];
                 return (
@@ -229,17 +249,24 @@ export function ChainDrawer({
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {emitters.length === 0 ? (
-                        "vient de l'extérieur"
+                        t("drawer.comesFromOutside")
                       ) : (
-                        <>
-                          émis par{" "}
-                          {emitters.map((emitter, index) => (
-                            <span key={emitter.key}>
-                              {index > 0 && ", "}
-                              {pick(emitter)}
-                            </span>
-                          ))}
-                        </>
+                        <Trans
+                          t={t}
+                          i18nKey="link.emittedBy"
+                          components={{
+                            names: (
+                              <Shown
+                                what={emitters.map((emitter, index) => (
+                                  <span key={emitter.key}>
+                                    {index > 0 && ", "}
+                                    {pick(emitter)}
+                                  </span>
+                                ))}
+                              />
+                            ),
+                          }}
+                        />
                       )}
                     </span>
                   </span>
@@ -248,21 +275,25 @@ export function ChainDrawer({
             </Fact>
           )}
           {(row.disabled || row.late) && (
-            <Fact term="État">
-              {row.disabled && <span>Désactivé</span>}
-              {row.late && <span className="text-status-waiting">En retard</span>}
+            <Fact term={t("common:fields.state")}>
+              {row.disabled && <span>{t("workflows:state.disabled")}</span>}
+              {row.late && <span className="text-status-waiting">{t("workflows:state.late")}</span>}
             </Fact>
           )}
-          <Fact term={read?.recent ? `Runs des ${read.recent.hours} h` : "Runs"}>
+          <Fact
+            term={
+              read?.recent ? t("drawer.runsOf", { hours: read.recent.hours }) : t("common:nav.runs")
+            }
+          >
             {read ? (
               <span className="flex flex-wrap gap-1.5">
                 {read.recent && (
                   <span className="rounded-full border px-2 py-0.5 text-xs">
-                    {formatCount(read.recent.runs)} {plural(read.recent.runs, "lancé")}
+                    {t("drawer.started", { count: read.recent.runs })}
                   </span>
                 )}
                 <span className="rounded-full border px-2 py-0.5 text-xs">
-                  {formatCount(active)} en cours
+                  {t("drawer.active", { count: active })}
                 </span>
                 {read.recent && (
                   <span
@@ -271,18 +302,16 @@ export function ChainDrawer({
                       read.recent.failed > 0 && STATUS_TEXT.failed,
                     )}
                   >
-                    {countOf(read.recent.failed, "échec")}
+                    {t("drawer.failures", { count: read.recent.failed })}
                   </span>
                 )}
               </span>
             ) : (
-              <span className="text-muted-foreground">
-                Pas lus dans la base de l'environnement.
-              </span>
+              <span className="text-muted-foreground">{t("drawer.unread")}</span>
             )}
             {read?.lastFailedAt && (
               <span className="text-xs text-muted-foreground">
-                Dernier échec <Time value={read.lastFailedAt} />
+                {t("drawer.lastFailure")} <Time value={read.lastFailedAt} />
               </span>
             )}
           </Fact>
@@ -293,13 +322,13 @@ export function ChainDrawer({
           {...projectEditorLink(project, { branch: branch ?? undefined, workflow: row.slug })}
           className={buttonVariants({ size: "sm" })}
         >
-          <CodeXml aria-hidden /> Ouvrir dans l'éditeur
+          <CodeXml aria-hidden /> {t("common:actions.openInEditor")}
         </Link>
         <Link
           {...runsLink(place, { workflow: row.slug })}
           className={buttonVariants({ variant: "outline", size: "sm" })}
         >
-          <List aria-hidden /> Voir les runs
+          <List aria-hidden /> {t("drawer.seeRuns")}
         </Link>
       </div>
     </section>

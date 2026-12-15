@@ -54,6 +54,13 @@ export function listOf(items: string[]) {
   return lists().format(items);
 }
 
+/** The same for what is not text: each item, and the words that join them. */
+export function listOfNodes<Item>(items: readonly Item[]): (Item | string)[] {
+  return lists()
+    .formatToParts(items.map((_, index) => String(index)))
+    .map((part) => (part.type === "element" ? items[Number(part.value)]! : part.value));
+}
+
 /** « 812 o », « 4,2 ko »: never « 0 ko » for a value that has bytes. */
 export function sizeOf(bytes: number) {
   return bytes < 1000

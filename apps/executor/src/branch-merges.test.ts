@@ -37,6 +37,7 @@ beforeAll(async () => {
         EXECUTOR_SECRET: SECRET,
         WORKSPACES_DIR: join(root, "workspaces"),
         ALLOW_FILE_REMOTES: "true",
+        DEV_DATABASE_URL: process.env.DEV_DATABASE_URL,
       }),
     )
     .compile();
@@ -672,5 +673,49 @@ describe("the deletion of a branch (K32)", { timeout: 20_000 }, () => {
     expect(refused.reason).toBe("refused");
     expect(await head(id, "garde")).not.toBeNull();
     expect(await at("garde")).toBe(await head(id, "garde"));
+  });
+});
+
+describe("the migrations a merge would leave (K29)", { timeout: 30_000 }, () => {
+  const migration = (name: string, column: string) => ({
+    [`packages/db/migrations/${name}/migration.sql`]: `ALTER TABLE "customers" ADD COLUMN "${column}" text;`,
+  });
+  const check = (id: string, source: string, target: string) =>
+    api("get", `/v1/projects/${id}/migration-check`).query({ source, target });
+
+  it("says the migration of one branch that fails after the other's, and passes once it is rewritten", async () => {
+    const id = await project({
+      "packages/db/migrations/20261201080000_init/migration.sql":
+        'CREATE TABLE "customers" ("id" integer PRIMARY KEY);',
+    });
+    await branch(id, "a", "main");
+    await branch(id, "b", "main");
+    await change(id, "a", undefined, migration("20261202080000_a", "note"));
+    await change(id, "b", undefined, migration("20261203080000_b", "note"));
+    const { body: alone } = await check(id, "a", "main").expect(200);
+    expect(alone).toEqual({ state: "passed" });
+    answered(await merge(id, "a", "main"), 201);
+
+    const { body: failed } = await check(id, "b", "main").expect(200);
+    expect(failed).toEqual({
+      state: "failed",
+      on: "target",
+      path: "packages/db/migrations/20261203080000_b/migration.sql",
+      message: 'column "note" of relation "customers" already exists',
+    });
+
+    await change(id, "b", undefined, migration("20261203080000_b", "phone"));
+    expect((await check(id, "b", "main").expect(200)).body).toEqual({ state: "passed" });
+    // Into a branch that is not there, all of them; and none when the target has them.
+    expect((await check(id, "b", "staging").expect(200)).body).toEqual({ state: "passed" });
+    await branch(id, "copie", "main");
+    expect((await check(id, "copie", "main").expect(200)).body).toEqual({ state: "none" });
+  });
+
+  it("refuses an absent source, and two branches that never merge", async () => {
+    const id = await project({ "a.ts": "a\n" });
+    await check(id, "absente", "main").expect(404);
+    await change(id, "ailleurs", null, { "b.ts": "b\n" });
+    expect((await check(id, "ailleurs", "main").expect(409)).body.code).toBe("unrelated_histories");
   });
 });

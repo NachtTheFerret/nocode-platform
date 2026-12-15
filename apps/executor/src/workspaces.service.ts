@@ -39,6 +39,7 @@ import {
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
+import { type MigrationCheck, replayMigrations } from "#src/migration-replay";
 import { migrationWarnings, warningLines } from "#src/migration-warnings";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import { pnpmCommand } from "#src/pnpm";
@@ -167,6 +168,9 @@ const COMPARE_LIMITS = {
   migrations: { folder: MIGRATIONS, files: MAX_MIGRATION_FILES, bytes: MAX_FILE_BYTES },
 };
 
+/** The replays of migrations kept: one for each merge request a person has before them. */
+const REPLAYS = 50;
+
 /** The most commits listed of those a branch alone has, before its deletion (K32). */
 const OWN_COMMITS = 50;
 
@@ -198,6 +202,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   private readonly root: string;
   private readonly locks = new Locks();
   private readonly indexes = new Map<string, Promise<ReturnType<typeof summaryOf>>>();
+  /** The replays of migrations, by project and heads, the oldest first (K29). */
+  private readonly replays = new Map<string, Promise<MigrationCheck>>();
   private readonly board = new JobBoard();
   private readonly isolation: Isolation;
   private readonly devStore: DevStore;
@@ -1648,6 +1654,33 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         ),
       };
     });
+  }
+
+  /**
+   * Replays the migrations a merge would leave on an empty database (K29), and says the first that
+   * fails. Once per pair of commits: the text of a commit never changes.
+   */
+  async checkMigrations(projectId: string, input: { source: string; target: string }) {
+    const id = validProjectId(projectId);
+    const { heads, target, merged } = await this.locks.read(id, async () => {
+      const { repository } = await this.repository(id);
+      return repository.migrationsMerged(input.source, input.target, COMPARE_LIMITS.migrations);
+    });
+    const key = `${id} ${heads}`;
+    let check = this.replays.get(key);
+    if (check === undefined) {
+      check = this.locks.run(`${id}#replay`, () =>
+        replayMigrations(this.devBackends, target, merged),
+      );
+      this.replays.set(key, check);
+      if (this.replays.size > REPLAYS) this.replays.delete(this.replays.keys().next().value!);
+      // Not told for lack of a Postgres, or of time: asked again the next time.
+      check.then(
+        (found) => found.state === "unknown" && this.replays.delete(key),
+        () => this.replays.delete(key),
+      );
+    }
+    return check;
   }
 
   /**

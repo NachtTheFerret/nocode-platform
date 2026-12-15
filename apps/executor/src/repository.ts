@@ -1250,6 +1250,38 @@ export class Repository {
   }
 
   /**
+   * The migrations the target has, and those it would have with the source merged into it, each
+   * with its text: what is replayed before the merge (K29). Of two branches with no commit in
+   * common, which never merge: a conflict.
+   */
+  async migrationsMerged(
+    sourceName: string,
+    targetName: string,
+    limits: CompareLimits["migrations"],
+  ) {
+    const source = branchName(sourceName);
+    const target = branchName(targetName);
+    const sourceHead = await this.requireHead(source);
+    const targetHead = await this.head(target);
+    const heads = `${targetHead ?? "absent"}..${sourceHead}`;
+    if (targetHead === null) {
+      return { heads, target: [], merged: await this.migrationsOf(sourceHead, limits) };
+    }
+    if ((await this.mergeBase(targetHead, sourceHead)) === null) {
+      throw new Conflict(
+        `The branches ${source} and ${target} have no commit in common`,
+        "unrelated_histories",
+      );
+    }
+    const { tree } = await this.mergeTree(targetHead, sourceHead);
+    return {
+      heads,
+      target: await this.migrationsOf(targetHead, limits),
+      merged: await this.migrationsOf(tree, limits),
+    };
+  }
+
+  /**
    * Merges a branch into another, without a checkout (ADR 0029): a fast-forward when the target
    * is an ancestor of the source, else a merge commit by the author, its tree from `git
    * merge-tree`; an absent target is made at the source's commit. Never a squash nor a rebase:
@@ -1444,13 +1476,37 @@ export class Repository {
     target: string | null,
     limits: CompareLimits["migrations"],
   ): Promise<ComparedMigration[]> {
+    if (target === null) return this.migrationsOf(source, limits);
     const folder = repoPath(limits.folder);
-    const { stdout } = await this.git(
-      target === null
-        ? ["ls-tree", "-r", "-z", "--name-only", source, "--", folder]
-        : ["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", target, source, "--", folder],
-    );
-    const paths = stdout
+    const { stdout } = await this.git([
+      "diff-tree",
+      "-r",
+      "-z",
+      "--name-only",
+      "--diff-filter=A",
+      target,
+      source,
+      "--",
+      folder,
+    ]);
+    return this.readMigrations(source, stdout, limits);
+  }
+
+  /** The `migration.sql` files a commit or a tree has, read as `migrationsBetween` reads them. */
+  private async migrationsOf(tree: string, limits: CompareLimits["migrations"]) {
+    const folder = repoPath(limits.folder);
+    const { stdout } = await this.git(["ls-tree", "-r", "-z", "--name-only", tree, "--", folder]);
+    return this.readMigrations(tree, stdout, limits);
+  }
+
+  /** The text of the migrations among the paths git listed, in a commit or a tree. */
+  private async readMigrations(
+    tree: string,
+    listed: Buffer,
+    limits: CompareLimits["migrations"],
+  ): Promise<ComparedMigration[]> {
+    const folder = repoPath(limits.folder);
+    const paths = listed
       .toString()
       .split("\0")
       .filter(
@@ -1461,7 +1517,7 @@ export class Repository {
       .sort()
       .slice(0, limits.files);
     const texts = await this.readTexts(
-      paths.map((path) => `${source}:${path}`),
+      paths.map((path) => `${tree}:${path}`),
       limits.bytes,
     );
     return paths.map((path, index) => ({ path, sql: texts[index] ?? null }));

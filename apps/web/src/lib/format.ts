@@ -1,11 +1,30 @@
-// Numbers, plurals, sizes, durations and ids as the console writes them, in French, in one place.
+import { shownLanguage } from "#src/i18n/i18n";
+import type { Language } from "#src/i18n/languages";
 
-const counts = new Intl.NumberFormat("fr-FR");
-const tenths = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+// Numbers, plurals, sizes, durations and ids as the console writes them, in one place.
+
+/** What `make` gives for the language shown, made once for each. */
+export function perLanguage<T>(make: (language: Language) => T) {
+  const made = new Map<Language, T>();
+  return () => {
+    const language = shownLanguage();
+    let found = made.get(language);
+    if (found === undefined) {
+      found = make(language);
+      made.set(language, found);
+    }
+    return found;
+  };
+}
+
+const counts = perLanguage((language) => new Intl.NumberFormat(language));
+const tenths = perLanguage(
+  (language) => new Intl.NumberFormat(language, { maximumFractionDigits: 1 }),
+);
 
 /** « 12 345 »: a count, its digits grouped. */
 export function formatCount(n: number) {
-  return counts.format(n);
+  return counts().format(n);
 }
 
 /**
@@ -31,7 +50,7 @@ export function ofName(name: string) {
 
 /** « 812 o », « 4,2 ko »: never « 0 ko » for a value that has bytes. */
 export function sizeOf(bytes: number) {
-  return bytes < 1000 ? `${formatCount(bytes)} o` : `${tenths.format(bytes / 1000)} ko`;
+  return bytes < 1000 ? `${formatCount(bytes)} o` : `${tenths().format(bytes / 1000)} ko`;
 }
 
 /** « 40 ms », « 1,2 s », « 3 min », « 1 h 5 min ». */
@@ -42,7 +61,7 @@ export function formatMs(ms: number) {
   // To the tenth, as it shows: 59.96 seconds is a minute, not « 60 s ».
   const seconds = Math.round(ms / 100) / 10;
   if (seconds < 60) {
-    return `${tenths.format(seconds)} s`;
+    return `${tenths().format(seconds)} s`;
   }
   const minutes = Math.round(ms / 60_000);
   if (minutes < 60) {

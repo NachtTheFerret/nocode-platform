@@ -132,6 +132,11 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   and an error-first check would swap the page, and anything typed in it, for `LoadError`.
   `LoadError` is for a query with no data; a failed refetch over data keeps the page (a
   discreet notice at most).
+- Texts of the interface: never in the code, but in `apps/web/src/locales/<language>/<part>.json`,
+  read with `t("part.key")` (i18next). A key says what the text is for; a text is a whole
+  sentence, its values and plurals in it, never pieces joined in the code. English and French
+  change together: a test fails on a key one of them lacks. Pages not moved there yet keep their
+  French until they are. To add a language: `apps/web/src/i18n/languages.ts`.
 - Do not edit generated files: `apps/web/src/routeTree.gen.ts` (TanStack Router),
   `apps/web/src/api/generated` (orval), `packages/db/migrations` (drizzle-kit). One migration
   moves rows and is written by hand (`drizzle-kit generate --custom`, ADR 0017): another needs

@@ -1,0 +1,57 @@
+{
+  "keptHere": "Saved in this browser.",
+  "resetAll": "Reset all",
+  "display": {
+    "title": "Display",
+    "language": "Language",
+    "theme": "Theme",
+    "themes": { "dark": "Dark", "light": "Light", "system": "System" },
+    "density": "Table density",
+    "densities": { "compact": "Compact", "comfort": "Comfortable" },
+    "textSize": "Text size",
+    "textSizes": { "small": "Small", "medium": "Medium", "large": "Large" }
+  },
+  "dates": {
+    "title": "Dates",
+    "format": "Format",
+    "formatLabel": "Date format",
+    "formats": { "relative": "Relative", "absolute": "Absolute" },
+    "example": "Example: {{date}}",
+    "timeZone": "Time zone",
+    "timeZoneLabel": "Time zone of the dates",
+    "timeZones": { "local": "Local", "utc": "UTC" },
+    "exactOnHover": "Hover over any date to see its exact value, in local time and UTC.",
+    "exactWithAbsolute": "The “Absolute” format shows every date in full, in this time zone."
+  },
+  "lists": {
+    "title": "Lists",
+    "live": "Live updates",
+    "liveLabel": "Live update interval",
+    "liveHint": "While the tab is visible, the first page of runs refreshes at this interval.",
+    "liveOff": "Off",
+    "liveSeconds": "{{seconds}} s",
+    "pageSize": "Runs per page",
+    "columns": "Columns",
+    "columnsHint": "The order, width, pinning and visibility of table columns.",
+    "resetColumns": "Reset columns"
+  },
+  "editor": {
+    "title": "Editor",
+    "secondaryFiles": "Secondary files",
+    "secondaryFilesHint": "In the explorer: configuration at the root, the tooling, docker and scripts folders, the package lockfile, migrations and .d.ts files. When hidden, the open file and files with a draft still show.",
+    "secondaryFilesChoices": { "normal": "Normal", "dimmed": "Dimmed", "hidden": "Hidden" }
+  },
+  "commits": {
+    "title": "Commits",
+    "name": "Your name",
+    "nameHint": "Commits made in the editor carry this name and email. They stay in this browser until the tool has accounts.",
+    "email": "Your email"
+  },
+  "keyboard": {
+    "title": "Keyboard",
+    "shortcuts": "Single-key shortcuts",
+    "shortcutsHint": "j, k, c, g then r… Ctrl and ⌘ shortcuts always work. Turn this off if an assistive technology uses these keys.",
+    "on": "On",
+    "off": "Off"
+  }
+}

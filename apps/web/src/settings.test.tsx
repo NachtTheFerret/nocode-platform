@@ -154,6 +154,30 @@ describe("the settings", () => {
     expect(example()).toContain("11:57");
   });
 
+  it("shows the page in the language chosen, its dates too, and keeps it", async () => {
+    let screen = await renderApp("/settings");
+    await screen.getByRole("combobox", { name: "Langue" }).selectOptions("English");
+
+    await expect.element(screen.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+    await expect.element(screen.getByText("Example: 3 minutes ago")).toBeVisible();
+    await expect.poll(() => document.title).toBe("Settings");
+    expect(document.documentElement.lang).toBe("en");
+    // Nothing left in French but the name of the language itself.
+    const text = screen.getByRole("main").element().textContent.replace("Français", "");
+    expect(text).not.toMatch(/[éèêàùç«»]/);
+    // The month in letters: 10/11 is not the same day for every reader of English.
+    await choose(screen, "Date format", "Absolute");
+    await expect
+      .element(screen.getByText(/^Example: [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2}:\d{2}$/))
+      .toBeVisible();
+
+    await screen.unmount();
+    screen = await renderApp("/settings", { keepPreferences: true });
+    await screen.getByRole("combobox", { name: "Language" }).selectOptions("Français");
+    await expect.element(screen.getByRole("heading", { name: "Réglages", level: 1 })).toBeVisible();
+    expect(document.documentElement.lang).toBe("fr");
+  });
+
   it("puts back every setting, or the columns only", async () => {
     const screen = await renderApp("/settings");
     await expect.element(screen.getByRole("heading", { name: "Réglages", level: 1 })).toBeVisible();

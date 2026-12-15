@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { RotateCcw } from "lucide-react";
 import { cloneElement, isValidElement, type ReactNode, useId } from "react";
+import { useTranslation } from "react-i18next";
 
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
@@ -8,6 +9,8 @@ import { PageHeading } from "#src/components/page-heading";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { Select } from "#src/components/ui/select";
+import { type Language, LANGUAGE_CODES, LANGUAGES } from "#src/i18n/languages";
 import {
   type Preferences,
   resetPreferences,
@@ -21,6 +24,7 @@ export const Route = createFileRoute("/settings/")({
 });
 
 function SettingsPage() {
+  const { t } = useTranslation(["settings", "common"]);
   const preferences = usePreferences();
   const set =
     <Key extends keyof Preferences>(key: Key) =>
@@ -28,119 +32,128 @@ function SettingsPage() {
       setPreferences({ [key]: value });
   const now = useNow();
   const sample = new Date(now - 3 * 60_000).toISOString();
+  const title = t("common:nav.settings");
 
   return (
     <>
-      <PageTitle parts={["Réglages"]} />
-      <PageHeader crumbs={[{ label: "Réglages" }]} />
+      <PageTitle parts={[title]} />
+      <PageHeader crumbs={[{ label: title }]} />
       <PageBody width="narrow" className="gap-6">
         {/* The button at the end of the line of the title; at the start of its own when it goes
             under it: the note grows to push it, which no margin does once it has wrapped. */}
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
-          <PageHeading>Réglages</PageHeading>
-          <span className="grow text-sm text-muted-foreground">Gardés dans ce navigateur.</span>
+          <PageHeading>{title}</PageHeading>
+          <span className="grow text-sm text-muted-foreground">{t("keptHere")}</span>
           <Button variant="outline" size="sm" onClick={() => resetPreferences()}>
-            <RotateCcw aria-hidden /> Tout réinitialiser
+            <RotateCcw aria-hidden /> {t("resetAll")}
           </Button>
         </div>
 
-        <Section title="Affichage">
-          <Setting label="Thème">
+        <Section title={t("display.title")}>
+          <Setting label={t("display.language")}>
+            <Select
+              aria-label={t("display.language")}
+              value={preferences.language}
+              wrapperClassName="w-40 max-sm:w-full"
+              onChange={(event) => set("language")(event.target.value as Language)}
+            >
+              {LANGUAGE_CODES.map((code) => (
+                // Each by its own name: who cannot read this page finds theirs.
+                <option key={code} value={code} lang={code}>
+                  {LANGUAGES[code]}
+                </option>
+              ))}
+            </Select>
+          </Setting>
+          <Setting label={t("display.theme")}>
             <Segmented
-              label="Thème"
+              label={t("display.theme")}
               value={preferences.theme}
               onChange={set("theme")}
               options={[
-                { value: "dark", label: "Sombre" },
-                { value: "light", label: "Clair" },
-                { value: "system", label: "Système" },
+                { value: "dark", label: t("display.themes.dark") },
+                { value: "light", label: t("display.themes.light") },
+                { value: "system", label: t("display.themes.system") },
               ]}
             />
           </Setting>
-          <Setting label="Densité des tableaux">
+          <Setting label={t("display.density")}>
             <Segmented
-              label="Densité des tableaux"
+              label={t("display.density")}
               value={preferences.density}
               onChange={set("density")}
               options={[
-                { value: "compact", label: "Compacte" },
-                { value: "comfort", label: "Confortable" },
+                { value: "compact", label: t("display.densities.compact") },
+                { value: "comfort", label: t("display.densities.comfort") },
               ]}
             />
           </Setting>
-          <Setting label="Taille du texte">
+          <Setting label={t("display.textSize")}>
             <Segmented
-              label="Taille du texte"
+              label={t("display.textSize")}
               value={preferences.textSize}
               onChange={set("textSize")}
               options={[
-                { value: "small", label: "Petite" },
-                { value: "medium", label: "Moyenne" },
-                { value: "large", label: "Grande" },
+                { value: "small", label: t("display.textSizes.small") },
+                { value: "medium", label: t("display.textSizes.medium") },
+                { value: "large", label: t("display.textSizes.large") },
               ]}
             />
           </Setting>
         </Section>
 
-        <Section title="Dates">
-          <Setting label="Format" hint={`Exemple : ${describe(sample, preferences, now).shown}`}>
+        <Section title={t("dates.title")}>
+          <Setting
+            label={t("dates.format")}
+            hint={t("dates.example", { date: describe(sample, preferences, now).shown })}
+          >
             <Segmented
-              label="Format des dates"
+              label={t("dates.formatLabel")}
               value={preferences.dates}
               onChange={set("dates")}
               options={[
-                { value: "relative", label: "Relatives" },
-                { value: "absolute", label: "Absolues" },
+                { value: "relative", label: t("dates.formats.relative") },
+                { value: "absolute", label: t("dates.formats.absolute") },
               ]}
             />
           </Setting>
           <Setting
-            label="Fuseau"
+            label={t("dates.timeZone")}
             hint={
               <>
                 {/* A finger has no tooltip: what shows the exact value then. */}
-                <span className="[@media(hover:none)]:hidden">
-                  Au survol, une date montre toujours sa valeur exacte, locale et UTC.
-                </span>
-                <span className="[@media(hover:hover)]:hidden">
-                  Le format « Absolues » montre chaque date exacte, dans ce fuseau.
-                </span>
+                <span className="[@media(hover:none)]:hidden">{t("dates.exactOnHover")}</span>
+                <span className="[@media(hover:hover)]:hidden">{t("dates.exactWithAbsolute")}</span>
               </>
             }
           >
             <Segmented
-              label="Fuseau des dates"
+              label={t("dates.timeZoneLabel")}
               value={preferences.timeZone}
               onChange={set("timeZone")}
               options={[
-                { value: "local", label: "Local" },
-                { value: "utc", label: "UTC" },
+                { value: "local", label: t("dates.timeZones.local") },
+                { value: "utc", label: t("dates.timeZones.utc") },
               ]}
             />
           </Setting>
         </Section>
 
-        <Section title="Listes">
-          <Setting
-            label="Direct"
-            hint="Tant que l'onglet est visible, la première page de runs est relue à ce rythme."
-          >
+        <Section title={t("lists.title")}>
+          <Setting label={t("lists.live")} hint={t("lists.liveHint")}>
             <Segmented
-              label="Rythme du direct"
+              label={t("lists.liveLabel")}
               value={preferences.live}
               onChange={set("live")}
-              options={[
-                { value: 0, label: "Arrêté" },
-                { value: 2, label: "2 s" },
-                { value: 5, label: "5 s" },
-                { value: 10, label: "10 s" },
-                { value: 30, label: "30 s" },
-              ]}
+              options={([0, 2, 5, 10, 30] as const).map((seconds) => ({
+                value: seconds,
+                label: seconds === 0 ? t("lists.liveOff") : t("lists.liveSeconds", { seconds }),
+              }))}
             />
           </Setting>
-          <Setting label="Runs par page">
+          <Setting label={t("lists.pageSize")}>
             <Segmented
-              label="Runs par page"
+              label={t("lists.pageSize")}
               value={preferences.pageSize}
               onChange={set("pageSize")}
               options={[
@@ -150,41 +163,32 @@ function SettingsPage() {
               ]}
             />
           </Setting>
-          <Setting
-            label="Colonnes"
-            hint="L'ordre, la largeur, l'épinglage et les colonnes masquées des tableaux."
-          >
+          <Setting label={t("lists.columns")} hint={t("lists.columnsHint")}>
             <Button variant="outline" size="sm" onClick={() => resetPreferences(["tables"])}>
-              <RotateCcw aria-hidden /> Réinitialiser les colonnes
+              <RotateCcw aria-hidden /> {t("lists.resetColumns")}
             </Button>
           </Setting>
         </Section>
 
-        <Section title="Éditeur">
-          <Setting
-            label="Fichiers secondaires"
-            hint="Dans l'explorateur : la configuration à la racine, les dossiers tooling, docker et scripts, le verrou des paquets, les migrations et les fichiers .d.ts. Masqués, le fichier ouvert et ceux qui ont un brouillon restent."
-          >
+        <Section title={t("editor.title")}>
+          <Setting label={t("editor.secondaryFiles")} hint={t("editor.secondaryFilesHint")}>
             <Segmented
-              label="Fichiers secondaires"
+              label={t("editor.secondaryFiles")}
               value={preferences.secondaryFiles}
               onChange={set("secondaryFiles")}
               options={[
-                { value: "normal", label: "Normaux" },
-                { value: "dimmed", label: "Grisés" },
-                { value: "hidden", label: "Masqués" },
+                { value: "normal", label: t("editor.secondaryFilesChoices.normal") },
+                { value: "dimmed", label: t("editor.secondaryFilesChoices.dimmed") },
+                { value: "hidden", label: t("editor.secondaryFilesChoices.hidden") },
               ]}
             />
           </Setting>
         </Section>
 
-        <Section title="Commits">
-          <Setting
-            label="Votre nom"
-            hint="Les commits de l'éditeur portent ce nom et cet e-mail, gardés dans ce navigateur jusqu'à l'arrivée des comptes."
-          >
+        <Section title={t("commits.title")}>
+          <Setting label={t("commits.name")} hint={t("commits.nameHint")}>
             <Input
-              aria-label="Votre nom"
+              aria-label={t("commits.name")}
               value={preferences.author.name}
               autoComplete="name"
               className="w-64"
@@ -193,9 +197,9 @@ function SettingsPage() {
               }
             />
           </Setting>
-          <Setting label="Votre e-mail">
+          <Setting label={t("commits.email")}>
             <Input
-              aria-label="Votre e-mail"
+              aria-label={t("commits.email")}
               type="email"
               value={preferences.author.email}
               autoComplete="email"
@@ -207,18 +211,15 @@ function SettingsPage() {
           </Setting>
         </Section>
 
-        <Section title="Clavier">
-          <Setting
-            label="Raccourcis à une touche"
-            hint="j, k, c, g puis r… Ctrl et ⌘ marchent toujours. À désactiver si une aide technique utilise ces touches."
-          >
+        <Section title={t("keyboard.title")}>
+          <Setting label={t("keyboard.shortcuts")} hint={t("keyboard.shortcutsHint")}>
             <Segmented
-              label="Raccourcis à une touche"
+              label={t("keyboard.shortcuts")}
               value={preferences.shortcuts}
               onChange={set("shortcuts")}
               options={[
-                { value: true, label: "Activés" },
-                { value: false, label: "Désactivés" },
+                { value: true, label: t("keyboard.on") },
+                { value: false, label: t("keyboard.off") },
               ]}
             />
           </Setting>

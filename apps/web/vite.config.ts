@@ -55,6 +55,7 @@ export default defineConfig({
   test: {
     // No CI runs here: a stray `.only` would skip the rest of its file without a word.
     allowOnly: false,
+    setupFiles: ["./src/test-setup.ts"],
     browser: {
       enabled: true,
       headless: true,

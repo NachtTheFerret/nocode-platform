@@ -1,6 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
-import { formatMs } from "#src/lib/format";
+import { shownLanguage } from "#src/i18n/i18n";
+import { formatMs, perLanguage } from "#src/lib/format";
 import type { Preferences } from "#src/lib/preferences";
 
 // Dates and durations as a viewer chose to read them: relative or absolute, local or UTC. Every
@@ -97,23 +98,27 @@ export function useEngineNow(serverNow: string | null | undefined) {
 const formats = new Map<string, Intl.DateTimeFormat>();
 
 function format(options: Intl.DateTimeFormatOptions & { timeZone?: string }) {
-  const key = JSON.stringify(options);
+  const language = shownLanguage();
+  const key = JSON.stringify([language, options]);
   let found = formats.get(key);
   if (!found) {
-    found = new Intl.DateTimeFormat("fr", options);
+    found = new Intl.DateTimeFormat(language, { hourCycle: "h23", ...options });
     formats.set(key, found);
   }
   return found;
 }
 
-/** « 10/11/2026 18:39:52 », in the zone the viewer chose, to the millisecond when asked. */
+/**
+ * « 10/11/2026 18:39:52 », or « Nov 10, 2026, 18:39:52 » in English, whose readers do not agree on
+ * which number is the month; in the zone the viewer chose, to the millisecond when asked.
+ */
 export function absolute(
   iso: string,
   timeZone: Preferences["timeZone"],
   { milliseconds = false }: { milliseconds?: boolean } = {},
 ) {
   return format({
-    dateStyle: "short",
+    dateStyle: shownLanguage() === "en" ? "medium" : "short",
     timeStyle: "medium",
     ...(timeZone === "utc" && { timeZone: "UTC" }),
   })
@@ -135,7 +140,9 @@ export function describe(
   return { shown, title: `${local} · ${utc} · ${iso}` };
 }
 
-const relative = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+const relative = perLanguage(
+  (language) => new Intl.RelativeTimeFormat(language, { numeric: "auto" }),
+);
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["second", 60],
   ["minute", 60],
@@ -155,7 +162,7 @@ export function ago(iso: string | null, now = Date.now()) {
     // Rounded first: 59.6 seconds is a minute, not « 60 secondes ».
     const rounded = Math.round(amount);
     if (Math.abs(rounded) < size) {
-      return relative.format(rounded, unit);
+      return relative().format(rounded, unit);
     }
     amount /= size;
   }

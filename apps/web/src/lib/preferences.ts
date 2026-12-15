@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
+import { DEFAULT_LANGUAGE, LANGUAGE_CODES } from "#src/i18n/languages";
+
 // What each viewer sets for themselves, kept in this browser: the theme, the density, how dates
 // and durations read, the live refresh, the shortcuts, the columns of the tables, the width of the
 // drawers. A field that does not read (an older version, a hand edit) falls back to its default
@@ -35,6 +37,7 @@ export type ColumnPreferences = z.infer<typeof columnsSchema>;
 const NO_LAYOUT: ColumnPreferences = columnsSchema.parse({});
 
 export const preferencesSchema = z.object({
+  language: z.enum(LANGUAGE_CODES).catch(DEFAULT_LANGUAGE),
   theme: z.enum(["dark", "light", "system"]).catch("dark"),
   density: z.enum(["compact", "comfort"]).catch("compact"),
   textSize: z.enum(["small", "medium", "large"]).catch("medium"),

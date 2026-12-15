@@ -9752,6 +9752,13 @@ describe("the pull requests of GitHub, mirrored (ADR 0029)", () => {
       message: "GitHub refused the request: Resource not accessible by personal access token",
       said: "Resource not accessible by personal access token",
     });
+    // A limit of calls reached, which GitHub says by a 403 or a 429.
+    forced = { status: 429, text: '{"message":"You have exceeded a secondary rate limit"}' };
+    const limit = await api().get(`/projects/${projectId}/merge-requests`).expect(502);
+    expect(limit.body).toMatchObject({
+      problem: "host_forbidden",
+      said: "You have exceeded a secondary rate limit",
+    });
     forced = undefined;
     reachable = false;
     const far = await api().get(`/projects/${projectId}/merge-requests`).expect(502);

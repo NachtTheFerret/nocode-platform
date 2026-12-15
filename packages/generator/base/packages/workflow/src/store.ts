@@ -205,6 +205,17 @@ export class LeaseLost extends Error {
   }
 }
 
+/**
+ * A workflow that takes no new run: cut in the console, or one the engine never recorded. Told
+ * apart from a fault: whoever asked for the run is answered why, not a 500.
+ */
+export class WorkflowUnavailable extends Error {
+  constructor(slug: string) {
+    super(`Workflow ${slug} is unknown or disabled`);
+    this.name = "WorkflowUnavailable";
+  }
+}
+
 const FINAL_STEP_STATUSES = new Set<StepRow["status"]>(["completed", "failed", "skipped"]);
 
 export interface StepWrite {
@@ -366,7 +377,7 @@ export class Store {
       ? await this.db.select({ id: wfRuns.id }).from(wfRuns).where(eq(wfRuns.idempotencyKey, key))
       : [];
     if (!existing) {
-      throw new Error(`Workflow ${slug} is unknown or disabled`);
+      throw new WorkflowUnavailable(slug);
     }
     // Without `dueAt`: it may have gone to sleep since, and only the clock can tell.
     return { runId: existing.id };

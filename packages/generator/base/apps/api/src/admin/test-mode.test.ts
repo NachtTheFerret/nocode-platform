@@ -149,6 +149,23 @@ describe("the test mode of the admin API, in development", () => {
     await call("put", "/admin/v1/test/breakpoints").send({ breakpoints: [] }).expect(200);
   });
 
+  // It answered 500, which the console says « L'action a échoué. » of (test of 2026-12-15, L11).
+  it("says a workflow is cut in place of starting it, and starts it once it is let go on", async () => {
+    const start = () =>
+      call("post", "/admin/v1/test/runs").send({
+        workflow: "test-mode-probe-ship",
+        input: { order: 7 },
+      });
+    await engine.actions.setEnabled("test-mode-probe-ship", false);
+    try {
+      const { body } = await start().expect(409);
+      expect(body.message).toBe("The workflow test-mode-probe-ship is disabled");
+    } finally {
+      await engine.actions.setEnabled("test-mode-probe-ship", true);
+    }
+    await start().expect(201);
+  });
+
   it("refuses a workflow it does not run, an input its workflow refuses, and a run of no workflow of its", async () => {
     await call("post", "/admin/v1/test/runs")
       .send({ workflow: "no-such-workflow", input: {} })

@@ -4,6 +4,7 @@ export { WorkflowError } from "./errors";
 export { defineEvent, defineWorkflow } from "./registry";
 export type { EventDefinition, WorkflowDefinition, WorkflowTrigger } from "./registry";
 export { StepFailedError } from "./runner";
+export { WorkflowUnavailable } from "./store";
 export {
   emit,
   group,

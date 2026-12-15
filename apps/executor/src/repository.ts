@@ -801,20 +801,7 @@ export class Repository {
     }
 
     const tree = await this.treeWith(parent, input.changes, paths);
-    const author = {
-      GIT_AUTHOR_NAME: input.author.name,
-      GIT_AUTHOR_EMAIL: input.author.email,
-      GIT_COMMITTER_NAME: input.author.name,
-      GIT_COMMITTER_EMAIL: input.author.email,
-    };
-    const commit = (
-      await this.git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], {
-        env: author,
-        input: input.message,
-      })
-    ).stdout
-      .toString()
-      .trim();
+    const commit = await this.commitOf(tree, parent ? [parent] : [], input);
     try {
       await this.move(branch, commit, parent, publish);
     } catch (error) {
@@ -1362,7 +1349,7 @@ export class Repository {
             merged.conflicts,
           );
         }
-        commit = await this.mergeCommit(merged.tree, [targetHead, sourceHead], input);
+        commit = await this.commitOf(merged.tree, [targetHead, sourceHead], input);
         method = "merge_commit";
       }
     }
@@ -1384,9 +1371,18 @@ export class Repository {
    */
   async conflicts(sourceName: string, targetName: string, maxBytes: number) {
     const pair = await this.conflictsOf(sourceName, targetName);
+    return {
+      source: { name: pair.source, head: pair.sourceHead },
+      target: { name: pair.target, head: pair.targetHead },
+      files: await this.conflictFiles(pair.files, maxBytes),
+    };
+  }
+
+  /** The files a merge leaves in conflict, with what each side made of them. */
+  private async conflictFiles(unmerged: readonly Unmerged[], maxBytes: number) {
     const files: ConflictFile[] = [];
-    for (let at = 0; at < pair.files.length; at += CONFLICT_BATCH) {
-      const batch = pair.files.slice(at, at + CONFLICT_BATCH);
+    for (let at = 0; at < unmerged.length; at += CONFLICT_BATCH) {
+      const batch = unmerged.slice(at, at + CONFLICT_BATCH);
       const texts = await this.readTexts(
         batch.flatMap((file) =>
           [file.base, file.source, file.target].map((side) => side?.blob ?? ZERO),
@@ -1404,11 +1400,7 @@ export class Repository {
         files.push({ path, base: base!, source: source!, target: target!, settles, revision });
       }
     }
-    return {
-      source: { name: pair.source, head: pair.sourceHead },
-      target: { name: pair.target, head: pair.targetHead },
-      files,
-    };
+    return files;
   }
 
   /**
@@ -1417,7 +1409,15 @@ export class Repository {
    * when the two have one.
    */
   async conflict(sourceName: string, targetName: string, path: string, maxBytes: number) {
-    const pair = await this.conflictsOf(sourceName, targetName);
+    return this.conflictTexts(await this.conflictsOf(sourceName, targetName), path, maxBytes);
+  }
+
+  /** The texts of a file a merge leaves in conflict. `source` and `target` name git's marks. */
+  private async conflictTexts(
+    pair: { source: string; target: string; files: readonly Unmerged[] },
+    path: string,
+    maxBytes: number,
+  ) {
     const file = pair.files.find((one) => one.path === repoPath(path));
     if (!file) throw new NotFound(`No conflict in ${path}`);
     const [base, source, target] = (
@@ -1474,8 +1474,26 @@ export class Repository {
         "up_to_date",
       );
     }
-    const chosen = new Map(input.files.map((file) => [repoPath(file.path), file]));
-    if (chosen.size < input.files.length) throw new InvalidRequest("A file is settled twice");
+    const tree = await this.settledTree(pair, input.files);
+    const commit = await this.commitOf(tree, [pair.sourceHead, pair.targetHead], input);
+    try {
+      await this.move(pair.source, commit, pair.sourceHead, publish);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${pair.source} moved`, "branch_moved");
+      }
+      throw error;
+    }
+    return { branch: pair.source, commit, previous: pair.sourceHead };
+  }
+
+  /** The tree of a merge with its conflicts settled as chosen: a conflict while a file is left. */
+  private async settledTree(
+    pair: { source: string; target: string; tree: string; files: readonly Unmerged[] },
+    choices: ResolutionInput["files"],
+  ) {
+    const chosen = new Map(choices.map((file) => [repoPath(file.path), file]));
+    if (chosen.size < choices.length) throw new InvalidRequest("A file is settled twice");
     const known = new Set(pair.files.map((file) => file.path));
     const unknown = [...chosen.keys()].filter((path) => !known.has(path));
     if (unknown.length > 0) throw new InvalidRequest(`No conflict in ${unknown.join(", ")}`);
@@ -1504,31 +1522,20 @@ export class Repository {
     });
     const index = join(this.dir, `nocode-index-${randomUUID()}`);
     const env = { GIT_INDEX_FILE: index };
-    let tree: string;
     try {
       await this.git(["read-tree", pair.tree], { env });
       await this.git(["update-index", "-z", "--index-info"], {
         env,
         input: `${lines.join("\0")}\0`,
       });
-      tree = (await this.git(["write-tree"], { env })).stdout.toString().trim();
+      return (await this.git(["write-tree"], { env })).stdout.toString().trim();
     } finally {
       await rm(index, { force: true });
     }
-    const commit = await this.mergeCommit(tree, [pair.sourceHead, pair.targetHead], input);
-    try {
-      await this.move(pair.source, commit, pair.sourceHead, publish);
-    } catch (error) {
-      if (error instanceof CommandError) {
-        throw new Conflict(`The branch ${pair.source} moved`, "branch_moved");
-      }
-      throw error;
-    }
-    return { branch: pair.source, commit, previous: pair.sourceHead };
   }
 
-  /** A merge commit of a tree, signed by the person who merges. */
-  private async mergeCommit(
+  /** A commit of a tree, signed by the one who makes it. */
+  private async commitOf(
     tree: string,
     parents: string[],
     { author, message }: Pick<MergeInput, "author" | "message">,
@@ -1555,11 +1562,7 @@ export class Repository {
       .trim();
   }
 
-  /**
-   * The conflicts of `source` merged into `target`, as `git merge-tree` tells them: the entries of
-   * the index left unmerged (stage 1 the common ancestor, 2 the target, 3 the source), then why, in
-   * words of its own for each file.
-   */
+  /** The conflicts of `source` merged into `target`, at the heads both are at. */
   private async conflictsOf(sourceName: string, targetName: string) {
     const source = branchName(sourceName);
     const target = branchName(targetName);
@@ -1571,12 +1574,26 @@ export class Repository {
         "unrelated_histories",
       );
     }
+    return {
+      source,
+      target,
+      sourceHead,
+      targetHead,
+      ...(await this.merged(targetHead, sourceHead)),
+    };
+  }
+
+  /**
+   * The merge of two commits as `git merge-tree` tells it: its tree; the entries of the index left
+   * unmerged (stage 1 the common ancestor, 2 the target, 3 the source), then why, in words of its
+   * own for each file.
+   */
+  private async merged(target: string, source: string) {
     const { stdout } = await this.git(
-      ["merge-tree", "--write-tree", "-z", "--messages", targetHead, sourceHead],
+      ["merge-tree", "--write-tree", "-z", "--messages", target, source],
       { accept: (code) => code === 1 },
     );
-    const { tree, files } = unmergedOf(stdout.toString());
-    return { source, target, sourceHead, targetHead, tree, files };
+    return unmergedOf(stdout.toString());
   }
 
   /** The best commit two commits share, or null when their histories have none. */

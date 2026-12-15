@@ -205,6 +205,47 @@ describe("the page of a workflow", () => {
     ]);
   });
 
+  // « v1 · retirée · 4 pas finis », without a colour nor a word of what it means (test of
+  // 2026-12-15, K22).
+  it("warns of the runs whose version has no code any more, and offers it back (K22)", async () => {
+    const ship = workflows.workflows.find((workflow) => workflow.slug === "ship-order")!;
+    worker.use(
+      getListEnvironmentWorkflowsMockHandler({
+        ...workflows,
+        workflows: [
+          {
+            ...ship,
+            currentVersion: 3,
+            versions: [
+              { version: 1, status: "retired", trigger: "event", createdAt: null, unfinished: 4 },
+              { version: 2, status: "retired", trigger: "event", createdAt: null, unfinished: 0 },
+              { version: 3, status: "active", trigger: "event", createdAt: null, unfinished: 1 },
+            ],
+          },
+        ],
+      }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+      http.get("*/projects/:projectId/repository/version-source", () =>
+        HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+      ),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order?tab=versions`);
+    await expect
+      .element(
+        screen.getByText(
+          "Le code de la v1 n'est plus dans Local : 4 runs pas finis ne peuvent plus avancer.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByText(/^Le code de la v[23] n'est plus/).elements()).toEqual([]);
+    await screen.getByRole("button", { name: "Restaurer le code de la v1" }).click();
+    await expect
+      .element(screen.getByRole("alert").filter({ hasText: "Aucun commit" }))
+      .toHaveTextContent(
+        "Aucun commit de main ne garde la version 1 de ship-order : annulez les runs.",
+      );
+  });
+
   it("says the commit that created each version and why, from the history of its branch (ADR 0022)", async () => {
     const ship = workflows.workflows.find((workflow) => workflow.slug === "ship-order")!;
     let asked: URLSearchParams | undefined;

@@ -33,18 +33,21 @@ interface Said {
  * « Restaurer le code de la vN » under a run blocked for its absent version (ADR 0022): the code
  * of that version, from the branch the environment follows or the newest commit of its history
  * that had it, written back as drafts beside the workflow and listed in its module. The run
- * starts again once that code is committed and deployed there.
+ * starts again once that code is committed and deployed there. For `runs` of them, on the page of
+ * their workflow.
  */
 export function RestoreVersion({
   project,
   environment,
   workflow,
   version,
+  runs = 1,
 }: {
   project: Project;
   environment: Environment;
   workflow: string;
   version: number;
+  runs?: number;
 }) {
   const queryClient = useQueryClient();
   const repository = useGetRepository(project.id, { query: { retry: false } });
@@ -58,6 +61,11 @@ export function RestoreVersion({
     (candidate) => candidate.protected && candidate.branch === branch,
   );
 
+  const [go, cancel] =
+    runs > 1
+      ? ["les runs repartiront", "annulez les runs"]
+      : ["le run repartira", "annulez le run"];
+
   const restore = async () => {
     setSaid(undefined);
     setSending(true);
@@ -68,14 +76,14 @@ export function RestoreVersion({
       } catch (error) {
         if ((error as { status?: number }).status !== 404) throw error;
         setSaid({
-          text: `Aucun commit de ${branch} ne garde la version ${version} de ${workflow} : annulez le run.`,
+          text: `Aucun commit de ${branch} ne garde la version ${version} de ${workflow} : ${cancel}.`,
           failed: true,
         });
         return;
       }
       if (source.inHead) {
         setSaid({
-          text: `La version ${version} est déjà dans ${branch} (${fileName(source.path)}) : déployez ${branch} sur ${environment.name}, et le run repartira.`,
+          text: `La version ${version} est déjà dans ${branch} (${fileName(source.path)}) : déployez ${branch} sur ${environment.name}, et ${go}.`,
           failed: false,
           open: { branch, path: source.path },
         });
@@ -132,7 +140,7 @@ export function RestoreVersion({
         read: new Map([[modulePath, moduleSettled.shown]]),
         queryClient,
       });
-      const text = `Code de la version ${version} restauré en brouillon dans ${fileName(restored.keptPath)}, sur ${branch}. Commitez-le, puis déployez ${branch} sur ${environment.name} : le run repartira.`;
+      const text = `Code de la version ${version} restauré en brouillon dans ${fileName(restored.keptPath)}, sur ${branch}. Commitez-le, puis déployez ${branch} sur ${environment.name} : ${go}.`;
       setSaid({ text, failed: false, open: { branch, path: restored.keptPath } });
       announce(text);
     } catch (error) {

@@ -1,33 +1,23 @@
 import { Link } from "@tanstack/react-router";
 import { History } from "lucide-react";
 
-import { useListEnvironmentWorkflows } from "#src/api/generated/api";
-import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { textLink } from "#src/components/ui/text-link";
-import { upOf } from "#src/lib/environment";
-import { type EnvironmentPlace, versionsHelpLink } from "#src/lib/links";
-import { environmentQuery } from "#src/lib/polling";
+import { versionsHelpLink } from "#src/lib/links";
 import { isFinal } from "#src/lib/runs";
 
 /**
  * On the page of a run of an older version than its workflow's current one (ADR 0022): that it
- * keeps the code it started with. The current version is the database's, read with the other
- * pages of the environment; until it is, or when it is not older, nothing.
+ * keeps the code it started with. Until the current version is read, or when the run's is not
+ * older, nothing.
  */
 export function OldVersion({
-  place,
   run,
+  current,
 }: {
-  place: EnvironmentPlace;
-  run: { workflow: string; version: number; status: string };
+  run: { version: number; status: string };
+  /** The version new runs take, as `useRunVersion` read it. */
+  current: number | undefined;
 }) {
-  const health = useEnvironmentHealth(place);
-  const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
-    query: { ...environmentQuery, enabled: upOf(health) !== undefined },
-  });
-  const current = workflows.data?.workflows.find(
-    (workflow) => workflow.slug === run.workflow,
-  )?.currentVersion;
   if (current === undefined || run.version >= current) return null;
   const keeps = isFinal(run.status) ? "a gardé" : "garde";
   return (

@@ -1584,6 +1584,43 @@ export class OrdersModule {}
   });
 });
 
+describe("a run whose version is in no process any more, before it wakes", () => {
+  // It said « abandonne dans 7 jours, et continue alors avec null », which it cannot (test of
+  // 2026-12-15, K22).
+  it("says it goes no further, and offers the code of its version (K22)", async () => {
+    const waiting: AdminRun = { ...run, status: "waiting", finishedAt: null, error: null };
+    worker.use(
+      http.get(runPath, () => HttpResponse.json(waiting)),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+      getListEnvironmentWorkflowsMockHandler({
+        ...workflows,
+        workflows: workflows.workflows.map((workflow) =>
+          workflow.slug === "fulfill-order"
+            ? {
+                ...workflow,
+                versions: workflow.versions.map((version) =>
+                  version.version === 1 ? { ...version, status: "retired" as const } : version,
+                ),
+              }
+            : workflow,
+        ),
+      }),
+    );
+    const screen = await renderApp(page);
+    await expect
+      .element(
+        screen.getByText(
+          "Le code de la v1 n'est plus dans Local : ce run ne peut plus avancer. Il repart seul quand ce code y revient ; sinon, annulez-le.",
+        ),
+      )
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("continue alors avec null");
+    await expect
+      .element(screen.getByRole("button", { name: "Restaurer le code de la v1" }))
+      .toBeVisible();
+  });
+});
+
 describe("a run of an older version than its workflow's", () => {
   it("says it keeps the code it started with, and links how the versions work (ADR 0022)", async () => {
     const waiting: AdminRun = { ...run, status: "waiting", finishedAt: null, error: null };

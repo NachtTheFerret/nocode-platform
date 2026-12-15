@@ -26,13 +26,14 @@ import { Organigram } from "#src/components/organigram/organigram";
 import { Pile } from "#src/components/organigram/pile";
 import { PageHeading } from "#src/components/page-heading";
 import { RouteDoc, routeOf } from "#src/components/routes";
+import { RestoreVersion } from "#src/components/run/restore-version";
 import {
   ActionsUnavailable,
   useOperatorActions,
   WorkflowSwitch,
 } from "#src/components/run/run-actions";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
-import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
+import { RunStatusLabel, STATUS_TEXT, TONE_SURFACE } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
@@ -411,6 +412,32 @@ export function WorkflowView({
         <h2 id="versions" className="sr-only">
           Versions
         </h2>
+        {(read?.versions ?? [])
+          .filter((version) => version.status === "retired" && (version.unfinished ?? 0) > 0)
+          .map((version) => (
+            <div
+              key={version.version}
+              className={cn(
+                "flex flex-col items-start gap-2 rounded-lg px-3 py-2 text-sm",
+                TONE_SURFACE.danger,
+              )}
+            >
+              <p>
+                Le code de la v{version.version} n'est plus dans {environment.name} :{" "}
+                {version.unfinished === 1
+                  ? "un run pas fini ne peut plus avancer"
+                  : `${formatCount(version.unfinished!)} runs pas finis ne peuvent plus avancer`}
+                .
+              </p>
+              <RestoreVersion
+                project={project}
+                environment={environment}
+                workflow={slug}
+                version={version.version}
+                runs={version.unfinished!}
+              />
+            </div>
+          ))}
         <Versions numbers={numbers} described={described} read={read} history={history.data} />
         <p className="text-sm">
           <Link {...versionsHelpLink()} className={textLink}>

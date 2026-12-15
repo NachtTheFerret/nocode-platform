@@ -212,13 +212,21 @@ export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
 /**
  * Why a run that is not finished is where it is, from what the admin API returns: the first thing
  * an operator looks for. `now` is the clock of Postgres when it can be had, which every delay
- * follows. Null for a run that completed.
+ * follows. `absentIn` names the environment whose code has lost the version of the run: whatever
+ * it waits for, it goes no further. Null for a run that completed.
  */
 export function diagnosis(
   run: AdminRun,
   now = Date.now(),
   timeZone: "local" | "utc" = "local",
+  absentIn?: string,
 ): { tone: Tone; text: string } | null {
+  if (absentIn !== undefined && !isFinal(run.status) && run.status !== "blocked") {
+    return {
+      tone: "danger",
+      text: `Le code de la v${run.version} n'est plus dans ${absentIn} : ce run ne peut plus avancer. Il repart seul quand ce code y revient ; sinon, annulez-le.`,
+    };
+  }
   const open = [...run.steps]
     .reverse()
     .find((step) => !["completed", "skipped"].includes(step.status));

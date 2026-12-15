@@ -619,6 +619,43 @@ export class OrdersModule {}`,
     ]);
   });
 
+  it("reads an event its decorator declares by its definition, as it reads the trigger's (K31)", () => {
+    const problemsOf = (emits: string, waits: string) =>
+      indexProject([
+        event,
+        module,
+        {
+          path: "apps/api/src/orders/order-events.event.ts",
+          text: `export const shippingFailedEvent = defineEvent("shipping.failed", z.object({}));
+export const orderDeliveredEvent = defineEvent("order.delivered", z.object({}));`,
+        },
+        {
+          ...workflow,
+          text: SHIP_ORDER.replace(
+            "\n\n@Workflow(",
+            '\nimport { orderDeliveredEvent, shippingFailedEvent } from "#src/orders/order-events.event";\n\n@Workflow(',
+          )
+            .replace('emits: ["shipping.failed"]', `emits: ${emits}`)
+            .replace('waits: ["order.delivered"]', `waits: ${waits}`),
+        },
+      ]).problems.map((problem) => problem.message);
+
+    expect(problemsOf("[shippingFailedEvent.name]", "[orderDeliveredEvent.name]")).toEqual([]);
+    // Both forms beside each other; one the code does not do is still said, by its name.
+    expect(
+      problemsOf('["shipping.failed", orderCreatedEvent.name]', "[orderDeliveredEvent.name]"),
+    ).toEqual([
+      "Le décorateur de ship-order dit qu'il émet order.created, mais son code ne le fait pas.",
+    ]);
+    expect(problemsOf("[shippingFailedEvent.name]", "[]")).toEqual([
+      "Le code de ship-order attend order.delivered, que son décorateur ne déclare pas dans waits.",
+    ]);
+    // Written in code, or an event the index does not know: what it declares is not all known,
+    // so nothing says that an event is missing from it.
+    expect(problemsOf("EMITTED", "[...WAITED]")).toEqual([]);
+    expect(problemsOf("[shippingFailedEvent.name]", "[unknownEvent.name]")).toEqual([]);
+  });
+
   it("keeps the text of an option written otherwise than the literal it reads", () => {
     const text = `import { sleep, Step, waitFor, WorkflowError } from "@repo/workflow";
 

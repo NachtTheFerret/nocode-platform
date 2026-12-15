@@ -390,7 +390,15 @@ export interface IndexedWorkflow {
    */
   input?: SchemaShape;
   /** What it says it emits and waits for, in its decorator. */
-  declared: { emits: string[]; waits: string[] };
+  declared: {
+    emits: string[];
+    waits: string[];
+    /** Those it names by their definition (`orderPaidEvent.name`), until the project names them. */
+    emitReferences?: Reference[];
+    waitReferences?: Reference[];
+    /** The lists that hold something else, written in code: what they declare is not all known. */
+    inCode?: ("emits" | "waits")[];
+  };
   /** What its code emits and waits for. */
   emits: string[];
   waits: string[];

@@ -162,6 +162,8 @@ export function combine(read: IndexedFile[]): ProjectIndex {
           at: workflow.at,
         });
       }
+      // A list written in part in code may declare it there.
+      if (workflow.declared.inCode?.includes(field)) continue;
       for (const event of done.filter((item) => !said.includes(item))) {
         problems.push({
           severity: "warning",

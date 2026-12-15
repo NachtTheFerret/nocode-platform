@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { applyChanges } from "./edit";
-import { syncImports } from "./edit-imports";
+import { ensureValue, syncImports } from "./edit-imports";
 import {
   addToModule,
   aliasOf,
@@ -420,14 +420,17 @@ function routeIn(
   } else {
     // The path gives its parameters, the body or the query the rest of the input: both are
     // derived from the input, so a field added to it later reaches the route without a change.
+    // From its fields alone, as zod cuts no object that has a rule of its own (« Contrainte sur
+    // l'ensemble »): the app would not start. `Workflows.run` checks the whole, rules included.
+    const fields = `z.object(${input}.shape)`;
     const picked = `{ ${parameters.map((name) => `${name}: true`).join(", ")} }`;
     const names = parameters.map((name) => quoted(name)).join(" | ");
     const output = `z.output<typeof ${input}>`;
     route = [
       ...decorators,
       `async ${handler}(`,
-      `${unit}@Param({ schema: ${input}.pick(${picked}) }) params: Pick<${output}, ${names}>,`,
-      `${unit}@${from}({ schema: ${input}.omit(${picked}) }) ${value}: Omit<${output}, ${names}>,`,
+      `${unit}@Param({ schema: ${fields}.pick(${picked}) }) params: Pick<${output}, ${names}>,`,
+      `${unit}@${from}({ schema: ${fields}.omit(${picked}) }) ${value}: Omit<${output}, ${names}>,`,
       ") {",
       `${unit}return this.${field}.run(${className}, { ...${value}, ...params });`,
       "}",
@@ -516,9 +519,12 @@ export function createWorkflow(
         for (const [names, from] of needs) {
           [text] = edited(at, text, (writer) => syncImports(writer, [], names, from));
         }
-        // A type is enough to read `z.output`: `import type { z }` does.
+        // A type is enough to read `z.output`: `import type { z }` does, unless the route has
+        // parameters, and makes its schemas with `z`.
+        const asValue = pathParametersOf(workflow.trigger.path).length > 0;
         [text] = edited(at, text, (writer) => {
-          if (!imported(writer, "zod").includes("z")) syncImports(writer, [], ["z"], "zod");
+          if (asValue) ensureValue(writer, "z", "zod");
+          else if (!imported(writer, "zod").includes("z")) syncImports(writer, [], ["z"], "zod");
         });
         files.push({ path: at, text, added: false });
       }

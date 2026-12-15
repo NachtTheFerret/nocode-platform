@@ -67,9 +67,14 @@ export function importsFor(part: NewPart): [string, string][] {
  * tree; undefined for another form, and for braces that hold a comment, which stay as written.
  */
 function specifiersOf(writer: Writer, declaration: SyntaxNode) {
+  return declaration.getChild("type") ? undefined : bracedNames(writer, declaration);
+}
+
+/** As {@link specifiersOf}, of an `import type { … }` too; where each starts. */
+function bracedNames(writer: Writer, declaration: SyntaxNode) {
   const group = declaration.getChild("ImportGroup");
-  if (!group || declaration.getChild("type")) return undefined;
-  const specifiers: { text: string; local: string }[] = [];
+  if (!group) return undefined;
+  const specifiers: { text: string; local: string; from: number }[] = [];
   let start: number | undefined;
   for (let child = group.firstChild; child; child = child.nextSibling) {
     if (child.name.endsWith("Comment") || child.type.isError) return undefined;
@@ -79,7 +84,11 @@ function specifiersOf(writer: Writer, declaration: SyntaxNode) {
     }
     start ??= child.from;
     if (child.name === "VariableDefinition") {
-      specifiers.push({ text: writer.text.slice(start, child.to), local: writer.source.of(child) });
+      specifiers.push({
+        text: writer.text.slice(start, child.to),
+        local: writer.source.of(child),
+        from: start,
+      });
       start = undefined;
     }
   }
@@ -176,6 +185,28 @@ export function ensureImport(writer: Writer, name: string, module: string) {
     return;
   }
   addImportLine(writer, [name], module);
+}
+
+/**
+ * {@link ensureImport} for a name the code reads when it runs: an `import type` that has it
+ * becomes an import of values, its other names each marked `type`.
+ */
+export function ensureValue(writer: Writer, name: string, module: string) {
+  const { source } = writer;
+  const typed = source.top
+    .getChildren("ImportDeclaration")
+    .find(
+      (declaration) =>
+        declaration.getChild("type") &&
+        moduleOf(writer, declaration) === module &&
+        importedBy(declaration).some((node) => source.of(node) === name),
+    );
+  const keyword = typed?.getChild("type");
+  if (!typed || !keyword) return ensureImport(writer, name, module);
+  writer.change(keyword.from, keyword.nextSibling?.from ?? keyword.to, "");
+  for (const specifier of bracedNames(writer, typed) ?? []) {
+    if (specifier.local !== name) writer.change(specifier.from, specifier.from, "type ");
+  }
 }
 
 /**

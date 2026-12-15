@@ -385,8 +385,12 @@ describe("a new workflow", () => {
     const [workflow, , controller] = batches[0]!.map((draft) => draft.content);
     expect(workflow).toContain("export const expedierInput = z.object({ id: z.string() });");
     expect(workflow).toContain('route: { method: "POST", path: "/orders/:id/ship" },');
-    expect(controller).toContain("@Param({ schema: expedierInput.pick({ id: true }) })");
-    expect(controller).toContain("@Body({ schema: expedierInput.omit({ id: true }) })");
+    expect(controller).toContain(
+      "@Param({ schema: z.object(expedierInput.shape).pick({ id: true }) })",
+    );
+    expect(controller).toContain(
+      "@Body({ schema: z.object(expedierInput.shape).omit({ id: true }) })",
+    );
     expect(controller).toContain(
       "return this.workflows.run(ExpedierWorkflow, { ...body, ...params });",
     );

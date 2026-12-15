@@ -1,4 +1,14 @@
-import { Controller, Get, Inject, Injectable, type INestApplication, Module } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Injectable,
+  type INestApplication,
+  Module,
+  Param,
+  Post,
+} from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, defineWorkflow, type Engine, Step, WorkflowError } from "@repo/workflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -81,10 +91,40 @@ class MovedWorkflow implements WorkflowRun {
   async run() {}
 }
 
+/** A rule on the whole input, and a parameter of the path among its fields. */
+const bookInput = z
+  .object({ id: z.string(), from: z.iso.date(), to: z.iso.date() })
+  .refine((v) => v.to >= v.from, "La fin vient avant le début.");
+
+@Workflow({ slug: "probe-book", trigger: { type: "http" }, input: bookInput })
+class BookWorkflow implements WorkflowRun<z.output<typeof bookInput>, string> {
+  async run(input: z.output<typeof bookInput>) {
+    return `${input.id}: ${input.from} - ${input.to}`;
+  }
+}
+
+/** As the editor writes the route of a workflow whose path has a parameter. */
+@Controller("probe")
+class BookController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @Post("sites/:id/bookings")
+  async book(
+    @Param({ schema: z.object(bookInput.shape).pick({ id: true }) })
+    params: Pick<z.output<typeof bookInput>, "id">,
+    @Body({ schema: z.object(bookInput.shape).omit({ id: true }) })
+    body: Omit<z.output<typeof bookInput>, "id">,
+  ) {
+    return this.workflows.run(BookWorkflow, { ...body, ...params });
+  }
+}
+
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [pinged] })],
+  controllers: [BookController],
   providers: [
     Greeter,
+    BookWorkflow,
     GreetWorkflow,
     QuoteWorkflow,
     OnPingWorkflow,
@@ -138,6 +178,21 @@ describe("the workflows of the modules of the app", () => {
     await expect(app.get(Workflows).run(QuoteWorkflow, { quantity: 3 })).resolves.toBe(
       "hello buyer: 15",
     );
+  });
+
+  it("checks a rule on the whole input of a route with a parameter: 400, in the words of the rule (K10)", async () => {
+    const client = await apiClient(app);
+    const send = (body: object) => client.post("/probe/sites/s-1/bookings").send(body);
+
+    const { text } = await send({ from: "2026-12-15", to: "2026-12-16" }).expect(201);
+    expect(text).toBe("s-1: 2026-12-15 - 2026-12-16");
+
+    const { body: refused } = await send({ from: "2026-12-16", to: "2026-12-15" }).expect(400);
+    expect(refused).toMatchObject({ message: ["La fin vient avant le début."] });
+
+    // A field of its own is refused by the route, before the rule.
+    const { body: missing } = await send({ from: "2026-12-16" }).expect(400);
+    expect(missing.message).toEqual([expect.stringMatching(/^to: /)]);
   });
 
   it("finds the workflows and the events of the modules", () => {

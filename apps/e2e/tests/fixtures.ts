@@ -1,4 +1,11 @@
-import { type Locator, type Page, type Request, test as base } from "@playwright/test";
+import {
+  type Frame,
+  type Locator,
+  type Page,
+  type Request,
+  type Response,
+  test as base,
+} from "@playwright/test";
 
 import { NOW } from "#fixtures/data";
 import { type E2eFixture, readFixture, type ShopEnvironment } from "#fixtures/environments";
@@ -101,6 +108,10 @@ const QUIET_DEADLINE_MS = 15_000;
 /**
  * Goes to `path`, and waits for its load, then for QUIET_MS without a request in flight. Past
  * QUIET_DEADLINE_MS it fails with what is still in flight; it stops when the page closes.
+ *
+ * The document it leaves may still ask for something while the next one comes (the version of a run
+ * just opened), and Chromium does not always say how that ended: what was asked before the new
+ * document is the old one's, and is not waited for.
  */
 async function gotoQuiet(page: Page, path: string) {
   const inFlight = new Set<Request>();
@@ -113,6 +124,22 @@ async function gotoQuiet(page: Page, path: string) {
     inFlight.delete(request);
     last = Date.now();
   };
+  // The answer first: the old document may still change its own address before it.
+  let answered = false;
+  let replaced = false;
+  const received = (response: Response) => {
+    const request = response.request();
+    answered ||= request.isNavigationRequest() && request.frame() === page.mainFrame();
+  };
+  const navigated = (frame: Frame) => {
+    if (!answered || replaced || frame !== page.mainFrame()) return;
+    replaced = true;
+    for (const request of inFlight) {
+      if (!request.isNavigationRequest()) inFlight.delete(request);
+    }
+  };
+  page.on("response", received);
+  page.on("framenavigated", navigated);
   page.on("request", started);
   page.on("requestfinished", ended);
   page.on("requestfailed", ended);
@@ -129,6 +156,8 @@ async function gotoQuiet(page: Page, path: string) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   } finally {
+    page.off("response", received);
+    page.off("framenavigated", navigated);
     page.off("request", started);
     page.off("requestfinished", ended);
     page.off("requestfailed", ended);

@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { MAX_APPLICATIONS, renameApplicationSchema } from "@repo/schemas";
 import { AppWindow, Check, FolderPlus, FolderX, GripVertical, Plus, Server } from "lucide-react";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type DragEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { deleteApplication, renameApplication } from "#src/api/generated/api";
@@ -224,6 +224,19 @@ export function ApplicationsSection({
                 // Where the dragged application would land: not its own group.
                 const landing =
                   target && dragging !== undefined && (dragging.group ?? null) !== group;
+                // Takes what is dragged, on `dragenter` too: a browser refuses a drop when the event
+                // just before it was not cancelled, and that is a `dragenter` each time the pointer
+                // comes on another cell of the group, or the page moves one under it.
+                const take = (event: DragEvent) => {
+                  if (dragging === undefined) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (!target) {
+                    setDropOn({ group });
+                  }
+                };
                 return (
                   <tbody
                     key={group ?? ""}
@@ -232,25 +245,17 @@ export function ApplicationsSection({
                     }
                     data-drop={landing || undefined}
                     className="data-drop:[&>tr>*]:bg-primary/5"
-                    onDragOver={(event) => {
-                      if (dragging === undefined) {
-                        return;
-                      }
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = "move";
-                      if (!target) {
-                        setDropOn({ group });
-                      }
-                    }}
+                    onDragEnter={take}
+                    onDragOver={take}
                     onDragLeave={(event) => {
                       if (
-                        target &&
                         !(
                           event.relatedTarget instanceof Node &&
                           event.currentTarget.contains(event.relatedTarget)
                         )
                       ) {
-                        setDropOn(undefined);
+                        // The group entered said so before this one was left: it stays.
+                        setDropOn((current) => (current?.group === group ? undefined : current));
                       }
                     }}
                     onDrop={(event) => {

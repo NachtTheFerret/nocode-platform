@@ -224,6 +224,8 @@ const stepSummary = z.object({
   role: z.enum(STEP_ROLES),
   status: z.string(),
   attempts: z.int(),
+  /** Revision 19: how many times it was started again after its app was cut in it. */
+  interruptions: z.int(),
   wakeAt: instant,
   startedAt: instant,
   finishedAt: instant,

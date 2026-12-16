@@ -128,6 +128,11 @@ export function StepDetail({
           {t("step.succeededLate", { attempt: summary.attempts })}
         </p>
       )}
+      {summary && (summary.interruptions ?? 0) > 0 && (
+        <p className="text-xs text-status-waiting">
+          {t("step.doneAgain", { count: summary.interruptions })}
+        </p>
+      )}
       <div
         aria-busy={previous || undefined}
         // Dimmed only past a short wait: a step read in 50 ms never flickers.

@@ -205,13 +205,33 @@ export function heldAfterWake(step: TimedStep) {
 }
 
 /**
+ * The failure the engine gives a run whose execution was cut several times in a row (revision 19,
+ * L8): what the application did each time, rather than what the engine recorded. Nothing for the
+ * other failures.
+ */
+function cutWords(
+  step: AdminRun["steps"][number] | undefined,
+  error: { name?: string | null } | null,
+) {
+  if (error?.name !== "InterruptedError") return undefined;
+  return step?.interruptions === undefined
+    ? i18n.t("runs:diagnosis.cutOutsideSteps")
+    : // Started again that many times, and cut each time, the first included.
+      i18n.t("runs:diagnosis.cutInStep", { count: step.interruptions + 1 });
+}
+
+/**
  * Where a failed run failed and why: its last failed step, and that step's message or else the
  * run's. Either may be missing: a run can fail outside its steps, an error can have no message.
  */
 export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
   const step = run.steps.findLast((candidate) => candidate.status === "failed");
-  const recorded = run.error as { message?: string } | null;
-  const message: string | undefined = step?.error?.message ?? recorded?.message ?? undefined;
+  const recorded = run.error as { name?: string; message?: string } | null;
+  const message: string | undefined =
+    cutWords(step, step?.error ?? recorded) ??
+    step?.error?.message ??
+    recorded?.message ??
+    undefined;
   // Why it came, from the causes of the run's error: those of the step's, which it gives again.
   const cause =
     message !== undefined && recorded?.message === message ? causeWords(recorded) : undefined;

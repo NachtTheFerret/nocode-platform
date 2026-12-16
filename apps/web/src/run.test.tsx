@@ -503,6 +503,43 @@ describe("the page of a run", () => {
       .toBeVisible();
   });
 
+  // It said « 1 essai » of a step a redeploy had cut, and nothing of the mail sent twice.
+  it("says a step was done again after the application stopped in it (L10)", async () => {
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        steps: run.steps.map((step) =>
+          step.key === "label" ? { ...step, interruptions: 2 } : { ...step, interruptions: 0 },
+        ),
+      }),
+    );
+    const screen = await renderApp(page);
+    const rows = screen.getByRole("table", { name: "Étapes du run" }).getByRole("row");
+    const label = rows.filter({ hasText: "label" }).first();
+    await expect
+      .element(label.getByRole("cell").nth(1))
+      .toHaveTextContent("3Refaite 2 fois après un arrêt de l'application");
+    await expect
+      .element(
+        rows
+          .filter({ hasText: "reserve" })
+          .first()
+          .getByText(/Refaite/),
+      )
+      .not.toBeInTheDocument();
+
+    await label.click();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "label" })
+          .getByText(
+            "Refaite 2 fois : l'application s'est arrêtée avant la fin de l'étape. Un envoi ou un paiement déjà parti a pu partir de nouveau.",
+          ),
+      )
+      .toBeVisible();
+  });
+
   // A relaunch said « Déclenché par : un appel », and the run it came from said nothing of it
   // (test of 2026-12-13, J38).
   it("says the run a relaunch comes from, and the runs that relaunch it, each a link (J38)", async () => {

@@ -19,6 +19,11 @@ export const wfSteps = wf.table(
     kind: text({ enum: ["step", "sleep", "wait"] }).notNull(),
     status: text({ enum: ["pending", "running", "completed", "failed", "skipped"] }).notNull(),
     attempts: integer().notNull().default(0),
+    /**
+     * How many times its function was started again after its execution was cut, whatever the cause:
+     * what it did before may have been done twice. Not an attempt, which ends with an answer.
+     */
+    interruptions: integer().notNull().default(0),
     /** The resolved inputs, for display. */
     input: jsonb(),
     /** What a replay returns: an output over the limit fails its step, it is never truncated. */

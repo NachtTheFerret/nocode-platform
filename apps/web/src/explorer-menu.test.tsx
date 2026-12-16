@@ -1616,6 +1616,34 @@ describe("« Renommer » and « Déplacer vers… » in the explorer", () => {
       .toBeVisible();
   });
 
+  it("moves a file dropped as the tree moves another folder under the pointer", async () => {
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    const tree = screen.getByRole("tree").element() as HTMLElement;
+    const pdf = row(screen, "pdf").element();
+
+    // As the pointer enters the row of pdf, the tree moves down by one row: the drop comes on the
+    // row above, that of billing, which the pointer enters without a move.
+    const entered: (string | undefined)[] = [];
+    tree.addEventListener("dragenter", ({ target }) => {
+      const over = (target as Element).closest<HTMLElement>("[data-path]");
+      if (over === pdf) tree.style.paddingTop = `${pdf.getBoundingClientRect().height}px`;
+      entered.push(over?.dataset.path);
+    });
+    await userEvent.dragAndDrop(row(screen, "app.module.ts"), row(screen, "pdf"));
+
+    await expect
+      .poll(() => moves, SOON)
+      .toEqual([
+        {
+          branch: "main",
+          from: "apps/api/src/app.module.ts",
+          to: "apps/api/src/billing/app.module.ts",
+        },
+      ]);
+    expect(entered).toEqual(["apps/api/src/billing/pdf", "apps/api/src/billing"]);
+  });
+
   it("says why a file dropped is not moved", async () => {
     moveTaken = true;
     const screen = await renderApp(editor);

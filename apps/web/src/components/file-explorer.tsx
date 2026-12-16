@@ -49,6 +49,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -826,6 +827,19 @@ export function FileExplorer({
       entry === undefined ? "" : entry.type === "folder" ? entry.path : folderOf(entry.path);
     return folder === folderOf(dragging) ? undefined : folder;
   };
+  /**
+   * A file of the tree dragged over it: a folder takes it, a file's folder, or the root. On
+   * `dragenter` too: a browser refuses a drop when the event just before it was not cancelled, and
+   * that is a `dragenter` each time the pointer comes on another row, or the tree moves one under
+   * it.
+   */
+  const take = (event: DragEvent) => {
+    const folder = dropFolder(event.target);
+    setDropOn(folder);
+    if (folder === undefined) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = entries.findIndex((row) => row.entry.path === current);
@@ -884,14 +898,8 @@ export function FileExplorer({
       role="tree"
       aria-label={t("explorer.filesOf", { branch })}
       onKeyDown={onKeyDown}
-      // A file of the tree dragged over it: a folder takes it, a file's folder, or the root.
-      onDragOver={(event) => {
-        const folder = dropFolder(event.target);
-        setDropOn(folder);
-        if (folder === undefined) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      }}
+      onDragEnter={take}
+      onDragOver={take}
       onDragLeave={(event) => {
         if (!(event.relatedTarget instanceof Node && tree.current?.contains(event.relatedTarget))) {
           setDropOn(undefined);

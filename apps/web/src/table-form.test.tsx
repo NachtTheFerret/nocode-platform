@@ -248,6 +248,8 @@ function refusedIn(path: string) {
 
 /** The drafts the fake API keeps, and the texts the formatter was given after each edit. */
 const drafts = new Map<string, string>();
+/** The columns each save said were renamed. */
+const renames: unknown[] = [];
 const formats: string[] = [];
 /** While set, the formatter answers once it settles: an edit still on its way. */
 let held: Promise<void> | undefined;
@@ -274,6 +276,7 @@ beforeEach(() => {
   formatRequests = 0;
   asked.length = 0;
   searched.length = 0;
+  renames.length = 0;
   readers = [CHANTIERS, REPORT, "docs/chantiers.md"];
   cut = false;
   starting = false;
@@ -303,8 +306,9 @@ const worker = mockApi(
       : HttpResponse.json(draftBody(path, content));
   }),
   http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
-    const body = (await request.json()) as { path: string; content: string };
+    const body = (await request.json()) as { path: string; content: string; renames?: [] };
     drafts.set(body.path, body.content);
+    renames.push(...(body.renames ?? []));
     return HttpResponse.json(draftBody(body.path, body.content));
   }),
   http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
@@ -557,6 +561,13 @@ describe("the form of a table", () => {
     expect(written).toContain("values(lignes);");
     expect(written).toContain("// draft");
     await expect.poll(() => drafts.get(CHANTIERS), SOON).toContain("  intitule: text().notNull(),");
+    // Said with the draft of the table, and only there: the tool asks nothing at its commit (L4).
+    expect(renames).toEqual([{ table: "chantiers", from: "nom", to: "intitule" }]);
+
+    // Not again by the next save: the draft keeps it.
+    await screen.getByRole("checkbox", { name: "Facultatif : intitule" }).click();
+    await expect.poll(() => drafts.get(CHANTIERS), SOON).toContain("  intitule: text(),");
+    expect(renames).toHaveLength(1);
   });
 
   it("says that files may still read the name when the search did not read them all (L3)", async () => {

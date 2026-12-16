@@ -6969,6 +6969,55 @@ describe("the checks of a project", () => {
     return body.commit as string;
   }
 
+  it("tells drizzle-kit the columns the tool renamed in what is committed (L4)", async () => {
+    const { id, head } = await started();
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    const path = "packages/db/src/tables/shipments.table.ts";
+    const save = (content: string, renames?: { table: string; from: string; to: string }[]) =>
+      api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({ branch: "main", path, content, base: head, baseSha: null, renames });
+    const rename = (from: string, to: string) => ({ table: "shipments", from, to });
+
+    await save("1\n", [rename("shipper", "sender")]).expect(200);
+    // Renamed again, then typed over: one rename, from the name the database has.
+    await save("2\n", [rename("sender", "carrier")]).expect(200);
+    const { body: saved } = await save("3\n").expect(200);
+    expect(saved.renames).toEqual([rename("shipper", "carrier")]);
+    await save("4\n", [rename("a b", "c")]).expect(400);
+
+    // Moved, the file takes them along.
+    const to = "packages/db/src/tables/parcels.table.ts";
+    await api()
+      .post(`/projects/${id}/repository/drafts/move`)
+      .send({ branch: "main", from: path, to, rewrites: [] })
+      .expect(200);
+    const { body } = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: [to],
+      })
+      .expect(201);
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "main",
+      message: `chore: database migration (${body.commit.slice(0, 7)})`,
+      author: { name: "No-code tool", email: "nocode@localhost" },
+      token: undefined,
+      hints: [
+        {
+          type: "rename",
+          kind: "column",
+          from: ["public", "shipments", "shipper"],
+          to: ["public", "shipments", "carrier"],
+        },
+      ],
+    });
+  });
+
   it("writes the migration of the tables a commit changed, by the tool, before its checks", async () => {
     const { id, head } = await started();
     const asked = vi.spyOn(executor, "startMigrations");

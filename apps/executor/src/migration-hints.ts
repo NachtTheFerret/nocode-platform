@@ -56,6 +56,14 @@ export function stoppedForAnswers(output: string) {
   return /^missing_hints: \d+ unresolved/m.test(output);
 }
 
+/**
+ * Whether drizzle-kit refused an answer: one that renames a thing that is not among those gone.
+ * One about a thing it does not ask of is left aside, not refused.
+ */
+export function refusedAnswer(output: string) {
+  return /^rename hint's `from` .* doesn't match any deleted/m.test(output);
+}
+
 /** The arguments that give drizzle-kit the answers: none when there is none. */
 export function hintArguments(hints: readonly MigrationHint[] | undefined) {
   return hints && hints.length > 0 ? ["--hints", JSON.stringify(hints)] : [];

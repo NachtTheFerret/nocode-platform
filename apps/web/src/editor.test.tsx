@@ -77,6 +77,8 @@ interface FakeDraft {
   updatedAt?: string;
   /** The tab whose typing saved it last; none by default. */
   savedBy?: string;
+  /** The columns the tool renamed in it; none by default. */
+  renames?: { table: string; from: string; to: string }[];
 }
 
 const SAVED_AT = "2026-11-15T10:00:00.000Z";
@@ -114,6 +116,7 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   baseSha: draft.kind === "added" ? null : SHA,
   updatedAt: draft.updatedAt ?? SAVED_AT,
   savedBy: draft.savedBy ?? null,
+  renames: draft.renames ?? [],
 });
 
 /** The list of the drafts, as the fake API keeps them. */
@@ -1889,6 +1892,7 @@ describe("the drafts of the editor", () => {
     async function openChanges({
       before,
       after,
+      renames = [],
       rows = {},
       branch = "main",
       tables = () =>
@@ -1911,13 +1915,14 @@ describe("the drafts of the editor", () => {
     }: {
       before: string;
       after: string | null;
+      renames?: { table: string; from: string; to: string }[];
       /** How many rows of Dev each filter keeps, by its JSON; "" for no filter. */
       rows?: Record<string, number>;
       branch?: string;
       tables?: () => Response;
     }) {
       resetDrafts();
-      serverDrafts.set(TABLE, { content: after });
+      serverDrafts.set(TABLE, { content: after, renames });
       worker.use(
         getListProjectsMockHandler({
           projects: [
@@ -2110,6 +2115,21 @@ describe("the drafts of the editor", () => {
         )
         .toBeVisible();
       await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
+    });
+
+    it("loses nothing of a column the tool renamed, and says what else changes (L4)", async () => {
+      const renames = [{ table: "fournisseurs", from: "telephone", to: "mobile" }];
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n  ville: text(),\n"),
+        after: code("  mobile: text(),\n"),
+        renames,
+        rows: { [NOT_NULL("telephone")]: 4, [NOT_NULL("ville")]: 2, "": 4 },
+      });
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).toBeVisible();
+      await expect.element(dialog.getByText(/^fournisseurs\.ville/)).toBeVisible();
+      await expect
+        .element(dialog.getByText(/^fournisseurs\.(telephone|mobile)/))
+        .not.toBeInTheDocument();
     });
 
     it("says what the migration will fail on in Dev, and only that", async () => {

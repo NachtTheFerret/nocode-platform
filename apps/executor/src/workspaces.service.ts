@@ -36,6 +36,7 @@ import {
   type MigrationHint,
   questionsOf,
   readEnvelope,
+  refusedAnswer,
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
@@ -768,19 +769,24 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         // tell a rename from (a column gone, another come), with no answer given, stops it with
         // its report, the step failed, nothing written: the job then holds what it asked.
         generate: async (live) => {
-          const run = await this.pnpm(
-            projectId,
-            work,
-            [
-              ...GENERATE,
-              ...(input.name ? ["--name", input.name] : []),
-              ...hintArguments(input.hints),
-            ],
-            GENERATE_ENV,
-            live,
-          );
+          const write = (hints: MigrationHint[]) =>
+            this.pnpm(
+              projectId,
+              work,
+              [...GENERATE, ...(input.name ? ["--name", input.name] : []), ...hintArguments(hints)],
+              GENERATE_ENV,
+              live,
+            );
+          let hints = input.hints ?? [];
+          let run = await write(hints);
+          if (run.exitCode !== 0 && refusedAnswer(run.output)) {
+            // An answer that no longer holds (a column renamed, then changed by hand): it asks.
+            hints = [];
+            delete job.hints;
+            run = await write(hints);
+          }
           if (run.exitCode !== 0 && stoppedForAnswers(run.output)) {
-            const questions = await this.migrationQuestions(projectId, work, input.hints ?? []);
+            const questions = await this.migrationQuestions(projectId, work, hints);
             if (questions) job.questions = questions;
           }
           return run;

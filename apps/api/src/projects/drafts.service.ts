@@ -26,6 +26,7 @@ import type { z } from "zod";
 import { DB } from "#src/database";
 import { inBackground } from "#src/projects/background";
 import { BranchCommits } from "#src/projects/branch-commits.service";
+import { composeRenames } from "#src/projects/column-renames";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
@@ -44,6 +45,7 @@ const draftOf = (row: Row): Draft => ({
   baseSha: row.baseSha,
   updatedAt: row.updatedAt.toISOString(),
   savedBy: row.savedBy,
+  renames: row.renames,
 });
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -226,12 +228,18 @@ export class DraftsService {
   async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
     await this.repositories.existing(projectId);
     await this.branchCommits.refuseProtected(projectId, body.branch);
-    const { previous, savedBy = null, ...draft } = body;
+    const { previous, savedBy = null, renames, ...draft } = body;
     return this.db.transaction(async (tx) => {
       await this.refuseChanged(tx, projectId, draft.branch, draft.path, previous);
+      const [held] = await tx
+        .select({ renames: draftsTable.renames })
+        .from(draftsTable)
+        .where(this.where(projectId, draft.branch, draft.path))
+        .for("update");
+      const known = held?.renames ?? [];
       const [row] = await tx
         .insert(draftsTable)
-        .values({ projectId, ...draft, savedBy })
+        .values({ projectId, ...draft, savedBy, renames: composeRenames(known, renames) })
         .onConflictDoUpdate({
           target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
           set: {
@@ -240,6 +248,7 @@ export class DraftsService {
             base: draft.base,
             baseSha: draft.baseSha,
             savedBy,
+            renames: composeRenames(known, renames),
             updatedAt: sql`now()`,
           },
         })
@@ -407,6 +416,7 @@ export class DraftsService {
 
       // `to`: new, or the branch's file a draft deleted, put back.
       let moved: Draft | null = null;
+      const renames = fromRow?.renames ?? [];
       if (toRow && toSha !== null && blobOf(bytesOf(content, encoding)) === toSha) {
         await tx.delete(draftsTable).where(this.where(projectId, branch, to));
       } else if (toRow) {
@@ -418,6 +428,7 @@ export class DraftsService {
             base: status.head,
             baseSha: toSha,
             savedBy: null,
+            renames,
             updatedAt: sql`now()`,
           })
           .where(this.where(projectId, branch, to))
@@ -435,6 +446,7 @@ export class DraftsService {
             encoding,
             base: status.head,
             baseSha: null,
+            renames,
           })
           .onConflictDoNothing()
           .returning();
@@ -527,6 +539,7 @@ export class DraftsService {
       base: head,
       baseSha: sha,
       savedBy: null,
+      renames: [],
       updatedAt: sql`now()`,
     };
     const [row] = await tx
@@ -790,6 +803,7 @@ export class DraftsService {
       branch: body.branch,
       commit: result.commit,
       paths: rows.map((row) => row.path),
+      renames: rows.flatMap((row) => row.renames),
     });
     return { ...result, committed: kept.map((row) => row.path).toSorted() };
   }

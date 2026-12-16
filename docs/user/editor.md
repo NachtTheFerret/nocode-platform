@@ -42,7 +42,8 @@ tool does by itself. The Problems panel gathers what is wrong in the project.
 
 Add a column, choose its type, its default and its constraints. You never write the migration:
 after the commit, the tool generates it with drizzle-kit and commits it in turn. If a column may
-have been renamed rather than deleted and created, it asks you.
+have been renamed rather than deleted and created, it asks you. It does not ask about a column you
+renamed with the tool, in its form or in the Code view: the tool keeps its values.
 
 Renaming a column, or a field of an event, also renames it in the code that reads it, in every
 application: each file changed becomes a draft. When something has to be written by hand, the tool

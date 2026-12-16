@@ -1820,6 +1820,10 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
       'const rename = hints.find((hint) => hint.type === "rename" && same(hint.to, carrier));',
       'const create = hints.find((hint) => hint.type === "create" && same(hint.entity, carrier));',
       'const json = at("--output") === "json";',
+      'if (rename && rename.from[2] !== "shipper") {',
+      '  console.log("rename hint\'s `from` " + JSON.stringify(rename.from) + " doesn\'t match any deleted column");',
+      "  process.exit(1);",
+      "}",
       "if (!rename && !create) {",
       '  if (json) console.log(JSON.stringify({ status: "missing_hints", unresolved: [{ type: "rename_or_create", kind: "column", entity: carrier }] }));',
       '  else console.log("missing_hints: 1 unresolved decisions\\n\\n1. Rename or create  —  column  public.shipments.carrier");',
@@ -1900,6 +1904,27 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
         ).body.id,
       );
       expect(created.status).toBe("passed");
+    });
+
+    it("asks when the rename remembered is of a column that is not gone (L4)", async () => {
+      const { id, head } = await project(asking);
+      const stale = { ...RENAMED, from: ["public", "shipments", "sender"] };
+      const { body } = await answered(id, [stale]).expect(202);
+      const job = await ended(id, body.id);
+      expect(job.status).toBe("failed");
+      expect(job.questions).toEqual([
+        {
+          kind: "column",
+          entity: ["public", "shipments", "carrier"],
+          from: [["public", "shipments", "shipper"]],
+        },
+      ]);
+      // Not given back with the answer to come: it would be refused again.
+      expect(job.hints).toBeUndefined();
+      const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+      expect(
+        workspace.branches.find((branch: { name: string }) => branch.name === "main").head,
+      ).toBe(head);
     });
 
     it("refuses an answer it would not pass on as it is", async () => {

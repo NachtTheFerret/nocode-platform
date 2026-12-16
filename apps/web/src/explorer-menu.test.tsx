@@ -661,6 +661,43 @@ describe("the menu of the explorer", () => {
     await expect.element(dialog.getByRole("textbox", { name: "Nom" })).toHaveFocus();
   });
 
+  // Greyed without a word, and a table offered among the migrations (test of 2026-12-15).
+  it("says why an entry is not renamed, moved or deleted, and offers no table among the migrations", async () => {
+    const snapshot = "packages/db/migrations/1_a/snapshot.json";
+    drafts.set(snapshot, { content: "{}\n", base: HEAD, baseSha: null });
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "snapshot.json, lecture seule, ajouté", [
+      "packages",
+      "db",
+      "migrations",
+      "1_a",
+    ]);
+    const why = menu.getByText(/drizzle-kit/);
+    await expect.element(why).toBeVisible();
+    for (const name of ["Renommer", "Déplacer vers…", "Supprimer…"]) {
+      const item = menu.getByRole("menuitem", { name });
+      await expect.element(item).toHaveAttribute("aria-disabled", "true");
+      await expect.element(item).toHaveAccessibleDescription(/drizzle-kit/);
+    }
+    await expect.element(menu.getByRole("menuitem", { name: "Nouveau fichier" })).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nouvelle table…" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("says that a folder is neither renamed nor moved", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "billing");
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Renommer" }))
+      .toHaveAccessibleDescription(
+        "Un dossier ne se renomme pas et ne se déplace pas : déplacez ses fichiers.",
+      );
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
+      .not.toHaveAttribute("aria-disabled");
+  });
+
   // Offered in the package of the database, where they had no place (test of 2026-12-13, J41).
   it("offers a new workflow, function or event only in the source of an application (J41)", async () => {
     const screen = await renderApp(editor);

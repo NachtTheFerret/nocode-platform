@@ -350,6 +350,7 @@ function MenuItem({
   label,
   shortcut,
   disabled = false,
+  describedBy,
   onClick,
 }: {
   icon: ReactNode;
@@ -357,12 +358,15 @@ function MenuItem({
   /** The key that does it in the tree, shown beside it, not in its name. */
   shortcut?: string;
   disabled?: boolean;
+  /** The id of what says why it is disabled. */
+  describedBy?: string | undefined;
   onClick: () => void;
 }) {
   return (
     <ContextMenu.Item
       className={ITEM}
       disabled={disabled}
+      aria-describedby={disabled ? describedBy : undefined}
       aria-keyshortcuts={shortcut}
       onClick={onClick}
     >
@@ -659,6 +663,8 @@ export function FileExplorer({
   // package of the database, it had no place there (test of 2026-12-13, J41). A table goes in
   // that package from anywhere.
   const inSource = sourceOf(menuFolder) !== undefined;
+  // A table is declared in the code: drizzle-kit writes the folders of the migrations.
+  const inMigrations = /(^|\/)migrations(\/|$)/.test(menuFolder);
   // What to delete, once « Supprimer » asked, with the drafts as they were then: kept while its
   // dialog closes, when those deleted or given up would change what the dialog says.
   const [deleting, setDeleting] = useState<{
@@ -712,6 +718,20 @@ export function FileExplorer({
     entry?.type === "file" &&
     readOnlyReason(entry.path) === undefined &&
     marks.get(entry.path)?.kind !== "deleted";
+  // Why the entry is not renamed, moved or deleted: greyed without a word, they left one to guess
+  // (test of 2026-12-15). On a branch that takes no drafts, the editor says it above.
+  const whyId = useId();
+  const why =
+    readOnly || menuOn === undefined
+      ? undefined
+      : menuOn.type === "folder"
+        ? t("explorer.whyFolder")
+        : menuOn.type === "file" && marks.get(menuOn.path)?.kind === "deleted"
+          ? t("explorer.whyDeleted")
+          : menuOn.type === "file"
+            ? readOnlyReason(menuOn.path)
+            : undefined;
+  const describedBy = why === undefined ? undefined : whyId;
   // A file to move, once « Déplacer vers… » asked: kept while its dialog closes.
   const [moving, setMoving] = useState<{ path: string; open: boolean }>();
   // Where the file of the dialog went: its row takes the focus as the dialog closes, which may be
@@ -1113,15 +1133,17 @@ export function FileExplorer({
                   />
                 </>
               )}
-              <MenuItem
-                icon={<Table aria-hidden />}
-                label={t("explorer.newTable")}
-                disabled={readOnly || !onNewTable}
-                onClick={() => {
-                  opened.current = "dialog";
-                  onNewTable?.(menuFolder);
-                }}
-              />
+              {!inMigrations && (
+                <MenuItem
+                  icon={<Table aria-hidden />}
+                  label={t("explorer.newTable")}
+                  disabled={readOnly || !onNewTable}
+                  onClick={() => {
+                    opened.current = "dialog";
+                    onNewTable?.(menuFolder);
+                  }}
+                />
+              )}
               <MenuItem
                 icon={<FilePlus aria-hidden />}
                 label={t("create.file")}
@@ -1158,6 +1180,7 @@ export function FileExplorer({
                 label={t("explorer.rename")}
                 shortcut="F2"
                 disabled={!movable(menuOn)}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "field";
@@ -1168,6 +1191,7 @@ export function FileExplorer({
                 icon={<FolderInput aria-hidden />}
                 label={t("move.to")}
                 disabled={!movable(menuOn)}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "dialog";
@@ -1188,6 +1212,7 @@ export function FileExplorer({
                 icon={<Trash2 aria-hidden />}
                 label={t("explorer.delete")}
                 disabled={readOnly || !onDeleteFile || !deletable}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "dialog";
@@ -1199,6 +1224,11 @@ export function FileExplorer({
                   });
                 }}
               />
+              {why !== undefined && (
+                <p id={whyId} className="max-w-60 px-2 py-1 text-xs text-muted-foreground">
+                  {why}
+                </p>
+              )}
             </ContextMenu.Popup>
           </ContextMenu.Positioner>
         </ContextMenu.Portal>

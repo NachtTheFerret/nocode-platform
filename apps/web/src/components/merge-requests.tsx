@@ -54,6 +54,7 @@ import {
   repositoryRefusal,
 } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
+import { TypeAllHint } from "#src/components/type-all-hint";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -398,12 +399,13 @@ interface NewRequest {
 /** A pair of branches a new request starts from: a promotion's. */
 type Pair = { source: string; target: string };
 
-/** The title offered for a pair of branches: a promotion's, or none. */
+/** The title offered for a pair of branches: a promotion's, or what the merge does. */
 function titleOf(project: Project, { source, target }: Pair) {
+  if (target === "") return "";
   const promotion = promotionOf(project, source);
   return promotion?.target === target
     ? i18n.t("requests:promotion.open", { source, environment: promotion.environment })
-    : "";
+    : i18n.t("requests:new.titled", { source, target });
 }
 
 /**
@@ -1907,7 +1909,9 @@ function MergeButton({
               {busy ? t("merge.merging") : t("merge.action")}
             </Button>
           </div>
-          {!exact && <p className="text-xs text-muted-foreground">{t("merge.typeAll")}</p>}
+          {environment !== undefined && (
+            <TypeAllHint done={exact}>{t("merge.typeAll")}</TypeAllHint>
+          )}
         </form>
       </DialogShell>
     </>

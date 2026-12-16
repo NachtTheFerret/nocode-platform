@@ -280,7 +280,12 @@ function ConflictPane({
                 labelledBy={title}
                 onChange={(text) => onChoose({ use: "text", text })}
                 onCursor={() => {}}
-                onReady={(editor) => editor.focus()}
+                onReady={(editor) => {
+                  // On the first conflict: it opened at its top, the marks out of sight.
+                  const line = written.split("\n").findIndex((text) => text.startsWith("<<<<<<< "));
+                  if (line === -1) editor.focus();
+                  else editor.goTo(line + 1);
+                }}
               />
             </Suspense>
           </div>

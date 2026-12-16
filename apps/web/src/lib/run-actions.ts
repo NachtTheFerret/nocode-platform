@@ -220,6 +220,19 @@ export function noLongerApplies(error: unknown) {
   );
 }
 
+/**
+ * A refusal of « Réessayer » that only a relaunch gets past: the run undid its steps, or the code of
+ * its version is gone. Sent again, the retry would be refused again (test of 2026-12-16).
+ */
+export function wantsRelaunch(error: unknown) {
+  return (
+    statusOf(error) === 409 &&
+    /^The run handled its failure|^This app no longer has the code of version /.test(
+      messageOf(error),
+    )
+  );
+}
+
 /** What a failed action says: what the project or the tool said of it. */
 export function actionFailure(
   error: unknown,

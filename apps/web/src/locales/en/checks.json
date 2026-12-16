@@ -76,7 +76,7 @@
     "ofCode": "Deployment of <code>{{branch}}</code>"
   },
   "blocking": {
-    "why": "The migration <code>{{name}}</code> does not apply to the database of {{environment}}. It goes before the next ones: while the branch has it, no commit is deployed. Repair the data then deploy again, or remove it.",
+    "why": "The migration <code>{{name}}</code> does not apply to the database of {{environment}}. It goes before the next ones: while the branch has it, no commit is deployed. Repair the data then deploy again, fix its SQL (a required column added to existing rows needs a default value), or remove it.",
     "open": "Remove this migration…",
     "title": "Remove what blocks {{environment}}?",
     "loading": "Reading the migrations…",
@@ -87,7 +87,7 @@
     "untouched": "{{environment}} applied none of it: its data does not change. What you wrote by hand in these files is lost.",
     "after": "The tool then writes the missing migration, from the tables of the branch. If the change that fails is still there, it will fail too: put the table back as it was first, and commit.",
     "local": "If the database of your machine applied them already, make it again: it would keep them.",
-    "heldBy": "<b>{{environment}}</b> may have applied one of these migrations already, which its branch has too: the tool does not remove them. Repair the data of {{dev}}, or the SQL of the migration.",
+    "heldBy": "<b>{{environment}}</b> may have applied one of these migrations already, which its branch has too: the tool does not remove them. Repair the data of {{dev}}, or the SQL of the migration: a required column added to existing rows needs a default value there.",
     "none": "Nothing left to remove: {{environment}} applied this migration since, or the branch no longer has it. Deploy {{environment}} again.",
     "remove_one": "Remove the migration",
     "remove_other": "Remove {{count, number}} migrations",

@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } fr
 import { Trans, useTranslation } from "react-i18next";
 
 import { errorMessage } from "#src/components/form";
+import { TypeAllHint } from "#src/components/type-all-hint";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
@@ -224,9 +225,7 @@ export function ConfirmDeletion({
                   {t("confirmDeletion.delete", { name })}
                 </Button>
               </div>
-              {!exact && (
-                <p className="text-xs text-muted-foreground">{t("confirmDeletion.typeAll")}</p>
-              )}
+              <TypeAllHint done={exact}>{t("confirmDeletion.typeAll")}</TypeAllHint>
             </form>
           )}
         </div>

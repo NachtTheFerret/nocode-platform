@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Project } from "#src/api/generated/api.schemas";
-import { getPreferences } from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { engine, project, RUN, run, runs, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -99,6 +99,16 @@ describe("the console in the sidebar", () => {
         sidebarOf(screen).getByRole("button", { name: "Local, environnement de la console" }),
       )
       .toBeVisible();
+  });
+
+  // The editor has no environment: the sidebar of a page without a project kept the project of the
+  // last environment opened (test of 2026-12-16).
+  it("remembers the project whose pages are open, without an environment", async () => {
+    setPreferences({ lastPlace: { project: "autre", environment: "production" } });
+    await renderApp("/projects/boutique/settings", { keepPreferences: true });
+    await expect
+      .poll(() => getPreferences().lastPlace)
+      .toEqual({ project: "boutique", environment: expect.any(String) });
   });
 
   it("keeps the environment visited last on the pages of the project", async () => {

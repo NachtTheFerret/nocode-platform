@@ -267,6 +267,31 @@ describe("the view of a project", () => {
     expect(declared.getByRole("row").nth(1).getByText("Pas de dossier").elements()).toEqual([]);
   });
 
+  // Its folder is there, without its package.json (test of 2026-12-16).
+  it("says why the folder of an application is no longer one", async () => {
+    const applications = boutique.applications.map((application, index) =>
+      index === 1 ? { ...application, missingSince: "2026-12-07T10:00:00.000Z" } : application,
+    );
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: null,
+        problem: null,
+        changed: false,
+        applications,
+        unrecognised: [{ folder: applications[1]!.slug, reason: "no_package" }],
+      }),
+    );
+    const screen = await renderApp(page);
+    const declared = screen.getByRole("region", { name: "Applications du dépôt" });
+    await expect
+      .element(
+        declared.getByRole("row").nth(2).getByText("Dossier non reconnu : pas de package.json"),
+      )
+      .toBeVisible();
+  });
+
   it("says an application to come, in the view and in the sidebar", async () => {
     const billing = {
       id: "0198f0b2-0000-7000-8000-0000000000d1",

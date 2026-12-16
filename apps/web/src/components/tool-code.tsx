@@ -262,6 +262,7 @@ function Compared({
         head: code.head,
         ...merge,
         author,
+        title: t("toolCode.open"),
         files: chosenFiles(conflicts, choices),
       });
       void queryClient.invalidateQueries({ queryKey: getGetRepositoryQueryKey(project.id) });

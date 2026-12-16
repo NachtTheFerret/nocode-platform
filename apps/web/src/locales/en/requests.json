@@ -11,6 +11,7 @@
     "hint": "The request shows the commits, the files and the migrations the merge would bring, read again each time it is opened. Nothing is merged before “Merge”.",
     "opening": "Opening…",
     "submit": "Open the request",
+    "titled": "Merge {{source}} into {{target}}",
     "exists": "An open request already brings {{source}} into {{target}}: <to>#{{number}}</to>.",
     "toCreate": "{{name}} (to be created)"
   },

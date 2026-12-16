@@ -1339,6 +1339,8 @@ export const toolCodeConflictQuerySchema = toolCodeMergeSchema.extend({
 /** The update of a branch, on the head the page showed, each file in conflict settled. */
 export const updateToolCodeSchema = toolCodeMergeSchema.extend({
   author: authorSchema,
+  /** The title of its request, in the language of who asks; English without one. */
+  title: z.string().trim().min(1).max(200).optional(),
   files: z.array(resolveConflictsSchema.shape.files.element).max(1000),
 });
 

@@ -28,6 +28,7 @@
     "openedOn": "Opened on <date/>"
   },
   "matrix": {
+    "notRecognised": "Folder not recognised: {{reason}}",
     "servesNothing": "nothing yet",
     "title": "Applications and environments",
     "application": "Application",

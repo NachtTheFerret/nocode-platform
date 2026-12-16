@@ -1,5 +1,6 @@
 import {
   applyDecorators,
+  Body,
   Controller,
   Get,
   HttpCode,
@@ -18,7 +19,7 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import { devStateSchema, jobSchema, repositoryErrorSchema } from "@repo/schemas";
+import { deployDevSchema, devStateSchema, jobSchema, repositoryErrorSchema } from "@repo/schemas";
 import { z } from "zod";
 
 import { DevService } from "#src/projects/dev.service";
@@ -78,9 +79,10 @@ export class DevController {
   @ApiAcceptedResponse({ standardSchema: jobSchema })
   async deployDev(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Body({ schema: deployDevSchema }) { anyway }: z.output<typeof deployDevSchema>,
   ) {
     try {
-      return await this.dev.deployNow(params.projectId, params.environmentId);
+      return await this.dev.deployNow(params.projectId, params.environmentId, { anyway });
     } finally {
       // Its addresses and keys written again: the health read with the old ones is not shared.
       this.health.forgetHealth(params.environmentId);

@@ -7922,9 +7922,15 @@ describe("the Dev of a project", () => {
       .expect(202);
     expect(job).toMatchObject({ kind: "dev", branch: "dev", status: "queued" });
     expect(deploys(id)).toBe(2);
-    // By hand, a migration that could not be written holds nothing: the first one, by the tool,
-    // would have waited for it (L2).
-    expect(executor.deploysAnyway.slice(-2)).toEqual([false, true]);
+    // A migration that could not be written holds it as it holds a commit, unless whoever asks says
+    // otherwise (L2): one who was not told brought the code without its migration (N5).
+    expect(executor.deploysAnyway.slice(-2)).toEqual([false, false]);
+    await api()
+      .post(`/projects/${id}/environments/${dev.id}/dev/deploy`)
+      .send({ anyway: true })
+      .expect(202);
+    expect(executor.deploysAnyway.at(-1)).toBe(true);
+    expect(deploys(id)).toBe(3);
 
     const { body: staging } = await saveFixed(
       api,
@@ -7946,7 +7952,7 @@ describe("the Dev of a project", () => {
     await api().get(`/projects/${id}/environments/${staging.id}/dev`).expect(404);
     await api().post(`/projects/${id}/environments/${staging.id}/dev/deploy`).expect(404);
     await api().get(`/projects/${id}/environments/${randomUUID()}/dev`).expect(404);
-    expect(deploys(id)).toBe(2);
+    expect(deploys(id)).toBe(3);
 
     // The executor down: 503, said as such.
     executor.down = true;

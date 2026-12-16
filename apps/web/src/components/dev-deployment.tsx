@@ -125,6 +125,7 @@ export function DevDeployment({
   const state = dev.data;
   const job = state?.job ?? null;
   const deploying = running(job);
+  const held = job?.held !== undefined;
   // A deploy that ends starts its applications again, with the key the tool keeps: what could not
   // be read of them reads now, and the key of a Dev that had none is kept.
   const wasDeploying = useRef(deploying);
@@ -142,7 +143,8 @@ export function DevDeployment({
     setFailure(undefined);
     setStarting(true);
     try {
-      await deployDev(projectId, environmentId);
+      // Past what holds it only for who reads so here: otherwise, the deploy held says why.
+      await deployDev(projectId, environmentId, { anyway: held });
       await queryClient.invalidateQueries({
         queryKey: getReadDevQueryKey(projectId, environmentId),
       });
@@ -173,7 +175,6 @@ export function DevDeployment({
   const checksFailed = checks?.status === "failed" ? checks : undefined;
   const checksStep = checksFailed?.steps.find((step) => step.status === "failed");
 
-  const held = job?.held !== undefined;
   const failedStep = job?.steps.find((step) => step.status === "failed");
   const runningStep = job?.steps.find((step) => step.status === "running");
   return (

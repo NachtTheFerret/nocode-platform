@@ -372,13 +372,13 @@ export class DevService {
   }
 
   /**
-   * « Redéployer »: Dev deployed again from the head of its branch, its job to follow. Even though
-   * the migration of the branch could not be written, which holds what a commit deploys: whoever
-   * asks by hand was told so, and may have no other way to bring a fix to Dev.
+   * « Redéployer »: Dev deployed again from the head of its branch, its job to follow. Held as a
+   * commit is when the migration of the branch could not be written: whoever was told so may have
+   * no other way to bring a fix to Dev, and asks for it `anyway`, « Déployer quand même ».
    */
-  async deployNow(projectId: string, environmentId: string) {
+  async deployNow(projectId: string, environmentId: string, { anyway }: { anyway: boolean }) {
     await this.devEnvironment(projectId, environmentId);
-    const job = await this.redeploy(projectId, { anyway: true });
+    const job = await this.redeploy(projectId, { anyway });
     if (!job) throw new NotFoundException("The tool does not deploy this environment");
     return job;
   }

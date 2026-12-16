@@ -177,11 +177,11 @@ describe("the code Dev runs", () => {
 
   it("deploys again when asked, and says the deploy under way", async () => {
     let state = failed;
-    let asked = 0;
+    const asked: unknown[] = [];
     worker.use(
       getReadDevMockHandler(() => state),
-      getDeployDevMockHandler(() => {
-        asked += 1;
+      getDeployDevMockHandler(async ({ request }) => {
+        asked.push(await request.json());
         state = {
           ...failed,
           job: deploy("running", [
@@ -202,7 +202,8 @@ describe("the code Dev runs", () => {
     await expect
       .element(card.getByRole("status"))
       .toHaveTextContent("Déploiement en cours : installation (pnpm install)");
-    expect(asked).toBe(1);
+    // Never past what may hold it: nothing here says that it is held (test of 2026-12-16, N5).
+    expect(asked).toEqual([{ anyway: false }]);
     // Not twice at once.
     await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
   });
@@ -215,11 +216,11 @@ describe("the code Dev runs", () => {
       (name) => step(name, "skipped"),
     );
     let state: DevState = { ...failed, job: { ...deploy("failed", skipped), held: "migration" } };
-    let asked = 0;
+    const asked: unknown[] = [];
     worker.use(
       getReadDevMockHandler(() => state),
-      getDeployDevMockHandler(() => {
-        asked += 1;
+      getDeployDevMockHandler(async ({ request }) => {
+        asked.push(await request.json());
         state = { ...failed, job: deploy("running", [step("checkout", "running")]) };
         return state.job!;
       }),
@@ -240,7 +241,7 @@ describe("the code Dev runs", () => {
     await card.getByRole("button", { name: "Déployer quand même" }).click();
 
     await expect.element(card.getByRole("status")).toMatchTextContent(/^Déploiement en cours/);
-    expect(asked).toBe(1);
+    expect(asked).toEqual([{ anyway: true }]);
     await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
   });
 

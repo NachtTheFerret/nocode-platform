@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Job, JobBoard, JOBS_KEPT, newJob } from "#src/jobs";
+import { holdDeploy, type Job, JobBoard, JOBS_KEPT, newJob } from "#src/jobs";
 
 const PROJECT = "0198f0b2-0000-7000-8000-000000000001";
 
@@ -39,5 +39,24 @@ describe("the jobs a project keeps", () => {
 
     const written = add("dev", "migrations", "passed");
     expect(jobs.list(PROJECT, "dev", "migrations")).toEqual([written]);
+  });
+
+  // The jobs of the other branches would take it away, and the dashboard would no longer say why
+  // Dev waits (test of 2026-12-16, N5).
+  it("keeps the deploy of Dev that is held, until the next one", () => {
+    const { jobs, add, fill } = board();
+    add("dev", "dev", "failed");
+    fill();
+    expect(jobs.list(PROJECT, undefined, "dev")).toEqual([]);
+
+    const held = jobs.add(PROJECT, holdDeploy(newJob("dev", "dev"), "a".repeat(40)));
+    fill();
+    expect(jobs.list(PROJECT, undefined, "dev")).toEqual([held]);
+
+    // Dev follows another branch now.
+    const next = add("essai", "dev", "passed");
+    expect(jobs.list(PROJECT, undefined, "dev")).toEqual([next]);
+    fill();
+    expect(jobs.list(PROJECT, undefined, "dev")).toEqual([]);
   });
 });

@@ -6,8 +6,12 @@ goes into the repository when you commit.
 ## Find your way
 
 The explorer shows the project by its elements (workflows, functions, events, tables) or by its
-files. Right-click a folder to create something in it, a file to rename, move or delete it. Search
-looks through the whole branch.
+files. Right-click a folder to create something in it or to delete it, a file to rename, move or
+delete it. Search looks through the whole branch.
+
+A folder is deleted with all its files, 200 at most, in your changes: nothing leaves the branch before
+the commit. The window says what it takes out of other files, what still uses the folder, and which
+application goes with it. A folder that holds migrations cannot be deleted.
 
 The tool knows an application by the `package.json` of its folder. Delete that file, and the tool no
 longer builds nor deploys the application from that branch; the rest of the folder stays.

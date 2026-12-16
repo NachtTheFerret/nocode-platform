@@ -161,10 +161,34 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * may import the file; {@link importsAfterMove} then says which do.
  */
 export function importPattern(path: string) {
+  return patternOf(endsOf(path));
+}
+
+/** The names a quoted module may end with to name the file at `path`, for a regular expression. */
+function endsOf(path: string) {
   const name = nameOf(path);
   const bare = SCRIPT.test(name) ? name.replace(SCRIPT, "") : name;
   const folder = nameOf(folderOf(path));
   const names = bare === "index" && folder !== "" ? [name, bare, folder] : [name, bare];
-  const ends = [...new Set(names)].map(escaped).join("|");
-  return `["'](?:[^"'\\n]*/)?(?:${ends})["']`;
+  return [...new Set(names)].map(escaped);
+}
+
+const patternOf = (ends: readonly string[]) => `["'](?:[^"'\\n]*/)?(?:${ends.join("|")})["']`;
+
+/**
+ * {@link importPattern} of several files, in as few expressions as fit in `longest` characters
+ * each: a whole folder is searched for in a few searches, not one for each of its files. A name
+ * longer than that makes an expression of its own.
+ */
+export function importPatterns(paths: readonly string[], longest: number) {
+  const patterns: string[] = [];
+  let ends: string[] = [];
+  for (const end of new Set(paths.flatMap(endsOf))) {
+    if (ends.length > 0 && patternOf([...ends, end]).length > longest) {
+      patterns.push(patternOf(ends));
+      ends = [];
+    }
+    ends.push(end);
+  }
+  return ends.length > 0 ? [...patterns, patternOf(ends)] : patterns;
 }

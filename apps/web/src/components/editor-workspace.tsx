@@ -14,7 +14,6 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  deleteRepositoryFile,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
   moveDraft,
@@ -31,7 +30,7 @@ import {
   MigrationsStatus,
 } from "#src/components/checks-status";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
-import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
+import { deleteAsDrafts, type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer, type MoveOutcome } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
@@ -342,7 +341,8 @@ export function EditorWorkspace({
   // open among those that listed it closes too, and opens again with its new text: closed, it
   // saves what was typed in it last, so the files that listed it are read again. A file open that
   // the deletion empties, deleted with it, closes and stays closed.
-  const deleteFile = async (file: string, shown: DeletionPlan) => {
+  // A folder goes the same way, with all its files: the one open among them closes.
+  const deleteFiles = async (files: string[], shown: DeletionPlan) => {
     const closePane = async () => {
       const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
       onClose();
@@ -353,33 +353,16 @@ export function EditorWorkspace({
       paneShown && path !== undefined && rewritten.includes(path) ? path : undefined;
     const emptiedShown =
       paneShown && path !== undefined && shown.deletes.some((deleted) => deleted.path === path);
-    if ((file === path && paneShown) || listerShown !== undefined || emptiedShown) {
+    const ownShown = paneShown && path !== undefined && files.includes(path) ? path : undefined;
+    if (ownShown !== undefined || listerShown !== undefined || emptiedShown) {
       await closePane();
     }
     try {
-      const plan = listerShown === undefined ? shown : await deletionPlan(project.id, branch, file);
-      await draftQueue(project.id, branch, file).giveUp(async () => {
-        const deleted = await deleteRepositoryFile(project.id, {
-          branch,
-          path: file,
-          rewrites: plan.rewrites.map(({ path: listed, content, base, baseSha }) => ({
-            path: listed,
-            content,
-            base,
-            baseSha,
-          })),
-          ...(plan.deletes.length > 0 && { deletes: plan.deletes.map((other) => other.path) }),
-        });
-        for (const [at, draft] of [
-          [file, deleted.file],
-          ...deleted.rewritten.map((rewrite) => [rewrite.path, rewrite.draft] as const),
-          ...deleted.deleted.map((other) => [other.path, other.draft] as const),
-        ] as const) {
-          const key = getReadDraftQueryKey(project.id, { branch, path: at });
-          if (draft) queryClient.setQueryData(key, draft);
-          else queryClient.removeQueries({ queryKey: key });
-        }
-      });
+      const plan =
+        listerShown === undefined ? shown : await deletionPlan(project.id, branch, files);
+      await draftQueue(project.id, branch, ownShown ?? files[0]!).giveUp(() =>
+        deleteAsDrafts(queryClient, project.id, branch, files, plan),
+      );
     } catch (error) {
       if (listerShown !== undefined) onOpen(listerShown);
       throw error;
@@ -596,7 +579,7 @@ export function EditorWorkspace({
               onPlace={setPlace}
               onCreateFile={createFile}
               onCreateFolder={createFolder}
-              onDeleteFile={deleteFile}
+              onDeleteFile={deleteFiles}
               onMoveFile={moveFile}
               onNewWorkflow={(folder) => {
                 setPlace(folder);
@@ -691,10 +674,10 @@ export function EditorWorkspace({
           applications={project.applications}
           path={retiring.path}
           branch={branch}
-          kind={drafts.data?.drafts.find((draft) => draft.path === retiring.path)?.kind}
+          drafts={marks}
           open={retiring.open}
           onOpenChange={(open) => setRetiring({ ...retiring, open })}
-          onDelete={deleteFile}
+          onDelete={deleteFiles}
           onShow={(file, line) => {
             setRetiring({ ...retiring, open: false });
             onOpen(file, { line, character: 0 });

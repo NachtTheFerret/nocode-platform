@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   importPattern,
+  importPatterns,
   importsAfterMove,
   importTargets,
   namesFile,
@@ -169,6 +170,21 @@ import { RISK } from "../../api/src/orders/risk";
       expect(index.test(line), line).toBe(true);
     }
     expect(index.test('import { x } from "./other";')).toBe(false);
+  });
+
+  it("groups the searches of several files, each within the length a search takes (L15)", () => {
+    const files = Array.from({ length: 40 }, (_, n) => `apps/api/src/orders/order-${n}.service.ts`);
+    const patterns = importPatterns([...files, "apps/api/src/billing/index.ts"], 200);
+    expect(patterns.length).toBeLessThan(20);
+    expect(Math.max(...patterns.map((pattern) => pattern.length))).toBeLessThanOrEqual(200);
+    const found = (line: string) => patterns.some((pattern) => new RegExp(pattern).test(line));
+    for (const file of files) {
+      expect(found(`import { x } from "./${file.slice("apps/api/src/".length, -3)}";`)).toBe(true);
+    }
+    expect(found('import { x } from "./billing";')).toBe(true);
+    expect(found('import { x } from "./orders/order-99.service";')).toBe(false);
+    expect(importPatterns([SHIP], 200)).toEqual([importPattern(SHIP)]);
+    expect(importPatterns([], 200)).toEqual([]);
   });
 
   it("says which files a file imports, however it names them (K8)", () => {

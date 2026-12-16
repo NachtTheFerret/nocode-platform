@@ -830,15 +830,10 @@ describe("« Supprimer » in the menu of the explorer", () => {
     await expect.element(dialog.getByRole("button", { name: "Supprimer" })).toBeEnabled();
   });
 
-  it("deletes no folder, and no file deleted already", async () => {
+  it("deletes no file deleted already", async () => {
     drafts.set(ORDER, { content: null, base: HEAD, baseSha: SHA });
     const screen = await renderApp(editor);
-    let menu = await menuOf(screen, "pdf");
-    await expect
-      .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
-      .toHaveAttribute("aria-disabled", "true");
-    await userEvent.keyboard("{Escape}");
-    menu = await menuOf(screen, "label-order.ts, supprimé");
+    const menu = await menuOf(screen, "label-order.ts, supprimé");
     await expect
       .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
       .toHaveAttribute("aria-disabled", "true");
@@ -864,6 +859,133 @@ describe("« Supprimer » in the menu of the explorer", () => {
     await expect
       .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
       .toHaveAttribute("aria-disabled", "true");
+  });
+
+  // An application made by mistake had to go file by file, 58 of them (test of 2026-12-15, L15).
+  describe("on a folder (L15)", () => {
+    const MODULE = "apps/api/src/app.module.ts";
+    const INVOICE = "apps/api/src/billing/invoice.ts";
+    /** The files of the branch, as Ctrl K lists them: the drafts are not among them. */
+    const listed = (paths: string[], truncated = false) =>
+      worker.use(
+        http.get("*/projects/:projectId/repository/files", () =>
+          HttpResponse.json({ branch: "main", paths, truncated }),
+        ),
+      );
+    const folderDialog = async (screen: Screen, name: string, folders?: string[]) => {
+      const menu = await menuOf(screen, name, folders);
+      await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+      return screen.getByRole("alertdialog", { name: `Supprimer le dossier ${name} ?` });
+    };
+
+    it("deletes all its files as drafts, and takes them out of what lists them", async () => {
+      listed(["README.md", MODULE, ORDER, INVOICE, "apps/api/src/billing-old/kept.ts"]);
+      drafts.set(ADDED, { content: "export class LabelPrint {}\n", base: HEAD, baseSha: null });
+      texts.set(ORDER, "export class LabelOrder {}\n");
+      texts.set(
+        MODULE,
+        `import { LabelOrder } from "./billing/label-order";
+import { LabelPrint } from "./billing/label-print";
+
+@Module({ providers: [LabelOrder, LabelPrint] })
+export class AppModule {}
+`,
+      );
+      const screen = await renderApp(editor);
+      const dialog = await folderDialog(screen, "billing");
+      await expect
+        .element(dialog.getByText(/^Ses 3 fichiers seront supprimés de main/), SOON)
+        .toBeVisible();
+      await expect
+        .element(dialog.getByText(/^1 fichier a des changements pas commités/))
+        .toBeVisible();
+      await expect
+        .element(
+          dialog.getByRole("region", { name: "Retiré avec lui" }).getByRole("listitem"),
+          SOON,
+        )
+        .toHaveTextContent(`${MODULE} : LabelOrder de ses providers, LabelPrint de ses providers`);
+      // One search for the three, not one each.
+      expect(searches).toHaveLength(1);
+      expect(deletions).toEqual([]);
+
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([
+        {
+          branch: "main",
+          path: INVOICE,
+          deletes: [ORDER, ADDED],
+          rewrites: [expect.objectContaining({ path: MODULE })],
+        },
+      ]);
+      expect(deletions[0]!.rewrites[0]!.content).not.toMatch(/Label/);
+      expect(drafts.get(ORDER)?.content).toBeNull();
+      expect(drafts.has(ADDED)).toBe(false);
+    });
+
+    it("closes the file open in it", async () => {
+      listed([ORDER]);
+      const screen = await renderApp(`${editor}?path=${ORDER}`);
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "label-order.ts" }), SOON)
+        .toBeVisible();
+      const dialog = await folderDialog(screen, "billing");
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.poll(() => screen.router.state.location.search).not.toHaveProperty("path");
+      await expect.poll(() => drafts.get(ORDER)?.content, SOON).toBeNull();
+    });
+
+    it("says that an application goes with its folder", async () => {
+      listed(["apps/api/package.json", MODULE, ORDER]);
+      const screen = await renderApp(editor);
+      const dialog = await folderDialog(screen, "api", []);
+      await expect
+        .element(dialog.getByText(/^L'application API principale part avec lui/), SOON)
+        .toBeVisible();
+      // It is said before the search ends, which would else land in the next test.
+      await expect.element(dialog.getByRole("button", { name: "Supprimer" }), SOON).toBeEnabled();
+    });
+
+    it.each([
+      ["holds migrations", [SHIPMENTS, "packages/db/migrations/1_a/migration.sql"], /migrations/],
+      ["has too many files", Array.from({ length: 201 }, (_, n) => `packages/db/${n}.ts`), /200/],
+    ])("refuses a folder that %s, and says why", async (_, paths, why) => {
+      listed(paths);
+      const screen = await renderApp(editor);
+      const dialog = await folderDialog(screen, "db", ["packages"]);
+      await expect.element(dialog.getByRole("alert"), SOON).toMatchTextContent(why);
+      await expect.element(dialog.getByRole("button", { name: "Supprimer" })).toBeDisabled();
+      expect(searches).toEqual([]);
+    });
+
+    it("says that its files are deleted already, and that they could not be listed", async () => {
+      listed([ORDER]);
+      drafts.set(ORDER, { content: null, base: HEAD, baseSha: SHA });
+      const screen = await renderApp(editor);
+      const dialog = await folderDialog(screen, "billing");
+      await expect
+        .element(dialog.getByText(/^Vos changements suppriment déjà tous ses fichiers/), SOON)
+        .toBeVisible();
+      await expect.element(dialog.getByRole("button", { name: "Supprimer" })).toBeDisabled();
+      await dialog.getByRole("button", { name: "Annuler" }).click();
+
+      worker.use(
+        http.get("*/projects/:projectId/repository/files", () =>
+          HttpResponse.json(
+            { statusCode: 503, problem: "executor_unavailable", message: "down" },
+            { status: 503 },
+          ),
+        ),
+      );
+      const again = await folderDialog(screen, "billing");
+      await expect
+        .element(again.getByText(/^Les fichiers de ce dossier n'ont pas pu être lus/), {
+          timeout: 10_000,
+        })
+        .toBeVisible();
+      await expect.element(again.getByRole("button", { name: "Supprimer" })).toBeDisabled();
+    });
   });
 
   describe("with the files that list it", () => {

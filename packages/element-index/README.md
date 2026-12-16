@@ -157,7 +157,7 @@ the API format the whole file, as its project does.
 - `create-workflow.ts`, `create-elements.ts` and `create-module.ts` write a new element where the
   conventions of the project want it, with what its module must declare.
 - `delete-file.ts` takes out, with a file, what creating it wrote elsewhere; `move-imports.ts` corrects the
-  imports when a file moves.
+  imports when a file moves, and gives the searches that find who imports a file, or a whole folder.
 - `edit-table.ts` changes the columns of a table, and `edit-database.ts` the steps that read or write it.
 - `edit-declared.ts` keeps what the decorator declares to emit and wait for in step with the code, and
   `edit-pass.ts` passes to a step method the values of `run` it reads.

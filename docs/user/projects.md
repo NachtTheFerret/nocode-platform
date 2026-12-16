@@ -11,6 +11,13 @@ Add an API from the project page: it goes into your changes, as drafts, and exis
 Committed on the branch of Dev, it runs there at once, before any merge. Deleted on that branch, it
 stops there, and stays in the project as long as the default branch has it.
 
+To take an application away:
+
+1. In **Project settings › General**, choose **Remove…** on its line. The deletion of its folder goes
+   into the changes of the branch of Dev.
+2. Commit it in the editor, then merge it into the default branch.
+3. Back in the settings, **Delete…** then makes the tool forget its addresses and its keys.
+
 The tool also finds the applications that you add to the repository yourself. It reads them on the
 default branch and on the branch of Dev. When it does not recognise a folder, it says why in the
 project settings.

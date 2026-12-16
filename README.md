@@ -88,6 +88,11 @@ fakes, not yet against real servers.
 
 ## Licence
 
-The tool is under the [GNU AGPL, version 3](LICENSE). The projects you make with it are yours: the
-code it writes in them is under [0BSD](packages/generator/GENERATED-CODE-LICENSE), without any
-obligation. [LICENSING.md](LICENSING.md) says it in full.
+The source code is public, but the tool is not open source. Under the
+[PolyForm Internal Use License](LICENSE), you may use and modify it for free, for yourself or inside
+your company. You may not redistribute it, modified or not, or offer it as a service, without the
+author's agreement.
+
+The projects you make with it are yours: the code it writes in them is under
+[0BSD](packages/generator/GENERATED-CODE-LICENSE), without any obligation.
+[LICENSING.md](LICENSING.md) says it in full.

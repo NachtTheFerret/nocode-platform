@@ -146,7 +146,8 @@ the API format the whole file, as its project does.
   new constraint goes after the others, and is written as zod 4 does (`z.email()`, `z.int()`,
   `.positive()`). "No duplicates", which zod does not have, is a `.refine` at the end of the array.
 - **The fields of a schema** (`field-*`, `edit-fields.ts`): add, rename, change the type, make an array or
-  optional, document, remove. Renaming a field does not change the code that reads it: tsc shows it.
+  optional, document, remove. Renaming a field here changes its file only. The console renames it in the
+  code that reads it too, with TypeScript (below).
 - **The rules in code** (`rule-*`, `edit-rules.ts`): add, change or remove a rule that only checks. One
   that changes the value (`.trim()`, `.transform(…)`) stays for the Code view, because the code after it
   receives what it returns.
@@ -160,6 +161,11 @@ the API format the whole file, as its project does.
 - `edit-table.ts` changes the columns of a table, and `edit-database.ts` the steps that read or write it.
 - `edit-declared.ts` keeps what the decorator declares to emit and wait for in step with the code, and
   `edit-pass.ts` passes to a step method the values of `run` it reads.
+- `renamed-readers.ts` writes a place TypeScript refuses once a column or a field is renamed (`{ stock }`
+  becomes `{ quantity: stock }`). TypeScript does not link the keys of `.values({ … })` to their column: the
+  console asks it what it refuses, and changes those places one by one.
+- `column-renames.ts` gives the columns renamed between two texts of a table, by their names in the
+  database: the draft keeps them, and the commit answers drizzle-kit with them.
 - `compare-versions.ts` says whether the new code can take over the runs in progress of the old one, and
   `keep-version.ts` writes the old version beside the new one when it cannot (ADR 0022).
 

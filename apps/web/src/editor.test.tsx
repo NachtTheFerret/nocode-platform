@@ -1514,10 +1514,11 @@ describe("the drafts of the editor", () => {
     down = false;
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("{End} // second");
-    await expect.element(screen.getByText("Brouillon enregistré"), { timeout: 5000 }).toBeVisible();
-    const content = (saves.at(-1) as { content: string }).content;
-    expect(content).toContain("// premier");
-    expect(content).toContain("// second");
+    // The first text may be tried again, and saved, while the second is typed.
+    const saved = () => (saves.at(-1) as { content: string } | undefined)?.content ?? "";
+    await expect.poll(saved, { timeout: 5000 }).toContain("// second");
+    expect(saved()).toContain("// premier");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
   });
 
   it("tries a save again at once with « Réessayer » or Ctrl S, each try that fails waiting longer", async () => {

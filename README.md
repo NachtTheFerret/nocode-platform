@@ -2,6 +2,11 @@
 
 Build backends by drawing workflows, and keep real code.
 
+[Discord](https://discord.gg/fVkY9T5tPs) · [User guide](docs/user/README.md) ·
+[Installation](docs/user/installation.md) · [Contributing](CONTRIBUTING.md)
+
+![The editor, with a workflow drawn as a flowchart: it waits for a decision, then approves the order or refunds it](docs/images/editor-flowchart.png)
+
 Nocode Platform is a self-hosted tool. You create a project in the browser, draw its durable
 workflows, declare its tables and events, and watch its runs. Behind each screen there is a plain
 TypeScript repository: NestJS, PostgreSQL and a small workflow engine that lives in your project.
@@ -25,6 +30,25 @@ without losing your application.
 - **A console for what runs.** Filter runs, read what each step worked on, retry, pause or cancel
   them, browse the database, follow logs and response times.
 - **In English and French**, light and dark.
+
+### The same workflow, as code
+
+The flowchart above is this file. Change one, and the other follows.
+
+![The same workflow in the code view of the editor, a TypeScript class](docs/images/editor-code.png)
+
+### What a run did
+
+Each step with its attempts and its duration. Here, the label needed three tries, then the run slept
+and waited for the delivery.
+
+![The timeline of a completed run: its steps, a sleep and a wait for an event](docs/images/run-timeline.png)
+
+### How the workflows follow each other
+
+Which event starts which workflow, drawn by the tool from the ones that run.
+
+![The chains of workflows of a shop, from the checkout to the fulfilment, the review and the cancellation](docs/images/workflow-chains.png)
 
 ## Try it
 
@@ -50,6 +74,12 @@ backups, follow the [installation guide](docs/user/installation.md).
 | People who want to contribute | [CONTRIBUTING.md](CONTRIBUTING.md)    |
 | Reporting a vulnerability     | [SECURITY.md](SECURITY.md)            |
 
+## Community
+
+Questions, ideas and bug reports are welcome on the [Discord server](https://discord.gg/fVkY9T5tPs).
+You can also open an [issue](https://github.com/NachtTheFerret/nocode-platform/issues). Never post a
+password, a token or an API key there.
+
 ## Status
 
 The tool is young and changes often. Its database migrates itself at each start, so back it up
@@ -58,6 +88,11 @@ fakes, not yet against real servers.
 
 ## Licence
 
-The tool is under the [GNU AGPL, version 3](LICENSE). The projects you make with it are yours: the
-code it writes in them is under [0BSD](packages/generator/GENERATED-CODE-LICENSE), without any
-obligation. [LICENSING.md](LICENSING.md) says it in full.
+The source code is public, but the tool is not open source. Under the
+[PolyForm Internal Use License](LICENSE), you may use and modify it for free, for yourself or inside
+your company. You may not redistribute it, modified or not, or offer it as a service, without the
+author's agreement.
+
+The projects you make with it are yours: the code it writes in them is under
+[0BSD](packages/generator/GENERATED-CODE-LICENSE), without any obligation.
+[LICENSING.md](LICENSING.md) says it in full.

@@ -922,9 +922,14 @@ export function LockfileStatus({ projectId, branch }: { projectId: string; branc
   );
 }
 
-/** The latest job of migrations of a list, the latest first. */
-const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
-  jobs?.jobs.find((job) => job.kind === "migrations");
+/**
+ * The latest job of migrations of a list, the latest first. One that failed, whose migration a merge
+ * or a push brought since, reads as one that had nothing to write.
+ */
+function latestMigration(jobs: { jobs: Job[] } | undefined): Job | undefined {
+  const latest = jobs?.jobs.find((job) => job.kind === "migrations");
+  return latest?.settled ? { ...latest, status: "passed", steps: [], questions: [] } : latest;
+}
 
 type MigrationWarning = NonNullable<Job["warnings"]>[number];
 
@@ -1267,7 +1272,8 @@ export function MigrationsStatus({
                     components={{ code: <code className="font-mono" /> }}
                   />
                 )}{" "}
-                <Time value={latest.endedAt} />
+                {/* Settled since: when that job ended says nothing of it. */}
+                {!latest.settled && <Time value={latest.endedAt} />}
               </span>
             </>
           ) : (

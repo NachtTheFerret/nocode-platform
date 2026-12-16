@@ -1088,7 +1088,83 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       await commit(id, "dev", fourth, withDb("v3", "third"));
       expect((await migrate(id)).status).toBe("passed");
       expect(await unwritten()).toBeUndefined();
-      await expect(readFile(kept)).rejects.toMatchObject({ code: "ENOENT" });
+      // The copy lacks it still.
+      const left = JSON.parse(await readFile(kept, "utf8")) as { branch: string }[];
+      expect(left.map(({ branch }) => branch)).toEqual(["copy"]);
+    });
+
+    // A branch made from one that is held has the same code: it went into staging without a word
+    // (test of 2026-12-16, O1).
+    it("says it of a branch made from that one, with its question, until it is written there (O1)", async () => {
+      const id = randomUUID();
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
+      const first = await commit(id, "dev", null, {
+        ...withDb("v1", "first"),
+        "packages/db/migrations/first/migration.sql": "-- first\n",
+      });
+      const branch = (name: string, from = "dev") =>
+        call("post", `/v1/projects/${id}/branches`).send({ name, from }).expect(201);
+      const unwritten = async (source: string) =>
+        (
+          await call("get", `/v1/projects/${id}/comparison`)
+            .query({ source, target: "staging" })
+            .expect(200)
+        ).body.unwritten;
+      const migrations = async (name: string) =>
+        (
+          await call("get", `/v1/projects/${id}/jobs`)
+            .query({ branch: name, kind: "migrations" })
+            .expect(200)
+        ).body.jobs;
+      await branch("staging");
+      const second = await commit(id, "dev", first, withDb("v2", "renamed"));
+      const { body: job } = await call("post", `/v1/projects/${id}/jobs`)
+        .send({ kind: "migrations", branch: "dev", message: "chore: migration", author })
+        .expect(202);
+      // Made while the tool still tries to write it.
+      await branch("early");
+      expect((await ended(id, job.id)).status).toBe("failed");
+      await branch("copy");
+      await branch("again", "copy");
+
+      const [failed] = await migrations("dev");
+      for (const name of ["early", "copy", "again"]) {
+        await vi.waitFor(async () => expect(await unwritten(name)).toBe("failed"));
+        expect(await migrations(name)).toEqual([
+          { ...failed, id: expect.any(String), branch: name },
+        ]);
+      }
+      await app.close();
+      await start();
+      expect(await unwritten("copy")).toBe("failed");
+
+      // Written by hand on dev: the copy lacks it until it takes it.
+      const third = await commit(id, "dev", second, {
+        "packages/db/migrations/second/migration.sql": "-- second\n",
+      });
+      expect(await unwritten("dev")).toBeUndefined();
+      expect(await unwritten("copy")).toBe("failed");
+      await call("post", `/v1/projects/${id}/branch-merges`)
+        .send({
+          source: "dev",
+          target: "copy",
+          expected: { source: third, target: second },
+          message: "Merge",
+          author,
+        })
+        .expect(201);
+      expect(await unwritten("copy")).toBeUndefined();
+      // One made from a branch that has it all is told nothing.
+      await branch("whole");
+      expect(await migrations("whole")).toEqual([]);
+
+      // Made again from another that lacks it: the job of the one before does not stand for it.
+      await call("post", `/v1/projects/${id}/branch-deletions`)
+        .send({ name: "copy", expected: third, unmerged: true })
+        .expect(200);
+      await branch("copy", "early");
+      expect(await unwritten("copy")).toBe("failed");
+      expect(await migrations("copy")).toHaveLength(2);
     });
 
     it("deploys it when asked all the same, and what comes after it, which no longer protects anything", async () => {

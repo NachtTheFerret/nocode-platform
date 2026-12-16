@@ -7,7 +7,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
@@ -210,6 +210,36 @@ describe("the code of the tool, brought up to date (K2)", { timeout: 60_000 }, (
     await api("put", `/v1/projects/${other}/workspace`).send({ defaultBranch: "main" }).expect(201);
     await commit(other, { "a.ts": "a\n" }, { message: STARTER });
     expect((await find(other).expect(200)).body).toMatchObject({ commit: null, apps: [] });
+  });
+
+  it("says on its branch that the migration of main is missing, when it is (O1)", async () => {
+    const { id } = await project();
+    const head = await commit(id, {
+      "package.json": JSON.stringify({ name: "essai", private: true }),
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+      "packages/db/package.json": JSON.stringify({
+        name: "@repo/db",
+        private: true,
+        scripts: { "db:generate": "exit 1" },
+      }),
+    });
+    const jobs = async (branch: string) =>
+      (
+        await api("get", `/v1/projects/${id}/jobs`)
+          .query({ branch, kind: "migrations" })
+          .expect(200)
+      ).body.jobs;
+    await api("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "migrations", branch: "main", message: "chore: migration", author: ada })
+      .expect(202);
+    await vi.waitFor(async () => expect((await jobs("main"))[0].status).toBe("failed"), {
+      timeout: 30_000,
+      interval: 200,
+    });
+
+    await apply(id, await prepare(id, 2, ["api"])).expect(201);
+
+    expect(await jobs("outil/mise-a-jour")).toMatchObject([{ status: "failed", commit: head }]);
   });
 
   it("takes what the tool writes now, and keeps what the project changed", async () => {

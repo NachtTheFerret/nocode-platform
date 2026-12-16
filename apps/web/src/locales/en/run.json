@@ -203,6 +203,8 @@
     "unreadable": "{{path}} cannot be read: nothing was restored.",
     "done_one": "Code of version {{version}} restored as a draft in {{file}}, on {{branch}}. Commit it, then deploy {{branch}} to {{name}}: the run will go on.",
     "done_other": "Code of version {{version}} restored as a draft in {{file}}, on {{branch}}. Commit it, then deploy {{branch}} to {{name}}: the runs will go on.",
+    "doneInDev_one": "Code of version {{version}} restored as a draft in {{file}}, on {{branch}}. Commit it: {{name}} deploys again on its own, and the run will go on.",
+    "doneInDev_other": "Code of version {{version}} restored as a draft in {{file}}, on {{branch}}. Commit it: {{name}} deploys again on its own, and the runs will go on.",
     "failed": "Nothing was restored: {{why}}",
     "searching": "Looking for the code…",
     "action": "Restore the code of v{{version}}"

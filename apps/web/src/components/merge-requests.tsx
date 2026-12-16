@@ -984,7 +984,7 @@ function OpenRequest({
                   project,
                   compared,
                   compared.source.name,
-                  <MigrationCheckLine query={migrations} target={request.target} />,
+                  <MigrationCheckLine query={migrations} compared={compared} />,
                 ),
                 {
                   value: "checks",
@@ -1554,10 +1554,10 @@ function FailingMigration({ check, target }: { check: MigrationCheck; target: st
 /** What the replay of the migrations of a request said, above their list. */
 function MigrationCheckLine({
   query,
-  target,
+  compared: { source, target, unwritten },
 }: {
   query: ReturnType<typeof useMigrationCheck>;
-  target: string;
+  compared: BranchComparison;
 }) {
   const { t } = useTranslation("requests");
   const check = query.data;
@@ -1577,7 +1577,14 @@ function MigrationCheckLine({
   }
   switch (check.state) {
     case "passed":
-      return <p className="text-sm">{t("migrations.apply", { target })}</p>;
+      return (
+        <p className="text-sm">
+          {t(unwritten === "failed" ? "migrations.applyButOne" : "migrations.apply", {
+            source: source.name,
+            target: target.name,
+          })}
+        </p>
+      );
     case "unknown":
       return (
         <p className="text-sm text-muted-foreground">

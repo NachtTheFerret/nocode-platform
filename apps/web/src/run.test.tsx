@@ -1559,6 +1559,33 @@ export class OrdersModule {}
     }),
   ];
 
+  it("says that Dev deploys the code restored by itself, once committed", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.slug === "local"
+                ? { ...environment, name: "Dev", branch: "main", deployedByTool: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+      ...repositoryOf("commit", []),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Restaurer le code de la v1" }).click();
+
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "restauré" }))
+      .toHaveTextContent(
+        "Code de la version 1 restauré en brouillon dans fulfill-order.v1.workflow.ts, sur main. Commitez-le : Dev se redéploie tout seul, et le run repartira. Ouvrir dans l'éditeur",
+      );
+  });
+
   it("restores the code of its version from the commit that had it, as drafts (ADR 0022)", async () => {
     const saved: { path: string; content: string }[] = [];
     worker.use(...repositoryOf("commit", saved));

@@ -688,6 +688,7 @@ export function EditorWorkspace({
         <DeleteFileDialog
           projectId={project.id}
           environments={project.environments}
+          applications={project.applications}
           path={retiring.path}
           branch={branch}
           kind={drafts.data?.drafts.find((draft) => draft.path === retiring.path)?.kind}

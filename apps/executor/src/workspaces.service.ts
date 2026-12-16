@@ -1631,16 +1631,64 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    * Creates a branch from another one and, when the project has a remote, pushes it: a branch the
    * remote lacks would be dropped by the next fetch.
    */
-  createBranch(
+  async createBranch(
     projectId: string,
     input: { name: string; from: string; token?: string | undefined },
   ) {
-    return this.locks.run(projectId, async () => {
+    const made = await this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return this.published(repository, input.token, (publish) =>
         repository.createBranch(branchName(input.name), branchName(input.from), publish),
       );
     });
+    await this.passUnwritten(projectId, input.from, made.name);
+    return made;
+  }
+
+  /**
+   * Tells a branch just made that the migration of its tables is missing, when the one it comes
+   * from lacks it: the same code went where that one could not (test of 2026-12-16, O1). With the
+   * job that failed, so that its question is asked there too. Still being written: once that ends.
+   */
+  private async passUnwritten(projectId: string, from: string, name: string) {
+    const made = new Date().toISOString();
+    const pass = () => this.takeUnwritten(projectId, from, { name, made });
+    const jobs = this.board.list(projectId, from, "migrations");
+    if (jobs.some((job) => job.status === "queued" || job.status === "running")) {
+      void this.locks.run(`${projectId}#work`, pass);
+    } else await pass();
+  }
+
+  private async takeUnwritten(
+    projectId: string,
+    from: string,
+    { name, made }: { name: string; made: string },
+  ) {
+    const [latest] = this.board.list(projectId, from, "migrations");
+    if (latest?.status !== "failed" || latest.commit === null) return;
+    // One asked of the branch itself meanwhile says more; not one of a branch of that name before.
+    const [own] = this.board.list(projectId, name, "migrations");
+    if (own !== undefined && own.createdAt > made) return;
+    const failed = latest.commit;
+    try {
+      const lacks = await this.locks.read(projectId, async () => {
+        const { repository } = await this.repository(projectId);
+        const head = await repository.head(name);
+        return (
+          head !== null &&
+          (await ofCommits(() => repository.isAncestor(failed, head))) &&
+          (await stillUnwritten(repository, failed, head, null))
+        );
+      });
+      if (!lacks) return;
+      const job = { ...structuredClone(latest), id: newJob(name, "migrations").id, branch: name };
+      this.board.add(projectId, job);
+      await this.keepUnwritten(projectId, job);
+    } catch (error) {
+      this.logger.warn(
+        `Migrations of ${projectId} on ${from} not passed to ${name}: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -2090,16 +2138,18 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** Makes the branch that brings it up to date, pushed when the project has a remote. */
-  updateToolCode(
+  async updateToolCode(
     projectId: string,
     input: ToolCodeUpdate & { label: string; token?: string | undefined },
   ) {
-    return this.locks.run(projectId, async () => {
+    const made = await this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return this.published(repository, input.token, (publish) =>
         repository.updateToolCode(input, input.label, publish),
       );
     });
+    await this.passUnwritten(projectId, input.branch, made.name);
+    return made;
   }
 
   fetch(projectId: string, token: string | undefined) {

@@ -145,6 +145,9 @@ two branches now says the migration the source lacks, by the rule that already h
   to write the migration on the target: the question moves there, holds Dev, and the next promotion.
 - **There is always a way out:** answer, or add the migration by hand. Once one more migration is on
   the source, nothing is refused.
+- **A branch made from one that lacks it lacks it too** (O1 of the seventh gardening test). The tool
+  gives it the question of the first: answered on either, or taken from the other by a merge. Not
+  one made while the tool writes a migration that it then can write, nor one made outside the tool.
 - **The refusal is that of the tool.** A request merged on the site of the host does not pass
   through it.
 

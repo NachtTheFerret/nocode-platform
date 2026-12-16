@@ -56,6 +56,9 @@ follows the code there. A branch made from this one has the question too: answer
 the branch where you answered it. Once the migration is on a branch, however it came, its question
 goes.
 
+The window of the merge says what it may do to the rows already there, and names each application it
+removes from the target: without its `package.json`, the tool no longer builds nor deploys it.
+
 A **promotion** is a merge request from the branch of one environment to that of the next. It
 deploys nothing by itself: your hosting does, as it follows the branch.
 

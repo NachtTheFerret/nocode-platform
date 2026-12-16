@@ -74,6 +74,7 @@
     "commits_one": "{{count, number}} commit goes into {{target}}.",
     "commits_other": "{{count, number}} commits go into {{target}}.",
     "checksFail": "The checks of {{source}} fail on this commit: see the Checks tab.",
+    "application": "The merge removes <code>{{path}}</code>, by which the tool knows the application {{name}}: it will no longer build it, nor deploy it from <code>{{target}}</code>.",
     "unread": "<code>{{path}}</code> could not be read: open it before you merge.",
     "confirm": "{{target}} is the branch of {{environment}}. To confirm, type the name of the environment: <b>{{environment}}</b>"
   },

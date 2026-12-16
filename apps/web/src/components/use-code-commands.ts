@@ -1,4 +1,4 @@
-import { readElsewhere } from "@repo/element-index";
+import { type ColumnRename, columnRenames, readElsewhere } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -67,6 +67,7 @@ export function useCodeCommands({
   server,
   readOnly,
   formats,
+  onColumns,
   onOpen,
 }: {
   projectId: string;
@@ -84,6 +85,8 @@ export function useCodeCommands({
   readOnly: string | undefined;
   /** Whether the formatter of the project formats this file. */
   formats: boolean;
+  /** The columns renamed in this file, before its text is written: its draft keeps them (L4). */
+  onColumns: (renames: ColumnRename[]) => void;
   /** Opens another file of the branch, at a place of it. */
   onOpen: (path: string, at: CodeTarget) => void;
 }) {
@@ -201,7 +204,7 @@ export function useCodeCommands({
       if (handle.text() !== text) return t("code.typedMeanwhile", { name });
       for (const [other, content] of made.texts) {
         if (other === path) continue;
-        const { base, baseSha, previous } = others.get(other)!;
+        const { text: was, base, baseSha, previous } = others.get(other)!;
         const saved = await saveDraft(projectId, {
           branch,
           path: other,
@@ -209,12 +212,16 @@ export function useCodeCommands({
           base,
           baseSha,
           previous,
+          renames: columnRenames(other, was, content),
         });
         renamed.push(other);
         queryClient.setQueryData(getReadDraftQueryKey(projectId, { branch, path: other }), saved);
       }
       const here = made.texts.get(path);
-      if (here !== undefined) handle.rewrite(here);
+      if (here !== undefined) {
+        onColumns(columnRenames(path, text, here));
+        handle.rewrite(here);
+      }
       const said =
         renamed.length > 0
           ? i18n.t("editor:code.renamedAcross", {

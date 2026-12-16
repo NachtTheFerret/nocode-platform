@@ -1,4 +1,4 @@
-import { primaryKey, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { jsonb, primaryKey, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
@@ -32,6 +32,11 @@ export const draftsTable = snakeCase.table(
      * by anything else (a merge, a move, a new element) or before the column.
      */
     savedBy: text(),
+    /**
+     * The columns the tool renamed in this file of a table, by their names in the database: the
+     * answer to what drizzle-kit asks once it is committed. They go with the draft.
+     */
+    renames: jsonb().$type<{ table: string; from: string; to: string }[]>().notNull().default([]),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

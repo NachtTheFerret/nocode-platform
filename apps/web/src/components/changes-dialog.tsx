@@ -278,7 +278,14 @@ export function ChangesDialog({
     drafts.drafts.flatMap((draft, position) => {
       const found = changes[position];
       return checked.includes(draft) && found?.state === "diff"
-        ? [{ path: draft.path, before: found.before, after: found.after }]
+        ? [
+            {
+              path: draft.path,
+              before: found.before,
+              after: found.after,
+              renames: draftTexts[position]?.data?.renames ?? [],
+            },
+          ]
         : [];
     }),
     open,

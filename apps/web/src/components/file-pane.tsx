@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import {
+  type ColumnRename,
   constraintsOf,
   declarationGaps,
   editWorkflow,
@@ -510,6 +511,8 @@ export function FilePane({
     elements: index.data?.elements,
   });
   const { chosen } = visual;
+  // The columns renamed since the draft was last saved: the next save tells them.
+  const renamedColumns = useRef<ColumnRename[]>([]);
   // Go to a definition, find the references, rename, format (F-code-outils, F-raccourcis).
   const commands = useCodeCommands({
     projectId: project.id,
@@ -521,6 +524,9 @@ export function FilePane({
       languageId === undefined ? "none" : languageServer?.status === "ready" ? "ready" : "starting",
     readOnly: readOnly ?? (mergeLocked ? t("file.mergeOn") : undefined),
     formats: language === "typescript" && path.endsWith(".ts"),
+    onColumns: (renames) => {
+      renamedColumns.current = [...renamedColumns.current, ...renames];
+    },
     onOpen: (other, target) => onOpen?.(other, target),
   });
   // The copy of the file the drawer asks TypeScript about as an expression is typed (ADR 0019):
@@ -975,8 +981,10 @@ export function FilePane({
       if (unchanged) {
         // Whether the list has the draft yet or not: a discard of no draft does no harm.
         await discardDraft(project.id, { branch, path });
+        renamedColumns.current = [];
         dropDraft();
       } else {
+        const renames = renamedColumns.current;
         const saved = await saveDraft(project.id, {
           branch,
           path,
@@ -985,7 +993,10 @@ export function FilePane({
           baseSha: now.base.baseSha,
           ...previousOf(over),
           savedBy: TAB_ID,
+          renames,
         });
+        // Those renamed during the save are told by the next one.
+        renamedColumns.current = renamedColumns.current.slice(renames.length);
         queue.moveOn(saved.updatedAt);
         queryClient.setQueryData(draftKey, saved);
         setGivenUp(false);

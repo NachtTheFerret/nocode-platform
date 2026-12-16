@@ -913,17 +913,19 @@ function OpenRequest({
   const checks = useSourceChecks(project.id, request.source, read?.source.head ?? null);
   const migrations = useMigrationCheck(project, request, read);
   useMovedBranches(project.id, request.number, read, comparison.dataUpdatedAt, checks);
-  const held = read !== undefined && holdsMerge(project, read);
+  // The comparison says it too: the jobs may be read later, or the one that writes it be over.
+  const writing = read?.unwritten === "writing" ? "migrations" : checks.writing;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {read !== undefined && MERGEABLE.has(read.state) && !held ? (
+        {read !== undefined ? (
           <MergeButton
             project={project}
             request={request}
             comparison={read}
             checks={checks.job}
             migrations={migrations.data}
+            focusAfter={focusAfter}
           />
         ) : (
           <Button disabled>
@@ -937,7 +939,7 @@ function OpenRequest({
         loading={t("compare.loading")}
         error={readFailure(comparison.error, t("compare.failed"))}
         missing={(error) => {
-          switch ((error as { info?: { problem?: string } } | null)?.info?.problem) {
+          switch (problemOf(error)) {
             case "not_found":
               return t("compare.sourceGone", { branch: request.source });
             case "fork_request":
@@ -967,9 +969,9 @@ function OpenRequest({
                 <FailingMigration check={migrations.data} target={request.target} />
               )}
               <UnwrittenMigration project={project} compared={compared} />
-              {checks.writing !== undefined && (
+              {writing !== undefined && (
                 <p role="status" className="text-muted-foreground">
-                  {t(`compare.writing.${checks.writing}`, { branch: request.source })}
+                  {t(`compare.writing.${writing}`, { branch: request.source })}
                 </p>
               )}
             </div>
@@ -1621,9 +1623,12 @@ function typeHint(name: string) {
     : i18n.t("requests:merge.typeCapitals", { name, count: capitals });
 }
 
+const problemOf = (error: unknown) =>
+  (error as { info?: { problem?: string } } | null)?.info?.problem;
+
 /** Why a merge was refused, and what the page did about it. */
 function mergeRefusal(error: unknown) {
-  switch ((error as { info?: { problem?: string } }).info?.problem) {
+  switch (problemOf(error)) {
     case "branch_moved":
       return i18n.t("requests:refused.branchMoved");
     case "remote_moved":
@@ -1649,7 +1654,9 @@ function mergeRefusal(error: unknown) {
 /**
  * « Fusionner »: the name of the environment typed when the target is the branch of a protected
  * one (as the actions on its runs, ADR 0028), a plain yes otherwise; the migrations that may touch
- * its rows said first. On the heads the page read: if either moved, it reads them again.
+ * its rows said first. On the heads the page read: if either moved, it reads them again. Opened,
+ * it stays when the merge can no longer be made, and says why: gone without a word, it looked as
+ * after a merge (test of 2026-12-16, O2).
  */
 function MergeButton({
   project,
@@ -1657,6 +1664,7 @@ function MergeButton({
   comparison,
   checks,
   migrations,
+  focusAfter,
 }: {
   project: Project;
   request: MergeRequest;
@@ -1665,6 +1673,8 @@ function MergeButton({
   checks: Job | undefined;
   /** What the replay of its migrations said, once it did. */
   migrations: MigrationCheck | undefined;
+  /** What takes the focus from the dialog when its button can no longer be used. */
+  focusAfter: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation("requests");
   const id = useId();
@@ -1679,7 +1689,12 @@ function MergeButton({
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const heads = `${comparison.source.head} ${comparison.target.head}`;
-  const said = failure ?? (busy || openedOn === heads ? undefined : t("merge.moved"));
+  const waits = comparison.unwritten === "writing";
+  const said = waits
+    ? undefined
+    : (failure ?? (busy || openedOn === heads ? undefined : t("merge.moved")));
+  const mergeable = MERGEABLE.has(comparison.state);
+  const able = mergeable && !holdsMerge(project, comparison);
   const environment = protectedTarget(project, request.target);
   const exact = environment === undefined || typed === environment.name;
   const warnings = comparison.migrations.flatMap((migration) => migration.warnings);
@@ -1693,11 +1708,13 @@ function MergeButton({
     void queryClient.invalidateQueries({
       queryKey: getGetMergeRequestQueryKey(project.id, request.number),
     });
+    void queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(project.id) });
   };
 
   return (
     <>
       <Button
+        disabled={!able}
         onClick={() => {
           setTyped("");
           setFailure(undefined);
@@ -1716,6 +1733,7 @@ function MergeButton({
         }}
         className="max-w-[30rem] p-5"
         initialFocus={environment !== undefined ? field : undefined}
+        finalFocus={able ? undefined : focusAfter}
       >
         <form
           noValidate
@@ -1723,7 +1741,7 @@ function MergeButton({
           onSubmit={async (event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (!exact || busy) return;
+            if (!exact || !able || busy) return;
             setFailure(undefined);
             setBusy(true);
             setPreferences({ author });
@@ -1746,7 +1764,9 @@ function MergeButton({
               void readApplicationsAgain(queryClient, project.id);
               setOpen(false);
             } catch (error) {
-              setFailure(mergeRefusal(error));
+              // The comparison says it while it is so; then, that a branch moved.
+              if (problemOf(error) === "migration_writing") setOpenedOn(undefined);
+              else setFailure(mergeRefusal(error));
               reread();
             } finally {
               setBusy(false);
@@ -1763,7 +1783,8 @@ function MergeButton({
           </div>
           <Dialog.Description className="text-sm">
             {MERGE_TEXT[comparison.state]}{" "}
-            {comparison.commits.total > 0 &&
+            {mergeable &&
+              comparison.commits.total > 0 &&
               t("merge.commits", {
                 count: comparison.commits.total,
                 target: request.target,
@@ -1841,12 +1862,17 @@ function MergeButton({
               <FieldDescription id={`${id}-hint`}>{typeHint(environment.name)}</FieldDescription>
             </Field>
           )}
+          {waits && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("compare.writing.migrations", { branch: request.source })}
+            </p>
+          )}
           {said !== undefined && <Failure>{said}</Failure>}
           <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
             <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
               {t("back")}
             </Dialog.Close>
-            <Button type="submit" disabled={!exact || busy}>
+            <Button type="submit" disabled={!exact || !able || busy}>
               {busy ? t("merge.merging") : t("merge.action")}
             </Button>
           </div>

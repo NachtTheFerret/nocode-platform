@@ -48,11 +48,12 @@ Before you merge, its page shows the commits, the
 files, the checks, and the migrations, which it tries on an empty database. Conflicts can be settled
 there. The page refreshes on its own when a branch changes.
 
-The merge waits while the tool writes the migration of the last commit. When that migration could not
-be written, because the tool needs to know whether a column was renamed for example, the page says
-so and leads to the editor. The merge is then refused into the branch of a protected environment.
-Into another branch it stays possible, and the question follows the code there. A branch made from
-this one has the question too: answer it there, or merge the branch where you answered it.
+The merge waits while the tool writes the migration of the last commit, and the page says so. When
+that migration could not be written, because the tool needs to know whether a column was renamed for
+example, the page says so and leads to the editor. The merge is then refused into the branch of a
+protected environment. Into another branch it stays possible, and the question follows the code
+there. A branch made from this one has the question too: answer it there, or merge the branch where
+you answered it.
 
 A **promotion** is a merge request from the branch of one environment to that of the next. It
 deploys nothing by itself: your hosting does, as it follows the branch.

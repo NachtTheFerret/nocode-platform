@@ -541,18 +541,18 @@ ADR 0030.
 
 ## The merge requests in the console
 
-| Cond. | Expected                                                                                                                                        | Status and test                                                         |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| N     | The list, a new request filled in as a promotion, and the page of a request: commits, files with their diff, migrations with their SQL, checks. | covered: `web/merge-requests.test.tsx`                                  |
-| N     | The list is a table, or cards on a phone, filtered by state, target and words, which the address keeps. No match offers to remove the filters.  | covered: `web/merge-requests.test.tsx`                                  |
-| P     | A list that could not be read says so and can be read again, never shown as empty.                                                              | covered: `web/merge-requests.test.tsx`                                  |
-| N     | With a host, the page lists its requests and leads to them; the token field says the rights it needs.                                           | covered: `web/merge-requests.test.tsx`, `web/project-settings.test.tsx` |
-| B     | A conflict, or a target that has everything, disables "Merge". The proposed title follows the branches until one is typed.                      | covered: `web/merge-requests.test.tsx`                                  |
-| I     | A branch with itself, a second request or a forged number is said.                                                                              | covered: `web/merge-requests.test.tsx`                                  |
-| P     | A binary file, an unreadable one, or a refusal of the host is said, in its words.                                                               | covered: `web/merge-requests.test.tsx`                                  |
-| C     | A branch that moved, by a migration the tool still writes for example: the page reads it again and says so, in the merge dialog too.            | covered: `web/merge-requests.test.tsx`                                  |
-| E     | Without a repository the page leads to the settings. A promotion already open replaces the button; Dev has none.                                | covered: `web/merge-requests.test.tsx`                                  |
-| S     | Merging into a protected environment asks for its name.                                                                                         | covered: `web/merge-requests.test.tsx`                                  |
+| Cond. | Expected                                                                                                                                                                            | Status and test                                                         |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| N     | The list, a new request filled in as a promotion, and the page of a request: commits, files with their diff, migrations with their SQL, checks.                                     | covered: `web/merge-requests.test.tsx`                                  |
+| N     | The list is a table, or cards on a phone, filtered by state, target and words, which the address keeps. No match offers to remove the filters.                                      | covered: `web/merge-requests.test.tsx`                                  |
+| P     | A list that could not be read says so and can be read again, never shown as empty.                                                                                                  | covered: `web/merge-requests.test.tsx`                                  |
+| N     | With a host, the page lists its requests and leads to them; the token field says the rights it needs.                                                                               | covered: `web/merge-requests.test.tsx`, `web/project-settings.test.tsx` |
+| B     | A conflict, or a target that has everything, disables "Merge". The proposed title follows the branches until one is typed.                                                          | covered: `web/merge-requests.test.tsx`                                  |
+| I     | A branch with itself, a second request or a forged number is said.                                                                                                                  | covered: `web/merge-requests.test.tsx`                                  |
+| P     | A binary file, an unreadable one, or a refusal of the host is said, in its words.                                                                                                   | covered: `web/merge-requests.test.tsx`                                  |
+| C     | A branch that moved, by a migration the tool still writes for example: the page reads it again and says so, in the merge dialog too, which stays open with the reason of a refusal. | covered: `web/merge-requests.test.tsx`                                  |
+| E     | Without a repository the page leads to the settings. A promotion already open replaces the button; Dev has none.                                                                    | covered: `web/merge-requests.test.tsx`                                  |
+| S     | Merging into a protected environment asks for its name.                                                                                                                             | covered: `web/merge-requests.test.tsx`                                  |
 
 ## Giving a project its repository
 

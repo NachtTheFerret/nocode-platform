@@ -35,7 +35,6 @@ import {
 import { openRename, type RenameRequest, renameFields } from "#src/components/rename-field";
 import { setOutline, type StepOutline, stepMarks } from "#src/components/step-marks";
 import { changeBetween } from "#src/lib/change-between";
-import type { TextEdit } from "#src/lib/code-locations";
 import type { Position } from "#src/lib/completion-items";
 import { type FileLanguage, lineEndings } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
@@ -138,8 +137,11 @@ export interface FileEditorHandle {
   rename: (
     request: Omit<RenameRequest, "from" | "to"> & { start: Position; end: Position },
   ) => void;
-  /** Makes edits in the text, about the text as it is now: one step of the history. */
-  edit: (edits: readonly TextEdit[]) => void;
+  /**
+   * Writes a text of as many lines, each line that differs changed alone, so that the caret stays
+   * where it is: one step of the history.
+   */
+  rewrite: (next: string) => void;
   /** The text selected, empty when none is. */
   selected: () => string;
   /** Takes the selection out of the text, as a cut does. */
@@ -407,14 +409,16 @@ export default function FileEditor({
           }),
         });
       },
-      edit: (edits) => {
+      rewrite: (next) => {
         const { doc } = editor.state;
+        const lines = next.split("\n");
         editor.dispatch({
-          changes: edits.map((change) => ({
-            from: offsetOf(doc, change.range.start),
-            to: offsetOf(doc, change.range.end),
-            insert: change.newText,
-          })),
+          changes: lines.flatMap((text, index) => {
+            const line = doc.line(index + 1);
+            if (line.text === text) return [];
+            const { from, to, insert } = changeBetween(line.text, text);
+            return [{ from: line.from + from, to: line.from + to, insert }];
+          }),
           annotations: isolateHistory.of("full"),
           userEvent: "input.rename",
         });

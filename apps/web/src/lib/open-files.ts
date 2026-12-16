@@ -15,6 +15,14 @@ export interface ShownFile {
   hide(): void;
 }
 
+/** Texts the language server reads for a while in place of what the console has. */
+export interface Trial {
+  /** Gives a file a text: the first one opens it when it was not. */
+  write(uri: string, languageId: LanguageId, text: string): void;
+  /** Each file is again what its editor shows, its draft, or the file of the branch. */
+  end(): void;
+}
+
 /**
  * The files the language server reads as the console has them rather than in the folder of the
  * branch: the one an editor shows, and the drafts of the others. The server knew the first alone:
@@ -30,6 +38,10 @@ export class OpenFiles {
   private readonly drafts = new Map<string, { languageId: LanguageId; text: string }>();
   private readonly committed = new Map<string, { languageId: LanguageId; text: string }>();
   private readonly shown = new Map<string, ShownFile>();
+  /** What each editor shows, the trial's text or not. */
+  private readonly typed = new Map<string, { languageId: LanguageId; text: string }>();
+  /** The files a trial gives its texts to: nothing else writes them until it ends. */
+  private readonly tried = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private head: string | undefined;
   private started = false;
@@ -46,18 +58,42 @@ export class OpenFiles {
   show(uri: string, languageId: LanguageId, text: string): ShownFile {
     const file: ShownFile = {
       change: (next) => {
-        if (this.shown.get(uri) === file) this.write(uri, languageId, next);
+        if (this.shown.get(uri) !== file) return;
+        this.typed.set(uri, { languageId, text: next });
+        this.settle(uri);
       },
       hide: () => {
         // Shown by another editor since: it has the file now.
         if (this.shown.get(uri) !== file) return;
         this.shown.delete(uri);
+        this.typed.delete(uri);
         this.settle(uri);
       },
     };
     this.shown.set(uri, file);
-    this.write(uri, languageId, text);
+    this.typed.set(uri, { languageId, text });
+    this.settle(uri);
     return file;
+  }
+
+  /**
+   * Gives the server texts nothing has yet, to ask it what they would be refused for: a rename
+   * before it is written. One at a time; what is typed or saved meanwhile is told once it ends.
+   */
+  trial(): Trial {
+    return {
+      write: (uri, languageId, text) => {
+        this.tried.add(uri);
+        this.write(uri, languageId, text);
+      },
+      end: () => {
+        const tried = [...this.tried];
+        this.tried.clear();
+        let changed = false;
+        for (const uri of tried) changed = this.settle(uri) || changed;
+        if (changed) for (const listener of this.listeners) listener();
+      },
+    };
   }
 
   /**
@@ -96,10 +132,15 @@ export class OpenFiles {
     };
   }
 
-  /** A file no editor shows: as its draft has it, or closed. Whether the server was told. */
+  /**
+   * A file as its editor shows it, or else as its draft has it, or closed. Whether the server was
+   * told. An editor shows a file once the server is ready; a draft may be known before.
+   */
   private settle(uri: string) {
-    if (!this.started || this.shown.has(uri)) return false;
-    const known = this.drafts.get(uri) ?? this.committed.get(uri);
+    if (this.tried.has(uri)) return false;
+    const typed = this.typed.get(uri);
+    if (!typed && !this.started) return false;
+    const known = typed ?? this.drafts.get(uri) ?? this.committed.get(uri);
     if (known) return this.write(uri, known.languageId, known.text);
     if (!this.open.delete(uri)) return false;
     this.notify("textDocument/didClose", { textDocument: { uri } });

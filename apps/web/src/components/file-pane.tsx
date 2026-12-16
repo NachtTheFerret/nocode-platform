@@ -2,10 +2,12 @@ import { Tabs } from "@base-ui/react/tabs";
 import {
   constraintsOf,
   declarationGaps,
+  editWorkflow,
   fieldKindOf,
   type IndexedTable,
   type IndexedWorkflow,
   KEPT_VERSION,
+  keyBefore,
   kindOfPath,
   namesAt,
   type OutlineNode,
@@ -126,6 +128,7 @@ import {
   STATUS_TEXT,
   type useLanguageServer,
 } from "#src/components/use-language-server";
+import { isIdentifier } from "#src/lib/code-locations";
 import { parseCsv } from "#src/lib/csv";
 import { draftQueue } from "#src/lib/draft-queue";
 import {
@@ -513,6 +516,7 @@ export function FilePane({
     branch,
     path,
     editor: handle,
+    client: languageServer?.client ?? undefined,
     server:
       languageId === undefined ? "none" : languageServer?.status === "ready" ? "ready" : "starting",
     readOnly: readOnly ?? (mergeLocked ? t("file.mergeOn") : undefined),
@@ -542,7 +546,27 @@ export function FilePane({
     });
   // A field of that schema renamed, typed, made a list or optional, taken off, or added: to the
   // first event of the file, or to the input of its first workflow, those the pane shows.
-  const onField: EditField = (edit) => visual.edit(edit);
+  // Renamed, it is so in the code that reads it too, through TypeScript as a column is.
+  const onField: EditField = async (edit) => {
+    const text = edited?.text;
+    const key =
+      edit.kind === "field-name" && text !== undefined ? keyBefore(text, edit.at) : undefined;
+    // A name written between quotes reads otherwise: the field alone is renamed.
+    if (edit.kind !== "field-name" || text === undefined || !key || !isIdentifier(edit.name)) {
+      return visual.edit(edit);
+    }
+    // What the field table refuses: a name another field has, a schema in code.
+    const checked = editWorkflow(path, text, edit);
+    if ("refused" in checked) return checked.refused;
+    if (languageServer?.status === "ready") {
+      return commands.renameAt(key.from, key.name, edit.name);
+    }
+    const refused = await visual.edit(edit);
+    if (refused === undefined) {
+      commands.say(t("code.fieldNotFollowed", { name: key.name, next: edit.name }));
+    }
+    return refused;
+  };
   // The tables a column added here can point at: those of the other files of the branch, its
   // drafts read; one of this file would point at itself, which Drizzle types only by hand.
   const relationTargets = useMemo(

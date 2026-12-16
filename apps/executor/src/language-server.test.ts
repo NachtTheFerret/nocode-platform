@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 
 import type { INestApplication } from "@nestjs/common";
@@ -407,6 +407,79 @@ describe("the language server of a branch", { timeout: 60_000 }, () => {
     const sent = JSON.stringify(session.received).toLowerCase();
     expect(sent).not.toContain(basename(root).toLowerCase());
     expect(sent).not.toContain(id);
+    session.socket.close();
+    await session.closed;
+  });
+
+  // What the rename of a column rests on in the console (follow-rename.ts): a TypeScript that
+  // answers otherwise would leave the code that reads the column behind, and say nothing.
+  it("renames a name in the projects of the files open, and says at the old name what it left (L3)", async () => {
+    const id = await installed();
+    const folder = join(root, "workspaces", id, "work", "main");
+    const table = "packages/db/src/stock.ts";
+    const reader = "apps/api/src/sale.ts";
+    const files = {
+      [table]: "export const stock = { left: 1 };\n",
+      [reader]:
+        'import { stock } from "../../../packages/db/src/stock";\nexport const a = stock.left;\nexport const b: Pick<typeof stock, keyof typeof stock> = { left: 2 };\nexport const c = (row: { [K in keyof typeof stock as `${K}`]: number }) => row.left;\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(folder, path)), { recursive: true });
+      await writeFile(join(folder, path), text);
+      await writeFile(
+        join(folder, path.split("/").slice(0, 2).join("/"), "tsconfig.json"),
+        JSON.stringify({ extends: "../../tsconfig.json", include: ["src"] }),
+      );
+    }
+    const session = connect(id);
+    await session.opened;
+    await session.call("initialize", { processId: null, rootUri: VIRTUAL_ROOT, capabilities: {} });
+    session.notify("initialized", {});
+    const open = (path: keyof typeof files, text = files[path]!) =>
+      session.notify("textDocument/didOpen", {
+        textDocument: { uri: `${VIRTUAL_ROOT}${path}`, languageId: "typescript", version: 1, text },
+      });
+    const renamed = async () => {
+      const { result } = await session.call("textDocument/rename", {
+        textDocument: { uri: `${VIRTUAL_ROOT}${table}` },
+        position: { line: 0, character: 23 },
+        newName: "rest",
+      });
+      const { changes } = result as { changes: Record<string, { range: unknown }[]> };
+      return Object.fromEntries(
+        Object.entries(changes).map(([uri, edits]) => [
+          uri.slice(VIRTUAL_ROOT.length),
+          edits.length,
+        ]),
+      );
+    };
+    open(table);
+    expect(await renamed()).toEqual({ [table]: 1 });
+    open(reader);
+    expect(await renamed()).toMatchObject({ [table]: 1, [reader]: expect.any(Number) });
+
+    session.notify("textDocument/didChange", {
+      textDocument: { uri: `${VIRTUAL_ROOT}${table}`, version: 2 },
+      contentChanges: [{ text: files[table]!.replace("left", "rest") }],
+    });
+    const { result } = await session.call("textDocument/diagnostic", {
+      textDocument: { uri: `${VIRTUAL_ROOT}${reader}` },
+    });
+    const { items } = result as {
+      items: { code: number; range: { start: { line: number; character: number } } }[];
+    };
+    const lines = files[reader]!.split("\n");
+    expect(
+      items.map(({ code, range }) => [
+        code,
+        range.start.line,
+        lines[range.start.line]!.slice(range.start.character, range.start.character + 4),
+      ]),
+    ).toEqual([
+      [2339, 1, "left"],
+      [2353, 2, "left"],
+      [2339, 3, "left"],
+    ]);
     session.socket.close();
     await session.closed;
   });

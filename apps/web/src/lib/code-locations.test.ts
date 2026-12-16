@@ -1,14 +1,15 @@
+import { applyChanges } from "@repo/element-index";
 import { describe, expect, it } from "vitest";
 
 import {
   editsByPath,
+  changesOf,
   isIdentifier,
   locationsOf,
   offsetIn,
   positionIn,
   pathOfUri,
   textAt,
-  withEdits,
 } from "#src/lib/code-locations";
 import { ROOT } from "#src/lib/language-server";
 
@@ -115,7 +116,9 @@ describe("text and positions", () => {
       { range: range(0, 6, 7), newText: "total" },
       { range: range(1, 15, 16), newText: "total" },
     ];
-    expect(withEdits(text, edits)).toBe("const total = 1;\nconst bb = total + total;\n");
+    expect(applyChanges(text, changesOf(text, edits))).toBe(
+      "const total = 1;\nconst bb = total + total;\n",
+    );
   });
 
   it("tells a name from what is none", () => {

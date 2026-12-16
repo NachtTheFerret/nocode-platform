@@ -44,6 +44,10 @@ Add a column, choose its type, its default and its constraints. You never write 
 after the commit, the tool generates it with drizzle-kit and commits it in turn. If a column may
 have been renamed rather than deleted and created, it asks you.
 
+Renaming a column, or a field of an event, also renames it in the code that reads it, in every
+application: each file changed becomes a draft. When something has to be written by hand, the tool
+gives the file and the line. TypeScript must be ready, as the status bar says.
+
 Deleting a table or a column deletes its data as soon as the migration is applied. Changing the type
 of a column may change its values for good: a decimal made an integer is rounded, and a text longer
 than the new length is cut.

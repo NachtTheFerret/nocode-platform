@@ -1,3 +1,5 @@
+import type { TextChange } from "@repo/element-index";
+
 import type { Position, Range } from "#src/lib/completion-items";
 import { ROOT } from "#src/lib/language-server";
 
@@ -102,21 +104,13 @@ export function positionIn(text: string, offset: number): Position {
 export const textAt = (text: string, range: Range) =>
   text.slice(offsetIn(text, range.start), offsetIn(text, range.end));
 
-/** A text with edits made in it, all of them about the text as it was. */
-export function withEdits(text: string, edits: readonly TextEdit[]) {
-  const changes = edits
-    .map((edit) => ({
-      from: offsetIn(text, edit.range.start),
-      to: offsetIn(text, edit.range.end),
-      insert: edit.newText,
-    }))
-    .toSorted((a, b) => b.from - a.from);
-  let result = text;
-  for (const change of changes) {
-    result = result.slice(0, change.from) + change.insert + result.slice(change.to);
-  }
-  return result;
-}
+/** The edits of the language server as changes of the text they are about. */
+export const changesOf = (text: string, edits: readonly TextEdit[]): TextChange[] =>
+  edits.map(({ range, newText }) => ({
+    from: offsetIn(text, range.start),
+    to: offsetIn(text, range.end),
+    insert: newText,
+  }));
 
 /** A name TypeScript can have: what a rename may write. */
 export const isIdentifier = (name: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(name);

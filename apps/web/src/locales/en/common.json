@@ -102,8 +102,7 @@
     "notDeployed": "Not deployed",
     "byTool": {
       "web": "The tool does not deploy sites yet.",
-      "next": "The tool will give it its address at the next deployment.",
-      "waiting": "It will run there as soon as its code is on the branch of {{environment}}."
+      "api": "It runs there once its code is deployed from the branch of {{environment}}."
     }
   },
   "saved": "Saved.",

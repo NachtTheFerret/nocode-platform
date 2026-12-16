@@ -128,7 +128,8 @@ The tool starts with docker compose, in the same way on the owner's machine and 
   - It reads them on the branch of Dev too (N3 of the sixth gardening test, 16 December 2026). An
     application made there ran only once it was merged into the default branch, that of Production.
     When the two branches disagree on a folder, that of Dev says what it is. A folder is gone once
-    it is on neither.
+    it is on neither. Dev only builds and runs those its own branch has: asked for one it does not
+    find, turbo builds none.
   - The `applications` table keeps what the code does not say: the name in the console, the group,
     and the addresses and keys of each environment. A folder that is gone leaves its row, "No folder
     in the repository", until it is deleted. It cannot be deleted as long as its folder is there.

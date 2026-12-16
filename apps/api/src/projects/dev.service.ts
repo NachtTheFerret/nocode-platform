@@ -14,6 +14,7 @@ import { and, asc, eq, isNull, TransactionRollbackError } from "drizzle-orm";
 
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
+import { readFolder } from "#src/projects/application-folders";
 import { bestEffort, inBackground } from "#src/projects/background";
 import { type EnvironmentKey, environmentKey, sealedKey } from "#src/projects/environment-key";
 import {
@@ -114,6 +115,39 @@ export class DevService {
   }
 
   /**
+   * The APIs of a plan its branch has. Those of the default branch are of the project too: one
+   * deleted on the branch of Dev, until that is merged, or one not brought there yet. Asked to
+   * build one it does not find, turbo builds none, and every deploy failed. As they were asked when
+   * the branch cannot be read: the deploy says why.
+   */
+  private async onItsBranch({ environment: { projectId, branch }, apis }: DevPlan) {
+    try {
+      const { branches, defaultBranch } = await this.executor.describeWorkspace(projectId);
+      // The executor makes the branch of Dev from the default one when it is not there.
+      const read = [branch ?? DEV_BRANCH, defaultBranch].find((name) =>
+        branches.some((known) => known.name === name),
+      );
+      if (read === undefined) return apis;
+      const there = await Promise.all(
+        apis.map(async ({ slug }) => {
+          try {
+            const file = await this.executor.file(projectId, read, `apps/${slug}/package.json`);
+            const folder = readFolder(slug, file.content ?? "");
+            return "type" in folder && folder.type === "api";
+          } catch (error) {
+            if (error instanceof ExecutorError && error.problem === "not_found") return false;
+            throw error;
+          }
+        }),
+      );
+      return apis.filter((_, at) => there[at]);
+    } catch (error) {
+      if (error instanceof ExecutorError) return apis;
+      throw error;
+    }
+  }
+
+  /**
    * Deploys Dev, then writes where its APIs answer, with what `change` writes of its environment:
    * a refusal (no bases for Dev, the executor down) leaves nothing written. No transaction is open
    * while the executor answers, which may take minutes: it would hold a connection to the
@@ -122,12 +156,13 @@ export class DevService {
    * after the jobs before it, the first migration of the starter monorepo included.
    */
   private async deploy(
-    plan: DevPlan,
+    asked: DevPlan,
     {
       change,
       anyway = false,
     }: { change?: (tx: Tx) => Promise<unknown>; anyway?: boolean | undefined } = {},
   ) {
+    const plan = { ...asked, apis: await this.onItsBranch(asked) };
     const { projectId } = plan.environment;
     const { apps, job } = await this.executor.deployDev(projectId, {
       branch: plan.environment.branch ?? DEV_BRANCH,
@@ -322,6 +357,7 @@ export class DevService {
   /**
    * What Dev runs: its commit, the head of its branch, its latest deploy, and each application
    * with its state and the end of what it wrote. Before a first deploy, no commit and no state.
+   * Not those its branch does not have: it runs none of them.
    */
   async state(projectId: string, environmentId: string): Promise<DevState> {
     const environment = await this.devEnvironment(projectId, environmentId);
@@ -356,18 +392,20 @@ export class DevService {
       commit: dev?.commit ?? null,
       deployedAt: dev?.deployedAt ?? null,
       job: jobs.jobs[0] ?? null,
-      applications: applications.map((application) => {
-        const app = running.get(application.slug);
-        return {
-          applicationId: application.id,
-          name: application.name,
-          slug: application.slug,
-          status: app?.status ?? "stopped",
-          restarts: app?.restarts ?? 0,
-          startedAt: app?.startedAt ?? null,
-          output: app?.output ?? "",
-        };
-      }),
+      applications: applications
+        .filter((application) => dev === null || running.has(application.slug))
+        .map((application) => {
+          const app = running.get(application.slug);
+          return {
+            applicationId: application.id,
+            name: application.name,
+            slug: application.slug,
+            status: app?.status ?? "stopped",
+            restarts: app?.restarts ?? 0,
+            startedAt: app?.startedAt ?? null,
+            output: app?.output ?? "",
+          };
+        }),
     };
   }
 

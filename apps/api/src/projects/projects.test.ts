@@ -4565,6 +4565,47 @@ export const parcelsTable = snakeCase.table("parcels", {
       expect(await read(id)).toEqual({ ...there, changed: false });
     });
 
+    // Asked to build one it does not find, turbo builds none: every deploy failed until the merge.
+    it("no longer runs in Dev an application deleted on its branch, while the default one has it", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await push(executor, id, { "apps/deliveries/package.json": AN_API });
+      await push(executor, id, { "apps/deliveries/package.json": AN_API }, "dev");
+      const { applications } = await read(id);
+      const deploy = async () => {
+        const { body } = await api().get("/projects").expect(200);
+        const dev = body.projects
+          .find((project: { id: string }) => project.id === id)
+          .environments.find((environment: { slug: string }) => environment.slug === "dev");
+        const path = `/projects/${id}/environments/${dev.id}/dev`;
+        await api().post(`${path}/deploy`).expect(202);
+        const { body: state } = await api().get(path).expect(200);
+        const deployed = await db
+          .select({ id: deploymentsTable.applicationId })
+          .from(deploymentsTable)
+          .where(eq(deploymentsTable.environmentId, dev.id));
+        return {
+          asked: executor.devs.get(id)!.apps.map((app) => app.id),
+          shown: state.applications.map((app: { slug: string }) => app.slug),
+          deployed: deployed.map((row) => row.id).toSorted(),
+        };
+      };
+      const both = applications.map((application) => application.id).toSorted();
+      const there = { asked: ["shop", "deliveries"], shown: ["shop", "deliveries"] };
+      expect(await deploy()).toEqual({ ...there, deployed: both });
+
+      await push(executor, id, { "apps/deliveries/package.json": null }, "dev");
+      expect(await deploy()).toEqual({
+        asked: ["shop"],
+        shown: ["shop"],
+        deployed: [applications[0]!.id],
+      });
+      // Of the project still: the default branch has it, and Production may run it.
+      expect(await read(id)).toMatchObject({ changed: false, applications });
+
+      await push(executor, id, { "apps/deliveries/package.json": AN_API }, "dev");
+      expect(await deploy()).toEqual({ ...there, deployed: both });
+    });
+
     it("says what a folder is as the branch of Dev has it, or the one that reads it", async () => {
       const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
       await push(executor, id, {
@@ -7639,7 +7680,7 @@ describe("the Dev of a project", () => {
     const { id } = await project();
     const environment = await devOf(id);
     const deploy = `/projects/${id}/environments/${environment.id}/dev/deploy`;
-    await push(executor, id, { "apps/shipping/package.json": AN_API });
+    await push(executor, id, { "apps/shipping/package.json": AN_API }, "dev");
     await api().get(`/projects/${id}/applications`).expect(200);
     await vi.waitFor(async () => expect((await devIn(id)).deployments).toHaveLength(2));
 
@@ -7648,7 +7689,7 @@ describe("the Dev of a project", () => {
       .post(deploy)
       .then(({ status }) => status);
     await vi.waitFor(() => expect(deploys(id)).toBe(3));
-    await push(executor, id, { "apps/shipping/package.json": null });
+    await push(executor, id, { "apps/shipping/package.json": null }, "dev");
     const { body } = await api().get(`/projects/${id}/applications`).expect(200);
     const shipping = body.applications.find((item: { slug: string }) => item.slug === "shipping");
     await api().delete(`/projects/${id}/applications/${shipping.id}`).expect(204);
@@ -7763,10 +7804,15 @@ describe("the Dev of a project", () => {
     expect(deploys(id)).toBe(2);
   });
 
-  it("deploys again when the default branch gets a new API", async () => {
+  it("deploys again when its branch gets a new API, and not one the default branch alone has", async () => {
     const { id } = await project();
     const environment = await devOf(id);
-    await push(executor, id, { "apps/shipping/package.json": AN_API });
+    await push(executor, id, { "apps/billing/package.json": AN_API });
+    await api().get(`/projects/${id}/applications`).expect(200);
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api"]);
+
+    await push(executor, id, { "apps/shipping/package.json": AN_API }, "dev");
     await api().get(`/projects/${id}/applications`).expect(200);
     await vi.waitFor(() =>
       expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api", "shipping"]),

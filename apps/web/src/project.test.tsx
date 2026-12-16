@@ -143,43 +143,30 @@ describe("the view of a project", () => {
   // The tool gives the addresses of Dev: there is none to add (test of 2026-12-16, N3).
   it("says why an application has no address in Dev, and offers to add none (N3)", async () => {
     const [local, production] = boutique.environments;
-    const [api, site] = boutique.applications;
-    const projects = (missingSince: string | null) => ({
-      projects: [
-        {
-          ...boutique,
-          applications: [{ ...api!, missingSince }, site!],
-          environments: [
-            { ...local!, name: "Dev", slug: "dev", deployedByTool: true, deployments: [] },
-            production!,
-          ],
-        },
-      ],
-    });
-    worker.use(getListProjectsMockHandler(projects(null)));
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            environments: [
+              { ...local!, name: "Dev", slug: "dev", deployedByTool: true, deployments: [] },
+              production!,
+            ],
+          },
+        ],
+      }),
+    );
+    const why = "Elle y tourne une fois son code déployé depuis la branche de Dev.";
     const screen = await renderApp(page);
 
-    await expect
-      .element(
-        cellOf(screen, 1, 0).getByText("L'outil lui donnera son adresse au prochain déploiement."),
-      )
-      .toBeVisible();
+    await expect.element(cellOf(screen, 1, 0).getByText(why)).toBeVisible();
     await expect
       .element(cellOf(screen, 2, 0).getByText("L'outil ne déploie pas encore les sites."))
       .toBeVisible();
     expect(cellOf(screen, 1, 0).getByRole("link").elements()).toEqual([]);
 
-    worker.use(getListProjectsMockHandler(projects("2026-12-16T10:00:00.000Z")));
-    for (const path of ["/projects/boutique/environments/dev/apps/api", "/projects/boutique"]) {
-      const waiting = await renderApp(path);
-      await expect
-        .element(
-          waiting
-            .getByRole("main")
-            .getByText("Elle y tournera dès que son code sera sur la branche de Dev."),
-        )
-        .toBeVisible();
-    }
+    const itsPage = await renderApp("/projects/boutique/environments/dev/apps/api");
+    await expect.element(itsPage.getByRole("main").last().getByText(why)).toBeVisible();
   });
 
   it("heads each environment with how it does, its failures, its dashboard and its settings", async () => {

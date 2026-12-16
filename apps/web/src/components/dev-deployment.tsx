@@ -288,7 +288,7 @@ export function DevDeployment({
                     when: <Time value={job.endedAt} />,
                     to: (
                       <Link
-                        {...projectEditorLink(projectSlug, { branch: job.branch })}
+                        {...projectEditorLink(projectSlug, { branch: job.branch, migration: true })}
                         className={textLink}
                       />
                     ),

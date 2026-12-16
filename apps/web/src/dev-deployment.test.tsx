@@ -233,7 +233,7 @@ describe("the code Dev runs", () => {
       .toMatchTextContent(/Dev fait tourner le code d'avant ;/);
     await expect
       .element(card.getByRole("link", { name: "Voir la migration dans l'éditeur" }))
-      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev");
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev&migration=true");
     expect(card.getByText(/Dernier déploiement/).query()).toBeNull();
     // No step ran: there is no detail to show.
     expect(card.getByRole("button", { name: "Voir le détail" }).query()).toBeNull();

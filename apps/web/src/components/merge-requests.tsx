@@ -1039,7 +1039,10 @@ function UnwrittenMigration({
         {t("unwritten.said", { source: source.name, target: target.name })}
         {environment !== undefined && ` ${t("unwritten.held", { environment: environment.name })}`}
       </p>
-      <Link {...projectEditorLink(project.slug, { branch: source.name })} className={textLink}>
+      <Link
+        {...projectEditorLink(project.slug, { branch: source.name, migration: true })}
+        className={textLink}
+      >
         {t("unwritten.open", { source: source.name })}
       </Link>
     </div>

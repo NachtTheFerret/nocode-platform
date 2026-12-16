@@ -909,7 +909,7 @@ describe("a merge request (ADR 0029)", () => {
       );
     await expect
       .element(screen.getByRole("link", { name: "Écrire la migration dans l'éditeur, sur dev" }))
-      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev");
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev&migration=true");
     await expect
       .element(screen.getByRole("button", { name: "Fusionner", exact: true }))
       .toBeDisabled();

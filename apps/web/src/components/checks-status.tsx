@@ -13,7 +13,16 @@ import {
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation, Trans } from "react-i18next";
 
 import {
@@ -1116,10 +1125,16 @@ function MigrationWarnings({
 export function MigrationsStatus({
   projectId,
   branch,
+  asked = false,
+  onAsked,
   onOpen,
 }: {
   projectId: string;
   branch: string;
+  /** A link of the console leads to it: it opens as soon as it is read. */
+  asked?: boolean;
+  /** Told once it took that in: the address need not ask again. */
+  onAsked?: () => void;
   /** Opens a file of the branch in the editor: the migration a warning is about. */
   onOpen?: (path: string) => void;
 }) {
@@ -1135,7 +1150,11 @@ export function MigrationsStatus({
   );
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(asked);
+  const taken = useEffectEvent(() => onAsked?.());
+  useEffect(() => {
+    if (asked) taken();
+  }, [asked]);
   const trigger = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string>();

@@ -83,6 +83,8 @@ export const projectEditorLink = (
     tableColumn?: string;
     /** Where the caret goes in the file opened, from 1. */
     line?: number;
+    /** The latest migration of the branch, open under its badge: the question it waits for. */
+    migration?: boolean;
   } = {},
 ) => linkOptions({ to: "/projects/$project/editor", params: { project }, search });
 

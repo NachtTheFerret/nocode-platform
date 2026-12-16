@@ -11,6 +11,7 @@
     "hint": "La demande montre les commits, les fichiers et les migrations que la fusion apporterait, relus à chaque ouverture. Rien n'est fusionné avant « Fusionner ».",
     "opening": "Ouverture…",
     "submit": "Ouvrir la demande",
+    "titled": "Fusionner {{source}} dans {{target}}",
     "exists": "Une demande ouverte fait déjà entrer {{source}} dans {{target}} : <to>#{{number}}</to>.",
     "toCreate": "{{name}} (à créer)"
   },

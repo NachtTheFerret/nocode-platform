@@ -163,7 +163,7 @@ export class ToolCodeService {
     const answer = { branch: made.name, commit: made.commit };
     try {
       const { number } = await this.requests.create(projectId, {
-        title: REQUEST_TITLE,
+        title: body.title ?? REQUEST_TITLE,
         source: made.name,
         target: body.branch,
         author: body.author,

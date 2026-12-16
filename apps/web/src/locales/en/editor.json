@@ -486,6 +486,8 @@
     "committing": "Committing…"
   },
   "explorer": {
+    "whyFolder": "A folder cannot be renamed or moved: move its files.",
+    "whyDeleted": "This file is already deleted in your draft.",
     "kinds": {
       "added": "added",
       "modified": "changed",

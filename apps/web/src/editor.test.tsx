@@ -1725,6 +1725,12 @@ describe("the drafts of the editor", () => {
     await screen.getByRole("button", { name: "Changements · 1" }).click();
     const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
     await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    // Asked once, as beside the tabs: nothing brings the change back.
+    expect(discards).toEqual([]);
+    await screen
+      .getByRole("alertdialog", { name: "Abandonner le brouillon de package.json ?" })
+      .getByRole("button", { name: "Abandonner le brouillon" })
+      .click();
     await expect.poll(() => discards).toEqual(["package.json"]);
     await dialog.getByRole("button", { name: "Fermer" }).click();
 
@@ -1757,6 +1763,10 @@ describe("the drafts of the editor", () => {
     await screen.getByRole("button", { name: "Changements · 1" }).click();
     const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
     await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    await screen
+      .getByRole("alertdialog", { name: "Abandonner le brouillon de package.json ?" })
+      .getByRole("button", { name: "Abandonner le brouillon" })
+      .click();
     await expect.poll(() => discards).toEqual(["package.json"]);
     await dialog.getByRole("button", { name: "Fermer" }).click();
     await expect.poll(editorText).toContain('"name": "boutique"');

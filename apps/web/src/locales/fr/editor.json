@@ -526,6 +526,8 @@
     "committing": "Commit…"
   },
   "explorer": {
+    "whyFolder": "Un dossier ne se renomme pas et ne se déplace pas : déplacez ses fichiers.",
+    "whyDeleted": "Ce fichier est déjà supprimé dans votre brouillon.",
     "kinds": {
       "added": "ajouté",
       "modified": "modifié",

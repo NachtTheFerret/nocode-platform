@@ -88,7 +88,7 @@
     "text": "A text to search for"
   },
   "request": {
-    "title": "A title",
+    "title": "Give the request a title",
     "sameBranch": "The source and the target are two different branches"
   }
 }

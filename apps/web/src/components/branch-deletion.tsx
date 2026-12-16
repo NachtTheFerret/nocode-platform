@@ -14,6 +14,7 @@ import {
 import type { BranchDeletion, Project, Repository } from "#src/api/generated/api.schemas";
 import { LoadError } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-refusal";
+import { TypeAllHint } from "#src/components/type-all-hint";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldLabel } from "#src/components/ui/field";
@@ -221,8 +222,8 @@ function Deletion({
           </Button>
         )}
       </div>
-      {!used && !exact && (
-        <p className="text-xs text-muted-foreground">{t("shell:confirmDeletion.typeAll")}</p>
+      {!used && unmerged && (
+        <TypeAllHint done={exact}>{t("shell:confirmDeletion.typeAll")}</TypeAllHint>
       )}
     </form>
   );

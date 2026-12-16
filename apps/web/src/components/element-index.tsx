@@ -214,7 +214,7 @@ function IndexBody({
                   >
                     {identityOf(element) ?? fileOf(element.path)}
                   </Link>
-                  {element.kind === "workflow" && element.version > 1 && (
+                  {element.kind === "workflow" && severalVersions(element, elements) && (
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       v{element.version}
                     </span>
@@ -387,4 +387,16 @@ function useRetiring(project: Project, index: ElementIndex) {
     path: version.path,
     retiring: retiringOf(version.slug, version.version, readings),
   }));
+}
+
+/**
+ * Whether the version of a workflow says something: past the first, or beside another kept with
+ * the same name, where « v2 » alone left the first without its number (test of 2026-12-15).
+ */
+function severalVersions(element: Element, among: readonly Element[]) {
+  if (element.kind !== "workflow") return false;
+  return (
+    element.version > 1 ||
+    among.some((other) => other !== element && identityOf(other) === identityOf(element))
+  );
 }

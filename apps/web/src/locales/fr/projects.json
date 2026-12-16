@@ -29,6 +29,7 @@
     "openedOn": "Ouvert le <date/>"
   },
   "matrix": {
+    "notRecognised": "Dossier non reconnu : {{reason}}",
     "servesNothing": "rien encore",
     "title": "Applications et environnements",
     "application": "Application",

@@ -269,6 +269,10 @@ export function ProjectMatrix({ project }: { project: Project }) {
               {project.applications.map((application) => {
                 const described =
                   application.type === "api" ? servesOf(plans, application.id) : undefined;
+                // Its folder may be there and no longer be one: the settings say why, so does this.
+                const reason = read?.unrecognised.find(
+                  (folder) => folder.folder === application.slug,
+                )?.reason;
                 return (
                   <tr key={application.id} className="[&+tr>*]:border-t">
                     <th scope="row" className="px-3 py-2 text-left font-medium">
@@ -283,7 +287,11 @@ export function ProjectMatrix({ project }: { project: Project }) {
                       ) : (
                         application.missingSince !== null && (
                           <span className="block text-xs text-status-waiting">
-                            {t("common:application.noFolder")}
+                            {reason === undefined
+                              ? t("common:application.noFolder")
+                              : t("matrix.notRecognised", {
+                                  reason: t(`applications.reasonInList.${reason}`),
+                                })}
                           </span>
                         )
                       )}

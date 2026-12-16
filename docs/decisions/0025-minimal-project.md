@@ -135,10 +135,15 @@ is migrated: neither their code nor the database of the tool.
 The work is done in this order, each stage leaving today's projects intact:
 
 1. **The generator.** The base is split into a core and pieces: a list of the paths of each piece,
-   and the share of each one in the shared files. `starterFiles` gives the core, with or without an
-   API, and a function gives the files of a piece for a project. The admin module is split likewise.
-   `check-project` checks the full project, as today, then the core alone and the core with an API.
-   The tests of the generator cover each combination.
+   and the share of each one in the shared files. `projectFiles` gives a project with the pieces
+   asked for, and `pieceFiles` the files of a piece for a project. The admin module is split
+   likewise. `check-project` checks the core alone, the core with the database, the core with an API,
+   then the full project. The tests of the generator cover each combination.
+
+   Done on 16 December 2026 for the core alone and the core with the database. To do: the API alone
+   and its admin module. Until then an API brings the database and the engine. Nothing calls
+   `projectFiles` yet: the tool still creates full projects.
+
 2. **The executor and the API of the tool.** The jobs skip what the project does not have (the
    migration, the database of Dev, the start without an API). "New project" can create a project
    without an application.

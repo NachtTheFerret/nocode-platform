@@ -62,7 +62,10 @@ need Linux: `pnpm test:linux` runs them in a container.
 **Something in the generated projects.** Their code is in `packages/generator/base`, a monorepo of
 its own. If the change touches the admin API, raise `ADMIN_REVISION`, and have the console say what
 an older project lacks. Existing projects receive the change through **Update the code of the
-tool**.
+tool**. A project may have only some of the pieces (API, database, engine): a new folder of one
+piece goes in the list of `packages/generator/src/pieces.ts`, and its lines in a shared file go
+between `piece:` comments, as
+[the README of the generator](../../packages/generator/README.md#the-core-and-the-pieces) says.
 
 **A rule on the user's code.** `packages/element-index` reads the code and edits it. It runs in the
 browser and on the server: no Node API there.

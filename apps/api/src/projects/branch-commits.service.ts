@@ -70,16 +70,12 @@ export class BranchCommits {
    */
   async refuseUnwritten(projectId: string, { source, target, unwritten }: BranchComparison) {
     if (unwritten === undefined) return false;
-    const refused = (why: string) =>
-      new ExecutorError(
-        409,
-        "migration_unwritten",
-        `The migration of the tables of ${source.name} ${why}`,
-      );
-    if (unwritten === "writing") throw refused("is being written");
+    const refused = (problem: "migration_writing" | "migration_unwritten", why: string) =>
+      new ExecutorError(409, problem, `The migration of the tables of ${source.name} ${why}`);
+    if (unwritten === "writing") throw refused("migration_writing", "is being written");
     const environment = await this.protectedBy(projectId, target.name);
     if (environment !== undefined) {
-      throw refused(`could not be written, and ${environment} is protected`);
+      throw refused("migration_unwritten", `could not be written, and ${environment} is protected`);
     }
     return true;
   }

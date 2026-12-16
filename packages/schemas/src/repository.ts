@@ -369,10 +369,9 @@ export const REPOSITORY_PROBLEMS = [
   "up_to_date",
   /** The remote refused a push: a protected branch, a hook. */
   "remote_refused",
-  /**
-   * The migration of the last change of the tables of the source is being written, or could not be
-   * and the target is the branch of a protected environment.
-   */
+  /** The migration of the last change of the tables of the source is being written: wait for it. */
+  "migration_writing",
+  /** It could not be written, and the target is the branch of a protected environment. */
   "migration_unwritten",
   /** A merge request open already brings this source into this target. */
   "merge_request_exists",

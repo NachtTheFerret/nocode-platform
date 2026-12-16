@@ -9503,7 +9503,7 @@ describe("the merge requests a project keeps (ADR 0029)", () => {
       await open(id, "feature", "dev").expect(201);
       executor.unwritten.set("feature", "writing");
       const before = head(id, "dev");
-      expect(answered(await merge(id, 1), 409)).toMatchObject({ problem: "migration_unwritten" });
+      expect(answered(await merge(id, 1), 409)).toMatchObject({ problem: "migration_writing" });
       expect(head(id, "dev")).toBe(before);
     });
 

@@ -933,6 +933,83 @@ describe("a merge request (ADR 0029)", () => {
     await expect.element(merge, { timeout: 8000 }).toBeEnabled();
   });
 
+  // The dialog went away without a word, as after a merge (test of 2026-12-16, O2).
+  it("keeps the dialog open on a commit that comes meanwhile, and says what the merge waits for (O2)", async () => {
+    const WRITTEN = "ee11ff22aa33bb44cc55dd66ee77ff88aa99bb00";
+    const merged: unknown[] = [];
+    let now = comparison();
+    worker.use(
+      // Over already when they are read: the comparison alone says what it waits for.
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () => HttpResponse.json(now)),
+      http.post("*/projects/:projectId/merge-requests/3/merge", async ({ request: posted }) => {
+        merged.push(((await posted.json()) as { expected: unknown }).expected);
+        if (merged.length > 1) return HttpResponse.json(request(3, { state: "merged" }));
+        now = comparison({ source: { name: "dev", head: MAIN_HEAD }, unwritten: "writing" });
+        return refused(409, "migration_writing");
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(PAGE, { keepPreferences: true });
+    await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Fusionner dev dans staging ?" });
+    await dialog.getByRole("textbox", { name: /tapez le nom de l'environnement/ }).fill("Staging");
+    const confirm = dialog.getByRole("button", { name: "Fusionner", exact: true });
+    await confirm.click();
+
+    await expect
+      .element(dialog.getByRole("status"))
+      .toHaveTextContent(
+        "L'outil met à jour les migrations de dev : la fusion attend qu'il ait fini, et la page se relira toute seule.",
+      );
+    await expect.element(confirm).toBeDisabled();
+
+    now = comparison({ source: { name: "dev", head: WRITTEN } });
+    await expect.element(confirm, { timeout: 8000 }).toBeEnabled();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Une des branches vient de changer : la page les a relues, vérifiez avant de fusionner.",
+      );
+    await confirm.click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(merged).toEqual([
+      { source: DEV_HEAD, target: null },
+      { source: WRITTEN, target: null },
+    ]);
+  });
+
+  it("keeps the dialog open on what can no longer be merged, and says why (O2)", async () => {
+    let now = comparison();
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () => HttpResponse.json(now)),
+      http.post("*/projects/:projectId/merge-requests/3/merge", () => {
+        now = comparison({ state: "conflicts", conflicts: ["README.md"] });
+        return refused(409, "merge_conflict");
+      }),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(PAGE, { keepPreferences: true });
+    const merge = screen.getByRole("button", { name: "Fusionner", exact: true });
+    await merge.click();
+    const dialog = screen.getByRole("alertdialog", { name: "Fusionner dev dans staging ?" });
+    await dialog.getByRole("textbox", { name: /tapez le nom de l'environnement/ }).fill("Staging");
+    const confirm = dialog.getByRole("button", { name: "Fusionner", exact: true });
+    await confirm.click();
+
+    await expect.element(dialog.getByText(/réglez leurs conflits ici/)).toBeVisible();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("Des fichiers changent des deux côtés : la fusion n'a rien écrit.");
+    await expect.element(confirm).toBeDisabled();
+    await dialog.getByRole("button", { name: "Retour" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(merge).toBeDisabled();
+  });
+
   it("lets it merge into a branch no protected environment runs, saying it where it is confirmed (N1)", async () => {
     worker.use(
       http.get("*/projects/:projectId/merge-requests/4", () =>

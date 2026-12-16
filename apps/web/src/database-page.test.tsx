@@ -1,7 +1,7 @@
 import "./styles.css";
 import { focusManager } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
 import {
@@ -25,7 +25,19 @@ import {
   project,
   tables,
 } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, renderApp as renderPage } from "#src/testing";
+
+/**
+ * The app, whose last reads are over before the next test starts: many end on a write, after which
+ * the page reads the rows again, and the next test counted that read among its own.
+ */
+const renderApp: typeof renderPage = async (...given) => {
+  const screen = await renderPage(...given);
+  onTestFinished(() =>
+    vi.waitFor(() => expect(screen.queryClient.isFetching()).toBe(0), { timeout: 5000 }),
+  );
+  return screen;
+};
 
 /** What the page asked of the rows: the table, then the query. */
 let asked: { table: string; query: Record<string, string> }[] = [];

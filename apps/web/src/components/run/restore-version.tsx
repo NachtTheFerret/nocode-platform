@@ -144,13 +144,17 @@ export function RestoreVersion({
         read: new Map([[modulePath, moduleSettled.shown]]),
         queryClient,
       });
-      const text = i18n.t("run:restore.done", {
-        version,
-        file: fileName(restored.keptPath),
-        branch,
-        name: environment.name,
-        count: runs,
-      });
+      // Dev deploys each commit of its branch: there is nothing else to do.
+      const text = i18n.t(
+        environment.deployedByTool ? "run:restore.doneInDev" : "run:restore.done",
+        {
+          version,
+          file: fileName(restored.keptPath),
+          branch,
+          name: environment.name,
+          count: runs,
+        },
+      );
       setSaid({ text, failed: false, open: { branch, path: restored.keptPath } });
       announce(text);
     } catch (error) {

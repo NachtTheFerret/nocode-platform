@@ -135,6 +135,7 @@
     "fails": "The migration <code>{{path}}</code> will not apply to the database of {{target}}: “{{message}}”. Fix it on the source before you merge: the deployment would fail.",
     "unchecked": "They could not be checked. {{reason}}",
     "apply": "Replayed on an empty database after those of {{target}}, they all apply.",
+    "applyButOne": "Replayed on an empty database after those of {{target}}, these all apply. One is missing: on {{source}}, that of the last change to the tables could not be written.",
     "stopped": "They could not be checked: the replay stops at <code>{{path}}</code>, “{{message}}”."
   },
   "unwritten": {

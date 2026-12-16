@@ -905,7 +905,7 @@ describe("a merge request (ADR 0029)", () => {
     await expect
       .element(screen.getByText("Il manque une migration", { exact: false }), { timeout: 8000 })
       .toHaveTextContent(
-        "Il manque une migration : celle du dernier changement de tables de dev n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de staging n'a pas. Staging est protégé : la fusion attend cette migration.",
+        "Il manque une migration : sur dev, celle du dernier changement de tables n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de la branche staging n'a pas. Staging est protégé : la fusion attend cette migration.",
       );
     await expect
       .element(screen.getByRole("link", { name: "Écrire la migration dans l'éditeur, sur dev" }))
@@ -1039,7 +1039,7 @@ describe("a merge request (ADR 0029)", () => {
     await expect
       .element(dialog.getByText("Il manque une migration", { exact: false }))
       .toHaveTextContent(
-        "Il manque une migration : celle du dernier changement de tables de feature/panier n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de dev n'a pas.",
+        "Il manque une migration : sur feature/panier, celle du dernier changement de tables n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de la branche dev n'a pas.",
       );
     await dialog.getByRole("button", { name: "Fusionner", exact: true }).click();
     await expect
@@ -1101,6 +1101,7 @@ describe("a merge request (ADR 0029)", () => {
 
   it("warns of a migration that will not apply once merged, and lets it merge all the same (K29)", async () => {
     const ours = "packages/db/migrations/20261215080000_orders/migration.sql";
+    let unwritten: BranchComparison["unwritten"];
     let answer: () => Response = () =>
       HttpResponse.json({
         state: "failed",
@@ -1111,13 +1112,13 @@ describe("a merge request (ADR 0029)", () => {
     worker.use(
       http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
       http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
-        HttpResponse.json(comparison()),
+        HttpResponse.json(comparison({ unwritten })),
       ),
       http.get("*/projects/:projectId/merge-requests/3/migration-check", () => answer()),
     );
     const failing = await renderApp(PAGE);
     const text = new RegExp(
-      `^La migration ${ours} ne s'appliquera pas à la base de staging : « column "note" of relation "customers" already exists »\\.`,
+      `^La migration ${ours} ne s'appliquera pas à la base de la branche staging : « column "note" of relation "customers" already exists »\\.`,
     );
     const warning = failing.getByText(text);
     await expect.element(warning).toBeVisible();
@@ -1135,7 +1136,9 @@ describe("a merge request (ADR 0029)", () => {
       HttpResponse.json({ state: "failed", on: "new", path: ours, message: "no such column" });
     const fresh = await renderApp(PAGE);
     await expect
-      .element(fresh.getByText(/s'applique à la base de staging, mais pas à une base neuve/))
+      .element(
+        fresh.getByText(/s'applique à la base de la branche staging, mais pas à une base neuve/),
+      )
       .toBeVisible();
     await fresh.unmount();
 
@@ -1149,6 +1152,19 @@ describe("a merge request (ADR 0029)", () => {
       )
       .toBeVisible();
     await passing.unmount();
+
+    // Not « toutes », under the sentence that says one is missing (test of 2026-12-16).
+    unwritten = "failed";
+    const lacking = await renderApp(`${PAGE}?tab=migrations`);
+    await expect
+      .element(
+        lacking.getByText(
+          "Rejouées sur une base vide après celles de staging, celles-ci s'appliquent toutes. Il en manque une : sur dev, celle du dernier changement de tables n'a pas pu s'écrire.",
+        ),
+      )
+      .toBeVisible();
+    await lacking.unmount();
+    unwritten = undefined;
 
     answer = () =>
       HttpResponse.json({ state: "unknown", path: ours, message: "It could not be read" });

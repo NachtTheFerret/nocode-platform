@@ -900,6 +900,33 @@ export class AppModule {}
       return screen.getByRole("alertdialog", { name: `Supprimer ${name} ?` });
     };
 
+    it("says that an application goes with the package.json of its folder", async () => {
+      worker.use(
+        http.get("*/projects/:projectId/repository/tree", ({ request }) =>
+          new URL(request.url).searchParams.get("path") === "apps/api"
+            ? HttpResponse.json({
+                branch: "main",
+                path: "apps/api",
+                entries: [...trees["apps/api"]!, file("apps/api/package.json")],
+              })
+            : undefined,
+        ),
+      );
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen, "package.json", ["api"]);
+      await expect
+        .element(dialog.getByText(/^C'est à ce fichier/))
+        .toHaveTextContent(
+          "C'est à ce fichier que l'outil reconnaît l'application API principale : sans lui, il ne la construit plus et ne la déploie plus depuis main. Le reste de son dossier ne change pas.",
+        );
+      await expect.element(dialog.getByRole("button", { name: "Supprimer" }), SOON).toBeEnabled();
+      await dialog.getByRole("button", { name: "Annuler" }).click();
+
+      const other = await deleteDialog(screen);
+      await expect.element(other.getByRole("button", { name: "Supprimer" }), SOON).toBeEnabled();
+      expect(other.getByText(/^C'est à ce fichier/).query()).toBeNull();
+    });
+
     it("takes it out of the module that lists it, saved with the deletion, and says so", async () => {
       texts.set(MODULE, appModule);
       texts.set(ORDER, order);

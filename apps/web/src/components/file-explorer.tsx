@@ -170,6 +170,7 @@ const FOLDERS_AT_ROOT = new Map<string, LucideIcon>([
 /** An application of the project, which its folder `apps/<slug>` draws by its type. */
 export interface ExplorerApplication {
   slug: string;
+  name: string;
   type: string;
 }
 
@@ -1203,6 +1204,7 @@ export function FileExplorer({
         <DeleteFileDialog
           projectId={projectId}
           environments={environments}
+          applications={applications}
           path={deleting.path}
           branch={branch}
           kind={deleting.kind}

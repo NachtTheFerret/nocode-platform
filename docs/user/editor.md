@@ -9,6 +9,9 @@ The explorer shows the project by its elements (workflows, functions, events, ta
 files. Right-click a folder to create something in it, a file to rename, move or delete it. Search
 looks through the whole branch.
 
+The tool knows an application by the `package.json` of its folder. Delete that file, and the tool no
+longer builds nor deploys the application from that branch; the rest of the folder stays.
+
 What makes a file an element is the end of its name:
 
 | File           | Element                              | Views                  |

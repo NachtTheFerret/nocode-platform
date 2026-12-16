@@ -134,14 +134,15 @@
     "sqlOf": "SQL de {{path}}",
     "replaying": "Rejeu sur une base vide…",
     "unread": "Le SQL de cette migration n'a pas pu se lire. {{reason}}",
-    "failsOnNew": "La migration <code>{{path}}</code> s'applique à la base de {{target}}, mais pas à une base neuve, où les dates les rangent autrement : « {{message}} ». Corrigez-la sur la source avant de fusionner.",
-    "fails": "La migration <code>{{path}}</code> ne s'appliquera pas à la base de {{target}} : « {{message}} ». Corrigez-la sur la source avant de fusionner : le déploiement échouerait.",
+    "failsOnNew": "La migration <code>{{path}}</code> s'applique à la base de la branche {{target}}, mais pas à une base neuve, où les dates les rangent autrement : « {{message}} ». Corrigez-la sur la source avant de fusionner.",
+    "fails": "La migration <code>{{path}}</code> ne s'appliquera pas à la base de la branche {{target}} : « {{message}} ». Corrigez-la sur la source avant de fusionner : le déploiement échouerait.",
     "unchecked": "Elles n'ont pas pu être vérifiées. {{reason}}",
     "apply": "Rejouées sur une base vide après celles de {{target}}, elles s'appliquent toutes.",
+    "applyButOne": "Rejouées sur une base vide après celles de {{target}}, celles-ci s'appliquent toutes. Il en manque une : sur {{source}}, celle du dernier changement de tables n'a pas pu s'écrire.",
     "stopped": "Elles n'ont pas pu être vérifiées : le rejeu s'arrête à <code>{{path}}</code>, « {{message}} »."
   },
   "unwritten": {
-    "said": "Il manque une migration : celle du dernier changement de tables de {{source}} n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de {{target}} n'a pas.",
+    "said": "Il manque une migration : sur {{source}}, celle du dernier changement de tables n'a pas pu s'écrire. Une fois fusionné, le code lirait ce que la base de la branche {{target}} n'a pas.",
     "held": "{{environment}} est protégé : la fusion attend cette migration.",
     "open": "Écrire la migration dans l'éditeur, sur {{source}}"
   },

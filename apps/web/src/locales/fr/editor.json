@@ -216,6 +216,7 @@
     "tooMany_other": "{{count, number}} fichiers le listent : une suppression en réécrit {{most, number}} au plus.",
     "title": "Supprimer <code>{{file}}</code> ?",
     "hint": "Il sera supprimé de <code>{{branch}}</code> au prochain commit. D'ici là, vous pouvez l'ouvrir et cliquer sur « Garder le fichier ».",
+    "application": "C'est à ce fichier que l'outil reconnaît l'application {{name}} : sans lui, il ne la construit plus et ne la déploie plus depuis <code>{{branch}}</code>. Le reste de son dossier ne change pas.",
     "runsUnknown": "L'outil ne sait pas si des runs l'utilisent encore : {{environments}}.",
     "delete": "Supprimer",
     "deleteAnyway": "Supprimer quand même",

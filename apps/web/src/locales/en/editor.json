@@ -208,6 +208,7 @@
     "tooMany_other": "{{count, number}} files list it: a deletion rewrites {{most, number}} at most.",
     "title": "Delete <code>{{file}}</code>?",
     "hint": "It will be deleted from <code>{{branch}}</code> at the next commit. Until then, you can open it and click “Keep the file”.",
+    "application": "The tool knows the application {{name}} by this file: without it, it no longer builds it, nor deploys it from <code>{{branch}}</code>. The rest of its folder does not change.",
     "runsUnknown": "The tool does not know whether runs still use it: {{environments}}.",
     "delete": "Delete",
     "deleteAnyway": "Delete anyway",

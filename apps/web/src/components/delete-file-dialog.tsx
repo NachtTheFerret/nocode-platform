@@ -31,11 +31,13 @@ const SHOWN_LINES = 3;
  * other files are read (the owner's ask of 2026-12-09): what creating its element wrote in them
  * goes with it, said here; what still names it is listed, each line opening its file there. The
  * code of a version that unfinished runs still use says how many, and where: without it they are
- * blocked (test of 2026-12-15, K22).
+ * blocked (test of 2026-12-15, K22). The `package.json` of an application says that it goes with
+ * it (test of 2026-12-16).
  */
 export function DeleteFileDialog({
   projectId,
   environments,
+  applications,
   path,
   branch,
   kind,
@@ -48,6 +50,8 @@ export function DeleteFileDialog({
   projectId: string;
   /** Those of the project, whose runs may need the file. */
   environments: Project["environments"];
+  /** Those of the project, each known by the `package.json` of its folder. */
+  applications: readonly { slug: string; name: string }[];
   /** The file, kept while the dialog closes. */
   path: string;
   branch: string;
@@ -97,6 +101,7 @@ export function DeleteFileDialog({
   const left = code ? runsLeftOf(code.slug, code.version, readings) : [];
   const retiring = code ? retiringOf(code.slug, code.version, readings) : undefined;
   const ready = plan.data !== undefined && !plan.isFetching && !plan.isError;
+  const application = applications.find(({ slug }) => path === `apps/${slug}/package.json`);
 
   const confirm = async () => {
     if (!plan.data) return;
@@ -147,6 +152,16 @@ export function DeleteFileDialog({
               />
             </p>
             {kind === "modified" && <p>{t("deletion.editsLost")}</p>}
+            {application !== undefined && (
+              <p>
+                <Trans
+                  t={t}
+                  i18nKey="deletion.application"
+                  values={{ name: application.name, branch }}
+                  components={{ code: <InlineCode /> }}
+                />
+              </p>
+            )}
           </>
         )}
       </Dialog.Description>

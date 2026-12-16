@@ -215,6 +215,9 @@
     "done_one": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le, puis déployez {{branch}} sur {{name}} : le run repartira.",
     "done_many": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le, puis déployez {{branch}} sur {{name}} : les runs repartiront.",
     "done_other": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le, puis déployez {{branch}} sur {{name}} : les runs repartiront.",
+    "doneInDev_one": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le : {{name}} se redéploie tout seul, et le run repartira.",
+    "doneInDev_many": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le : {{name}} se redéploie tout seul, et les runs repartiront.",
+    "doneInDev_other": "Code de la version {{version}} restauré en brouillon dans {{file}}, sur {{branch}}. Commitez-le : {{name}} se redéploie tout seul, et les runs repartiront.",
     "failed": "Rien n'est restauré : {{why}}",
     "searching": "Recherche du code…",
     "action": "Restaurer le code de la v{{version}}"

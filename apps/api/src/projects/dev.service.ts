@@ -402,6 +402,7 @@ export class DevService {
             slug: application.slug,
             status: app?.status ?? "stopped",
             restarts: app?.restarts ?? 0,
+            ...(app?.stoppedFor !== undefined && { stoppedFor: app.stoppedFor }),
             startedAt: app?.startedAt ?? null,
             output: app?.output ?? "",
           };

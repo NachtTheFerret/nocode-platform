@@ -1012,6 +1012,8 @@ export const devApplicationSchema = z.object({
   status: z.enum(["running", "restarting", "stopped"]),
   /** How many times it started again after a stop it did not ask for. */
   restarts: z.int(),
+  /** Its last stop was for the memory it took, over the most an application of Dev may (1 GB). */
+  stoppedFor: z.literal("memory").optional(),
   startedAt: datetime.nullable(),
   /** The end of what it wrote: its logs, its last start included. */
   output: z.string(),

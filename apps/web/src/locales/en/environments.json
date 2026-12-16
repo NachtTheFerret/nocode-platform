@@ -182,6 +182,7 @@
     "details": "See the details",
     "deployOf": "Deployment of <code>{{branch}}</code>",
     "noApi": "The project has no API to run yet.",
+    "overMemory": "· last stopped for taking more than 1 GB of memory",
     "restarts_one": "· restarted {{count, number}} time",
     "restarts_other": "· restarted {{count, number}} times",
     "started": "· started <when/>"

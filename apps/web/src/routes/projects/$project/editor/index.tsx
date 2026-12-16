@@ -38,6 +38,8 @@ export const Route = createFileRoute("/projects/$project/editor/")({
     /** Where the caret goes in the file opened: a line, and a column of it, from 1. */
     line: z.number().int().positive().optional().catch(undefined),
     column: z.number().int().positive().optional().catch(undefined),
+    /** The latest migration of the branch, to open under its badge: the question it waits for. */
+    migration: z.boolean().optional().catch(undefined),
   }),
   component: EditorPage,
 });
@@ -131,6 +133,7 @@ function EditorPage() {
           }
           asked={askedOf(search)}
           test={search.test === true}
+          migration={search.migration === true}
           statusSlot={statusSlot}
         />
       ) : (
@@ -149,6 +152,7 @@ function RepositoryGate({
   at,
   asked,
   test,
+  migration,
   statusSlot,
 }: {
   project: Project;
@@ -157,6 +161,7 @@ function RepositoryGate({
   at: CodeTarget | undefined;
   asked: Asked | undefined;
   test: boolean;
+  migration: boolean;
   statusSlot: HTMLElement | null;
 }) {
   const { t } = useTranslation(["editor", "common", "repository", "requests"]);
@@ -306,6 +311,7 @@ function RepositoryGate({
       path={path}
       at={at}
       test={test}
+      migration={migration}
       statusSlot={statusSlot}
       onOpen={(file, place) =>
         void navigate({
@@ -332,6 +338,13 @@ function RepositoryGate({
       onArrived={() =>
         void navigate({
           search: (previous) => ({ ...previous, line: undefined, column: undefined }),
+          replace: true,
+        })
+      }
+      // Opened: closed, it stays so, whatever Back or a reload comes to.
+      onMigration={() =>
+        void navigate({
+          search: (previous) => ({ ...previous, migration: undefined }),
           replace: true,
         })
       }

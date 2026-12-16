@@ -112,9 +112,11 @@ export function EditorWorkspace({
   path,
   at,
   test = false,
+  migration = false,
   onOpen,
   onClose,
   onArrived,
+  onMigration,
   onBranch,
   statusSlot,
 }: {
@@ -126,11 +128,15 @@ export function EditorWorkspace({
   at?: CodeTarget | undefined;
   /** The test mode in place of the file open (ADR 0020). */
   test?: boolean;
+  /** The latest migration of the branch, to open under its badge. */
+  migration?: boolean;
   onOpen: (path: string, at?: CodeTarget) => void;
   /** Closes the file open: the home of the editor shows. */
   onClose: () => void;
   /** The caret went to `at`. */
   onArrived?: () => void;
+  /** The migration asked was opened. */
+  onMigration?: () => void;
   onBranch: (branch: string) => void;
   /**
    * Where the header of the page shows the state of the branch, beside that of the project: its
@@ -466,7 +472,13 @@ export function EditorWorkspace({
           >
             <ChecksStatus projectId={project.id} branch={branch} />
             <LockfileStatus projectId={project.id} branch={branch} />
-            <MigrationsStatus projectId={project.id} branch={branch} onOpen={onOpen} />
+            <MigrationsStatus
+              projectId={project.id}
+              branch={branch}
+              asked={migration}
+              onAsked={onMigration}
+              onOpen={onOpen}
+            />
             {devHere && <DevStatus project={project} environment={devHere} />}
           </div>,
           statusSlot,

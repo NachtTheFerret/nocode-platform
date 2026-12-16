@@ -3020,6 +3020,21 @@ describe("the migration of the tables", () => {
     ],
   });
 
+  it("opens on its question from a link that leads to it, once", async () => {
+    resetDrafts();
+    worker.use(...jobsOf(() => [asked()] as ReturnType<typeof migration>[]));
+    const screen = await renderApp(`${editor}?branch=main&migration=true`);
+
+    const popup = screen.getByRole("dialog", { name: MIGRATION });
+    await expect
+      .element(popup.getByRole("form", { name: "Renommages de la migration" }), SOON)
+      .toBeVisible();
+    // The address forgets it: closed, it stays so, whatever Back or a reload comes to.
+    await expect.poll(() => screen.router.state.location.search).toEqual({ branch: "main" });
+    await userEvent.keyboard("{Escape}");
+    await expect.element(popup).not.toBeInTheDocument();
+  });
+
   it("asks whether each new thing renames one gone, and writes the migration with the answers", async () => {
     resetDrafts();
     let migrations: object[] = [asked()];

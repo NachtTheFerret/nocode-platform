@@ -31,6 +31,25 @@ class Stopped extends Error {}
 /** The database or a write failed: the run is left as a dead worker leaves it, not failed. */
 class Interrupted extends Error {}
 
+/** The cuts in a row a run is allowed: at the last, it fails rather than cut the app again. */
+const MAX_CUTS = 3;
+
+/**
+ * What cut the app each time it was started: a loop without end, a process that runs out of memory.
+ * Started again at each start, it would keep the app from ever answering (test of 2026-12-15, L8).
+ */
+class InterruptedError extends Error {
+  override readonly name = "InterruptedError";
+
+  constructor(what: "step" | "run", cuts: number) {
+    super(
+      what === "step"
+        ? `The step was interrupted ${cuts} times in a row before it ended: it was not started again`
+        : `The run was interrupted ${cuts} times in a row, outside of its steps: it was not started again`,
+    );
+  }
+}
+
 /** What a replay of a step that failed for good throws, as the first execution did. */
 export class StepFailedError extends Error {
   /** The code and the causes the step's error recorded, which the run's failure records again. */
@@ -443,6 +462,24 @@ class DurableContext implements EngineContext {
     }
   }
 
+  /** Its function starts, or starts again: found `running`, the execution before was cut in it. */
+  private writeStarted(tx: WorkflowDb, key: string, input: Json | undefined) {
+    const known = this.execution.steps.get(key);
+    return this.store.writeStep(tx, this.runId, key, {
+      status: "running",
+      input,
+      ...(known?.status === "running" && { interruptions: known.interruptions + 1 }),
+    });
+  }
+
+  /** Something is recorded since the last cut: the next is the first in a row again. */
+  private async wentOn(tx: WorkflowDb) {
+    if (this.execution.run.cuts > 0) {
+      await this.store.forgetCuts(tx, this.runId);
+      this.execution.run.cuts = 0;
+    }
+  }
+
   /** Leaves `execution.steps` to the caller: this transaction can still roll back. */
   private async writeCheckpoint(
     tx: WorkflowDb,
@@ -462,6 +499,7 @@ class DurableContext implements EngineContext {
       startedWithTransaction,
       input,
     });
+    await this.wentOn(tx);
     await this.fault("before-commit", key);
     return row;
   }
@@ -494,6 +532,13 @@ class DurableContext implements EngineContext {
       attempt: (known?.attempts ?? 0) + 1,
     };
     const input = this.journalInput(options);
+    const { cuts } = this.execution.run;
+    if (known?.status === "running" && cuts >= MAX_CUTS) {
+      // For good, whatever attempts it has left: each one would cut the app again. The workflow
+      // handles it as any failure of the step.
+      const interrupted = new InterruptedError("step", cuts);
+      return this.handleFailure(key, info.attempt, { ...options, attempts: 1 }, interrupted, input);
+    }
     if (this.execution.deps.testTools?.stopsAt(this.runId, this.execution.slug, key)) {
       // Before its function: the journal shows what the step is about to work on. Behind the
       // status check of a step: a run paused or cancelled meanwhile stops as it is.
@@ -535,11 +580,8 @@ class DurableContext implements EngineContext {
     fn: (info: StepInfo) => Promise<unknown>,
     input: Json | undefined,
   ): Promise<Settled<StepRow>> {
-    // For the journal, and to check the lease before the effect: the transactional variant has
-    // nothing to show before its commit.
-    await this.beginStep((tx) =>
-      this.store.writeStep(tx, this.runId, key, { status: "running", input }),
-    );
+    // For the journal, and to check the lease before the effect.
+    await this.beginStep((tx) => this.writeStarted(tx, key, input));
 
     const result = await this.callFunction({ key, emissions: new Map() }, info, fn);
     if (result.failed) {
@@ -561,8 +603,8 @@ class DurableContext implements EngineContext {
     input: Json | undefined,
   ): Promise<Settled<StepRow>> {
     // Its own transaction: held during the function, the lock of the guard would stop the
-    // heartbeat (see Store.guard).
-    await this.beginStep(async () => undefined);
+    // heartbeat (see Store.guard). It also says which step runs, if the app is cut meanwhile.
+    await this.beginStep((tx) => this.writeStarted(tx, key, input));
     // What the function threw, told apart from a failure of the checkpoint or of the commit.
     let failure: Failure | undefined;
     try {
@@ -627,22 +669,29 @@ class DurableContext implements EngineContext {
     if (options.onFailure?.action === "skip") {
       // Outside `guarded`: a value the codec refuses is a failure of the workflow.
       const output = this.checkedOutput(options.onFailure.value);
-      const row = await this.guarded((tx) =>
-        this.store.writeStep(tx, this.runId, key, {
+      const row = await this.guarded(async (tx) => {
+        await this.wentOn(tx);
+        return this.store.writeStep(tx, this.runId, key, {
           status: "skipped",
           attempts,
           output,
           error,
           input,
-        }),
-      );
+        });
+      });
       this.execution.steps.set(key, row);
       return decode(row.output) as T;
     }
 
-    const row = await this.guarded((tx) =>
-      this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error, input }),
-    );
+    const row = await this.guarded(async (tx) => {
+      await this.wentOn(tx);
+      return this.store.writeStep(tx, this.runId, key, {
+        status: "failed",
+        attempts,
+        error,
+        input,
+      });
+    });
     this.execution.steps.set(key, row);
     throw stepFailure(error);
   }
@@ -988,6 +1037,12 @@ export async function executeRun(
         execution.steps.set(step.stepKey, step);
       }
     });
+    // The step it was cut in fails at its place in the workflow, which may handle it. Cut outside
+    // of a step, or once more since on the way to it, the run fails as it is.
+    const inStep = [...execution.steps.values()].some((step) => step.status === "running");
+    if (run.cuts > MAX_CUTS || (run.cuts === MAX_CUTS && !inStep)) {
+      throw new InterruptedError("run", run.cuts);
+    }
     const input = workflow.input.parse(decode(run.input));
     const line = turnOf(workflow, input);
     if (line) {

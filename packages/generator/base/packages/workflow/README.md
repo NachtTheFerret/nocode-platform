@@ -446,7 +446,10 @@ flowchart TD
 time.
 
 - **The worker** runs the workflows. It takes a run for a limited time (a _lease_) and extends it as
-  long as it works. If it dies, the lease expires and another worker takes the run.
+  long as it works. If it dies, the lease expires and another worker takes the run. After three cuts in
+  a row with nothing recorded between them, the step it was cut in fails, or the run if it was outside
+  of a step: a step that freezes the application would freeze it again at each start. A process that
+  stops when asked to (`engine.stop()`) is not counted.
 - **The dispatcher** delivers the emitted events: it creates the subscribed runs and unblocks the
   waits.
 - **The catch-up task** checks in Postgres every second what must go on among the runs of its

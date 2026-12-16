@@ -81,6 +81,8 @@ export const ADMIN_FEATURES = [
   "runs.relaunch",
   // Revision 18: the turn a run waits for, when its workflow runs one at a time.
   "runs.turn",
+  // Revision 19: how many times a step was started again after its app was cut.
+  "steps.interruptions",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -236,6 +238,8 @@ export const adminStepSummarySchema = z.object({
   // Revision 1.
   role: stepRoleSchema.optional(),
   error: z.object({ name: z.string().nullable(), message: z.string().nullable() }).nullish(),
+  /** Revision 19: how many times it was started again after the application was cut in it. */
+  interruptions: z.int().optional(),
 });
 
 export const adminRunSchema = adminRunSummarySchema.extend({

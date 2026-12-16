@@ -469,7 +469,14 @@ export function createEngine(options: EngineOptions): Engine {
     },
 
     async stop() {
-      await Promise.all([catchUp.stop(), dispatcher.stop()]);
+      await Promise.all([
+        // Before the wait for the steps in flight: an app asked to stop may be killed meanwhile.
+        store
+          .announceStop()
+          .catch((error: unknown) => logger.warn({ err: error }, "The stop could not be recorded")),
+        catchUp.stop(),
+        dispatcher.stop(),
+      ]);
       // Without Valkey, the loop of the worker is waiting for it, and would never end.
       await worker?.close(connection.status !== "ready");
       await wakeQueue.queue.close();

@@ -34,7 +34,7 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 18;
+export const ADMIN_REVISION = 19;
 
 /** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
@@ -90,6 +90,9 @@ export const ADMIN_FEATURES = [
   // Revision 18: the turn a run waits for, when its workflow runs one at a time (`runs/:id`,
   // `turn`).
   "runs.turn",
+  // Revision 19: how many times a step was started again after its app was cut (`runs/:id`,
+  // `steps[].interruptions`).
+  "steps.interruptions",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -999,6 +1002,7 @@ export function createAdmin(
             kind: wfSteps.kind,
             status: wfSteps.status,
             attempts: wfSteps.attempts,
+            interruptions: wfSteps.interruptions,
             wakeAt: wfSteps.wakeAt,
             startedAt: wfSteps.startedAt,
             finishedAt: wfSteps.finishedAt,
@@ -1080,6 +1084,7 @@ export function createAdmin(
         role: stepRole(step.stepKey, step.kind),
         status: step.status,
         attempts: step.attempts,
+        interruptions: step.interruptions,
         input: readable(step.input),
         output: readable(step.output),
         error: readable(step.error),

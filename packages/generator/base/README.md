@@ -1,8 +1,27 @@
 # {{PROJECT_TITLE}}
 
+<!-- piece:api -->
+
 A TypeScript monorepo: NestJS APIs on PostgreSQL, with their durable workflows.
 
+<!-- end piece:api -->
+
+<!-- piece:!api -->
+<!-- piece:database -->
+
+A TypeScript monorepo on PostgreSQL.
+
+<!-- end piece:database -->
+<!-- piece:!database -->
+
+A TypeScript monorepo.
+
+<!-- end piece:!database -->
+<!-- end piece:!api -->
+
 ## Start
+
+<!-- piece:api -->
 
 You need Node 26, pnpm 12 and Docker.
 
@@ -24,6 +43,38 @@ Each API listens on the `PORT` of its `.env` and serves its OpenAPI documentatio
 following days, `pnpm infra:up` starts Postgres and Valkey again before `pnpm dev`. They take ports
 5432 and 6379: run one project at a time, after `pnpm infra:down` in the other.
 
+<!-- end piece:api -->
+
+<!-- piece:!api -->
+<!-- piece:database -->
+
+You need Node 26, pnpm 12 and Docker.
+
+```bash
+pnpm install
+pnpm bootstrap
+```
+
+`pnpm bootstrap` writes the `.env` files, with passwords of their own, starts Postgres in Docker,
+writes the first migration if there is none, then applies the migrations. Run again, it keeps what
+exists. `pnpm infra:up` starts Postgres again, on port 5432: run one project at a time, after
+`pnpm infra:down` in the other.
+
+<!-- end piece:database -->
+<!-- piece:!database -->
+
+You need Node 26 and pnpm 12.
+
+```bash
+pnpm install
+```
+
+The applications, the database and the workflows come with the first part of the project that needs
+them: the no-code tool adds their files with it.
+
+<!-- end piece:!database -->
+<!-- end piece:!api -->
+
 ## Check
 
 ```bash
@@ -32,6 +83,8 @@ pnpm turbo run lint typecheck test build
 ```
 
 Once on GitHub, the repository does the same at each push (`.github/workflows/ci.yml`).
+
+<!-- piece:api -->
 
 ## Logs and traces
 
@@ -59,7 +112,11 @@ It also serves the actions of the console on runs (`/admin/v1/runs/:id/cancel`, 
 `retry`, `relaunch`) and on workflows (`PUT /admin/v1/workflows/:slug/enabled`, which turns a
 workflow off or on). A run in progress finishes its step, then stops before the next one.
 
+<!-- end piece:api -->
+
 ## Layout
+
+<!-- piece:api -->
 
 | Folder                   | Contents                                                                                                  |
 | ------------------------ | --------------------------------------------------------------------------------------------------------- |
@@ -77,3 +134,27 @@ The package of a submodule joins its path with hyphens (`orders/shipping` →
 To add a table: a file in `packages/db/src/tables`, exported by `schema.ts`, then
 `pnpm --filter @repo/db db:generate`. The sample data is in `packages/db/src/seed.ts`: the test mode
 of the no-code tool writes it to the development database, or to that of Dev, when it resets it.
+
+<!-- end piece:api -->
+
+<!-- piece:!api -->
+<!-- piece:database -->
+
+| Folder         | Contents                                                            |
+| -------------- | ------------------------------------------------------------------- |
+| `packages/db`  | The tables (`src/tables`), their migrations and the database client |
+| `packages/env` | The configuration                                                   |
+| `tooling/`     | The shared configurations of TypeScript and Vitest                  |
+
+To add a table: a file in `packages/db/src/tables`, exported by `schema.ts`, then
+`pnpm --filter @repo/db db:generate`.
+
+<!-- end piece:database -->
+<!-- piece:!database -->
+
+| Folder     | Contents                                |
+| ---------- | --------------------------------------- |
+| `tooling/` | The shared configurations of TypeScript |
+
+<!-- end piece:!database -->
+<!-- end piece:!api -->

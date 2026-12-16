@@ -15,7 +15,12 @@ function run(command: string) {
 
 /** The folders with a .env.example: docker, and the apps and packages that read one. */
 function envFolders() {
-  const workspaces = ["apps", "packages"].flatMap((parent) =>
+  const workspaces = [
+    // piece:api
+    "apps",
+    // end piece:api
+    "packages",
+  ].flatMap((parent) =>
     readdirSync(join(root, parent), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => `${parent}/${entry.name}`),
@@ -81,6 +86,7 @@ const withPasswords = (env: string) =>
     return `${user}:${encodeURIComponent(password)}${rest}`;
   });
 
+// piece:api
 /**
  * The key of the admin API, in development: the same for every app, as the console of the
  * platform links Local with one key; the one an app already has, or a new one. In
@@ -91,6 +97,7 @@ const localKey =
   [...existing.values()]
     .map((content) => ADMIN_KEY.exec(content ?? "")?.[1]?.trim() ?? "")
     .find((key) => key !== "") ?? secret();
+// end piece:api
 
 for (const folder of folders) {
   const target = join(root, folder, ".env");
@@ -100,10 +107,16 @@ for (const folder of folders) {
     // Its URLs to the Postgres of docker/compose.yaml take the passwords the roles are given: those
     // of docker/.env, which differ when an earlier bootstrap wrote docker/.env again on its own.
     // A URL to another Postgres stays as it is.
+    // piece:api
     let env = withPasswords(kept);
+    // end piece:api
+    // piece:!api
+    const env = withPasswords(kept);
+    // end piece:!api
     if (env !== kept) {
       console.log(`Gave ${folder}/.env the passwords of docker/.env`);
     }
+    // piece:api
     // An app made before the admin API gets its key, and keeps the rest; one made when each app
     // had a key of its own takes that of the others. A key left empty on purpose closes the admin
     // API: it stays so.
@@ -115,6 +128,7 @@ for (const folder of folders) {
       env = env.replace(ADMIN_KEY, () => `ADMIN_API_KEY=${localKey}`);
       console.log(`Gave ${folder}/.env the key of the admin API of the other apps`);
     }
+    // end piece:api
     if (env === kept) {
       console.log(`Kept ${folder}/.env`);
     } else {
@@ -124,7 +138,9 @@ for (const folder of folders) {
   }
   const env = withPasswords(
     example
+      // piece:api
       .replace(ADMIN_KEY, () => `ADMIN_API_KEY=${localKey}`)
+      // end piece:api
       .replace(/^POSTGRES_PASSWORD=.*$/m, () => `POSTGRES_PASSWORD=${postgres}`)
       .replace(/^APP_RW_PASSWORD=.*$/m, () => `APP_RW_PASSWORD=${readWrite}`)
       .replace(/^APP_RO_PASSWORD=.*$/m, () => `APP_RO_PASSWORD=${readOnly}`),
@@ -149,7 +165,12 @@ if (!hasMigrations) {
 }
 run("pnpm --filter @repo/db db:migrate");
 run("pnpm --filter @repo/db db:migrate:test");
+// piece:api
 console.log("\nReady: pnpm turbo run dev.");
 console.log(
   "The key of the admin API is ADMIN_API_KEY, the same in the .env of each app: the console of the platform links Local with it.",
 );
+// end piece:api
+// piece:!api
+console.log("\nReady.");
+// end piece:!api

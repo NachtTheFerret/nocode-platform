@@ -11,6 +11,7 @@ import {
   type Versions,
 } from "./generate";
 import { compareText } from "./names";
+import { ALL_PIECES, filesWith, hasPath, type Piece } from "./pieces";
 
 /** The files every monorepo starts from: the platform's base, not the owner's template. */
 const BASE = join(import.meta.dirname, "..", "base");
@@ -165,16 +166,20 @@ function appFiles(
   return { path, content: filled };
 }
 
-/** The base, with the names of the project put in, and the model of an app copied for each. */
-function baseOf(
+/**
+ * The base, with the names of the project put in, and the model of an app copied for each: the
+ * share of the core and of the `pieces` the project has.
+ */
+export function baseOf(
   title: string,
   apps: GeneratedApp[],
   { engineTests = false, base = BASE }: BaseOptions = {},
+  pieces: ReadonlySet<Piece> = ALL_PIECES,
 ): GeneratedFile[] {
   const name = projectName(title);
-  return baseFiles(base).flatMap((path) => {
+  const files = baseFiles(base).flatMap((path) => {
     const file = relative(base, path).replaceAll("\\", "/");
-    if (!engineTests && ENGINE_TESTS.test(file)) {
+    if (!hasPath(file, pieces) || (!engineTests && ENGINE_TESTS.test(file))) {
       return [];
     }
     // A function, as a string would read the `$&` or the `$'` of a title as patterns.
@@ -196,15 +201,11 @@ function baseOf(
     }
     return [{ path: RENAMED[file] ?? file, content }];
   });
+  return filesWith(files, pieces);
 }
 
-/**
- * The whole monorepo of a definition: the base, then the code of the definition. Nothing in it
- * comes from the template of the owner's own apps.
- */
-export function generateMonorepo(documents: Documents, previous?: Versions, options?: BaseOptions) {
-  const generation = generate(documents, previous);
-  const title = (documents.project as { name: string }).name;
+/** The name of the project's folders and packages, or the refusal of a title that gives none. */
+export function checkedName(title: string) {
   const name = projectName(title);
   if (!name) {
     throw new DefinitionError([
@@ -216,6 +217,17 @@ export function generateMonorepo(documents: Documents, previous?: Versions, opti
       },
     ]);
   }
+  return name;
+}
+
+/**
+ * The whole monorepo of a definition: the base, then the code of the definition. Nothing in it
+ * comes from the template of the owner's own apps.
+ */
+export function generateMonorepo(documents: Documents, previous?: Versions, options?: BaseOptions) {
+  const generation = generate(documents, previous);
+  const title = (documents.project as { name: string }).name;
+  const name = checkedName(title);
   const named = generation.apps.find(({ app }) => app.id === name);
   if (named) {
     throw new DefinitionError([

@@ -2,6 +2,7 @@
 //
 // Generates the whole monorepo of the test definitions, in a folder next to the platform, and
 // runs it as its user would: install, bootstrap, then the full check with the tests of fixtures/.
+// Before it, the small projects (ADR 0025): the core alone, then the core and the database.
 // Two APIs: the boutique, and shipping, which serves orders/shipping and shares with it events
 // and a block through packages.
 // Nothing of it touches the platform: the project has its own containers, on ports of its own.
@@ -23,13 +24,18 @@ import type { Documents } from "@repo/definition";
 
 import { blockDocument, type BlockDocument, blockFilesOf, importBlock } from "./blocks";
 import { projectName } from "./monorepo";
+import type { Piece } from "./pieces";
 import { generateInto } from "./project";
 import { readDefinition } from "./read";
+import { projectFiles } from "./starter";
 
 const PLATFORM = resolve(import.meta.dirname, "../../..");
 const FIXTURES = resolve(import.meta.dirname, "../fixtures");
 const BOUTIQUE = resolve(PLATFORM, "packages/definition/src/fixtures/boutique");
 const PROJECT = resolve(PLATFORM, "..", "nocode-check-project");
+/** The small projects, one after the other: a Docker project of their own, on the same ports. */
+const SMALL = resolve(PLATFORM, "..", "nocode-check-small");
+const SMALL_TITLE = "Nocode check small";
 /**
  * Where the user writes the block by hand: in the package of its module, as both apps call it.
  * The generator tests say so: a block that is not there fails the typecheck.
@@ -129,9 +135,9 @@ function lock(name: string) {
   return () => rmSync(path, { recursive: true, force: true });
 }
 
-/** `dir` is PROJECT or a folder in it. */
-function inProject(dir: string) {
-  const path = relative(PROJECT, dir);
+/** `dir` is the folder of the project or a folder in it. */
+function inProject(dir: string, project: string) {
+  const path = relative(project, dir);
   return path === "" || (!isAbsolute(path) && path.split(sep)[0] !== "..");
 }
 
@@ -140,7 +146,7 @@ function inProject(dir: string) {
  * --keep: the check would take them over, and its `down -v` would remove them with their
  * volumes. They are left alone.
  */
-function refuseOthersContainers(name: string) {
+function refuseOthersContainers(name: string, project = PROJECT) {
   let listed: string;
   try {
     listed = execFileSync(
@@ -170,7 +176,7 @@ function refuseOthersContainers(name: string) {
       const [container = "", dir = ""] = line.split("\t");
       return { container, dir };
     })
-    .filter(({ dir }) => dir === "" || !inProject(dir));
+    .filter(({ dir }) => dir === "" || !inProject(dir, project));
   if (others.length > 0) {
     const where = [...new Set(others.map(({ dir }) => dir || "an unknown folder"))].join(", ");
     throw new Refusal(
@@ -182,44 +188,46 @@ function refuseOthersContainers(name: string) {
 }
 
 /** Its containers, then the folder: removed without following the links of node_modules. */
-function removeProject() {
-  if (!existsSync(PROJECT)) {
+function removeProject(project = PROJECT) {
+  if (!existsSync(project)) {
     return;
   }
   // Compose cannot read its file without the .env of `pnpm bootstrap`, and before it there is
   // no container: a run that failed earlier must not make the next one fail here.
   if (
-    existsSync(join(PROJECT, "docker/compose.yaml")) &&
-    existsSync(join(PROJECT, "docker/.env"))
+    existsSync(join(project, "docker/compose.yaml")) &&
+    existsSync(join(project, "docker/.env"))
   ) {
-    run("docker compose -f docker/compose.yaml down -v --remove-orphans");
+    run("docker compose -f docker/compose.yaml down -v --remove-orphans", project);
   }
   if (process.platform === "win32") {
-    execSync(`cmd /c rmdir /s /q "${PROJECT}"`, { stdio: "inherit" });
+    execSync(`cmd /c rmdir /s /q "${project}"`, { stdio: "inherit" });
   } else {
-    execSync(`rm -rf "${PROJECT}"`, { stdio: "inherit" });
+    execSync(`rm -rf "${project}"`, { stdio: "inherit" });
   }
 }
 
 /** docker/compose.yaml and every .env.example: where the ports are written. */
-function portFiles() {
+function portFiles(project: string) {
   const folders = [
     "docker",
     ...["apps", "packages"].flatMap((parent) =>
-      readdirSync(join(PROJECT, parent)).map((name) => `${parent}/${name}`),
+      (existsSync(join(project, parent)) ? readdirSync(join(project, parent)) : []).map(
+        (name) => `${parent}/${name}`,
+      ),
     ),
   ];
   return [
     "docker/compose.yaml",
     ...folders
       .map((folder) => `${folder}/.env.example`)
-      .filter((file) => existsSync(join(PROJECT, file))),
+      .filter((file) => existsSync(join(project, file))),
   ];
 }
 
-function moveToOwnPorts() {
-  for (const file of portFiles()) {
-    const path = join(PROJECT, file);
+function moveToOwnPorts(project = PROJECT) {
+  for (const file of portFiles(project)) {
+    const path = join(project, file);
     let content = readFileSync(path, "utf8");
     for (const [from, to] of PORTS) {
       content = content
@@ -327,10 +335,49 @@ async function main() {
   const release = lock(name);
   try {
     refuseOthersContainers(name);
+    refuseOthersContainers(projectName(SMALL_TITLE), SMALL);
+    await checkSmall([]);
+    await checkSmall(["database"]);
     await check(keep);
   } finally {
     release();
   }
+}
+
+/** A table as the editor of the tool writes the first one, which brings the database. */
+const FIRST_TABLE = `import { snakeCase, text, uuid } from "drizzle-orm/pg-core";
+
+export const notesTable = snakeCase.table("notes", {
+  id: uuid().primaryKey().defaultRandom(),
+  content: text().notNull(),
+});
+`;
+
+/** A project with no application, as its user would run it: its own check passes. */
+async function checkSmall(pieces: Piece[]) {
+  console.log(`\nA project with ${pieces.join(", ") || "no piece"}.`);
+  removeProject(SMALL);
+  for (const { path, content } of await projectFiles(SMALL_TITLE, { pieces })) {
+    const file = join(SMALL, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
+  if (pieces.includes("database")) {
+    mkdirSync(join(SMALL, "packages/db/src/tables"), { recursive: true });
+    writeFileSync(join(SMALL, "packages/db/src/tables/notes.table.ts"), FIRST_TABLE);
+    writeFileSync(
+      join(SMALL, "packages/db/src/schema.ts"),
+      'export * from "./tables/notes.table";\n',
+    );
+    moveToOwnPorts(SMALL);
+  }
+  run("pnpm install", SMALL);
+  if (pieces.includes("database")) {
+    run("pnpm bootstrap", SMALL);
+  }
+  run("pnpm format:check", SMALL);
+  run("pnpm turbo run lint typecheck test build", SMALL);
+  removeProject(SMALL);
 }
 
 async function check(keep: boolean) {
@@ -399,7 +446,9 @@ try {
   console.error(error instanceof Error ? error.message : error);
   // A refusal touched nothing: what is there is not this check's.
   if (!(error instanceof Refusal)) {
-    console.error(`\nKept for a look: ${PROJECT}. The next check-project removes it.`);
+    console.error(
+      `\nKept for a look: ${PROJECT} or ${SMALL}. The next check-project removes them.`,
+    );
   }
   process.exitCode = 1;
 }

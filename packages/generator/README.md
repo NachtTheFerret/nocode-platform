@@ -42,6 +42,29 @@ is changed directly here.
 - **Formatting happens in memory,** with the `.oxfmtrc.json` of the base: nothing needs to be installed
   in the project to generate it.
 
+### The core and the pieces
+
+A project starts from a core, and the rest comes in pieces (ADR 0025): an API, the database, the engine.
+`src/pieces.ts` says which paths of `base/` come with a piece; any other path is the core's. In a file that
+several pieces share, comments on lines of their own hold the share of each:
+
+```ts
+// piece:engine
+"wf.steps",
+// end piece:engine
+```
+
+`piece:api|database` is for a project with either, `piece:!engine` for one without it. These lines are never
+written in a project. JSON takes no comments: `JSON_SHARES` says what goes, and the catalog of
+`pnpm-workspace.yaml` keeps only the versions a package uses.
+
+- `projectFiles(title, { pieces, apps })` gives a project of any shape. With an application, it is the whole
+  base.
+- `pieceFiles(title, piece, has, apps)` gives what a piece adds to a project: the files it lacks, and the
+  shared ones with what they were (`before`), from which their writer merges them.
+
+For now an API brings the database and the engine, as its admin module reads both.
+
 ## What is written
 
 Each application has its folder in `apps/`. An application serves the modules its document lists
@@ -265,6 +288,9 @@ merge must keep them without a conflict; last from the same definition, which mu
 adds what users write by hand: the block `fixtures/send-invoice.ts` in `packages/billing`, which `blocks`
 must find with its module and describe as the definition does, and the tests.
 
+Before that, it checks the small projects in `../nocode-check-small`: the core alone, then the core with the
+database and one table.
+
 The project has its own containers, on ports 55432 and 56379: the infrastructure of the platform keeps
 running. It takes a few minutes; run it before merging a change of the generator. The folder is deleted at
 the end, except with `--keep` or after a failure; the next command started from the same checkout deletes it
@@ -323,5 +349,6 @@ block imports `zod` and `@repo/workflow/runtime` from the project.
 | `project.ts`       | The three-way merge into a project, and the formatting         |
 | `blocks.ts`        | The custom blocks: their folders, their files, their document  |
 | `check-project.ts` | The check in a real project                                    |
+| `pieces.ts`        | The core and the pieces of a project: paths, shares, needs     |
 | `cli.ts`           | The commands                                                   |
 | `loader.ts`        | The imports without an extension, for the commands             |

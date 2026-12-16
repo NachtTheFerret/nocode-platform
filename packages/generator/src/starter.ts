@@ -1,6 +1,84 @@
+import { schemaSource } from "./assembly";
 import type { GeneratedFile } from "./generate";
-import { type BaseOptions, generateMonorepo, testsAfter } from "./monorepo";
+import { baseOf, type BaseOptions, checkedName, generateMonorepo, testsAfter } from "./monorepo";
+import { type Piece, withNeeds } from "./pieces";
 import { formatFiles } from "./project";
+
+/** What a project is made of: its pieces (those they need come with them), and its APIs. */
+export interface ProjectShape {
+  pieces: Iterable<Piece>;
+  apps?: readonly { id: string; port: number }[];
+}
+
+/**
+ * The files of a project with no part of its own yet: its core, its pieces and its applications
+ * (ADR 0025). With no piece, the core alone: what an empty TypeScript repository needs.
+ */
+export function projectFiles(
+  title: string,
+  { pieces, apps = [] }: ProjectShape,
+  options?: BaseOptions,
+): Promise<GeneratedFile[]> {
+  const all = withNeeds(apps.length > 0 ? [...pieces, "api"] : pieces);
+  if (all.has("api") && apps.length === 0) {
+    throw new Error("An API is a piece with an application: say which");
+  }
+  if (apps.length > 0) {
+    const { files } = generateMonorepo(
+      {
+        project: { format_version: 1, version: 1, name: title },
+        // The first one is the main app; the others list the modules they serve, none yet.
+        apps: apps.map(({ id, port }, index) => ({
+          id,
+          version: 1,
+          type: "api",
+          port,
+          ...(index > 0 && { modules: [] }),
+        })),
+        tables: [],
+        events: [],
+        workflows: [],
+        blocks: [],
+      },
+      undefined,
+      options,
+    );
+    return formatFiles(files);
+  }
+  checkedName(title);
+  return formatFiles([
+    ...baseOf(title, [], options, all),
+    ...(all.has("database")
+      ? [{ path: "packages/db/src/schema.ts", content: schemaSource([], all.has("engine")) }]
+      : []),
+  ]);
+}
+
+/** A file a piece writes: `before`, what the project was given of it without the piece, if any. */
+export interface PieceFile extends GeneratedFile {
+  before: string | undefined;
+}
+
+/**
+ * What a project of the shape `has` gets with the piece `piece`, and those it needs: the files the
+ * project lacks, and those the pieces share, as they become. Whoever writes them merges the
+ * latter from `before`, as the project may have changed its own.
+ */
+export async function pieceFiles(
+  title: string,
+  piece: Piece,
+  has: ProjectShape,
+  apps: ProjectShape["apps"] = has.apps,
+  options?: BaseOptions,
+): Promise<PieceFile[]> {
+  const before = new Map(
+    (await projectFiles(title, has, options)).map((file) => [file.path, file.content]),
+  );
+  const after = await projectFiles(title, { pieces: [...has.pieces, piece], apps }, options);
+  return after
+    .filter((file) => before.get(file.path) !== file.content)
+    .map((file) => ({ ...file, before: before.get(file.path) }));
+}
 
 /**
  * The monorepo a project starts from in the platform: the base, and one application of the type

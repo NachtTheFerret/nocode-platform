@@ -22,15 +22,11 @@ export async function resetDatabase(db: SeedDb) {
     const { rows } = await tx.execute<{ name: string }>(
       sql`select format('%I.%I', schemaname, tablename) as name from pg_tables where schemaname = 'public'`,
     );
-    const tables = [
-      ...rows.map((row) => row.name),
-      // piece:engine
-      "wf.steps",
-      "wf.runs",
-      "wf.event_occurrences",
-      // end piece:engine
-    ];
+    // piece:engine
+    const tables = [...rows.map((row) => row.name), "wf.steps", "wf.runs", "wf.event_occurrences"];
+    // end piece:engine
     // piece:!engine
+    const tables = rows.map((row) => row.name);
     // A project whose tables are all gone has nothing to empty.
     if (tables.length > 0)
       // end piece:!engine

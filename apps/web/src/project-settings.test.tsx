@@ -448,6 +448,32 @@ describe("the settings of a project", () => {
     expect(sent).toEqual([{ name: "API principale", group: "Vitrine" }]);
   });
 
+  it("files an application dropped as the page moves another cell of the group under the pointer", async () => {
+    const sent = serveApplications(withSiteIn("Vitrine"));
+    const screen = await renderApp(settings);
+    const vitrine = screen.getByRole("rowgroup", { name: "Groupe Vitrine" });
+    await expect.element(vitrine).toBeVisible();
+
+    // As the pointer enters the row of Site, the page moves down by the height of that row: the
+    // drop comes on the name of the group, which the pointer enters without a move.
+    const entered: string[] = [];
+    const row = rowOf(screen, "site").element();
+    vitrine.element().addEventListener("dragenter", ({ target }) => {
+      const cell = (target as Element).closest("tr");
+      if (entered.length === 0) {
+        window.scrollBy({ top: -row.getBoundingClientRect().height, behavior: "instant" });
+      }
+      entered.push(cell === row ? "row of Site" : "name of the group");
+    });
+    await dragMainApi(screen, rowOf(screen, "site").getByText("apps/site"));
+
+    await expect
+      .element(vitrine.getByRole("textbox", { name: "Nom de l'application du dossier apps/api" }))
+      .toBeVisible();
+    expect(entered).toEqual(["row of Site", "name of the group"]);
+    expect(sent).toEqual([{ name: "API principale", group: "Vitrine" }]);
+  });
+
   it("moves an application from the list of its handle, as a keyboard does, and keeps the group it left", async () => {
     const sent = serveApplications(withSiteIn("Vitrine"));
     const screen = await renderApp(settings);

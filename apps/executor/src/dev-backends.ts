@@ -161,7 +161,11 @@ export class DevBackends {
     await client.query(`DROP ROLE IF EXISTS ${role}`);
   }
 
-  /** Removes the temporary databases and roles an executor left as it stopped. */
+  /**
+   * Removes the temporary databases and roles an executor left as it stopped. One that does not go
+   * stays for the next time, and never fails the work that comes after: two at once remove the same
+   * ones, and Postgres refuses the second.
+   */
   private async dropOldScratches(client: pg.Client) {
     const { rows } = await client.query<{ name: string }>(
       "SELECT datname AS name FROM pg_database UNION SELECT rolname FROM pg_roles",
@@ -169,7 +173,7 @@ export class DevBackends {
     for (const { name } of rows) {
       const made = SCRATCH.exec(name)?.[1];
       if (made !== undefined && Number.parseInt(made, 16) < Date.now() - SCRATCH_AGE_MS) {
-        await this.dropDatabase(client, name);
+        await this.dropDatabase(client, name).catch(() => {});
       }
     }
   }

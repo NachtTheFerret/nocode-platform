@@ -143,6 +143,35 @@ describe("the replay of migrations (K29)", { timeout: 30_000 }, () => {
     });
   });
 
+  // Two previews of a merge at once removed the same one: the second answered 503 (2026-12-16).
+  it("goes on when one left behind cannot be removed, as when several remove it at once", async () => {
+    const named = (age: number, end: string) =>
+      `m_${(Date.now() - age).toString(16).padStart(12, "0")}${end.repeat(12)}`;
+    const kept = named(3 * 3_600_000, "b");
+    const old = named(2 * 3_600_000, "c");
+    await admin(async (client) => {
+      // Postgres does not drop a role that owns something.
+      await client.query(`CREATE ROLE ${kept}`);
+      await client.query(`GRANT ${kept} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE`);
+      await client.query(`CREATE SCHEMA ${kept} AUTHORIZATION ${kept}`);
+      await client.query(`CREATE ROLE ${old}`);
+    });
+    try {
+      const replays = await Promise.all(
+        Array.from({ length: 4 }, () => replayMigrations(backends(), [], [start])),
+      );
+      expect(replays.map((replay) => replay.state)).toEqual(Array(4).fill("passed"));
+      const left = await scratch();
+      expect(left).toContain(kept);
+      expect(left).not.toContain(old);
+    } finally {
+      await admin(async (client) => {
+        await client.query(`DROP SCHEMA ${kept}`);
+        await client.query(`DROP ROLE ${kept}`);
+      });
+    }
+  });
+
   it("leaves no database or role behind, removes those an executor that stopped left, and reaches no other", async () => {
     const old = `m_${(Date.now() - 2 * 3_600_000).toString(16).padStart(12, "0")}${"a".repeat(12)}`;
     await admin(async (client) => {

@@ -380,6 +380,9 @@ export function DevDeployment({
                         {t("dev.restarts", { count: application.restarts })}
                       </span>
                     )}
+                    {application.stoppedFor === "memory" && (
+                      <span className="text-destructive">{t("dev.overMemory")}</span>
+                    )}
                     {application.status === "running" && application.startedAt !== null && (
                       <span className="text-muted-foreground">
                         <Trans

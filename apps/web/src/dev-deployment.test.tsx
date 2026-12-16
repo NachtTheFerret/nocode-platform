@@ -102,6 +102,21 @@ const worker = mockApi(
 const page = "/projects/boutique/environments/dev";
 
 describe("the code Dev runs", () => {
+  it("says that an application was stopped for the memory it took (L9)", async () => {
+    const [application] = failed.applications;
+    worker.use(
+      getReadDevMockHandler({
+        ...failed,
+        applications: [{ ...application!, stoppedFor: "memory" }],
+      }),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+    await expect
+      .element(card.getByText("· arrêtée la dernière fois pour avoir pris plus de 1 Go de mémoire"))
+      .toBeVisible();
+  });
+
   it("says the commit Dev runs, a branch that went further, and a deploy that failed with its steps", async () => {
     const screen = await renderApp(page);
     const card = screen.getByRole("region", { name: "Code déployé" });

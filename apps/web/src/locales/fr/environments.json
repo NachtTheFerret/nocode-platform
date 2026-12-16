@@ -196,6 +196,7 @@
     "details": "Voir le détail",
     "deployOf": "Déploiement de <code>{{branch}}</code>",
     "noApi": "Le projet n'a pas encore d'API à faire tourner.",
+    "overMemory": "· arrêtée la dernière fois pour avoir pris plus de 1 Go de mémoire",
     "restarts_one": "· relancée {{count, number}} fois",
     "restarts_many": "· relancée {{count, number}} fois",
     "restarts_other": "· relancée {{count, number}} fois",

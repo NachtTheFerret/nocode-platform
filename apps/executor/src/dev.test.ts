@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
 import { DevBackends, valkeyRules } from "#src/dev-backends";
-import { DevProcess } from "#src/dev-process";
+import { DevProcess, memoryOf } from "#src/dev-process";
 import { allocatePorts, type DevConfig, DevStore } from "#src/dev-store";
 import { appEnv, ENV } from "#src/env";
 import { projectUser } from "#src/isolation";
@@ -178,7 +178,7 @@ describe("valkeyRules", () => {
 });
 
 describe("DevProcess", () => {
-  const timing = { first: 20, max: 80, stable: 10_000 };
+  const timing = { first: 20, max: 80, stable: 10_000, watch: 10 };
   const node = (script: string) => ({
     command: process.execPath,
     args: ["-e", script],
@@ -227,6 +227,62 @@ describe("DevProcess", () => {
     await lasting.stop(2_000);
     expect(told).toEqual([]);
   });
+
+  // Test of 2026-12-15, L9: buffers are no JavaScript objects, so the 512 MB of those did not
+  // stop an application of Dev from filling the server.
+  it("stops an application that takes more memory than it may, says why, and starts it again", async () => {
+    const taken = [200, 200, 301];
+    const stops: string[] = [];
+    const app = new DevProcess(
+      {
+        ...node("setInterval(() => {}, 1000)"),
+        maxMemory: 300 * 1024 ** 2,
+        onStop: (how) => stops.push(how),
+      },
+      timing,
+      async () => (taken.shift() ?? 100) * 1024 ** 2,
+    );
+    app.start();
+    await vi.waitFor(() => expect(app.current.restarts).toBe(1), { timeout: 5_000 });
+    expect(stops).toEqual(["it took more than 300 MB of memory"]);
+    expect(app.current.stoppedFor).toBe("memory");
+    expect(app.current.output).toContain(
+      "[Stopped: it took more than 300 MB of memory. Starting again in 0.02 s]",
+    );
+    await vi.waitFor(() => expect(app.current.status).toBe("running"), { timeout: 5_000 });
+    // Under the limit since: it stays up, and still says what its last stop was for.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(app.current).toMatchObject({ status: "running", restarts: 1, stoppedFor: "memory" });
+    await app.stop(2_000);
+  });
+
+  it.runIf(process.platform === "linux")(
+    "counts the memory outside of JavaScript, and forgets the reason at the next stop of another kind",
+    async () => {
+      expect(await memoryOf(process.pid)).toBeGreaterThan(10 * 1024 ** 2);
+      expect(await memoryOf(2 ** 30)).toBeUndefined();
+
+      const marker = join(root, "filled");
+      const app = new DevProcess(
+        {
+          ...node(`
+            const { existsSync, writeFileSync } = require("node:fs");
+            if (existsSync(${JSON.stringify(marker)})) process.exit(3);
+            writeFileSync(${JSON.stringify(marker)}, "");
+            globalThis.kept = Buffer.alloc(400 * 1024 ** 2, 1);
+            setInterval(() => {}, 1000);
+          `),
+          maxMemory: 300 * 1024 ** 2,
+        },
+        { ...timing, first: 300, max: 300 },
+      );
+      app.start();
+      await vi.waitFor(() => expect(app.current.stoppedFor).toBe("memory"), { timeout: 10_000 });
+      await vi.waitFor(() => expect(app.current.restarts).toBe(2), { timeout: 10_000 });
+      expect(app.current.stoppedFor).toBeUndefined();
+      await app.stop(2_000);
+    },
+  );
 
   it("stops for good: no start after its stop", async () => {
     const app = new DevProcess(node("setInterval(() => {}, 1000)"), timing);

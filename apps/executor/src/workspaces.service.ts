@@ -23,7 +23,7 @@ import {
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
 import { DevBackends, DevUnavailable } from "#src/dev-backends";
-import { DevProcess } from "#src/dev-process";
+import { DEV_MEMORY, DevProcess } from "#src/dev-process";
 import { allocatePorts, appId, type DevConfig, devPassword, DevStore } from "#src/dev-store";
 import { type AppEnv, ENV } from "#src/env";
 import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
@@ -1585,6 +1585,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         cwd: join(folder, "apps", app.id),
         env,
         account,
+        maxMemory: DEV_MEMORY,
         // A line in the logs of the tool at each stop, so that one is seen there too and not only
         // in the console's « Journaux » (first pass of the staging test of 2026-12-13). Without
         // what the application wrote: that is the project's data, kept out of these logs.

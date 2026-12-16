@@ -109,7 +109,7 @@ and its Valkey user after the job in progress.
 4. **The database**: a Postgres role and database in the name of the project's user, which reaches only its own and creates
    neither; a Valkey user limited to the keys and channels of its prefix, without the `dangerous` commands.
 5. **The start**: the old applications stop, the new ones start from the other folder (as the user of the project, at low priority,
-   with 512 MB of JavaScript memory), then each must answer `/health` within `DEV_START_TIMEOUT_MS` (2 min): it migrates its
+   with 512 MB of JavaScript memory, and stopped then started again over 1 GB in all), then each must answer `/health` within `DEV_START_TIMEOUT_MS` (2 min): it migrates its
    database first.
 
 - A failed build leaves the last built Dev running.

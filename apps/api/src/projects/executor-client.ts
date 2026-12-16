@@ -198,6 +198,7 @@ interface ExecutorDevApp {
   port: number;
   status: "running" | "restarting" | "stopped";
   restarts: number;
+  stoppedFor?: "memory";
   startedAt: string | null;
   /** The end of what it wrote. */
   output: string;

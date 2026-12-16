@@ -20,6 +20,9 @@ The tool builds the `dev` branch and runs each API with a database of its own. I
 deployed commit, the state of each application and its logs. When a build fails, the previous code
 keeps running.
 
+An API of Dev may take 1 GB of memory at most. Over it, the tool stops the API and starts it again,
+and the page says so. A step that fills the memory three times in a row fails.
+
 Dev holds test data: the test mode can reset it.
 
 ### When a migration blocks Dev

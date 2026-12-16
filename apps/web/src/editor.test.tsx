@@ -2960,6 +2960,29 @@ describe("the migration of the tables", () => {
     await expect.element(popup.getByText(/^Migration de la base commitée : 4f5e6d7/)).toBeVisible();
   });
 
+  it("asks nothing more once a merge or a push brought the migration (Q1)", async () => {
+    resetDrafts();
+    worker.use(
+      ...jobsOf(() => [
+        {
+          ...migration("failed", [step("generate", "failed", "missing_hints: 1 unresolved", 1)]),
+          questions: [
+            {
+              kind: "column",
+              entity: ["public", "flowers", "country"],
+              from: [["public", "flowers", "origin"]],
+            },
+          ],
+          settled: true,
+        },
+      ]),
+    );
+    const screen = await renderApp(editor);
+    const popup = await openBadge(screen, "Base à jour : aucune migration à écrire", MIGRATION);
+    await expect.element(popup.getByText("Base à jour : aucune migration à écrire")).toBeVisible();
+    await expect.element(popup.getByText(/country/)).not.toBeInTheDocument();
+  });
+
   it("says what drizzle-kit could not tell a rename from, and what to do", async () => {
     resetDrafts();
     const output = [

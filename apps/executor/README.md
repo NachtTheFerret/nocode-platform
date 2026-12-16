@@ -79,6 +79,9 @@ its own drizzle-kit, then commits what it wrote on the branch:
 The API starts it when a repository is created from the starter monorepo, because Dev cannot build without its first migration;
 after a commit of the tool that changes the tables, with the columns the tool renamed as answers; and with the answers of the editor to earlier questions.
 
+A migration may also reach a branch with no job, by a merge or a push. `GET jobs` then marks the last one of the branch that
+could not write it (`settled`), by the rule that lets Dev go on, and the editor asks nothing more.
+
 ## Language server
 
 A WebSocket, `/v1/projects/:projectId/lsp?branch=<branch>`, that only the API opens. Each connection starts the language server

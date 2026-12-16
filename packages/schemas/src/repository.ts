@@ -990,6 +990,11 @@ export const jobSchema = z.object({
   hints: z.array(migrationHintSchema).optional(),
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
   questions: z.array(migrationQuestionSchema).optional(),
+  /**
+   * The last migrations job of a branch, which wrote none: its migration came since, by a merge or a
+   * push from elsewhere. What it asked is answered (test of 2026-12-16, Q1).
+   */
+  settled: z.literal(true).optional(),
   /** A migrations job that committed a migration: what its statements may do to the rows there. */
   warnings: z.array(migrationWarningSchema).optional(),
   /**

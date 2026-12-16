@@ -964,6 +964,35 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       }
     });
 
+    // Answered on a branch made from this one, then merged here: the migration came with no job of
+    // this branch, whose editor still asked (test of 2026-12-16, Q1). A push does the same.
+    it("says the migration came since, by a merge or a push, on the job that could not write it (Q1)", async () => {
+      const { id, second } = await stuck();
+      try {
+        const latest = async () =>
+          (
+            await call("get", `/v1/projects/${id}/jobs`)
+              .query({ branch: "dev", kind: "migrations" })
+              .expect(200)
+          ).body.jobs[0];
+        expect(await latest()).toMatchObject({ status: "failed" });
+        // One that was there, changed, brings nothing of what is missing.
+        const edited = await commit(id, "dev", second, {
+          "packages/db/migrations/first/migration.sql": "-- first\n-- a comment\n",
+        });
+        expect(await latest()).not.toHaveProperty("settled");
+
+        await commit(id, "dev", edited, {
+          "packages/db/migrations/second/migration.sql": "-- second\n",
+        });
+        expect(await latest()).toMatchObject({ status: "failed", settled: true });
+        // As for Dev, which goes on.
+        expect((await redeploy(id)).job.status).toBe("passed");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
     // Each update of the platform is one: the jobs went, and Dev took the next commit (M4).
     it("holds it after a restart of the executor too, and shows what was not written (M4)", async () => {
       const { id, second, port } = await stuck();

@@ -53,7 +53,8 @@ that migration could not be written, because the tool needs to know whether a co
 example, the page says so and leads to the question, in the editor. The merge is then refused into
 the branch of a protected environment. Into another branch it stays possible, and the question
 follows the code there. A branch made from this one has the question too: answer it there, or merge
-the branch where you answered it.
+the branch where you answered it. Once the migration is on a branch, however it came, its question
+goes.
 
 A **promotion** is a merge request from the branch of one environment to that of the next. It
 deploys nothing by itself: your hosting does, as it follows the branch.

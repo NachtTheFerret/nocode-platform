@@ -564,11 +564,43 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return job;
   }
 
-  jobs(projectId: string, branch: string | undefined, kind?: Job["kind"]) {
+  async jobs(projectId: string, branch: string | undefined, kind?: Job["kind"]) {
     validProjectId(projectId);
+    const jobs = this.board.list(
+      projectId,
+      branch === undefined ? undefined : branchName(branch),
+      kind,
+    );
+    const seen = new Set<string>();
     return {
-      jobs: this.board.list(projectId, branch === undefined ? undefined : branchName(branch), kind),
+      jobs: await Promise.all(
+        jobs.map(async (job) => {
+          if (job.kind !== "migrations" || seen.has(job.branch)) return job;
+          seen.add(job.branch);
+          return (await this.settledSince(projectId, job)) ? { ...job, settled: true } : job;
+        }),
+      ),
     };
+  }
+
+  /**
+   * Whether the migration a job could not write is on its branch since: a merge or a push brought
+   * it, and no job ran for it. Judged as for Dev, which then holds nothing (`heldBack`): the editor
+   * still asked its question (test of 2026-12-16, Q1).
+   */
+  private async settledSince(projectId: string, { status, commit: failed, branch }: Job) {
+    if (status !== "failed" || failed === null) return false;
+    try {
+      return await this.locks.read(projectId, async () => {
+        const { repository } = await this.repository(projectId);
+        const head = await repository.head(branch);
+        return head !== null && !(await stillUnwritten(repository, failed, head, null));
+      });
+    } catch (error) {
+      // Its question stays: answered again, it does no harm.
+      this.logger.warn(`Migrations of ${projectId} not compared: ${(error as Error).message}`);
+      return false;
+    }
   }
 
   job(projectId: string, id: string) {

@@ -956,7 +956,8 @@ The final mock-up (60 screens) comes before the development.
 
 12. The minimal project (ADR 0025), asked for by the owner on 9 December 2026: the core alone at
     creation, then the pieces (an API, the database, the engine) brought by the first part that
-    needs them, and removed by the user when they are no longer used.
+    needs them, and removed by the user when they are no longer used. Started: the generator makes
+    the core alone and the core with the database; an API without them comes next.
 13. Later:
     - GitHub and GitLab through their API (PRs, webhooks, protected branches), with the history;
     - the opening to users and their accounts;

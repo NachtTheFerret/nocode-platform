@@ -39,15 +39,13 @@ export const readApplicationsAgain = (queryClient: QueryClient, projectId: strin
 
 /**
  * Why an application has no address in an environment whose addresses the tool gives, Dev: there is
- * none to add by hand. Undefined in the others.
+ * none to add by hand. Undefined in the others. Its code may be on no branch yet, or on the default
+ * one alone: not brought to the branch of Dev, or deleted there.
  */
 export function awaitsTheTool(
   environment: Pick<Environment, "deployedByTool" | "name"> | undefined,
-  { type, missingSince }: Pick<ProjectApplicationsItem, "type" | "missingSince">,
+  { type }: Pick<ProjectApplicationsItem, "type">,
 ) {
   if (!environment?.deployedByTool) return undefined;
-  if (type === "web") return i18n.t("common:application.byTool.web");
-  return missingSince === null
-    ? i18n.t("common:application.byTool.next")
-    : i18n.t("common:application.byTool.waiting", { environment: environment.name });
+  return i18n.t(`common:application.byTool.${type}`, { environment: environment.name });
 }

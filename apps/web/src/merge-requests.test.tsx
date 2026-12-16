@@ -707,6 +707,45 @@ describe("a merge request (ADR 0029)", () => {
     expect(sent).toEqual([{ expected: { source: DEV_HEAD, target: null }, author: ADA }]);
   });
 
+  // Merged into production without a word: the editor said it of the same deletion (test of
+  // 2026-12-16, eighth pass).
+  it("names the applications the merge takes away from the target, deleted or moved", async () => {
+    const [application] = project.applications;
+    const { name, slug } = application!;
+    let files: BranchComparison["files"]["items"] = [
+      { path: `apps/${slug}/package.json`, status: "deleted" },
+    ];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison({ files: { total: files.length, items: files } })),
+      ),
+    );
+    const opened = async () => {
+      const screen = await renderApp(PAGE);
+      await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+      return { screen, dialog: screen.getByRole("alertdialog", { name: /^Fusionner dev/ }) };
+    };
+    const said = new RegExp(`La fusion retire apps/${slug}/package\\.json.*l'application ${name}`);
+
+    const first = await opened();
+    await expect.element(first.dialog).toMatchTextContent(said);
+    await first.screen.unmount();
+
+    files = [
+      { path: "apps/elsewhere/package.json", status: "renamed", from: `apps/${slug}/package.json` },
+    ];
+    const second = await opened();
+    await expect.element(second.dialog).toMatchTextContent(said);
+    await second.screen.unmount();
+
+    // Changed only, as a new dependency does: nothing goes.
+    files = [{ path: `apps/${slug}/package.json`, status: "modified" }];
+    const third = await opened();
+    await expect.element(third.dialog).toMatchTextContent(/dans staging/);
+    await expect.element(third.dialog).not.toMatchTextContent(/La fusion retire/);
+  });
+
   it("reads the branches again when one moved, and merges a branch of no environment on a plain yes", async () => {
     let compared = 0;
     let merges = 0;

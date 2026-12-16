@@ -1709,6 +1709,13 @@ function MergeButton({
   const exact = environment === undefined || typed === environment.name;
   const warnings = comparison.migrations.flatMap((migration) => migration.warnings);
   const unread = comparison.migrations.filter((migration) => migration.unread === true);
+  // Known by the package.json of their folder, deleted or moved elsewhere by the source.
+  const gone = new Set(
+    comparison.files.items.flatMap(({ path, status, from }) =>
+      status === "deleted" ? [path] : from === undefined ? [] : [from],
+    ),
+  );
+  const left = project.applications.filter(({ slug }) => gone.has(`apps/${slug}/package.json`));
   const authorMissing = savedAuthor.name.trim() === "" || savedAuthor.email.trim() === "";
 
   const reread = () => {
@@ -1805,6 +1812,20 @@ function MergeButton({
               {t("merge.checksFail", { source: request.source })}
             </p>
           )}
+          {left.map((application) => (
+            <p key={application.id} className="text-sm">
+              <Trans
+                t={t}
+                i18nKey="merge.application"
+                values={{
+                  name: application.name,
+                  path: `apps/${application.slug}/package.json`,
+                  target: request.target,
+                }}
+                components={{ code: <code className="font-mono break-all" /> }}
+              />
+            </p>
+          ))}
           {migrations !== undefined && (
             <FailingMigration check={migrations} target={request.target} />
           )}

@@ -77,6 +77,7 @@
     "commits_many": "{{count, number}} commits entrent dans {{target}}.",
     "commits_other": "{{count, number}} commits entrent dans {{target}}.",
     "checksFail": "Les vérifications de {{source}} échouent sur ce commit : voyez l'onglet Vérifications.",
+    "application": "La fusion retire <code>{{path}}</code>, à quoi l'outil reconnaît l'application {{name}} : il ne la construira plus et ne la déploiera plus depuis <code>{{target}}</code>.",
     "unread": "<code>{{path}}</code> n'a pas pu être lue : ouvrez-la avant de fusionner.",
     "confirm": "{{target}} est la branche de {{environment}}. Pour confirmer, tapez le nom de l'environnement : <b>{{environment}}</b>"
   },

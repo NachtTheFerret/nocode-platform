@@ -974,12 +974,21 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
               .query({ branch: "dev", kind: "migrations" })
               .expect(200)
           ).body.jobs;
+        const deploys = async () =>
+          (await call("get", `/v1/projects/${id}/jobs`).query({ kind: "dev" }).expect(200)).body
+            .jobs;
         const [failed] = await migrations();
+        const { job: held } = await redeploy(id);
 
         await app.close();
         await start();
 
         expect(await migrations()).toEqual([failed]);
+        // The deploy that says it, too: the same, but for when, which is that of the migration
+        // (test of 2026-12-16, N5).
+        const at = failed.endedAt;
+        const said = { ...held, id: expect.any(String), createdAt: at, startedAt: at, endedAt: at };
+        expect(await deploys()).toEqual([said]);
         await vi.waitFor(async () => expect((await answer(port)).version).toBe("v1"), {
           timeout: 10_000,
         });
@@ -993,6 +1002,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         await app.close();
         await start();
         expect(await migrations()).toEqual([]);
+        expect(await deploys()).toEqual([]);
       } finally {
         await call("delete", `/v1/projects/${id}/dev`).expect(204);
       }
@@ -1088,6 +1098,14 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         expect(asked.job).toMatchObject({ status: "passed", commit: second });
         expect(asked.job.held).toBeUndefined();
         expect((await answer(port)).version).toBe("v2");
+
+        // It runs the code whose migration is missing: a restart has nothing to hold (N5).
+        await app.close();
+        await start();
+        const { body: jobs } = await call("get", `/v1/projects/${id}/jobs`)
+          .query({ kind: "dev" })
+          .expect(200);
+        expect(jobs.jobs).toEqual([]);
 
         await commit(id, "dev", second, { "README.md": "# Essai\n" });
         expect((await redeploy(id)).job.status).toBe("passed");

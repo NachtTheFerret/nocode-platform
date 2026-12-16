@@ -27,7 +27,7 @@ import { DevProcess } from "#src/dev-process";
 import { allocatePorts, appId, type DevConfig, devPassword, DevStore } from "#src/dev-store";
 import { type AppEnv, ENV } from "#src/env";
 import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
-import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
+import { holdDeploy, type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
 import { CLOSE, LanguageServerRefusal, SESSIONS_PER_PROJECT } from "#src/language-server";
 import { Locks } from "#src/locks";
 import {
@@ -325,6 +325,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     }
     const devs = await this.devStore.list(this.unreadableDev);
     for (const { projectId, config } of devs) {
+      await this.recallHeld(projectId, config);
       void this.locks.run(`${projectId}#work`, () => this.bootDev(projectId, config));
     }
   }
@@ -1253,6 +1254,24 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
+   * Says again after a restart that Dev is held, as the deploy that said it is forgotten: the
+   * dashboard only told of a commit to deploy, beside a button that deploys it without its
+   * migration (test of 2026-12-16, N5). Since when the migration could not be written.
+   */
+  private async recallHeld(projectId: string, config: DevConfig) {
+    try {
+      const head = await this.heldBack(projectId, config);
+      if (head === undefined) return;
+      const [latest] = this.board.list(projectId, config.branch, "migrations");
+      const at = latest?.endedAt ?? undefined;
+      const job = newJob(config.branch, "dev");
+      this.board.add(projectId, holdDeploy({ ...job, createdAt: at ?? job.createdAt }, head, at));
+    } catch (error) {
+      this.logger.warn(`What holds Dev of ${projectId} not read: ${(error as Error).message}`);
+    }
+  }
+
+  /**
    * Whether merging a branch would bring tables without their migration (test of 2026-12-16, N1):
    * the replay of those it brings says nothing of one that is not there. `writing`: a job is still
    * to write it. `failed`: the last one could not, as for Dev (`heldBack`), and the target does not
@@ -1308,12 +1327,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       this.logger.warn(`Migrations of ${projectId} not read: ${(error as Error).message}`);
     }
     if (held !== undefined) {
-      for (const step of job.steps) step.status = "skipped";
-      job.commit = held;
-      job.held = "migration";
-      job.startedAt = new Date().toISOString();
-      job.endedAt = job.startedAt;
-      job.status = "failed";
+      holdDeploy(job, held);
       return;
     }
     const slot = built.slot === "a" ? "b" : "a";

@@ -33,7 +33,8 @@ Dev holds test data: the test mode can reset it.
 A migration that another environment may have applied is never removed.
 
 While a migration is missing, Dev keeps the previous code: the new code would look for tables or
-columns that its database does not have.
+columns that its database does not have. The dashboard of Dev says so, and **Deploy anyway** runs the
+new code all the same.
 
 ## Staging and Production
 

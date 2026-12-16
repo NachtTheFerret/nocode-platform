@@ -1012,6 +1012,12 @@ export const devStateSchema = z.object({
   applications: z.array(devApplicationSchema),
 });
 
+/**
+ * Dev deployed again by hand. `anyway`: even though the migration of its branch could not be
+ * written, for who was told so. Without it, the answer is a deploy `held`, which tells it.
+ */
+export const deployDevSchema = z.object({ anyway: z.boolean().default(false) }).prefault({});
+
 /** The latest jobs, the latest first: kept by the executor until it restarts. */
 export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 

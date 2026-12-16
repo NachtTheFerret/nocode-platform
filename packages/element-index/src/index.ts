@@ -147,6 +147,13 @@ export {
   readsImports,
 } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";
+export {
+  keyBefore,
+  keyChanges,
+  readElsewhere,
+  readerChange,
+  type TextSpan,
+} from "./renamed-readers";
 export { inputOf, turnFields, turnProblems } from "./one-at-a-time";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";
 export { UNIQUE_TYPES } from "./schema-fields";

@@ -106,6 +106,37 @@ describe("the files the language server reads as the console has them", () => {
     expect(since()).toEqual(["close paid.event.ts"]);
   });
 
+  it("gives a trial its texts, then each file what it had, with what was typed or saved since", () => {
+    const { files, since } = opened();
+    files.start();
+    files.setDrafts("h1", [draft(EVENT, "one")]);
+    const shown = files.show(PAY, "typescript", "pay");
+    const listener = vi.fn<() => void>();
+    files.onDrafts(listener);
+    since();
+
+    const trial = files.trial();
+    trial.write(PAY, "typescript", "pay tried");
+    trial.write(EVENT, "typescript", "one tried");
+    trial.write("file:///projet/src/read.ts", "typescript", "read");
+    expect(since()).toEqual([
+      "change pay.ts v2: pay tried",
+      "change paid.event.ts v2: one tried",
+      "open read.ts v1: read",
+    ]);
+    shown.change("pay typed");
+    files.setDrafts("h1", [draft(EVENT, "two")]);
+    expect(since()).toEqual([]);
+
+    trial.end();
+    expect(since()).toEqual([
+      "change pay.ts v3: pay typed",
+      "change paid.event.ts v3: two",
+      "close read.ts",
+    ]);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
   it("says when the server was told something of the drafts, and only then", () => {
     const { files } = opened();
     files.start();

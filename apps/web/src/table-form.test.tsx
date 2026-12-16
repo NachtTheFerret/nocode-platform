@@ -30,6 +30,7 @@ const CLIENTS = "packages/db/src/tables/clients.table.ts";
 const HEURES = "packages/db/src/tables/heures.table.ts";
 /** Code that reads a column of chantiers. */
 const REPORT = "apps/api/src/chantiers/report.ts";
+const OPENING = "apps/api/src/chantiers/opening.ts";
 
 const files: Record<string, string> = {
   [CHANTIERS]: `import { sql } from "drizzle-orm";
@@ -78,6 +79,12 @@ export const heuresTable = snakeCase.table(
   [REPORT]: `import { chantiersTable } from "@repo/db";
 
 export const label = (chantier: typeof chantiersTable.$inferSelect) => chantier.nom;
+`,
+  [OPENING]: `import { chantiersTable, db } from "@repo/db";
+
+export const open = (nom: string) => db.insert(chantiersTable).values({ urgent: true, nom });
+export const take = ({ nom }: typeof chantiersTable.$inferSelect) => nom;
+export const copy = (lignes: { nom: string }[]) => db.insert(chantiersTable).values(lignes);
 `,
 };
 
@@ -144,6 +151,10 @@ const textOf = (path: string) => opened.get(path) ?? drafts.get(path) ?? files[p
 const uriOf = (path: string) => `${ROOT}${path}`;
 /** TypeScript still starting: it does not answer `initialize`. */
 let starting = false;
+/** What the search of the branch was asked, the files it finds, and whether it stopped early. */
+const searched: unknown[] = [];
+let readers: string[] = [];
+let cut = false;
 /** The positions TypeScript was asked to rename at. */
 const asked: Position[] = [];
 
@@ -184,23 +195,56 @@ const server = lsp.addEventListener("connection", ({ client }) => {
           word?.word === "nom"
             ? {
                 changes: Object.fromEntries(
-                  [CHANTIERS, REPORT].map((file) => [
-                    uriOf(file),
-                    occurrences(textOf(file), "nom").map((range) => ({
-                      range,
-                      newText: params.newName,
-                    })),
-                  ]),
+                  // As the real one: in the files open, and what it links to the column only.
+                  [CHANTIERS, REPORT]
+                    .filter((file) => opened.has(file))
+                    .map((file) => [
+                      uriOf(file),
+                      occurrences(textOf(file), "nom").map((range) => ({
+                        range,
+                        newText: params.newName,
+                      })),
+                    ]),
                 ),
               }
             : null,
         );
+        break;
+      case "textDocument/diagnostic":
+        answer({ kind: "full", items: refusedIn(path) });
         break;
       default:
         if (message.id !== undefined) answer(null);
     }
   });
 });
+
+/** What TypeScript refuses in OPENING once `nom` is gone from chantiers, as it says it. */
+function refusedIn(path: string) {
+  if (path !== OPENING || !opened.has(OPENING) || / nom: text/.test(textOf(CHANTIERS))) return [];
+  const lines = textOf(path).split("\n");
+  const refuse = (line: number, word: string, code: number) => {
+    const character = lines[line]!.lastIndexOf(word);
+    return {
+      range: { start: { line, character }, end: { line, character: character + word.length } },
+      severity: 1,
+      code,
+    };
+  };
+  return [
+    // A call with several forms, said at its first key.
+    ...(lines[2]!.includes("true, nom }") ? [refuse(2, "urgent", 2769)] : []),
+    ...(lines[3]!.includes("({ nom }") ? [refuse(3, "nom }", 2339)] : []).map((refused) => ({
+      ...refused,
+      range: {
+        ...refused.range,
+        end: { line: 3, character: refused.range.start.character + "nom".length },
+      },
+    })),
+    // Lines of another type: nothing here names the column.
+    refuse(4, "lignes", 2769),
+  ];
+}
 
 /** The drafts the fake API keeps, and the texts the formatter was given after each edit. */
 const drafts = new Map<string, string>();
@@ -229,6 +273,9 @@ beforeEach(() => {
   held = undefined;
   formatRequests = 0;
   asked.length = 0;
+  searched.length = 0;
+  readers = [CHANTIERS, REPORT, "docs/chantiers.md"];
+  cut = false;
   starting = false;
 });
 
@@ -272,6 +319,18 @@ const worker = mockApi(
     return HttpResponse.json({ content: body.content });
   }),
   http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.post("*/projects/:projectId/repository/search", async ({ request }) => {
+    searched.push(await request.json());
+    return HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      files: readers.map((path) => ({ path, draft: drafts.has(path), lines: [] })),
+      total: readers.length,
+      truncated: cut,
+      partial: false,
+      timedOut: false,
+    });
+  }),
   http.get("*/projects/:projectId/repository/tree", ({ request }) =>
     HttpResponse.json({
       branch: "main",
@@ -459,6 +518,59 @@ describe("the form of a table", () => {
     await expect
       .element(columns.getByRole("textbox", { name: "Nom de la colonne intitule" }), SOON)
       .toBeVisible();
+  });
+
+  /** The form of chantiers, opened once TypeScript is ready, and its column `nom` renamed. */
+  const renameNom = async () => {
+    setPreferences({ tableView: "code" });
+    const screen = await renderApp(editor, { keepPreferences: true });
+    await expect.element(screen.getByText("TypeScript prêt"), SOON).toBeVisible();
+    await screen
+      .getByRole("group", { name: "Vue de la table" })
+      .getByRole("button", { name: "Formulaire" })
+      .click();
+    await screen.getByRole("textbox", { name: "Nom de la colonne nom" }).fill("intitule");
+    await userEvent.keyboard("{Enter}");
+    return screen;
+  };
+
+  it("renames what TypeScript refuses after it too, and says what is left to write by hand (L3)", async () => {
+    readers = [CHANTIERS, REPORT, OPENING];
+    // Its draft is what is renamed, not the file of the branch.
+    drafts.set(OPENING, `${files[OPENING]}// draft\n`);
+    const screen = await renameNom();
+
+    await expect
+      .element(
+        screen.getByText(
+          "nom devient intitule : 4 occurrences dans 3 fichiers. Il reste 1 endroit à corriger à la main, où TypeScript refuse ce qui lisait nom : apps/api/src/chantiers/opening.ts:5.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    expect(searched).toEqual([
+      { branch: "main", query: "nom", caseSensitive: true, wholeWord: true, regex: false },
+    ]);
+    const written = drafts.get(OPENING)!;
+    expect(written).toContain("values({ urgent: true, intitule: nom });");
+    expect(written).toContain("({ intitule: nom }: typeof chantiersTable.$inferSelect) => nom;");
+    expect(written).toContain("values(lignes);");
+    expect(written).toContain("// draft");
+    await expect.poll(() => drafts.get(CHANTIERS), SOON).toContain("  intitule: text().notNull(),");
+  });
+
+  it("says that files may still read the name when the search did not read them all (L3)", async () => {
+    cut = true;
+    const screen = await renameNom();
+    await expect
+      .element(
+        screen.getByText(
+          "nom devient intitule : 2 occurrences dans 2 fichiers. Tous les fichiers n'ont pas été relus : d'autres lisent peut-être encore nom.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    await expect.poll(() => drafts.get(CHANTIERS), SOON).toContain("  intitule: text().notNull(),");
   });
 
   it("says why a column is not renamed while TypeScript starts, and puts its name back", async () => {

@@ -498,7 +498,7 @@ export function FileExplorer({
    * Deletes a file, by its path, with what its deletion takes out of the files that listed it:
    * settles once it is deleted, or is refused.
    */
-  onDeleteFile?: (path: string, plan: DeletionPlan) => Promise<void>;
+  onDeleteFile?: (files: string[], plan: DeletionPlan) => Promise<void>;
   /**
    * Moves a file, from its path to another: settles once it is moved, with the imports it named
    * again, or is refused.
@@ -659,18 +659,20 @@ export function FileExplorer({
   // package of the database, it had no place there (test of 2026-12-13, J41). A table goes in
   // that package from anywhere.
   const inSource = sourceOf(menuFolder) !== undefined;
-  // A file to delete, once « Supprimer » asked, with its draft as it was then: kept while its
-  // dialog closes, when the draft deleted or given up would change what the dialog says.
+  // What to delete, once « Supprimer » asked, with the drafts as they were then: kept while its
+  // dialog closes, when those deleted or given up would change what the dialog says.
   const [deleting, setDeleting] = useState<{
     path: string;
-    kind: DraftMark["kind"] | undefined;
+    folder: boolean;
+    drafts: ReadonlyMap<string, DraftMark>;
     open: boolean;
   }>();
-  // What the menu can delete: a file, not one a tool writes, nor one deleted already.
+  // What the menu can delete: a folder, or a file, not one a tool writes, nor one deleted already.
   const deletable =
-    menuOn?.type === "file" &&
-    readOnlyReason(menuOn.path) === undefined &&
-    marks.get(menuOn.path)?.kind !== "deleted";
+    menuOn?.type === "folder" ||
+    (menuOn?.type === "file" &&
+      readOnlyReason(menuOn.path) === undefined &&
+      marks.get(menuOn.path)?.kind !== "deleted");
   // The folder the menu opened on, read when it is not open yet: as one, the same request. A
   // closed folder that had its module was offered « En faire un module… » (test of 2026-12-13,
   // J27); a folder only drafts make is not on the branch (404), its drafts are all it holds.
@@ -1191,7 +1193,8 @@ export function FileExplorer({
                   opened.current = "dialog";
                   setDeleting({
                     path: menuOn.path,
-                    kind: marks.get(menuOn.path)?.kind,
+                    folder: menuOn.type === "folder",
+                    drafts: marks,
                     open: true,
                   });
                 }}
@@ -1206,8 +1209,9 @@ export function FileExplorer({
           environments={environments}
           applications={applications}
           path={deleting.path}
+          folder={deleting.folder}
           branch={branch}
-          kind={deleting.kind}
+          drafts={deleting.drafts}
           open={deleting.open}
           onOpenChange={(open) => setDeleting({ ...deleting, open })}
           onDelete={onDeleteFile}

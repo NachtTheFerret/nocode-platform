@@ -142,6 +142,7 @@ export {
 export {
   type FileMove,
   importPattern,
+  importPatterns,
   importsAfterMove,
   importTargets,
   namesFile,

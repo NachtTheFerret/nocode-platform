@@ -173,6 +173,10 @@
     "unrecognised": "Not recognised: {{reason}}",
     "delete": "Delete…",
     "deleteNamed": "Delete application {{name}}…",
+    "remove": "Remove…",
+    "removeNamed": "Remove application {{name}} from the code…",
+    "removing": "The deletion of its folder is waiting in the changes of {{branch}}.",
+    "openChanges": "Open the editor to commit it",
     "forgets": {
       "read": "what the tool read from it (workflows, events)",
       "addresses_one": "its address in {{names}}",

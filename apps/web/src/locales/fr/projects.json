@@ -179,6 +179,10 @@
     "unrecognised": "Pas reconnue : {{reason}}",
     "delete": "Supprimer…",
     "deleteNamed": "Supprimer l'application {{name}}…",
+    "remove": "Retirer…",
+    "removeNamed": "Retirer l'application {{name}} du code…",
+    "removing": "La suppression de son dossier attend dans les changements de {{branch}}.",
+    "openChanges": "Ouvrir l'éditeur pour la commiter",
     "forgets": {
       "read": "ce que l'outil a lu d'elle (workflows, événements)",
       "addresses_one": "son adresse dans {{names}}",

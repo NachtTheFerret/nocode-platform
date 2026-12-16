@@ -601,6 +601,113 @@ describe("the settings of a project", () => {
     expect(screen.router.state.location.hash).toBe("");
   });
 
+  // Nothing said that its folder had to go first, nor how (test of 2026-12-15, L15).
+  it("removes an application by its folder, as drafts of the branch of Dev, then says they wait (L15)", async () => {
+    const HEAD = "4e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f";
+    const site = ["apps/site/package.json", "apps/site/src/main.tsx"];
+    let deleted: string[] = [];
+    const sent: unknown[] = [];
+    const draftOf = (path: string) => ({
+      path,
+      kind: "deleted",
+      base: HEAD,
+      baseSha: "a".repeat(40),
+      updatedAt: "2026-12-16T09:00:00.000Z",
+      stale: false,
+      conflicted: false,
+      savedBy: null,
+    });
+    worker.use(
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: "dev",
+        problem: null,
+        changed: false,
+        applications: boutique.applications,
+        unrecognised: [],
+      }),
+      http.get("*/projects/:projectId/repository/drafts", ({ request }) =>
+        HttpResponse.json({
+          branch: new URL(request.url).searchParams.get("branch"),
+          head: HEAD,
+          drafts: deleted.map(draftOf),
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/files", ({ request }) =>
+        HttpResponse.json({
+          branch: new URL(request.url).searchParams.get("branch"),
+          paths: ["README.md", ...site],
+          truncated: false,
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+      ),
+      http.get("*/projects/:projectId/repository/file", ({ request }) =>
+        HttpResponse.json({
+          branch: "dev",
+          path: new URL(request.url).searchParams.get("path"),
+          sha: "a".repeat(40),
+          commit: HEAD,
+          size: 12,
+          encoding: "utf-8",
+          content: "export {};\n",
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/index", () =>
+        HttpResponse.json({
+          branch: "dev",
+          head: HEAD,
+          truncated: false,
+          elements: [],
+          problems: [],
+        }),
+      ),
+      http.post("*/projects/:projectId/repository/search", () =>
+        HttpResponse.json({ files: [], truncated: false, partial: false, timedOut: false }),
+      ),
+      http.post("*/projects/:projectId/repository/drafts/delete", async ({ request }) => {
+        const body = (await request.json()) as { path: string; deletes: string[] };
+        sent.push(body);
+        deleted = [body.path, ...body.deletes];
+        return HttpResponse.json({
+          file: null,
+          rewritten: [],
+          deleted: body.deletes.map((path) => ({ path, draft: null })),
+        });
+      }),
+    );
+    const screen = await renderApp(settings);
+    const row = rowOf(screen, "site");
+    await row.getByRole("button", { name: "Retirer l'application Site du code…" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer le dossier site ?" });
+    await expect
+      .element(dialog.getByText(/^Ses 2 fichiers seront supprimés de dev au prochain commit/))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByText(/^L'application Site part avec lui/))
+      .toMatchTextContent(/Ses adresses et ses clés restent dans les réglages/);
+    expect(sent).toEqual([]);
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+
+    await expect
+      .element(row.getByText(/^La suppression de son dossier attend dans les changements de dev/))
+      .toBeVisible();
+    await expect
+      .element(row.getByRole("link", { name: "Ouvrir l'éditeur pour la commiter" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=dev");
+    expect(row.getByRole("button", { name: /^Retirer/ }).query()).toBeNull();
+    expect(sent).toEqual([{ branch: "dev", path: site[0], deletes: [site[1]], rewrites: [] }]);
+    // The other one stays as it was.
+    await expect
+      .element(
+        rowOf(screen, "api").getByRole("button", {
+          name: "Retirer l'application API principale du code…",
+        }),
+      )
+      .toBeEnabled();
+  });
+
   it("reads the applications in the folders apps/*, and says those that are not, and why", async () => {
     const gone = "2026-12-07T10:00:00.000Z";
     const shipping = {

@@ -1,7 +1,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { page as browser, userEvent } from "vitest/browser";
+import { type Locator, page as browser, userEvent } from "vitest/browser";
 
 import {
   getDeleteApplicationMockHandler,
@@ -65,6 +65,22 @@ const repositoryTab = `${settings}?tab=repository`;
 /** The row of the application of a folder apps/*, in the table of the applications. */
 const rowOf = (screen: Awaited<ReturnType<typeof renderApp>>, folder: string) =>
   screen.getByRole("row").filter({ hasText: `apps/${folder}` });
+
+/**
+ * Drags the main API by its handle onto `target`, on a page that keeps still between the press and
+ * the first move: the browser looks then for what to drag where the button was pressed, and drags
+ * nothing if the handle is no longer there. So the folders apps/* are read first, as what the page
+ * says of them moves the table down, and `target` is in sight, or Playwright scrolls to it once the
+ * button is down.
+ */
+async function dragMainApi(screen: Awaited<ReturnType<typeof renderApp>>, target: Locator) {
+  await expect.element(screen.getByText(/^Ce projet n'a pas encore de dépôt/)).toBeVisible();
+  target.element().scrollIntoView({ block: "center", behavior: "instant" });
+  await userEvent.dragAndDrop(
+    screen.getByRole("button", { name: "Déplacer API principale" }),
+    target,
+  );
+}
 
 /** Boutique, its site filed in `group`. */
 const withSiteIn = (group: string): Project => ({
@@ -423,10 +439,7 @@ describe("the settings of a project", () => {
     const vitrine = screen.getByRole("rowgroup", { name: "Groupe Vitrine" });
     await expect.element(vitrine).toBeVisible();
 
-    await userEvent.dragAndDrop(
-      screen.getByRole("button", { name: "Déplacer API principale" }),
-      vitrine,
-    );
+    await dragMainApi(screen, vitrine);
 
     await expect
       .element(vitrine.getByRole("textbox", { name: "Nom de l'application du dossier apps/api" }))
@@ -480,10 +493,7 @@ describe("the settings of a project", () => {
     // A group no application is in is only a name on the page: nothing to send yet.
     expect(sent).toEqual([]);
 
-    await userEvent.dragAndDrop(
-      screen.getByRole("button", { name: "Déplacer API principale" }),
-      logistique,
-    );
+    await dragMainApi(screen, logistique);
 
     await expect
       .element(
@@ -533,10 +543,7 @@ describe("the settings of a project", () => {
     const vitrine = screen.getByRole("rowgroup", { name: "Groupe Vitrine" });
     await expect.element(vitrine).toBeVisible();
 
-    await userEvent.dragAndDrop(
-      screen.getByRole("button", { name: "Déplacer API principale" }),
-      vitrine,
-    );
+    await dragMainApi(screen, vitrine);
 
     await expect
       .element(

@@ -39,9 +39,15 @@ export function issuesClosedBy(text: string, repository: string) {
   return issues;
 }
 
-/** What an event asks: the status to set, on which issues, and whether to close them. */
+/**
+ * What an event asks: the status to set, on which issues, and whether to close them. With no
+ * status, the issues are only added to the project, where its own default applies.
+ */
 export type Plan =
-  | { kind: "issues"; issues: number[]; status: Status }
+  | { kind: "issues"; issues: number[]; status?: Status }
+  // When this workflow changes on dev: every open issue goes into the project, so that the issues
+  // made before it are there too.
+  | { kind: "all" }
   // A promotion brings every pull request merged in `dev` since the last one: its issues are
   // read from the commits of the promotion.
   | { kind: "promotion"; pullRequest: number; status: Status; close: boolean };
@@ -65,6 +71,15 @@ export function plan(event: string, payload: unknown, repository: string): Plan 
     return issue === undefined
       ? undefined
       : { kind: "issues", issues: [issue], status: STATUS.inProgress };
+  }
+  if (event === "issues") {
+    const { action, issue } = payload as { action: string; issue: { number: number } };
+    return ["opened", "reopened", "transferred"].includes(action)
+      ? { kind: "issues", issues: [issue.number] }
+      : undefined;
+  }
+  if (event === "push") {
+    return (payload as { ref: string }).ref === "refs/heads/dev" ? { kind: "all" } : undefined;
   }
   if (event !== "pull_request") return undefined;
   const { action, pull_request: pr } = payload as PullRequestEvent;
@@ -245,9 +260,9 @@ async function readIssue(context: Context, number: number) {
   return data.repository.issue;
 }
 
-async function setStatus(context: Context, issue: Issue, status: Status) {
-  const option = context.project.options.get(status);
-  if (!option) throw new Error(`The Status field has no option "${status}"`);
+async function setStatus(context: Context, issue: Issue, status?: Status) {
+  const option = status && context.project.options.get(status);
+  if (status && !option) throw new Error(`The Status field has no option "${status}"`);
   // Adding an issue that is already in the project returns its item.
   const added = await graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
     context.projectToken,
@@ -262,6 +277,7 @@ async function setStatus(context: Context, issue: Issue, status: Status) {
     `,
     { project: context.project.id, content: issue.id },
   );
+  if (!option) return;
   await graphql(
     context.projectToken,
     `
@@ -332,6 +348,21 @@ async function main() {
     projectToken: env.PROJECT_TOKEN!,
     project: await loadProject(env.PROJECT_TOKEN, owner!, number),
   };
+  if (todo.kind === "all") {
+    for (let page = 1; ; page++) {
+      const found = await rest<{ number: number; pull_request?: unknown }[]>(
+        context.token,
+        `repos/${repository}/issues?state=open&per_page=100&page=${page}`,
+      );
+      for (const { number, pull_request } of found) {
+        if (pull_request) continue;
+        const issue = await readIssue(context, number);
+        if (issue) await setStatus(context, issue);
+        console.log(`#${number}: in the project`);
+      }
+      if (found.length < 100) return;
+    }
+  }
   const issues =
     todo.kind === "issues" ? todo.issues : await issuesOfPromotion(context, todo.pullRequest);
   const close = todo.kind === "promotion" && todo.close;
@@ -343,7 +374,7 @@ async function main() {
       const issue = await readIssue(context, number);
       if (issue) await setStatus(context, issue, todo.status);
     }
-    console.log(`#${number}: ${todo.status}`);
+    console.log(`#${number}: ${todo.status ?? "in the project"}`);
   }
 }
 

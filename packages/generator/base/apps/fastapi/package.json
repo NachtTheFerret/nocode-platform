@@ -1,0 +1,13 @@
+{
+  "name": "{{APP_NAME}}",
+  "private": true,
+  "scripts": {
+    "build": "uv sync",
+    "dev": "uv run python -m app --reload",
+    "lint": "uv run ruff check",
+    "test": "uv run pytest"
+  },
+  "nocode": {
+    "kind": "fastapi"
+  }
+}

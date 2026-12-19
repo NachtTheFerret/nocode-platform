@@ -4,11 +4,12 @@ name: Project status
 # main (scripts/project-status.ts). The token of the workflow cannot write in a project of the
 # organization: PROJECT_TOKEN is a fine-grained token of neithly-com with Projects in read and
 # write. The project is the open one named Roadmap, or the one the variable ROADMAP_PROJECT_NUMBER
-# names. Without the secret, the job moves nothing.
+# names. A new issue gets the status of its type, and its Area and Priority follow its labels.
+# Without the secret, the job moves nothing.
 on:
   create:
   issues:
-    types: [opened, reopened, transferred]
+    types: [opened, reopened, transferred, labeled, unlabeled]
   # Once the workflow changes on dev, every open issue goes into the project.
   push:
     branches: [dev]

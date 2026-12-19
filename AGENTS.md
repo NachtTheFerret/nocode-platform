@@ -48,8 +48,8 @@ environments and runs (`apps/api/src/projects`).
   (usage in its README). The platform holds no app of a user: what the generator writes is
   checked in a monorepo apart (`pnpm --filter @repo/generator check-project`, minutes long).
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
-- `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
-  merges).
+- `scripts/` the bootstrap, `pnpm features` (`scripts/features/`: manifest, rendering, merges)
+  and the statuses of the Roadmap project (`project-status.ts`).
 
 <!-- feature:queue -->
 
@@ -218,8 +218,11 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   few lines.
 - One task, one pull request. A task that grows past about 400 changed lines, tests and
   generated files aside, is split, and the split is said in the issue.
-- Labels: one type (`epic`, `feature`, `task`, `bug`) and one area (`area:web`, `area:api`,
-  `area:executor`, `area:generator`, `area:docs`, …).
+- The kind is the issue type (Epic, Feature, Task, Bug), and a feature or task is a sub-issue of
+  its parent. Labels say one area (`area:web`, `area:api`, `area:executor`, `area:generator`,
+  `area:docs`, …) and a priority (`priority:high|medium|low`), as `.github/labels.json` lists them.
+- The Roadmap project moves an issue by itself, from the name of its branch and the `Closes #n`
+  of its pull request (`.github/workflows/project-status.yml`): never set a status by hand.
 - Never close an issue, merge, or change a priority yourself: the owner does.
 
 ## Library specifics

@@ -1,0 +1,46 @@
+{
+  "labels": [
+    { "name": "area:api", "color": "c5def5", "description": "The NestJS API (apps/api)" },
+    { "name": "area:web", "color": "c5def5", "description": "The console (apps/web)" },
+    {
+      "name": "area:executor",
+      "color": "c5def5",
+      "description": "The execution server (apps/executor)"
+    },
+    {
+      "name": "area:supervisor",
+      "color": "c5def5",
+      "description": "The single image and its supervisor"
+    },
+    {
+      "name": "area:generator",
+      "color": "c5def5",
+      "description": "What turns a definition into a monorepo"
+    },
+    {
+      "name": "area:definition",
+      "color": "c5def5",
+      "description": "The format of a no-code definition"
+    },
+    { "name": "area:workflow", "color": "c5def5", "description": "The durable workflow engine" },
+    { "name": "area:docs", "color": "c5def5", "description": "Documentation" },
+    { "name": "area:ci", "color": "c5def5", "description": "CI, workflows and repository tooling" },
+    { "name": "priority:high", "color": "b60205", "description": "Before the rest" },
+    { "name": "priority:medium", "color": "fbca04", "description": "Planned, not urgent" },
+    { "name": "priority:low", "color": "0e8a16", "description": "When there is time" },
+    { "name": "good first issue", "color": "7057ff", "description": "Good for newcomers" },
+    { "name": "help wanted", "color": "008672", "description": "Extra attention is needed" },
+    { "name": "question", "color": "d876e3", "description": "Further information is requested" },
+    {
+      "name": "accessibility",
+      "color": "f143ab",
+      "description": "Barrier affecting people with disabilities"
+    },
+    {
+      "name": "documentation",
+      "color": "0075ca",
+      "description": "Improvements or additions to documentation"
+    }
+  ],
+  "remove": ["bug", "enhancement", "duplicate", "invalid", "wontfix"]
+}

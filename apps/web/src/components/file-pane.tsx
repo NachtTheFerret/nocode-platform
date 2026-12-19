@@ -12,6 +12,7 @@ import {
   kindOfPath,
   namesAt,
   type OutlineNode,
+  type ScopeName,
   tableOf,
   tableReferenceOf,
   toolNames,
@@ -874,11 +875,22 @@ export function FilePane({
       }),
     );
     const tools = toolNames(outline.text);
+    // An event, a table or a function the file imports has no type written: the selector said
+    // nothing of it (TB-10, #462). It says what it is.
+    const kinds = new Map(
+      elements.flatMap((element) =>
+        element.declaredAs === undefined ? [] : [[element.declaredAs, element.kind] as const],
+      ),
+    );
+    const typed = (name: ScopeName): ScopeName => {
+      const kind = name.origin === "module" && !name.type ? kinds.get(name.name) : undefined;
+      return kind ? { ...name, type: t(`file.elementOf.${kind}`) } : name;
+    };
     return {
       namesAt: (offset, call) =>
         namesAt(outline.text, offset, call)
           .filter((name) => name.origin !== "module" || !tools.has(name.name))
-          .map((name) => (name.whole ? { ...name, fieldTypes } : name)),
+          .map((name) => (name.whole ? { ...name, fieldTypes } : typed(name))),
       inputFields: started ? started.fields : input.map((field) => field.name),
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],

@@ -4,6 +4,9 @@
  * when its pull request to `dev` opens, On dev, On staging and Released as it is merged and
  * promoted. A Released issue is closed, and so is a parent whose sub-issues are all closed.
  *
+ * A new issue gets a status by its type (`defaultStatus`) until its work starts, and its Area and
+ * Priority fields follow its labels.
+ *
  * GitHub links an issue to a pull request, and closes it, only when the pull request targets the
  * default branch, `main`: a pull request to `dev` links nothing. So the issues are read from the
  * name of the branch and from the closing keywords of the description, as GitHub would.
@@ -11,6 +14,9 @@
 import { readFileSync } from "node:fs";
 
 export const STATUS = {
+  idea: "Idea",
+  planned: "Planned",
+  ready: "Ready",
   inProgress: "In progress",
   inReview: "In review",
   onDev: "On dev",
@@ -18,6 +24,26 @@ export const STATUS = {
   released: "Released",
 } as const;
 export type Status = (typeof STATUS)[keyof typeof STATUS];
+
+/**
+ * Where a new issue starts: a bug or a task is clear enough to be picked up, a feature or an epic
+ * still has to be planned, and an issue with no type is an idea to discuss.
+ */
+export function defaultStatus(type: string | null | undefined): Status {
+  if (type === "Bug" || type === "Task") return STATUS.ready;
+  if (type === "Feature" || type === "Epic") return STATUS.planned;
+  return STATUS.idea;
+}
+
+/**
+ * The Area and Priority fields that the labels of an issue give (`area:web` → `web`). A project
+ * field holds one value: the first area label wins.
+ */
+export function fieldsOfLabels(labels: string[]) {
+  const value = (prefix: string) =>
+    labels.find((label) => label.startsWith(prefix))?.slice(prefix.length);
+  return { Area: value("area:"), Priority: value("priority:") };
+}
 
 /** The issue a branch is for: `<type>/<issue>-<topic>`, the type of a Conventional Commit. */
 export function issueOfBranch(branch: string) {
@@ -45,8 +71,10 @@ export function issuesClosedBy(text: string, repository: string) {
  */
 export type Plan =
   | { kind: "issues"; issues: number[]; status?: Status }
-  // When this workflow changes on dev: every open issue goes into the project, so that the issues
-  // made before it are there too.
+  // A new or relabelled issue: into the project, a status if it has none, its fields from labels.
+  | { kind: "triage"; issue: number }
+  // When this workflow changes on dev: every open issue is triaged, so that the issues made
+  // before it are there too.
   | { kind: "all" }
   // A promotion brings every pull request merged in `dev` since the last one: its issues are
   // read from the commits of the promotion.
@@ -74,8 +102,8 @@ export function plan(event: string, payload: unknown, repository: string): Plan 
   }
   if (event === "issues") {
     const { action, issue } = payload as { action: string; issue: { number: number } };
-    return ["opened", "reopened", "transferred"].includes(action)
-      ? { kind: "issues", issues: [issue.number] }
+    return ["opened", "reopened", "transferred", "labeled", "unlabeled"].includes(action)
+      ? { kind: "triage", issue: issue.number }
       : undefined;
   }
   if (event === "push") {
@@ -132,11 +160,13 @@ async function rest<T>(token: string, path: string, init: RequestInit = {}) {
   return (await response.json()) as T;
 }
 
+type Field = { id: string; options: Map<string, string> };
+
 type Context = {
   repository: string;
   token: string;
   projectToken: string;
-  project: { id: string; field: string; options: Map<string, string> };
+  project: { id: string; field: string; options: Map<string, string>; fields: Map<string, Field> };
 };
 
 /** The number of the open project of the organization named Roadmap, whatever its case. */
@@ -173,6 +203,9 @@ async function loadProject(token: string, owner: string, number: number) {
       projectV2: {
         id: string;
         field: { id: string; options: { id: string; name: string }[] } | null;
+        fields: {
+          nodes: { id?: string; name?: string; options?: { id: string; name: string }[] }[];
+        };
       } | null;
     };
   }>(
@@ -191,6 +224,18 @@ async function loadProject(token: string, owner: string, number: number) {
                 }
               }
             }
+            fields(first: 50) {
+              nodes {
+                ... on ProjectV2SingleSelectField {
+                  id
+                  name
+                  options {
+                    id
+                    name
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -199,10 +244,17 @@ async function loadProject(token: string, owner: string, number: number) {
   );
   const project = data.organization.projectV2;
   if (!project?.field) throw new Error(`No project ${number} with a Status field in ${owner}`);
+  const fields = new Map<string, Field>();
+  for (const field of project.fields.nodes) {
+    if (!field.id || !field.name || !field.options) continue;
+    const options = new Map(field.options.map((option) => [simple(option.name), option.id]));
+    fields.set(field.name, { id: field.id, options });
+  }
   return {
     id: project.id,
     field: project.field.id,
     options: new Map(project.field.options.map((option) => [option.name, option.id])),
+    fields,
   };
 }
 
@@ -228,9 +280,16 @@ async function issuesOfPromotion(context: Context, pullRequest: number) {
   return [...issues];
 }
 
+/** An option name as a label would say it: `High` and `🔥 high` are `priority:high`. */
+function simple(name: string) {
+  return name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
+}
+
 type Issue = {
   id: string;
   state: string;
+  issueType: { name: string } | null;
+  labels: { nodes: { name: string }[] };
   parent: { number: number; subIssuesSummary: { total: number; completed: number } } | null;
 };
 
@@ -244,6 +303,14 @@ async function readIssue(context: Context, number: number) {
           issue(number: $number) {
             id
             state
+            issueType {
+              name
+            }
+            labels(first: 50) {
+              nodes {
+                name
+              }
+            }
             parent {
               number
               subIssuesSummary {
@@ -260,24 +327,35 @@ async function readIssue(context: Context, number: number) {
   return data.repository.issue;
 }
 
-async function setStatus(context: Context, issue: Issue, status?: Status) {
-  const option = status && context.project.options.get(status);
-  if (status && !option) throw new Error(`The Status field has no option "${status}"`);
-  // Adding an issue that is already in the project returns its item.
-  const added = await graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
+/** The item of an issue in the project, and its status; adding one already there returns it. */
+async function addItem(context: Context, issue: Issue) {
+  const added = await graphql<{
+    addProjectV2ItemById: {
+      item: { id: string; fieldValueByName: { name?: string } | null };
+    };
+  }>(
     context.projectToken,
     `
       mutation ($project: ID!, $content: ID!) {
         addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
           item {
             id
+            fieldValueByName(name: "Status") {
+              ... on ProjectV2ItemFieldSingleSelectValue {
+                name
+              }
+            }
           }
         }
       }
     `,
     { project: context.project.id, content: issue.id },
   );
-  if (!option) return;
+  const item = added.addProjectV2ItemById.item;
+  return { id: item.id, status: item.fieldValueByName?.name };
+}
+
+async function setOption(context: Context, item: string, field: string, option: string) {
   await graphql(
     context.projectToken,
     `
@@ -296,13 +374,35 @@ async function setStatus(context: Context, issue: Issue, status?: Status) {
         }
       }
     `,
-    {
-      project: context.project.id,
-      item: added.addProjectV2ItemById.item.id,
-      field: context.project.field,
-      option,
-    },
+    { project: context.project.id, item, field, option },
   );
+}
+
+/**
+ * A new or relabelled issue: into the project, the status of its type if it has none yet (a
+ * status set by hand or by its branch stays), and its Area and Priority from its labels. A label
+ * with no option of the same name in the field leaves the field as it is.
+ */
+async function triage(context: Context, issue: Issue) {
+  const item = await addItem(context, issue);
+  if (!item.status) {
+    const status = defaultStatus(issue.issueType?.name);
+    const option = context.project.options.get(status);
+    if (option) await setOption(context, item.id, context.project.field, option);
+  }
+  const values = fieldsOfLabels(issue.labels.nodes.map((label) => label.name));
+  for (const [name, value] of Object.entries(values)) {
+    const field = context.project.fields.get(name);
+    const option = value && field?.options.get(simple(value));
+    if (field && option) await setOption(context, item.id, field.id, option);
+  }
+}
+
+async function setStatus(context: Context, issue: Issue, status?: Status) {
+  const option = status && context.project.options.get(status);
+  if (status && !option) throw new Error(`The Status field has no option "${status}"`);
+  const item = await addItem(context, issue);
+  if (option) await setOption(context, item.id, context.project.field, option);
 }
 
 async function release(context: Context, number: number, seen: Set<number>) {
@@ -357,11 +457,17 @@ async function main() {
       for (const { number, pull_request } of found) {
         if (pull_request) continue;
         const issue = await readIssue(context, number);
-        if (issue) await setStatus(context, issue);
+        if (issue) await triage(context, issue);
         console.log(`#${number}: in the project`);
       }
       if (found.length < 100) return;
     }
+  }
+  if (todo.kind === "triage") {
+    const issue = await readIssue(context, todo.issue);
+    if (issue) await triage(context, issue);
+    console.log(`#${todo.issue}: triaged`);
+    return;
   }
   const issues =
     todo.kind === "issues" ? todo.issues : await issuesOfPromotion(context, todo.pullRequest);

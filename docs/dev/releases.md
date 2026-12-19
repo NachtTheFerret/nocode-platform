@@ -16,6 +16,15 @@ A promotion is a pull request between two of these branches. It contains no chan
 3. List the migrations it brings, and say which ones touch existing rows.
 4. Say what changes for existing projects: a new `ADMIN_REVISION`, code of the tool to update.
 
+## The release
+
+Merging a promotion into `main` makes a release by itself (`.github/workflows/release.yml`): a tag
+named by the day (`v2026.12.19`, then `v2026.12.19.2`), a GitHub Release whose notes list the
+features, fixes, performance and documentation commits it brings, and the same section on top of
+[CHANGELOG.md](../../CHANGELOG.md). Promotions are fast-forwards, so the changelog is committed to
+`dev` and reaches `main` with the next promotion. The subject of each commit is a line of the
+notes: write it for the people who use the tool.
+
 ## The image
 
 The root `Dockerfile` makes one image that holds Caddy, the API, the execution server, PostgreSQL

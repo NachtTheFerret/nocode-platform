@@ -1,0 +1,38 @@
+name: Release
+
+# A promotion merged into main becomes a release: a tag named by the day, a GitHub Release with
+# the notes of its Conventional Commits, and the same section on top of CHANGELOG.md, committed
+# to dev (scripts/release.ts).
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A repository made from the template makes its own releases.
+    if: github.repository == 'neithly-com/nocode-platform' && github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release.ts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release.ts

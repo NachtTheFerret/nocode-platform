@@ -354,6 +354,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );

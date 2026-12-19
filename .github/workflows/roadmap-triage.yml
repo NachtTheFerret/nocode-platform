@@ -4,6 +4,10 @@ on:
   push:
     branches: [claude/roadmap-triage-1797698111]
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   triage:
     runs-on: ubuntu-latest
@@ -15,4 +19,5 @@ jobs:
           node-version: 26
       - env:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
-        run: node scripts/triage/fields.ts
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/triage/priority.ts

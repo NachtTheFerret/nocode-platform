@@ -360,7 +360,7 @@ export const NEW_DEFAULTS: Partial<Record<NewColumnType, DefaultKind>> = {
 };
 
 /** The call of a new column's default, or why it is refused; nothing for a type that takes none. */
-function newDefault({ name, type, values }: NewColumn, value: string | boolean) {
+export function newDefault({ name, type, values }: NewColumn, value: string | boolean) {
   const kind = NEW_DEFAULTS[type];
   return kind && defaultCall({ name, kind, values, amount: type === "decimal" }, value);
 }

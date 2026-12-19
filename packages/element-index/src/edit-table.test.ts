@@ -3,7 +3,7 @@
 // optional or required; taken off, with the imports nothing else reads. The key stays to the code.
 import { describe, expect, it } from "vitest";
 
-import type { TableReference } from "./create-elements";
+import type { NewColumnType, TableReference } from "./create-elements";
 import { applyChanges, type Edit, editWorkflow } from "./edit";
 import { readFile } from "./read-file";
 import type { IndexedTable } from "./types";
@@ -306,6 +306,79 @@ export const reservationsTable = snakeCase.table("reservations", {
       );
     }
     expect(refusal(table, columnDefault("absente", "1"))).toBe(
+      "The column absente is no longer in this table: read the file again.",
+    );
+  });
+});
+
+// Changing the type of a column in the form did nothing: there was no way to (#455).
+describe("the type of a column", () => {
+  const table = `import { sql } from "drizzle-orm";
+import { date, integer, snakeCase, text, uuid } from "drizzle-orm/pg-core";
+
+import { clientsTable } from "./clients.table";
+
+export const reservationsTable = snakeCase.table("reservations", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  note: text().default("à voir"),
+  quantite: integer()
+    .default(3)
+    .notNull(),
+  jour: date().notNull().defaultNow(),
+  client_id: uuid().notNull().references(() => clientsTable.id),
+});
+`;
+  const typed = (column: string, type: NewColumnType, more: object = {}) =>
+    ({ kind: "column-type", table: 0, column, type, ...more }) as const;
+  const lineOf = (text: string, name: string) =>
+    text.split("\n").find((line) => line.startsWith(`  ${name}:`));
+
+  it("starts its chain from the new function, its imports following, the rest kept", () => {
+    const after = edited(table, typed("note", "int"));
+    // « à voir » is no whole number: the default goes with the old type.
+    expect(lineOf(after, "note")).toBe("  note: integer(),");
+    expect(after).toContain(
+      'import { date, integer, snakeCase, uuid } from "drizzle-orm/pg-core";',
+    );
+
+    const decimal = edited(table, typed("quantite", "decimal"));
+    expect(decimal).toContain(
+      '  quantite: numeric({ precision: 12, scale: 2 })\n    .default("3")\n    .notNull(),',
+    );
+    expect(decimal).toContain("{ date, numeric, snakeCase, text, uuid }");
+    expect(lineOf(edited(table, typed("jour", "datetime")), "jour")).toBe(
+      "  jour: timestamp({ withTimezone: true }).notNull().defaultNow(),",
+    );
+    // « Now » means nothing to a text: its default goes.
+    expect(lineOf(edited(table, typed("jour", "string")), "jour")).toBe(
+      "  jour: text().notNull(),",
+    );
+    // Read again, the index says the new type.
+    const [read] = readFile(PATH, decimal).elements as IndexedTable[];
+    expect(read?.columns.find((column) => column.name === "quantite")?.type).toBe("numeric");
+  });
+
+  it("declares a list of choices, and points at a table or no longer does", () => {
+    const listed = edited(table, typed("note", "enum", { values: ["court", "long"] }));
+    expect(listed).toContain(
+      'export const reservationsNoteEnum = pgEnum("reservations_note", ["court", "long"]);',
+    );
+    expect(lineOf(listed, "note")).toBe("  note: reservationsNoteEnum(),");
+
+    const unlinked = edited(table, typed("client_id", "string"));
+    expect(lineOf(unlinked, "client_id")).toBe("  client_id: text().notNull(),");
+    expect(unlinked).not.toContain("clientsTable");
+
+    const linked = edited(table, typed("note", "relation", { references: clients }));
+    expect(lineOf(linked, "note")).toBe("  note: uuid().references(() => clientsTable.id),");
+  });
+
+  it("is refused for the key, and for a list without values", () => {
+    expect(refusal(table, typed("id", "int"))).toBe(
+      refusal(table, { kind: "column-optional", at: at(table, "id"), optional: true }),
+    );
+    expect(refusal(table, typed("note", "enum", { values: [] }))).toBeDefined();
+    expect(refusal(table, typed("absente", "int"))).toBe(
       "The column absente is no longer in this table: read the file again.",
     );
   });

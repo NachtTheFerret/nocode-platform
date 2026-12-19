@@ -41,3 +41,8 @@ def test_logs_keeps_the_last_lines_and_reads_after_one():
     after = c.get(f"/admin/v1/logs?after={logs['last']}", headers=auth()).json()
     assert all(line["seq"] > logs["last"] for line in after["lines"])
     assert admin.FEATURES[-1] == "explicit"
+
+
+def test_documents_its_routes_where_the_tool_reads_them():
+    document = client().get("/docs-json").json()
+    assert "/hello" in document["paths"]

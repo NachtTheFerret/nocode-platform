@@ -3,11 +3,13 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
+import { getReadDevQueryKey } from "#src/api/generated/api";
 import {
   getListProjectsMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type {
+  DevState,
   EnvironmentPlan,
   EnvironmentPlanApplicationsItemPlanWorkflowsItem,
   EnvironmentPlanApplicationsItemPlanWorkflowsItemVersionsItemTrigger,
@@ -225,6 +227,68 @@ describe("the events of an environment", () => {
     down = false;
     await screen.getByRole("button", { name: "Réessayer" }).click();
     await expect.element(screen.getByRole("table", { name: "Événements" })).toBeVisible();
+  });
+
+  // The page kept the events of before a deploy until it was reloaded (#456).
+  it("reads the events of Dev again as soon as Dev runs another commit", async () => {
+    const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
+    const withDev: Project = {
+      ...boutique,
+      environments: [
+        ...boutique.environments,
+        {
+          ...boutique.environments.find((environment) => environment.id === LOCAL)!,
+          id: DEV,
+          slug: "dev",
+          name: "Dev",
+          branch: "dev",
+          deployedByTool: true,
+        },
+      ],
+    };
+    const devState = (commit: string): DevState => ({
+      branch: "dev",
+      head: commit,
+      commit,
+      deployedAt: "2026-11-15T09:00:00.000Z",
+      job: null,
+      applications: [],
+    });
+    let deployed = false;
+    const [api, shipping] = plan.applications;
+    worker.use(
+      getListProjectsMockHandler({ projects: [withDev] }),
+      http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+        HttpResponse.json(devState((deployed ? "b" : "a").repeat(40))),
+      ),
+      http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+        HttpResponse.json(
+          deployed
+            ? {
+                applications: [
+                  {
+                    ...api!,
+                    plan: {
+                      ...api!.plan!,
+                      events: [...api!.plan!.events, { name: "order.cancelled", label: null }],
+                    },
+                  },
+                  shipping!,
+                ],
+              }
+            : plan,
+        ),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique/environments/dev/events");
+    const table = screen.getByRole("table", { name: "Événements" });
+    await expect.element(table.getByText("order.refunded")).toBeVisible();
+    expect(table.getByText("order.cancelled").elements()).toEqual([]);
+
+    // Dev deploys another commit: its next read, as it comes every few seconds, finds it.
+    deployed = true;
+    await screen.queryClient.invalidateQueries({ queryKey: getReadDevQueryKey(withDev.id, DEV) });
+    await expect.element(table.getByText("order.cancelled")).toBeVisible();
   });
 
   it("shows a card per event on a phone", async () => {

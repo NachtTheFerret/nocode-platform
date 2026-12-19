@@ -1243,6 +1243,7 @@ A known part of Drizzle is read as read, count, add up, insert, update and delet
 | N     | The switch of environment; the page Events, with what emits, starts and waits for each. | covered: `web/sidebar-console.test.tsx`, `web/events.test.tsx` |
 | B     | No event, or no API: said in a sentence.                                                | covered: `web/events.test.tsx`                                 |
 | P     | Descriptions that cannot be read are said, with "Try again".                            | covered: `web/events.test.tsx`                                 |
+| X     | A deploy of Dev that changes the events shows without a reload.                         | covered: `web/events.test.tsx`                                 |
 | E     | On a phone, one card per event.                                                         | covered: `web/events.test.tsx`                                 |
 | S     | Names are shown as text.                                                                | by construction: React text                                    |
 

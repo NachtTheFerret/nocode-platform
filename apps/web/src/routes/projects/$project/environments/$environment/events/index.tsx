@@ -17,6 +17,7 @@ import {
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { type Crumb, environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import { usePlanFollowsDev } from "#src/components/plan-follows-dev";
 import type { EnvironmentPlace } from "#src/lib/links";
 
 export const Route = createFileRoute("/projects/$project/environments/$environment/events/")({
@@ -79,6 +80,8 @@ function EventsBody({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
+  // A deploy of Dev that adds or removes an event shows without a reload (#456).
+  usePlanFollowsDev(place, environment);
   const graph = useMemo(
     () =>
       fluxGraph({

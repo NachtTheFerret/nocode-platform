@@ -15,4 +15,4 @@ jobs:
           node-version: 26
       - env:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
-        run: node scripts/triage/run.ts
+        run: node scripts/triage/fields.ts

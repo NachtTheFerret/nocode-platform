@@ -2,8 +2,8 @@
 
 Date: 19 December 2026. Status: accepted on 19 December 2026 (the owner validated the plan "Ouvrir
 le cœur à tout langage" as is). Changes ADR 0017 on one point: the type of an application is its
-family, and a kind, read from `@repo/app-kinds`, says what it can do. Step 1 of 5 is built; the
-others come in their own pull requests.
+family, and a kind, read from `@repo/app-kinds`, says what it can do. Steps 1 and 2 of 5 are built;
+the others come in their own pull requests.
 
 ## Context
 
@@ -60,6 +60,24 @@ family can do what all its kinds can. The display (icon, "API" or "Web") still g
 - **The flowchart and the forms for Python**: the editor shows its code, with the language server.
 - **The loader of addons**: an addon will give entries of the registry; only their shape is set
   now.
+
+## Step 2: the contract of the admin API (19 December 2026)
+
+- **The contract is the schemas of `@repo/schemas`** (`admin.ts`), which the platform reads every
+  answer with. A separate OpenAPI file would be a second copy to keep in step; each API of the tool
+  still serves its own OpenAPI.
+- **Revision 20 lists every feature served**, those of revision 0 included (`runs`, `workflows`),
+  and adds `explicit` to say so. An app of another kind lists only what it serves: an API without
+  workflows serves `meta`, `meta.app`, `metrics`, `logs`, `explicit`, whatever its revision.
+- **The platform asks `servesFeature`**, not the revision: an app without `explicit` (an API of the
+  tool before revision 20) still serves its runs and its workflows without saying.
+- **The runs of an environment are read through an API that serves them**, the highest revision
+  first as before: an API of a higher revision that serves no runs is not the reader.
+- **The health gives the features of each API**, and the console reads its measures and its log by
+  them; one it does not serve says so, without asking to update the code of the tool.
+- **`checkAdminContract`** of `@repo/environment-reader` plays the contract against any app through
+  a GET it is given: its meta, then the route of each feature it lists, read with its schema. The
+  FastAPI model of step 4 is tested with it.
 
 ## Consequences
 

@@ -431,6 +431,7 @@ export function ApplicationView({
                 name={application.name}
                 applicationId={application.id}
                 revision={mine?.revision ?? null}
+                features={mine?.features}
               />
             ),
           },
@@ -443,6 +444,7 @@ export function ApplicationView({
                 name={application.name}
                 applicationId={application.id}
                 revision={mine?.revision ?? null}
+                features={mine?.features}
               />
             ),
           },

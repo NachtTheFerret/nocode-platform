@@ -554,6 +554,8 @@ export const applicationHealthSchema = z.object({
   /** An API: which application answered (revision 2), and its revision. */
   self: z.string().nullable(),
   revision: z.int().nullable(),
+  /** An API that answers: the features its meta lists (ADR 0032); absent otherwise. */
+  features: z.array(z.string()).optional(),
   /** An API of revision 11 that knows the commit it runs (ADR 0022); absent otherwise. */
   commit: z.string().optional(),
   /** An API of revision 12: how many processes of its app run, seen within 30 s; absent before. */

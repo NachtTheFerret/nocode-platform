@@ -15,6 +15,10 @@
     "measures": "{{name}} ne donne pas ses mesures : elle sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}.",
     "logs": "{{name}} ne donne pas ses journaux : elle sert la révision {{revision}} de l'API d'administration. Mettez à jour le code de l'outil, dans les réglages du projet, pour avoir la révision {{needed}}."
   },
+  "unserved": {
+    "measures": "{{name}} ne donne pas ses mesures : son API d'administration ne les sert pas.",
+    "logs": "{{name}} ne donne pas ses journaux : son API d'administration ne les sert pas."
+  },
   "noApi": {
     "measures": "Aucune API déployée : rien à mesurer.",
     "logs": "Aucune API déployée : pas de journaux à lire.",

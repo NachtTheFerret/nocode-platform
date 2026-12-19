@@ -1,0 +1,45 @@
+name: Feature
+description: A behavior that can be delivered and tested, part of an epic.
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A feature takes a few days. Attach it as a sub-issue of its epic, and split it into tasks,
+        one pull request each.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Behavior
+      description: What changes for the person who uses the tool, as they would see it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: What must be true for it to be done; the use cases of docs/test-plan.md it adds or changes.
+      placeholder: |
+        - [ ] …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - api
+        - web
+        - executor
+        - supervisor
+        - generator
+        - definition
+        - workflow
+        - docs
+        - ci
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Design, open questions, links.

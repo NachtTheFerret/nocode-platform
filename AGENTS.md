@@ -166,6 +166,11 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
 ## Commits and pull requests
 
 - Work on a branch per task. Never push to `main` and never merge: the reviewer does.
+- Work is tracked in issues, by their type: an Epic (a goal of the roadmap) has Features as
+  sub-issues, a Feature has Tasks; a Bug stands alone or under any of them. A Task is one branch,
+  `feat/<number>-<topic>` or `fix/<number>-<topic>`, and one pull request to `dev` whose
+  description says `Closes #<number>`: the Roadmap project moves it from there
+  (`.github/workflows/project-status.yml`). A small fix needs no issue.
 - One commit per logical change, each leaving the repo working. A refactor never shares a
   commit with a fix or a feature.
 - Conventional Commits, scoped by workspace without `@repo/` (`feat(api): …`, `fix(web): …`,

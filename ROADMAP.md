@@ -47,6 +47,15 @@ Each item says what changes for someone who uses the tool. The decisions behind 
 - Right-click on a row opens the same menu as its "⋯" button; resizable panels; drag and drop that
   starts after a short press, so that a click never moves anything by mistake.
 
+### Branches instead of merge requests
+
+- Merge requests leave the tool. Branches stay in the editor, with a way to merge one branch into
+  another through git, with or without a remote repository; pull requests are left to GitHub, GitLab
+  and the like.
+- Dev follows its branch by itself; Local, Staging and Production are updated by hand.
+- Updates of the tool's code in a project come as a branch to merge, with what changed and the risk
+  of taking it or not.
+
 ### Projects and navigation
 
 - The project switcher shows the most recent projects and remembers the environment used in each.
@@ -65,6 +74,7 @@ Each item says what changes for someone who uses the tool. The decisions behind 
 - A second explorer that lists the elements of the project (workflows, functions, tables,
   events), and a "+" menu to create any of them.
 - A clearer branch picker and commit dialog.
+- One reviewed vocabulary for the whole tool.
 - Steps: a name and documentation for each step; references that show nested fields
   (`input.customer_id`) and favor the expected type; a condition builder with groups, a single
   AND/OR switch per group and drag and drop; the fields read by a step chosen in a JSON view.
@@ -102,8 +112,6 @@ Each item says what changes for someone who uses the tool. The decisions behind 
 - **Workflows that call workflows** directly, with their inputs, and safer deployments
   (`nocode check --env`, a status "blocked: version missing").
 - **Runs laid on the flowchart** of their workflow.
-- **Git without merge requests in the tool**: merge branches from the editor, and leave pull requests
-  to GitHub, GitLab and the like (under discussion, see [Ideas](#ideas)).
 - **GitHub and GitLab through their API**: pull requests, webhooks, protected branches, history.
 - **User accounts and roles**, needed before the tool can be exposed to the internet.
 - **Environment variables** managed in the tool.

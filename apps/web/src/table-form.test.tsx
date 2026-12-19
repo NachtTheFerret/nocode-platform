@@ -712,6 +712,42 @@ describe("the default of a column", () => {
   });
 });
 
+// Changing the type of a column did nothing: the form had no way to (#455).
+describe("the type of a column", () => {
+  it("is picked in its popover, with the values of a list, and written in its chain", async () => {
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("button", { name: "Type de adresse" }).click(SOON);
+    const adresse = screen.getByRole("dialog", { name: "Type · adresse" });
+    const change = adresse.getByRole("button", { name: "Changer le type" });
+    // Its own type is nothing to change.
+    await expect.element(change).toBeDisabled();
+    await adresse.getByRole("combobox", { name: "Type" }).selectOptions("liste de choix");
+    await expect.element(change).toBeDisabled();
+    await adresse.getByRole("textbox", { name: "Ajouter une valeur à adresse" }).fill("rue");
+    await userEvent.keyboard("{Enter}");
+    await change.click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("  adresse: chantiersAdresseEnum(),\n");
+    expect(formats.at(-1)).toContain(
+      'export const chantiersAdresseEnum = pgEnum("chantiers_adresse", ["rue"]);',
+    );
+    await expect.element(adresse).not.toBeInTheDocument();
+
+    // The key stays the code's.
+    expect(columns.getByRole("button", { name: "Type de id" }).query()).toBeNull();
+  });
+
+  it("keeps the rest of its chain, and drops a default the new type does not mean", async () => {
+    const screen = await renderApp(editor);
+    const columns = screen.getByRole("table", { name: "Colonnes de chantiers" });
+    await columns.getByRole("button", { name: "Type de urgent" }).click(SOON);
+    const urgent = screen.getByRole("dialog", { name: "Type · urgent" });
+    await urgent.getByRole("combobox", { name: "Type" }).selectOptions("entier");
+    await urgent.getByRole("button", { name: "Changer le type" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("  urgent: integer().notNull(),\n");
+  });
+});
+
 // At 1440 px the form kept to 48rem: to reach the constraints of a column one scrolled its name out
 // of sight (test of 2026-12-15, K7).
 describe("the width of the form", () => {

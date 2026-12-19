@@ -53,9 +53,14 @@ Renaming a column, or a field of an event, also renames it in the code that read
 application: each file changed becomes a draft. When something has to be written by hand, the tool
 gives the file and the line. TypeScript must be ready, as the status bar says.
 
+The pencil beside the type of a column changes it: pick the new type, with the values of a list or
+the table a relation points at. The rest of the column stays as it is; its default stays when the
+new type means the same by it (a number, the time of writing), and goes otherwise. The key of a
+table is changed in the Code view.
+
 Deleting a table or a column deletes its data as soon as the migration is applied. Changing the type
 of a column may change its values for good: a decimal made an integer is rounded, and a text longer
-than the new length is cut.
+than the new length is cut. The commit window says so before you commit.
 
 ## Commit
 

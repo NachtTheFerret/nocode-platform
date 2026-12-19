@@ -4,6 +4,7 @@ import { columnDefaultOf, defaultCall } from "./column-default";
 import {
   checkNewColumn,
   columnCode,
+  type ColumnCode,
   isSqlName,
   type NewColumn,
   TABLE_OWN_COLUMNS,
@@ -313,9 +314,7 @@ function addColumn(writer: Writer, place: number, column: NewColumn) {
   if (refused !== undefined) refuse(refused);
   const code = columnCode({ ...column, name }, tableName);
   const { source, text } = writer;
-  if (code.enum && constants(source).some((constant) => constant.name === code.enum!.variable)) {
-    refuse(say("table.enumExists", { name: code.enum.variable }));
-  }
+  enumFree(writer, code);
 
   // Before its date when it has one, as « Nouvelle table » writes them, else after the last.
   const own: readonly string[] = TABLE_OWN_COLUMNS;
@@ -346,21 +345,41 @@ function addColumn(writer: Writer, place: number, column: NewColumn) {
     }
   }
 
+  writeAround(writer, code, []);
+}
+
+/**
+ * What the code of a column needs besides its own: the list of its choices, declared after the
+ * imports where « Nouvelle table » writes them; the functions of `drizzle-orm/pg-core` it calls,
+ * imported, and those that the code in `replaced` called and nothing else does, no longer; the
+ * table it points at, imported.
+ */
+function writeAround(
+  writer: Writer,
+  code: ColumnCode,
+  replaced: readonly { from: number; to: number }[],
+) {
   if (code.enum) {
-    // After the imports, where « Nouvelle table » writes its lists.
-    const imports = source.top.getChildren("ImportDeclaration");
+    const imports = writer.source.top.getChildren("ImportDeclaration");
     const last = imports.at(-1);
     const at = last ? writer.lineAt(last.to).to : 0;
     writer.change(at, at, last ? `\n\n${code.enum.declaration}` : `${code.enum.declaration}\n\n`);
   }
-  syncImports(writer, [], code.pg, PG_CORE);
-  if (column.type === "relation" && column.references) {
+  syncImports(writer, replaced, code.pg, PG_CORE);
+  if (code.references) {
     const folder = writer.path.slice(0, Math.max(0, writer.path.lastIndexOf("/")));
     ensureImport(
       writer,
-      column.references.declaredAs,
-      relativeTo(folder, column.references.path.replace(SCRIPT, "")),
+      code.references.declaredAs,
+      relativeTo(folder, code.references.path.replace(SCRIPT, "")),
     );
+  }
+}
+
+/** The code of a column whose list of choices it declares: none when the file has it already. */
+function enumFree(writer: Writer, code: ColumnCode) {
+  if (code.enum && constants(writer.source).some((each) => each.name === code.enum!.variable)) {
+    refuse(say("table.enumExists", { name: code.enum.variable }));
   }
 }
 

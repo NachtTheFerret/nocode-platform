@@ -24,8 +24,13 @@ export const APP_OPTIONS = {
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
   // What a schema refuses, said in French as what the database refuses is (database-errors.ts):
-  // the caller reads both. A message given to a rule of a schema stays as written.
-  z.config(z.locales.fr());
+  // the caller reads both. A message given to a rule of a schema stays as written. A field left
+  // out is said to be required, not that `undefined` was received (#458).
+  z.config({
+    ...z.locales.fr(),
+    customError: (issue) =>
+      issue.code === "invalid_type" && issue.input === undefined ? "Obligatoire" : undefined,
+  });
   app.useLogger(app.get(Logger));
   // Nest keeps the logs of an HTTP app back until it listens; server.ts migrates before, and a
   // failed migration stopped the API without a word: Dev showed only its exit code (test of

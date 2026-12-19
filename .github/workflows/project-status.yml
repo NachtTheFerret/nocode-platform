@@ -3,7 +3,8 @@ name: Project status
 # Moves the issues of the Roadmap project as their code goes from a branch to dev, staging and
 # main (scripts/project-status.ts). The token of the workflow cannot write in a project of the
 # organization: PROJECT_TOKEN is a fine-grained token of neithly-com with Projects in read and
-# write, and the variable ROADMAP_PROJECT_NUMBER the number of the project.
+# write. The project is the open one named Roadmap, or the one the variable ROADMAP_PROJECT_NUMBER
+# names. Without the secret, the job moves nothing.
 on:
   create:
   pull_request:
@@ -22,8 +23,8 @@ concurrency:
 
 jobs:
   status:
-    # A repository made from the template, or one without the project, moves nothing.
-    if: github.repository == 'neithly-com/nocode-platform' && vars.ROADMAP_PROJECT_NUMBER != ''
+    # A repository made from the template moves nothing.
+    if: github.repository == 'neithly-com/nocode-platform'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

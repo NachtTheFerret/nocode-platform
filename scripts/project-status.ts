@@ -124,6 +124,34 @@ type Context = {
   project: { id: string; field: string; options: Map<string, string> };
 };
 
+/** The number of the open project of the organization named Roadmap, whatever its case. */
+async function findRoadmap(token: string, owner: string) {
+  const data = await graphql<{
+    organization: { projectsV2: { nodes: { number: number; title: string; closed: boolean }[] } };
+  }>(
+    token,
+    `
+      query ($owner: String!) {
+        organization(login: $owner) {
+          projectsV2(first: 20, query: "Roadmap") {
+            nodes {
+              number
+              title
+              closed
+            }
+          }
+        }
+      }
+    `,
+    { owner },
+  );
+  const found = data.organization.projectsV2.nodes.find(
+    (project) => !project.closed && project.title.trim().toLowerCase() === "roadmap",
+  );
+  if (!found) throw new Error(`No open project named Roadmap in ${owner}`);
+  return found.number;
+}
+
 async function loadProject(token: string, owner: string, number: number) {
   const data = await graphql<{
     organization: {
@@ -289,12 +317,20 @@ async function main() {
     console.log("Nothing to move.");
     return;
   }
+  if (!env.PROJECT_TOKEN) {
+    console.log("No PROJECT_TOKEN: the Roadmap project is not set up here.");
+    return;
+  }
   const [owner] = repository.split("/");
+  // The variable is only needed if the organization has another project named Roadmap.
+  const number = env.PROJECT_NUMBER
+    ? Number(env.PROJECT_NUMBER)
+    : await findRoadmap(env.PROJECT_TOKEN, owner!);
   const context: Context = {
     repository,
     token: env.GITHUB_TOKEN!,
     projectToken: env.PROJECT_TOKEN!,
-    project: await loadProject(env.PROJECT_TOKEN!, owner!, Number(env.PROJECT_NUMBER)),
+    project: await loadProject(env.PROJECT_TOKEN, owner!, number),
   };
   const issues =
     todo.kind === "issues" ? todo.issues : await issuesOfPromotion(context, todo.pullRequest);

@@ -133,6 +133,36 @@ describe("the lockfile of the branch", () => {
       .not.toBeInTheDocument();
   });
 
+  // The explorer kept the tree it had read, pnpm-lock.yaml missing until a reload (#459).
+  it("has the explorer read the branch again once the lockfile is committed", async () => {
+    let jobs = [lockfile("running", ["passed", "running", "pending"])];
+    serve(() => jobs);
+    let committed = false;
+    const file = (path: string) => ({ name: path, path, type: "file" as const, size: 12 });
+    worker.use(
+      http.get("*/projects/:projectId/repository/tree", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          path: "",
+          entries: committed
+            ? [file("package.json"), file("pnpm-lock.yaml")]
+            : [file("package.json")],
+        }),
+      ),
+    );
+    const { screen } = await openEditor();
+    const tree = screen.getByRole("tree");
+    await expect.element(tree.getByRole("treeitem", { name: "package.json" })).toBeVisible();
+    expect(tree.getByRole("treeitem", { name: /^pnpm-lock\.yaml/ }).elements()).toEqual([]);
+
+    committed = true;
+    jobs = [lockfile("passed", ["passed", "passed", "passed"])];
+    await expect
+      .element(tree.getByRole("treeitem", { name: /^pnpm-lock\.yaml/ }), SOON)
+      .toBeVisible();
+  });
+
   it("says why it was not started again", async () => {
     serve(() => [refused()]);
     worker.use(

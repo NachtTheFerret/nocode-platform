@@ -25,6 +25,7 @@ export function Segmented<Value extends string | number | boolean>({
   options,
   onChange,
   size = "default",
+  fill = false,
   className,
   disabled = false,
   "aria-describedby": describedBy,
@@ -39,6 +40,11 @@ export function Segmented<Value extends string | number | boolean>({
    * as tall as the chips of a toolbar, its options 24 px.
    */
   size?: "default" | "sm";
+  /**
+   * The whole width of its panel, its options sharing it: the switch between two views of one
+   * thing, as Form / Code (docs/dev/interface.md). Any other keeps the width of its options.
+   */
+  fill?: boolean;
   className?: string;
   /**
    * Shown, reached with the keyboard and said disabled, but no option is taken: `aria-disabled`,
@@ -94,7 +100,8 @@ export function Segmented<Value extends string | number | boolean>({
       aria-label={label}
       aria-describedby={describedBy}
       className={cn(
-        "relative isolate inline-flex w-fit max-w-full rounded-lg border bg-muted/40",
+        "relative isolate inline-flex max-w-full rounded-lg border bg-muted/40",
+        fill ? "w-full" : "w-fit",
         size === "sm" ? "p-px text-xs" : "min-h-8 p-0.5 text-sm",
         disabled && "opacity-50",
         className,
@@ -129,6 +136,7 @@ export function Segmented<Value extends string | number | boolean>({
           className={cn(
             pressable,
             size === "sm" ? "px-2" : "px-2.5",
+            fill && "flex-1 justify-center",
             "inline-flex items-center gap-1.5 rounded-md whitespace-nowrap text-muted-foreground aria-pressed:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
             // Before the thumb is measured, the chosen one is lifted on its own: a ring of its own
             // (inset, not the one of the focus), white on a white card, read not only by its colour.

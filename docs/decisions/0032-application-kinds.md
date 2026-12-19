@@ -2,7 +2,7 @@
 
 Date: 19 December 2026. Status: accepted on 19 December 2026 (the owner validated the plan "Ouvrir
 le cœur à tout langage" as is). Changes ADR 0017 on one point: the type of an application is its
-family, and a kind, read from `@repo/app-kinds`, says what it can do. Steps 1 and 2 of 5 are built;
+family, and a kind, read from `@repo/app-kinds`, says what it can do. Steps 1 to 3 of 5 are built;
 the others come in their own pull requests.
 
 ## Context
@@ -78,6 +78,22 @@ family can do what all its kinds can. The display (icon, "API" or "Web") still g
 - **`checkAdminContract`** of `@repo/environment-reader` plays the contract against any app through
   a GET it is given: its meta, then the route of each feature it lists, read with its schema. The
   FastAPI model of step 4 is tested with it.
+
+## Step 3: the executor runs what the kind says (19 December 2026)
+
+- **A kind says how Dev runs it** (`run` in `@repo/app-kinds`): the file its build leaves, the
+  command that starts it, and the one that migrates the project with the file it needs. `node` is
+  the executor's own Node. NestJS: `dist/main.js`, `node dist/main.js`, `node dist/migrate.js`.
+- **The executor reads the kind of each application of Dev from its folder** (`runOf`), with the
+  same recognition as the API: the deploy it is given does not change. A folder whose kind it
+  cannot tell runs as every API ran before, as NestJS.
+- **The single image has Python and uv**: the `python3` of its Debian and uv from its official
+  image, with `UV_PYTHON_PREFERENCE=only-system` and `UV_PYTHON_DOWNLOADS=never`, so that a
+  project never downloads a Python. A process of Dev gets nothing of the executor's environment:
+  the FastAPI kind passes what uv needs in step 4.
+- **Building stays with the project**: Turborepo runs the `build` script of each application, so
+  a Python application's `package.json` calls uv there (step 4). The install and the build of the
+  executor do not change.
 
 ## Consequences
 

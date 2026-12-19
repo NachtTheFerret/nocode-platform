@@ -52,3 +52,19 @@ describe("what a family can do", () => {
     expect(servesAdmin({ type: "web" })).toBe(false);
   });
 });
+
+describe("how Dev runs a kind", () => {
+  it("runs an API of the tool with Node from its build, and migrates with it", () => {
+    expect(detectKind("package.json", deps("@nestjs/core", "@repo/workflow"))?.run).toEqual({
+      built: "dist/main.js",
+      start: ["node", "dist/main.js"],
+      migrate: { requires: "dist/migrate.js", command: ["node", "dist/migrate.js"] },
+    });
+  });
+
+  it("runs every kind that serves the admin API, and no site", () => {
+    for (const kind of APP_KINDS) {
+      expect(kind.run !== undefined).toBe(kind.capabilities.includes("admin"));
+    }
+  });
+});

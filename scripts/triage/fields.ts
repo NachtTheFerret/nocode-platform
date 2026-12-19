@@ -51,16 +51,6 @@ const wanted: Record<string, { name: string; color: string }[]> = {
   ],
   area: ["api", "web", "executor", "supervisor", "generator", "definition", "workflow", "docs", "ci"].map((n) => ({ name: n, color: "BLUE" })),
 };
-for (const field of before) {
-  const key = field.name.toLowerCase();
-  if (!wanted[key] || field.dataType !== "SINGLE_SELECT" || field.options?.length) continue;
-  await graphql(
-    `mutation ($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]) { updateProjectV2Field(input: { fieldId: $field, singleSelectOptions: $options }) { projectV2Field { __typename } } }`,
-    { field: field.id, options: wanted[key].map((o) => ({ ...o, description: "" })) },
-  );
-  console.log(`Options added to ${field.name}`);
-}
-
 const after = await fields();
 const byKey = new Map(after.map((field) => [field.name.toLowerCase(), field]));
 const simple = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -76,7 +66,7 @@ for (const [number, entry] of Object.entries(plan)) {
     const item = issue.repository.issue.projectItems.nodes.find((one) => one.project.id === project.id)?.id;
     if (!item) { console.log(`#${number}: not in the project`); continue; }
     const set: string[] = [];
-    for (const [key, value] of [["area", entry.area], ["priority", entry.priority]] as const) {
+    for (const [key, value] of [["area", entry.area]] as const) {
       const field = byKey.get(key);
       if (!field || !value) continue;
       let input: Record<string, unknown> | undefined;

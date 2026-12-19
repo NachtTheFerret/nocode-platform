@@ -6,3 +6,8 @@ dist/
 !.env.example
 .vitest/
 apps/*/openapi.json
+# What uv and Python leave in an app in Python.
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

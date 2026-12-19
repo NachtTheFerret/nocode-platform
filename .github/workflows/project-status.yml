@@ -1,0 +1,52 @@
+name: Project status
+
+# Moves the issues of the Roadmap project as their code goes from a branch to dev, staging and
+# main (scripts/project-status.ts). The token of the workflow cannot write in a project of the
+# organization: PROJECT_TOKEN is a fine-grained token of neithly-com with Projects in read and
+# write. The project is the open one named Roadmap, or the one the variable ROADMAP_PROJECT_NUMBER
+# names. A new issue gets the status of its type, and its Area and Priority follow its labels.
+# Without the secret, the job moves nothing.
+on:
+  create:
+  issues:
+    types: [opened, reopened, transferred, labeled, unlabeled]
+  # Once the workflow changes on dev, every open issue goes into the project.
+  push:
+    branches: [dev]
+    paths: [scripts/project-status.ts, .github/workflows/project-status.yml]
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+    branches: [dev, staging, main]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+# Two events of one issue keep their order.
+concurrency:
+  group: project-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    # A repository made from the template moves nothing.
+    if: github.repository == 'neithly-com/nocode-platform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/project-status.ts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Move the issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_NUMBER: ${{ vars.ROADMAP_PROJECT_NUMBER }}
+        run: node scripts/project-status.ts

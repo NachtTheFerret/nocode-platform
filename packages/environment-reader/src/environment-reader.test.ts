@@ -292,6 +292,77 @@ describe("the processes an environment reader counts", () => {
   });
 });
 
+describe("the API an environment reader reads the runs through (ADR 0032)", () => {
+  const nest = "http://localhost:3001";
+  const python = "http://localhost:3002";
+
+  /**
+   * An environment of two APIs: one of the tool, and one of another kind that lists its features
+   * and serves no runs, at a higher revision.
+   */
+  function mixed() {
+    const asked: string[] = [];
+    const admin = new AdminReader({
+      transport: async (to, url) => {
+        const path = url.pathname.replace(/^\/admin\/v1\//, "");
+        asked.push(`${to.url} ${path}`);
+        if (to.url === python) {
+          if (path === "meta") {
+            return Response.json({
+              ...meta,
+              revision: 20,
+              features: ["meta", "meta.app", "metrics", "logs", "explicit"],
+              app: { id: "python" },
+            });
+          }
+          return Response.json({ statusCode: 404 }, { status: 404 });
+        }
+        const body = answers[path];
+        return body === undefined
+          ? Response.json({ statusCode: 404 }, { status: 404 })
+          : Response.json(body);
+      },
+    });
+    const deployments: Deployed[] = [
+      { url: python, slug: "python", applicationId: "0198f0b2-0000-7000-8000-000000000007" },
+      { url: nest, slug: "api", applicationId: APPLICATION },
+    ].map(({ url, slug, applicationId }, index) => ({
+      deploymentId: `deployment-${index}`,
+      applicationId,
+      slug,
+      name: slug,
+      type: "api",
+      url,
+      target: async () => ({ url, key: "key" }),
+      kept: async () => null,
+    }));
+    const reader = new EnvironmentReader({
+      admin,
+      deployed: async () => deployments,
+      keepPlan: async () => {},
+    });
+    return { asked, reader };
+  }
+
+  it("reads them through an API that serves them, not one of a higher revision that does not", async () => {
+    const { asked, reader } = mixed();
+    const health = await reader.health(params);
+
+    expect(health.environment).toMatchObject({ state: "up", reader: APPLICATION });
+    expect(asked).not.toContain(`${python} workflows`);
+  });
+
+  it("says the features each API lists", async () => {
+    const { reader } = mixed();
+    const { applications } = await reader.health(params);
+
+    expect(applications.map((application) => application.features)).toEqual([
+      ["meta", "meta.app", "metrics", "logs", "explicit"],
+      meta.features,
+    ]);
+  });
+});
+
 /** A workflow as a description gives it. */
 function workflow(slug: string): AdminApp["workflows"][number] {
   return {

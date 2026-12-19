@@ -298,6 +298,24 @@ export function DevDeployment({
             </div>
           )}
 
+          {/* Repaired or removed there, which neither the step nor its output says. */}
+          {job?.status === "failed" && failedStep?.name === "database" && (
+            <p>
+              <Trans
+                t={t}
+                i18nKey="dev.migrationFailed"
+                components={{
+                  to: (
+                    <Link
+                      {...projectEditorLink(projectSlug, { branch: job.branch, migration: true })}
+                      className={textLink}
+                    />
+                  ),
+                }}
+              />
+            </p>
+          )}
+
           {job !== null && !held && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {deploying ? (
@@ -379,6 +397,9 @@ export function DevDeployment({
                       <span className="text-muted-foreground">
                         {t("dev.restarts", { count: application.restarts })}
                       </span>
+                    )}
+                    {application.stoppedFor === "memory" && (
+                      <span className="text-destructive">{t("dev.overMemory")}</span>
                     )}
                     {application.status === "running" && application.startedAt !== null && (
                       <span className="text-muted-foreground">

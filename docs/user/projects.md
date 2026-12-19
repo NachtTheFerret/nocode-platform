@@ -4,12 +4,24 @@ A project is one git repository. The tool keeps its own copy of it, with or with
 
 ## Applications
 
-Each folder of `apps/` is an application. An **API** runs NestJS and the workflow engine; a
-**website** is built with Vite. A project holds 12 at most.
+Each folder of `apps/` is an application. An **API** runs NestJS and the workflow engine, or
+FastAPI; a **website** is built with Vite. A project holds 12 at most.
 
 Add an API from the project page: it goes into your changes, as drafts, and exists once committed.
+Choose its model: **NestJS**, with workflows, events and tables, or **FastAPI**, in Python, with its
+health, its admin API and its logs, which reads the tables of the project through SQLAlchemy.
+Workflows and events stay in the NestJS APIs.
+The page of each application names its framework, as its code says it; a FastAPI one has no tab
+Workflows.
 Committed on the branch of Dev, it runs there at once, before any merge. Deleted on that branch, it
 stops there, and stays in the project as long as the default branch has it.
+
+To take an application away:
+
+1. In **Project settings › General**, choose **Remove…** on its line. The deletion of its folder goes
+   into the changes of the branch of Dev.
+2. Commit it in the editor, then merge it into the default branch.
+3. Back in the settings, **Delete…** then makes the tool forget its addresses and its keys.
 
 The tool also finds the applications that you add to the repository yourself. It reads them on the
 default branch and on the branch of Dev. When it does not recognise a folder, it says why in the
@@ -53,7 +65,11 @@ that migration could not be written, because the tool needs to know whether a co
 example, the page says so and leads to the question, in the editor. The merge is then refused into
 the branch of a protected environment. Into another branch it stays possible, and the question
 follows the code there. A branch made from this one has the question too: answer it there, or merge
-the branch where you answered it.
+the branch where you answered it. Once the migration is on a branch, however it came, its question
+goes.
+
+The window of the merge says what it may do to the rows already there, and names each application it
+removes from the target: without its `package.json`, the tool no longer builds nor deploys it.
 
 A **promotion** is a merge request from the branch of one environment to that of the next. It
 deploys nothing by itself: your hosting does, as it follows the branch.

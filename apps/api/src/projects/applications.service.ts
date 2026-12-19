@@ -8,6 +8,7 @@ import {
   MAX_APPLICATIONS,
   type UnrecognisedFolder,
   type RepositoryTree,
+  servesAdmin,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -33,6 +34,19 @@ export function applicationOf(row: Row): Application {
     missingSince: row.missingSince?.toISOString() ?? null,
     upcoming: row.upcoming,
   };
+}
+
+/** The kind of each row whose folder reads as an application, by its id: its code says it. */
+function kindsOf(rows: readonly Row[], folders: readonly FolderRead[]) {
+  const bySlug = new Map(
+    folders.flatMap((folder) => ("kind" in folder ? [[folder.folder, folder.kind] as const] : [])),
+  );
+  return Object.fromEntries(
+    rows.flatMap((row) => {
+      const kind = bySlug.get(row.slug);
+      return kind === undefined ? [] : [[row.id, kind]];
+    }),
+  );
 }
 
 /** The first of `name`, `name 2`, `name 3`… no other application of the project has. */
@@ -183,7 +197,7 @@ export class ApplicationsService {
             .set({ missingSince: null, upcoming: false, type: folder.type })
             .where(eq(applicationsTable.id, row.id));
           changed = true;
-          apis ||= row.type === "api" || folder.type === "api";
+          apis ||= servesAdmin(row) || servesAdmin(folder);
         }
         continue;
       }
@@ -198,7 +212,7 @@ export class ApplicationsService {
         .values({ projectId, slug: folder.folder, name, type: folder.type });
       count += 1;
       changed = true;
-      apis ||= folder.type === "api";
+      apis ||= servesAdmin(folder);
     }
     for (const row of rows) {
       if (found.has(row.id) || row.missingSince !== null) continue;
@@ -207,7 +221,7 @@ export class ApplicationsService {
         .set({ missingSince: now })
         .where(eq(applicationsTable.id, row.id));
       changed = true;
-      apis ||= row.type === "api";
+      apis ||= servesAdmin(row);
     }
     return {
       changed,
@@ -233,6 +247,7 @@ export class ApplicationsService {
       problem,
       changed: false,
       applications: (await this.rows(this.db, projectId)).map(applicationOf),
+      kinds: {},
       unrecognised: [],
     });
     if (project.repository === null) return asLastRead("no_repository");
@@ -261,13 +276,14 @@ export class ApplicationsService {
       problem: null,
       changed,
       applications: rows.map(applicationOf),
+      kinds: kindsOf(rows, read.folders),
       unrecognised,
     };
   }
 
   /**
    * A new application (F-application-nouvelle): its row, « À venir » until the default branch, or
-   * Dev's, has its folder, and the files of its folder, made from the model of an API, as drafts of
+   * Dev's, has its folder, and the files of its folder, made from the model of its kind, as drafts of
    * its branch, all or none. Its tests run after those of the applications the branch has.
    */
   async create(
@@ -286,7 +302,7 @@ export class ApplicationsService {
     }
     const files = await this.repositories.applicationFiles(
       projectId,
-      { id: body.slug, port: body.port },
+      { id: body.slug, port: body.port, kind: body.kind },
       folders.flatMap((folder) => ("type" in folder ? [folder.folder] : [])),
     );
     const row = await this.db.transaction(async (tx) => {

@@ -32,6 +32,7 @@ import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generate
 import { agreementTo, DataChanges, loses, useDataChanges } from "#src/components/data-changes";
 import { DiffTable } from "#src/components/diff-table";
 import { FormError } from "#src/components/form";
+import { GiveUpDraftDialog } from "#src/components/give-up-draft-dialog";
 import { LoadError } from "#src/components/load-state";
 import { saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -160,6 +161,8 @@ export function ChangesDialog({
   }) as CommitConvention;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
+  /** The file whose change « Abandonner ce changement » asks about. */
+  const [givingUp, setGivingUp] = useState<string>();
   const [sending, setSending] = useState(false);
   // While « Garder l'ancien code » writes its drafts.
   const [keepingCode, setKeepingCode] = useState(false);
@@ -278,7 +281,14 @@ export function ChangesDialog({
     drafts.drafts.flatMap((draft, position) => {
       const found = changes[position];
       return checked.includes(draft) && found?.state === "diff"
-        ? [{ path: draft.path, before: found.before, after: found.after }]
+        ? [
+            {
+              path: draft.path,
+              before: found.before,
+              after: found.after,
+              renames: draftTexts[position]?.data?.renames ?? [],
+            },
+          ]
         : [];
     }),
     open,
@@ -531,7 +541,7 @@ export function ChangesDialog({
               <Button variant="ghost" size="sm" onClick={() => onOpenFile(shown.path)}>
                 {t("common:actions.openInEditor")}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => void giveUp(shown.path)}>
+              <Button variant="ghost" size="sm" onClick={() => setGivingUp(shown.path)}>
                 <Undo2 aria-hidden /> {t("commit.discard")}
               </Button>
             </div>
@@ -792,6 +802,14 @@ export function ChangesDialog({
           </Button>
         </div>
       </form>
+      {givingUp !== undefined && (
+        <GiveUpDraftDialog
+          file={fileName(givingUp)}
+          open
+          onOpenChange={() => setGivingUp(undefined)}
+          onGiveUp={() => void giveUp(givingUp)}
+        />
+      )}
     </DialogShell>
   );
 }

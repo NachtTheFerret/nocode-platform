@@ -150,6 +150,29 @@ const editor = "/projects/boutique/editor";
 const SOON = { timeout: 5000 };
 
 describe("the element index", () => {
+  // « v2 » beside one line of two that have the same name (test of 2026-12-15).
+  it("gives its number to the first version too, once another is kept beside it", async () => {
+    const [first] = indexed.elements;
+    index = {
+      ...indexed,
+      elements: [
+        ...indexed.elements,
+        {
+          ...(first as Extract<typeof first, { kind: "workflow" }>),
+          path: "apps/api/src/orders/ship-order.v1.workflow.ts",
+          declaredAs: "ShipOrderV1Workflow",
+          version: 1,
+        },
+      ],
+    };
+    const screen = await renderApp(editor);
+    const elements = screen.getByRole("region", { name: "Éléments" });
+    await expect.element(elements.getByText("v2", { exact: true })).toBeVisible();
+    // The other workflow, alone with its name, has none.
+    await expect.poll(() => elements.getByText("v1", { exact: true }).elements()).toHaveLength(1);
+    index = indexed;
+  });
+
   it("lists the elements of the branch by kind, and what is wrong with them", async () => {
     const screen = await renderApp(editor);
     const elements = screen.getByRole("region", { name: "Éléments" });

@@ -1,6 +1,6 @@
 import type { StepRole } from "@repo/schemas";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search } from "lucide-react";
+import { RotateCcw, Search } from "lucide-react";
 import { type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -589,6 +589,7 @@ function StepRow({
   const right = started === null ? 0 : axis.x(endOf(step, now));
   const role = roleOf(step);
   const kind = step.kind;
+  const again = step.interruptions ?? 0;
   const until =
     !step.finishedAt && step.wakeAt && (kind === "sleep" || kind === "wait")
       ? t(kind === "sleep" ? "timeline.asleepUntil" : "timeline.waitsUntil", {
@@ -644,8 +645,21 @@ function StepRow({
           {step.key}
         </span>
       </span>
-      <span role="cell" className={cn("font-mono", step.attempts > 1 && "text-status-waiting")}>
+      <span
+        role="cell"
+        className={cn(
+          "flex items-center gap-1 font-mono",
+          (step.attempts > 1 || again > 0) && "text-status-waiting",
+        )}
+        title={again > 0 ? t("timeline.doneAgain", { count: again }) : undefined}
+      >
         {kind === "step" ? step.attempts : "—"}
+        {again > 0 && (
+          <>
+            <RotateCcw aria-hidden className="size-3" />
+            <span className="sr-only">{t("timeline.doneAgain", { count: again })}</span>
+          </>
+        )}
       </span>
       <span role="cell" className="font-mono text-muted-foreground">
         {duration(step.startedAt, stepEnd(step), now)}

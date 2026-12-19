@@ -153,13 +153,19 @@ export function packageFiles(name: string, withBlocks: boolean) {
   ];
 }
 
-/** What drizzle-kit reads: the tables of the project, and those of the engine. */
-export function schemaSource(tables: string[]) {
+/** What drizzle-kit reads: the tables of the project, and those of the engine if it has one. */
+export function schemaSource(tables: string[], engine = true) {
   return [
     "// The tables of the project, one file each in tables/, exported here for drizzle-kit.",
     ...tables.map((id) => `export * from ${json(`./tables/${id}.table`)};`),
-    "// Those of the workflow engine, which share these migrations.",
-    `export * from "@repo/workflow/tables";`,
+    ...(engine
+      ? [
+          "// Those of the workflow engine, which share these migrations.",
+          `export * from "@repo/workflow/tables";`,
+        ]
+      : []),
+    // With nothing to export, the file would be no module.
+    ...(engine || tables.length > 0 ? [] : ["export {};"]),
   ].join("\n");
 }
 

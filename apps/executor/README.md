@@ -70,13 +70,17 @@ its own drizzle-kit, then commits what it wrote on the branch:
 2. **The generation**: `pnpm --filter @repo/db db:generate`. drizzle-kit never gets a terminal, so it asks nothing: a change it
    cannot tell from a rename stops it without writing anything. The job then keeps its questions (`questions`), read by two dry
    passes, and the next job gives the answers (`hints`, rename or add). The answers go through the shell of pnpm: their names
-   only hold letters, digits and `_`.
+   only hold letters, digits and `_`. When drizzle-kit refuses an answer (a rename of a column that is not gone), the
+   generation runs again without any, and asks.
 3. **The commit** of the files of `packages/db/migrations` that the head of the branch does not have, or has differently. A
    branch that moved in the meantime refuses it; nothing new, no commit. Git lists and reads them as the user of the project,
    never the executor: a symbolic link, more than 1,000 files or a file over 2 MB fails the step.
 
 The API starts it when a repository is created from the starter monorepo, because Dev cannot build without its first migration;
-after a commit of the tool that changes the tables; and with the answers of the editor to earlier questions.
+after a commit of the tool that changes the tables, with the columns the tool renamed as answers; and with the answers of the editor to earlier questions.
+
+A migration may also reach a branch with no job, by a merge or a push. `GET jobs` then marks the last one of the branch that
+could not write it (`settled`), by the rule that lets Dev go on, and the editor asks nothing more.
 
 ## Language server
 
@@ -105,7 +109,7 @@ and its Valkey user after the job in progress.
 4. **The database**: a Postgres role and database in the name of the project's user, which reaches only its own and creates
    neither; a Valkey user limited to the keys and channels of its prefix, without the `dangerous` commands.
 5. **The start**: the old applications stop, the new ones start from the other folder (as the user of the project, at low priority,
-   with 512 MB of JavaScript memory), then each must answer `/health` within `DEV_START_TIMEOUT_MS` (2 min): it migrates its
+   with 512 MB of JavaScript memory, and stopped then started again over 1 GB in all), then each must answer `/health` within `DEV_START_TIMEOUT_MS` (2 min): it migrates its
    database first.
 
 - A failed build leaves the last built Dev running.

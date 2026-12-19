@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "cca125b6-b8a3-48b9-95f9-0d356a1795b5",
+  "prevIds": [
+    "d8f7c168-346b-4846-ad0d-fec537f28cf9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "drafts",
+        "renames"
+      ],
+      "writes": [
+        "s|col|public.drafts.renames",
+        "n|col|public.drafts.renames",
+        "e|col|public.drafts.renames"
+      ],
+      "reads": [
+        "n|tbl|public.drafts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "drafts",
+        "name": "renames",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

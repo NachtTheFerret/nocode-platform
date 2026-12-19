@@ -464,6 +464,9 @@ export const formatFileSchema = z.object({
 
 export const formattedFileSchema = z.object({ content: z.string() });
 
+/** A name of the database an answer to drizzle-kit may hold: HINT_NAME of the executor. */
+const sqlNameSchema = z.string().regex(/^[A-Za-z0-9_]{1,63}$/);
+
 /**
  * How a draft holds its file: `utf-8`, its text, or `base64`, the bytes of a binary file (an
  * image replaced in the editor), as many as a text holds at most.
@@ -493,6 +496,16 @@ const previousDraftSchema = datetime.nullable().optional();
 /** A tab of the console, as it names itself to the drafts it saves. */
 export const draftEditorSchema = z.string().min(1).max(64);
 
+/**
+ * A column the tool renamed in the file of a table, by its names in the database: what drizzle-kit
+ * asks when one goes and another comes (gardening test of 2026-12-15, L4).
+ */
+export const columnRenameSchema = z.object({
+  table: sqlNameSchema,
+  from: sqlNameSchema,
+  to: sqlNameSchema,
+});
+
 export const saveDraftSchema = z
   .object({
     branch: branchNameSchema,
@@ -512,6 +525,8 @@ export const saveDraftSchema = z
      * file is told it is being edited elsewhere (ADR 0019).
      */
     savedBy: draftEditorSchema.optional(),
+    /** The columns renamed since the last save: the draft keeps them with those before. */
+    renames: z.array(columnRenameSchema).max(200).default([]),
   })
   .superRefine((draft, context) => {
     if (draft.content === null) return;
@@ -683,6 +698,8 @@ export const draftSchema = z.object({
   updatedAt: datetime,
   /** The tab whose typing saved it last; null when something else wrote it. */
   savedBy: z.string().nullable(),
+  /** The columns renamed in it, told to drizzle-kit once it is committed. */
+  renames: z.array(columnRenameSchema),
 });
 
 /**
@@ -896,10 +913,7 @@ export const MIGRATION_KINDS = [
  * kind has. The names an answer may hold only: it reaches drizzle-kit as an argument through a
  * shell.
  */
-const schemaEntitySchema = z
-  .array(z.string().regex(/^[A-Za-z0-9_]{1,63}$/))
-  .min(1)
-  .max(3);
+const schemaEntitySchema = z.array(sqlNameSchema).min(1).max(3);
 
 /** One answer to drizzle-kit: the new thing is the old one renamed, or a new one. */
 export const migrationHintSchema = z.discriminatedUnion("type", [
@@ -976,6 +990,11 @@ export const jobSchema = z.object({
   hints: z.array(migrationHintSchema).optional(),
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
   questions: z.array(migrationQuestionSchema).optional(),
+  /**
+   * The last migrations job of a branch, which wrote none: its migration came since, by a merge or a
+   * push from elsewhere. What it asked is answered (test of 2026-12-16, Q1).
+   */
+  settled: z.literal(true).optional(),
   /** A migrations job that committed a migration: what its statements may do to the rows there. */
   warnings: z.array(migrationWarningSchema).optional(),
   /**
@@ -993,6 +1012,8 @@ export const devApplicationSchema = z.object({
   status: z.enum(["running", "restarting", "stopped"]),
   /** How many times it started again after a stop it did not ask for. */
   restarts: z.int(),
+  /** Its last stop was for the memory it took, over the most an application of Dev may (1 GB). */
+  stoppedFor: z.literal("memory").optional(),
   startedAt: datetime.nullable(),
   /** The end of what it wrote: its logs, its last start included. */
   output: z.string(),
@@ -1076,6 +1097,7 @@ export const jobsQuerySchema = z.object({
 
 export type Job = z.infer<typeof jobSchema>;
 export type MigrationHint = z.infer<typeof migrationHintSchema>;
+export type ColumnRename = z.infer<typeof columnRenameSchema>;
 export type BlockingMigrations = z.infer<typeof blockingMigrationsSchema>;
 export type DevState = z.infer<typeof devStateSchema>;
 
@@ -1317,6 +1339,8 @@ export const toolCodeConflictQuerySchema = toolCodeMergeSchema.extend({
 /** The update of a branch, on the head the page showed, each file in conflict settled. */
 export const updateToolCodeSchema = toolCodeMergeSchema.extend({
   author: authorSchema,
+  /** The title of its request, in the language of who asks; English without one. */
+  title: z.string().trim().min(1).max(200).optional(),
   files: z.array(resolveConflictsSchema.shape.files.element).max(1000),
 });
 

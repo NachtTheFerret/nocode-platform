@@ -209,7 +209,22 @@
     "deletedHint": "Supprimé avec lui, vide sans lui :",
     "dropsTable": "Au prochain commit, la migration de la base supprimera sa table, avec ses lignes.",
     "mentioned": "Encore nommé",
+    "dropsTables": "Au prochain commit, la migration de la base supprimera les tables de ce dossier, avec leurs lignes.",
     "mentionedHint": "Ces fichiers le nomment encore : ils ne le trouveront plus. Ouvrez-les pour les corriger, ou supprimez-le quand même.",
+    "mentionedFolderHint": "Ces fichiers utilisent encore ce dossier : ils ne le trouveront plus. Ouvrez-les pour les corriger, ou supprimez-le quand même.",
+    "folderTitle": "Supprimer le dossier <code>{{file}}</code> ?",
+    "folderHint_one": "Son fichier sera supprimé de <code>{{branch}}</code> au prochain commit. D'ici là, la fenêtre « Changements » peut le garder.",
+    "folderHint_many": "Ses {{count, number}} fichiers seront supprimés de <code>{{branch}}</code> au prochain commit. D'ici là, la fenêtre « Changements » peut les garder.",
+    "folderHint_other": "Ses {{count, number}} fichiers seront supprimés de <code>{{branch}}</code> au prochain commit. D'ici là, la fenêtre « Changements » peut les garder.",
+    "folderEditsLost_one": "{{count, number}} fichier a des changements pas commités : ils seront perdus.",
+    "folderEditsLost_many": "{{count, number}} fichiers ont des changements pas commités : ils seront perdus.",
+    "folderEditsLost_other": "{{count, number}} fichiers ont des changements pas commités : ils seront perdus.",
+    "folderApplication": "L'application {{name}} part avec lui : l'outil ne la construira plus et ne la déploiera plus depuis <code>{{branch}}</code>. Ses adresses et ses clés restent dans les réglages du projet jusqu'à ce que vous l'y supprimiez.",
+    "unlisted": "Les fichiers de ce dossier n'ont pas pu être lus : {{reason}}",
+    "tooManyFiles": "Ce dossier a plus de {{most, number}} fichiers, le plus qu'une suppression peut prendre : supprimez d'abord ses sous-dossiers.",
+    "notThere": "La branche {{branch}} n'a pas ce dossier : il n'y a rien à supprimer.",
+    "allDeleted": "Vos changements suppriment déjà tous ses fichiers : il disparaîtra au prochain commit.",
+    "migrations": "Ce dossier contient des migrations : les bases qui les ont appliquées ne suivraient plus le dépôt. Il ne se supprime pas d'ici.",
     "partial": "Des fichiers n'ont pas pu être cherchés : d'autres peuvent encore le nommer.",
     "tooMany_one": "{{count, number}} fichier le liste : une suppression en réécrit {{most, number}} au plus.",
     "tooMany_many": "{{count, number}} fichiers le listent : une suppression en réécrit {{most, number}} au plus.",
@@ -299,6 +314,12 @@
     "otherUnread": "{{path}} ne se lit pas : {{name}} n'est renommé nulle part.",
     "otherChanged": "{{path}} a changé depuis que TypeScript l'a lu (son brouillon) : {{name}} n'est renommé nulle part. Renommez-le à la main.",
     "renamedNowhere": "{{name}} n'est renommé nulle part : {{reason}}",
+    "renameLeft_one": "Il reste {{count, number}} endroit à corriger à la main, où TypeScript refuse ce qui lisait {{name}} : {{places}}.",
+    "renameLeft_many": "Il reste {{count, number}} endroits à corriger à la main, où TypeScript refuse ce qui lisait {{name}} : {{places}}.",
+    "renameLeft_other": "Il reste {{count, number}} endroits à corriger à la main, où TypeScript refuse ce qui lisait {{name}} : {{places}}.",
+    "renameNotAll": "Tous les fichiers n'ont pas été relus : d'autres lisent peut-être encore {{name}}.",
+    "typedMeanwhile": "Le fichier a changé pendant le renommage : {{name}} n'est renommé nulle part. Réessayez.",
+    "fieldNotFollowed": "{{name}} devient {{next}} dans ce fichier seulement : TypeScript n'est pas prêt à chercher le code qui le lit.",
     "renameStopped": "Le renommage s'est arrêté : {{reason}} {{name}} est déjà renommé dans {{files}} (leur brouillon), pas ailleurs.",
     "renameReadOnly": "Rien ne se renomme : {{reason}}.",
     "nothingToRename": "Rien à renommer ici : placez le curseur sur un nom.",
@@ -505,6 +526,8 @@
     "committing": "Commit…"
   },
   "explorer": {
+    "whyFolder": "Un dossier ne se renomme pas et ne se déplace pas : déplacez ses fichiers.",
+    "whyDeleted": "Ce fichier est déjà supprimé dans votre brouillon.",
     "kinds": {
       "added": "ajouté",
       "modified": "modifié",
@@ -612,7 +635,13 @@
     "tooLarge": "Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.",
     "renameHint": "Renommer une colonne renomme aussi le code qui la lit. Au commit, l'outil écrit la migration de ces changements.",
     "conflicts": "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques.",
-    "mergeFailed": "Fusion impossible : {{reason}}"
+    "mergeFailed": "Fusion impossible : {{reason}}",
+    "elementOf": {
+      "event": "événement",
+      "table": "table",
+      "function": "fonction",
+      "workflow": "workflow"
+    }
   },
   "bar": {
     "errors_one": "{{count, number}} erreur",

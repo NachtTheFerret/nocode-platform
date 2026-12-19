@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { MAX_APPLICATIONS, renameApplicationSchema } from "@repo/schemas";
 import { AppWindow, Check, FolderPlus, FolderX, GripVertical, Plus, Server } from "lucide-react";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type DragEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { deleteApplication, renameApplication } from "#src/api/generated/api";
@@ -10,6 +10,7 @@ import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import { FormError } from "#src/components/form";
 import { NewApplicationDialog } from "#src/components/new-application-dialog";
 import { refusalOf, type WriteProject } from "#src/components/project-writes";
+import { RemoveApplication } from "#src/components/remove-application";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
@@ -85,7 +86,11 @@ export function ApplicationsSection({
   }));
   const deletable = (application: Application) =>
     application.missingSince !== null || read?.problem === "no_repository";
-  const actions = project.applications.some(deletable);
+  // Where a folder still there is deleted from: the branch the work is done on.
+  const workBranch = read?.problem === null ? (read.devBranch ?? read.branch) : null;
+  const actions = project.applications.some(
+    (application) => deletable(application) || workBranch !== null,
+  );
   const columns = actions ? 4 : 3;
 
   /** Sends the changes one after the other: why the first one refused was refused, if one was. */
@@ -219,6 +224,19 @@ export function ApplicationsSection({
                 // Where the dragged application would land: not its own group.
                 const landing =
                   target && dragging !== undefined && (dragging.group ?? null) !== group;
+                // Takes what is dragged, on `dragenter` too: a browser refuses a drop when the event
+                // just before it was not cancelled, and that is a `dragenter` each time the pointer
+                // comes on another cell of the group, or the page moves one under it.
+                const take = (event: DragEvent) => {
+                  if (dragging === undefined) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (!target) {
+                    setDropOn({ group });
+                  }
+                };
                 return (
                   <tbody
                     key={group ?? ""}
@@ -227,25 +245,17 @@ export function ApplicationsSection({
                     }
                     data-drop={landing || undefined}
                     className="data-drop:[&>tr>*]:bg-primary/5"
-                    onDragOver={(event) => {
-                      if (dragging === undefined) {
-                        return;
-                      }
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = "move";
-                      if (!target) {
-                        setDropOn({ group });
-                      }
-                    }}
+                    onDragEnter={take}
+                    onDragOver={take}
                     onDragLeave={(event) => {
                       if (
-                        target &&
                         !(
                           event.relatedTarget instanceof Node &&
                           event.currentTarget.contains(event.relatedTarget)
                         )
                       ) {
-                        setDropOn(undefined);
+                        // The group entered said so before this one was left: it stays.
+                        setDropOn((current) => (current?.group === group ? undefined : current));
                       }
                     }}
                     onDrop={(event) => {
@@ -291,6 +301,7 @@ export function ApplicationsSection({
                         application={application}
                         read={read}
                         deletable={deletable(application)}
+                        workBranch={workBranch}
                         actions={actions}
                         groups={groups.map((candidate) => candidate.group)}
                         dragged={dragging?.id === application.id}
@@ -450,6 +461,7 @@ function ApplicationRow({
   application,
   read,
   deletable,
+  workBranch,
   actions,
   groups,
   dragged,
@@ -465,6 +477,8 @@ function ApplicationRow({
   read: ApplicationsRead | undefined;
   /** Whether it is deleted from here: its folder gone, or the project without a repository. */
   deletable: boolean;
+  /** The branch its folder is deleted from while it is there; null without one read. */
+  workBranch: string | null;
   /** Whether the table has a column of actions. */
   actions: boolean;
   /** The groups it can go to, in the order of the table. */
@@ -547,6 +561,9 @@ function ApplicationRow({
       </td>
       {actions && (
         <td className="border-t px-2 py-1 text-right align-top">
+          {!deletable && workBranch !== null && (
+            <RemoveApplication project={project} application={application} branch={workBranch} />
+          )}
           {deletable && (
             <ConfirmDeletion
               kind="application"

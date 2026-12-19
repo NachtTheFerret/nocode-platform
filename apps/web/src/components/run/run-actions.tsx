@@ -15,6 +15,7 @@ import {
 } from "#src/api/generated/api";
 import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
+import { TypeAllHint } from "#src/components/type-all-hint";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
@@ -36,6 +37,7 @@ import {
   rereadAfterAction,
   servesActions,
   stillStopping,
+  wantsRelaunch,
 } from "#src/lib/run-actions";
 import { problemOf } from "#src/lib/runs";
 
@@ -77,6 +79,8 @@ interface Asked {
   final?: boolean;
   /** The run is no longer in a state for it: nothing to send again, the dialog only closes. */
   moot?: boolean;
+  /** It would be refused again, and a relaunch would not: that is what is offered. */
+  relaunch?: boolean;
 }
 
 /**
@@ -173,6 +177,7 @@ export function useOperatorActions({
           : actionFailure(error, { name, url }, environment),
         final,
         moot,
+        relaunch: wantsRelaunch(error),
       });
       setOpen(true);
     } finally {
@@ -208,9 +213,11 @@ export function useOperatorActions({
       environment={environment}
       named={confirmationOf(asked.action, environment) === "named"}
       busy={busy}
-      onConfirm={() =>
-        void run({ ...asked, failure: undefined, final: undefined, moot: undefined })
-      }
+      onConfirm={() => {
+        // Asked first, as anywhere else: it does again what the run did.
+        if (asked.relaunch) start("relaunch", asked.target);
+        else void run({ ...asked, failure: undefined, final: undefined, moot: undefined });
+      }}
     />
   );
 
@@ -263,10 +270,10 @@ function ActionDialog({
       setTyped("");
     }
   }
-  const { action, target, failure, final, moot } = asked;
+  const { action, target, failure, final, moot, relaunch } = asked;
   const about = ACTIONS[action];
   // Nothing to confirm for an action that is not offered again.
-  const asking = named && !final && !moot;
+  const asking = named && !final && !moot && !relaunch;
   const exact = !asking || typed === environment.name;
   return (
     <DialogShell
@@ -346,11 +353,15 @@ function ActionDialog({
               className={about.destructive ? onDialog : undefined}
               disabled={!exact || busy}
             >
-              {failure === undefined ? about.label : about.again}
+              {relaunch
+                ? ACTIONS.relaunch.label
+                : failure === undefined
+                  ? about.label
+                  : about.again}
             </Button>
           )}
         </div>
-        {!exact && <p className="text-xs text-muted-foreground">{t("confirm.whenTyped")}</p>}
+        {asking && <TypeAllHint done={exact}>{t("confirm.whenTyped")}</TypeAllHint>}
       </form>
     </DialogShell>
   );

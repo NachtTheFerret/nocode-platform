@@ -222,6 +222,7 @@ export interface StepWrite {
   status: StepRow["status"];
   kind?: StepRow["kind"];
   attempts?: number;
+  interruptions?: number;
   output?: Json;
   error?: Json;
   /** What the journal shows of what the step works on. */
@@ -469,6 +470,8 @@ export class Store {
         leaseOwner: `${this.workerId}:${randomUUID()}`,
         leaseUntil: clockPlus(this.leaseMs),
         wakeAt: null,
+        // One still `running` was cut; another suspended since, so it went on.
+        cuts: sql`case when ${wfRuns.status} = 'running' then ${wfRuns.cuts} + 1 else 0 end`,
       })
       .where(and(eq(wfRuns.id, runId), or(DUE, LEASE_EXPIRED, stillDue)))
       .returning();
@@ -486,6 +489,28 @@ export class Store {
       eq(wfRuns.leaseOwner, leaseOwner),
       sql`${wfRuns.leaseUntil} > ${CLOCK}`,
     );
+  }
+
+  /**
+   * This process is about to stop, and says so: the cut of the runs it still holds will not count
+   * against them. One that ends before the process does keeps the credit, which costs one more
+   * resume at most.
+   */
+  async announceStop() {
+    await this.db
+      .update(wfRuns)
+      .set({ cuts: sql`${wfRuns.cuts} - 1` })
+      .where(
+        and(
+          eq(wfRuns.status, "running"),
+          sql`starts_with(${wfRuns.leaseOwner}, ${`${this.workerId}:`})`,
+        ),
+      );
+  }
+
+  /** A run cut before recorded something: it goes on. The caller has passed `guard`. */
+  async forgetCuts(tx: WorkflowDb, runId: string) {
+    await tx.update(wfRuns).set({ cuts: 0 }).where(eq(wfRuns.id, runId));
   }
 
   /** Whether the lease was still held, and is now renewed. */

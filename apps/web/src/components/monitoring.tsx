@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { Link } from "@tanstack/react-router";
 import { Activity, AppWindow, ChartColumn, CircleX, ScrollText, Server } from "lucide-react";
 import { useId, useState } from "react";
@@ -195,7 +196,7 @@ function Applications({
                                 <span className="block text-xs wrap-anywhere">{state.message}</span>
                               )}
                             </>
-                          ) : application.type === "web" ? (
+                          ) : !servesAdmin(application) ? (
                             state.http ? (
                               `HTTP ${state.http.status}`
                             ) : null
@@ -485,7 +486,7 @@ function OfAnApi({
   const { t } = useTranslation(["monitoring", "common"]);
   const apis = project.applications.filter(
     (application) =>
-      application.type === "api" &&
+      servesAdmin(application) &&
       environment.deployments.some((deployment) => deployment.applicationId === application.id),
   );
   const [chosen, setChosen] = useState<string>();
@@ -494,7 +495,9 @@ function OfAnApi({
   const selectId = useId();
   const api = apis.find((application) => application.id === chosen) ?? apis[0];
   const state = api && health.data?.applications.find((item) => item.applicationId === api.id);
-  const readable = state?.state === "up" && measures(state.revision);
+  const readable = (what: "measures" | "logs") =>
+    state?.state === "up" &&
+    measures(state.revision, state.features, what === "logs" ? "logs" : "metrics");
 
   /** Why the API gives no measures or no log, or undefined when it gives them. */
   const unavailable = (what: "measures" | "logs") =>
@@ -508,7 +511,7 @@ function OfAnApi({
       )
     ) : state.state !== "up" ? (
       <p className="text-sm text-muted-foreground">{t(`down.${what}`, { name: api.name })}</p>
-    ) : !readable ? (
+    ) : !readable(what) ? (
       <NotMeasured name={api.name} revision={state.revision} what={what} />
     ) : undefined;
 
@@ -541,7 +544,7 @@ function OfAnApi({
                 </Select>
               </>
             )}
-            {readable && <WindowChoice value={span} onChange={setSpan} />}
+            {readable("measures") && <WindowChoice value={span} onChange={setSpan} />}
           </div>
         </div>
         {performance ?? (

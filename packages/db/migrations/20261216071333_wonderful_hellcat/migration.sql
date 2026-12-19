@@ -1,0 +1,1 @@
+ALTER TABLE "drafts" ADD COLUMN "renames" jsonb DEFAULT '[]' NOT NULL;

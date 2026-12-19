@@ -77,6 +77,8 @@ interface FakeDraft {
   updatedAt?: string;
   /** The tab whose typing saved it last; none by default. */
   savedBy?: string;
+  /** The columns the tool renamed in it; none by default. */
+  renames?: { table: string; from: string; to: string }[];
 }
 
 const SAVED_AT = "2026-11-15T10:00:00.000Z";
@@ -114,6 +116,7 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   baseSha: draft.kind === "added" ? null : SHA,
   updatedAt: draft.updatedAt ?? SAVED_AT,
   savedBy: draft.savedBy ?? null,
+  renames: draft.renames ?? [],
 });
 
 /** The list of the drafts, as the fake API keeps them. */
@@ -1722,6 +1725,12 @@ describe("the drafts of the editor", () => {
     await screen.getByRole("button", { name: "Changements · 1" }).click();
     const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
     await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    // Asked once, as beside the tabs: nothing brings the change back.
+    expect(discards).toEqual([]);
+    await screen
+      .getByRole("alertdialog", { name: "Abandonner le brouillon de package.json ?" })
+      .getByRole("button", { name: "Abandonner le brouillon" })
+      .click();
     await expect.poll(() => discards).toEqual(["package.json"]);
     await dialog.getByRole("button", { name: "Fermer" }).click();
 
@@ -1754,6 +1763,10 @@ describe("the drafts of the editor", () => {
     await screen.getByRole("button", { name: "Changements · 1" }).click();
     const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
     await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    await screen
+      .getByRole("alertdialog", { name: "Abandonner le brouillon de package.json ?" })
+      .getByRole("button", { name: "Abandonner le brouillon" })
+      .click();
     await expect.poll(() => discards).toEqual(["package.json"]);
     await dialog.getByRole("button", { name: "Fermer" }).click();
     await expect.poll(editorText).toContain('"name": "boutique"');
@@ -1889,6 +1902,7 @@ describe("the drafts of the editor", () => {
     async function openChanges({
       before,
       after,
+      renames = [],
       rows = {},
       branch = "main",
       tables = () =>
@@ -1911,13 +1925,14 @@ describe("the drafts of the editor", () => {
     }: {
       before: string;
       after: string | null;
+      renames?: { table: string; from: string; to: string }[];
       /** How many rows of Dev each filter keeps, by its JSON; "" for no filter. */
       rows?: Record<string, number>;
       branch?: string;
       tables?: () => Response;
     }) {
       resetDrafts();
-      serverDrafts.set(TABLE, { content: after });
+      serverDrafts.set(TABLE, { content: after, renames });
       worker.use(
         getListProjectsMockHandler({
           projects: [
@@ -2112,6 +2127,21 @@ describe("the drafts of the editor", () => {
       await expect.element(dialog.getByRole("checkbox", { name: agree })).not.toBeInTheDocument();
     });
 
+    it("loses nothing of a column the tool renamed, and says what else changes (L4)", async () => {
+      const renames = [{ table: "fournisseurs", from: "telephone", to: "mobile" }];
+      const dialog = await openChanges({
+        before: code("  telephone: text(),\n  ville: text(),\n"),
+        after: code("  mobile: text(),\n"),
+        renames,
+        rows: { [NOT_NULL("telephone")]: 4, [NOT_NULL("ville")]: 2, "": 4 },
+      });
+      await expect.element(dialog.getByRole("checkbox", { name: agree })).toBeVisible();
+      await expect.element(dialog.getByText(/^fournisseurs\.ville/)).toBeVisible();
+      await expect
+        .element(dialog.getByText(/^fournisseurs\.(telephone|mobile)/))
+        .not.toBeInTheDocument();
+    });
+
     it("says what the migration will fail on in Dev, and only that", async () => {
       const dialog = await openChanges({
         before: code(
@@ -2295,6 +2325,7 @@ describe("the drafts of the editor", () => {
           problem: null,
           changed: false,
           applications: project.applications,
+          kinds: {},
           unrecognised: [],
         });
       }),
@@ -2938,6 +2969,29 @@ describe("the migration of the tables", () => {
     ];
     const popup = await openBadge(screen, "Migration de la base commitée : 4f5e6d7", MIGRATION);
     await expect.element(popup.getByText(/^Migration de la base commitée : 4f5e6d7/)).toBeVisible();
+  });
+
+  it("asks nothing more once a merge or a push brought the migration (Q1)", async () => {
+    resetDrafts();
+    worker.use(
+      ...jobsOf(() => [
+        {
+          ...migration("failed", [step("generate", "failed", "missing_hints: 1 unresolved", 1)]),
+          questions: [
+            {
+              kind: "column",
+              entity: ["public", "flowers", "country"],
+              from: [["public", "flowers", "origin"]],
+            },
+          ],
+          settled: true,
+        },
+      ]),
+    );
+    const screen = await renderApp(editor);
+    const popup = await openBadge(screen, "Base à jour : aucune migration à écrire", MIGRATION);
+    await expect.element(popup.getByText("Base à jour : aucune migration à écrire")).toBeVisible();
+    await expect.element(popup.getByText(/country/)).not.toBeInTheDocument();
   });
 
   it("says what drizzle-kit could not tell a rename from, and what to do", async () => {

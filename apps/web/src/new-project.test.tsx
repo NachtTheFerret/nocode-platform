@@ -772,6 +772,7 @@ describe("the first start of a repository that exists, once linked", () => {
         upcoming: false,
       },
     ],
+    kinds: {},
     unrecognised: [{ folder: "docs", reason: "no_package" }],
   };
 

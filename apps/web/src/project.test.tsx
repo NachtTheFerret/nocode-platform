@@ -252,6 +252,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );
@@ -265,6 +266,32 @@ describe("the view of a project", () => {
       .element(declared.getByRole("row").nth(2).getByText("Pas de dossier dans le dépôt"))
       .toBeVisible();
     expect(declared.getByRole("row").nth(1).getByText("Pas de dossier").elements()).toEqual([]);
+  });
+
+  // Its folder is there, without its package.json (test of 2026-12-16).
+  it("says why the folder of an application is no longer one", async () => {
+    const applications = boutique.applications.map((application, index) =>
+      index === 1 ? { ...application, missingSince: "2026-12-07T10:00:00.000Z" } : application,
+    );
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: null,
+        problem: null,
+        changed: false,
+        applications,
+        kinds: {},
+        unrecognised: [{ folder: applications[1]!.slug, reason: "no_package" }],
+      }),
+    );
+    const screen = await renderApp(page);
+    const declared = screen.getByRole("region", { name: "Applications du dépôt" });
+    await expect
+      .element(
+        declared.getByRole("row").nth(2).getByText("Dossier non reconnu : pas de package.json"),
+      )
+      .toBeVisible();
   });
 
   it("says an application to come, in the view and in the sidebar", async () => {
@@ -286,6 +313,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );
@@ -309,6 +337,41 @@ describe("the view of a project", () => {
       .element(link)
       .toHaveAttribute("title", "Facturation · À venir : son code attend un commit ou une fusion");
     await expect.element(link.getByText("À venir", { exact: true })).toBeVisible();
+  });
+
+  // Removed, its folder deleted and committed, it stayed greyed out in the menu (#460).
+  it("leaves out of the sidebar an application whose folder is gone, kept in the settings", async () => {
+    const applications = boutique.applications.map((application) =>
+      application.id === SITE
+        ? { ...application, missingSince: "2026-12-07T10:00:00.000Z" }
+        : application,
+    );
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: null,
+        problem: null,
+        changed: false,
+        applications,
+        kinds: {},
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/local");
+    const menu = screen.getByRole("list", { name: "Applications dans Local" });
+    await expect.element(menu.getByRole("link", { name: /^API principale/ })).toBeVisible();
+    expect(menu.getByRole("link", { name: /^Site/ }).elements()).toEqual([]);
+
+    const settings = await renderApp(page);
+    await expect
+      .element(
+        settings
+          .getByRole("region", { name: "Applications du dépôt" })
+          .getByRole("row")
+          .filter({ hasText: "apps/site" }),
+      )
+      .toBeVisible();
   });
 
   it("files the applications of a group under its name, in the view and in the sidebar", async () => {

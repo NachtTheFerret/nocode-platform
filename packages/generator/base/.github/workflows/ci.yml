@@ -24,6 +24,8 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: pnpm format:check
+      # piece:api|database
       # The .env files, the containers and the migrations, as on a developer's machine.
       - run: pnpm bootstrap
+      # end piece:api|database
       - run: pnpm turbo run lint typecheck test build

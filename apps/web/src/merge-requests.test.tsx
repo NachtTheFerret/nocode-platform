@@ -387,7 +387,10 @@ describe("the merge requests of a project (ADR 0029)", () => {
     const source = dialog.getByRole("combobox", { name: "Source" });
     await expect.element(title).toHaveValue("Promouvoir dev vers Staging");
     await source.selectOptions("feature/panier");
-    await expect.element(title).toHaveValue("");
+    await expect.element(title).toHaveValue("Fusionner feature/panier dans staging");
+    await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("main");
+    await expect.element(title).toHaveValue("Fusionner feature/panier dans main");
+    await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("staging");
     await source.selectOptions("dev");
     await expect.element(title).toHaveValue("Promouvoir dev vers Staging");
 
@@ -395,6 +398,19 @@ describe("the merge requests of a project (ADR 0029)", () => {
     await source.selectOptions("feature/panier");
     await dialog.getByRole("combobox", { name: "Cible" }).selectOptions("main");
     await expect.element(title).toHaveValue("Livrer le panier");
+  });
+
+  it("says that a title is missing", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests", () => HttpResponse.json({ requests: [] })),
+    );
+    setPreferences({ author: ADA });
+    const screen = await renderApp(LIST, { keepPreferences: true });
+    await screen.getByRole("button", { name: "Nouvelle demande" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle demande de fusion" });
+    await dialog.getByRole("textbox", { name: "Titre" }).fill("");
+    await dialog.getByRole("button", { name: "Ouvrir la demande" }).click();
+    await expect.element(dialog.getByText("Donnez un titre à la demande")).toBeVisible();
   });
 
   it("refuses a branch into itself, and links the request that already merges the same branches", async () => {
@@ -705,6 +721,45 @@ describe("a merge request (ADR 0029)", () => {
       .toMatchTextContent(/la branche staging a été créée à son commit · aa11bb2/);
     expect(screen.getByRole("button", { name: "Fusionner", exact: true }).query()).toBeNull();
     expect(sent).toEqual([{ expected: { source: DEV_HEAD, target: null }, author: ADA }]);
+  });
+
+  // Merged into production without a word: the editor said it of the same deletion (test of
+  // 2026-12-16, eighth pass).
+  it("names the applications the merge takes away from the target, deleted or moved", async () => {
+    const [application] = project.applications;
+    const { name, slug } = application!;
+    let files: BranchComparison["files"]["items"] = [
+      { path: `apps/${slug}/package.json`, status: "deleted" },
+    ];
+    worker.use(
+      http.get("*/projects/:projectId/merge-requests/3", () => HttpResponse.json(request(3))),
+      http.get("*/projects/:projectId/merge-requests/3/comparison", () =>
+        HttpResponse.json(comparison({ files: { total: files.length, items: files } })),
+      ),
+    );
+    const opened = async () => {
+      const screen = await renderApp(PAGE);
+      await screen.getByRole("button", { name: "Fusionner", exact: true }).click();
+      return { screen, dialog: screen.getByRole("alertdialog", { name: /^Fusionner dev/ }) };
+    };
+    const said = new RegExp(`La fusion retire apps/${slug}/package\\.json.*l'application ${name}`);
+
+    const first = await opened();
+    await expect.element(first.dialog).toMatchTextContent(said);
+    await first.screen.unmount();
+
+    files = [
+      { path: "apps/elsewhere/package.json", status: "renamed", from: `apps/${slug}/package.json` },
+    ];
+    const second = await opened();
+    await expect.element(second.dialog).toMatchTextContent(said);
+    await second.screen.unmount();
+
+    // Changed only, as a new dependency does: nothing goes.
+    files = [{ path: `apps/${slug}/package.json`, status: "modified" }];
+    const third = await opened();
+    await expect.element(third.dialog).toMatchTextContent(/dans staging/);
+    await expect.element(third.dialog).not.toMatchTextContent(/La fusion retire/);
   });
 
   it("reads the branches again when one moved, and merges a branch of no environment on a plain yes", async () => {
@@ -1213,7 +1268,7 @@ describe("a merge request (ADR 0029)", () => {
         source: "export const rate = 2;\n",
         target: "export const rate = 3;\n",
         merged:
-          "<<<<<<< dev\nexport const rate = 2;\n=======\nexport const rate = 3;\n>>>>>>> staging\n",
+          "// Orders.\n<<<<<<< dev\nexport const rate = 2;\n=======\nexport const rate = 3;\n>>>>>>> staging\n",
       },
       [OLD]: { base: "old\n", source: "old, kept\n", target: null, merged: null },
       [LOGO]: { base: null, source: null, target: null, merged: null },
@@ -1306,6 +1361,9 @@ describe("a merge request (ADR 0029)", () => {
       const editor = dialog.getByRole("textbox", { name: ORDERS });
       await expect.element(editor).toMatchTextContent(/<<<<<<< dev/);
       await expect.element(files).toMatchTextContent(/Marques à retirer/);
+      // Opened on the conflict, not at the top of the file (test of 2026-12-15).
+      await userEvent.keyboard("ici ");
+      await expect.element(editor).toMatchTextContent(/ici <<<<<<< dev/);
       await editor.click();
       await userEvent.keyboard("{Control>}a{/Control}export const rate = 5;");
       await expect.element(files).toMatchTextContent(/Texte écrit/);

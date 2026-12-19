@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useListProjects } from "#src/api/generated/api";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { i18n } from "#src/i18n/i18n";
-import { type Health, healthOf } from "#src/lib/environment";
+import { defaultEnvironmentOf, type Health, healthOf } from "#src/lib/environment";
 import { placeOf } from "#src/lib/links";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { rememberPlace } from "#src/lib/test-mode";
@@ -153,6 +153,15 @@ export function useProjectOf(projectRef: string) {
       });
     }
   }, [opened]);
+  // The sidebar of a page without a project shows the last one worked on, the editor included: it
+  // kept the one of the last environment opened (test of 2026-12-16).
+  const slug = project?.slug;
+  const first = project && defaultEnvironmentOf(project)?.slug;
+  useEffect(() => {
+    if (slug === undefined || first === undefined) return;
+    if (getPreferences().lastPlace?.project === slug) return;
+    setPreferences({ lastPlace: { project: slug, environment: first } });
+  }, [slug, first]);
   return { projects, project, missing: projects.data !== undefined && !project };
 }
 

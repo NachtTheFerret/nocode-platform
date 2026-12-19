@@ -2944,6 +2944,18 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(formats).toHaveLength(1);
   });
 
+  // An event the file imports had no type beside its name (TB-10, #462).
+  it("says what an event the file imports is, as it has no type written", async () => {
+    shipOrder = TEXT.replace(
+      'import { httpRequest } from "@repo/workflow/runtime";',
+      'import { httpRequest } from "@repo/workflow/runtime";\nimport { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
+    );
+    const { screen, orderId } = await emission();
+    await orderId.getByRole("combobox").fill("orderS");
+    const option = screen.getByRole("option", { name: /^orderShippedEvent/ });
+    await expect.element(option).toHaveTextContent("orderShippedEventévénement");
+  });
+
   it("offers the fields of the input when run takes it whole, not of a name taken out of it", async () => {
     const screen = await open(WATCH_ORDER);
     await screen.getByRole("button", { name: /Émettre/ }).click();

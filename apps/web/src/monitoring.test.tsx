@@ -951,6 +951,43 @@ describe("what an API of the environment says of itself", () => {
     expect(read).toEqual([]);
   });
 
+  it("reads what an API that lists its features serves, and says what it does not (ADR 0032)", async () => {
+    listen();
+    worker.use(
+      getReadEnvironmentHealthMockHandler(({ params }) =>
+        params.environmentId === LOCAL
+          ? {
+              ...measured,
+              applications: [
+                {
+                  ...measured.applications[0]!,
+                  revision: 20,
+                  features: ["meta", "meta.app", "metrics", "explicit"],
+                },
+              ],
+            }
+          : healths[params.environmentId as string]!,
+      ),
+    );
+    const screen = await renderApp(pageOf("local"));
+
+    await expect
+      .element(
+        panelOf(screen, "Performances").getByRole("img", {
+          name: "Processeur, maintenant : D'un cœur 5,1 %.",
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        panelOf(screen, "Journaux").getByText(
+          "API principale ne donne pas ses journaux : son API d'administration ne les sert pas.",
+        ),
+      )
+      .toBeVisible();
+    expect(logsRead()).toEqual([]);
+  });
+
   it("says an API that does not answer, and an environment that deploys none", async () => {
     listen();
     const staging = await renderApp(pageOf("staging"));

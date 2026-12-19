@@ -1,14 +1,18 @@
 import { Tabs } from "@base-ui/react/tabs";
 import {
+  type ColumnRename,
   constraintsOf,
   declarationGaps,
+  editWorkflow,
   fieldKindOf,
   type IndexedTable,
   type IndexedWorkflow,
   KEPT_VERSION,
+  keyBefore,
   kindOfPath,
   namesAt,
   type OutlineNode,
+  type ScopeName,
   tableOf,
   tableReferenceOf,
   toolNames,
@@ -126,6 +130,7 @@ import {
   STATUS_TEXT,
   type useLanguageServer,
 } from "#src/components/use-language-server";
+import { isIdentifier } from "#src/lib/code-locations";
 import { parseCsv } from "#src/lib/csv";
 import { draftQueue } from "#src/lib/draft-queue";
 import {
@@ -507,16 +512,22 @@ export function FilePane({
     elements: index.data?.elements,
   });
   const { chosen } = visual;
+  // The columns renamed since the draft was last saved: the next save tells them.
+  const renamedColumns = useRef<ColumnRename[]>([]);
   // Go to a definition, find the references, rename, format (F-code-outils, F-raccourcis).
   const commands = useCodeCommands({
     projectId: project.id,
     branch,
     path,
     editor: handle,
+    client: languageServer?.client ?? undefined,
     server:
       languageId === undefined ? "none" : languageServer?.status === "ready" ? "ready" : "starting",
     readOnly: readOnly ?? (mergeLocked ? t("file.mergeOn") : undefined),
     formats: language === "typescript" && path.endsWith(".ts"),
+    onColumns: (renames) => {
+      renamedColumns.current = [...renamedColumns.current, ...renames];
+    },
     onOpen: (other, target) => onOpen?.(other, target),
   });
   // The copy of the file the drawer asks TypeScript about as an expression is typed (ADR 0019):
@@ -542,7 +553,27 @@ export function FilePane({
     });
   // A field of that schema renamed, typed, made a list or optional, taken off, or added: to the
   // first event of the file, or to the input of its first workflow, those the pane shows.
-  const onField: EditField = (edit) => visual.edit(edit);
+  // Renamed, it is so in the code that reads it too, through TypeScript as a column is.
+  const onField: EditField = async (edit) => {
+    const text = edited?.text;
+    const key =
+      edit.kind === "field-name" && text !== undefined ? keyBefore(text, edit.at) : undefined;
+    // A name written between quotes reads otherwise: the field alone is renamed.
+    if (edit.kind !== "field-name" || text === undefined || !key || !isIdentifier(edit.name)) {
+      return visual.edit(edit);
+    }
+    // What the field table refuses: a name another field has, a schema in code.
+    const checked = editWorkflow(path, text, edit);
+    if ("refused" in checked) return checked.refused;
+    if (languageServer?.status === "ready") {
+      return commands.renameAt(key.from, key.name, edit.name);
+    }
+    const refused = await visual.edit(edit);
+    if (refused === undefined) {
+      commands.say(t("code.fieldNotFollowed", { name: key.name, next: edit.name }));
+    }
+    return refused;
+  };
   // The tables a column added here can point at: those of the other files of the branch, its
   // drafts read; one of this file would point at itself, which Drizzle types only by hand.
   const relationTargets = useMemo(
@@ -844,11 +875,22 @@ export function FilePane({
       }),
     );
     const tools = toolNames(outline.text);
+    // An event, a table or a function the file imports has no type written: the selector said
+    // nothing of it (TB-10, #462). It says what it is.
+    const kinds = new Map(
+      elements.flatMap((element) =>
+        element.declaredAs === undefined ? [] : [[element.declaredAs, element.kind] as const],
+      ),
+    );
+    const typed = (name: ScopeName): ScopeName => {
+      const kind = name.origin === "module" && !name.type ? kinds.get(name.name) : undefined;
+      return kind ? { ...name, type: t(`file.elementOf.${kind}`) } : name;
+    };
     return {
       namesAt: (offset, call) =>
         namesAt(outline.text, offset, call)
           .filter((name) => name.origin !== "module" || !tools.has(name.name))
-          .map((name) => (name.whole ? { ...name, fieldTypes } : name)),
+          .map((name) => (name.whole ? { ...name, fieldTypes } : typed(name))),
       inputFields: started ? started.fields : input.map((field) => field.name),
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
@@ -951,8 +993,10 @@ export function FilePane({
       if (unchanged) {
         // Whether the list has the draft yet or not: a discard of no draft does no harm.
         await discardDraft(project.id, { branch, path });
+        renamedColumns.current = [];
         dropDraft();
       } else {
+        const renames = renamedColumns.current;
         const saved = await saveDraft(project.id, {
           branch,
           path,
@@ -961,7 +1005,10 @@ export function FilePane({
           baseSha: now.base.baseSha,
           ...previousOf(over),
           savedBy: TAB_ID,
+          renames,
         });
+        // Those renamed during the save are told by the next one.
+        renamedColumns.current = renamedColumns.current.slice(renames.length);
         queue.moveOn(saved.updatedAt);
         queryClient.setQueryData(draftKey, saved);
         setGivenUp(false);

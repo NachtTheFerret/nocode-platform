@@ -19,6 +19,7 @@ import {
   columnConstrainable,
 } from "#src/components/column-constraints";
 import { ColumnDefaultButton, type SetDefault } from "#src/components/column-default";
+import { type ColumnTypeChoice, ColumnTypeButton, TYPE_NAMES } from "#src/components/column-type";
 import { Chips } from "#src/components/field-table";
 import { FormError } from "#src/components/form";
 import {
@@ -49,23 +50,6 @@ export interface TableFormEdits {
   rename: (column: TableColumn, name: string) => Promise<string | undefined>;
 }
 
-/** The functions of Drizzle by what « Nouvelle table » calls them: the one list of types. */
-const TYPE_NAMES: Record<string, string> = {
-  text: "text",
-  varchar: "text",
-  char: "text",
-  integer: "int",
-  smallint: "int",
-  bigint: "int",
-  serial: "int",
-  numeric: "decimal",
-  doublePrecision: "number",
-  real: "number",
-  boolean: "boolean",
-  uuid: "uuid",
-  date: "date",
-  timestamp: "datetime",
-};
 const typeWord = (type: string) => {
   // Not in the list: « Nouvelle table » does not write them.
   if (type === "time") return i18n.t("fields:table.time");
@@ -272,6 +256,17 @@ export function TableForm({
                     return edits!.edit({ kind: "column-remove", at: column.at.from });
                   })
                 }
+                onType={(choice) =>
+                  write(() =>
+                    edits!.edit({
+                      kind: "column-type",
+                      table: place,
+                      column: column.name,
+                      ...choice,
+                    }),
+                  )
+                }
+                tables={tables}
                 onDefault={(value) =>
                   edits!.edit({
                     kind: "column-default",
@@ -380,6 +375,8 @@ function ColumnLine({
   onRename,
   onOptional,
   onRemove,
+  onType,
+  tables,
   onDefault,
   defaultDisabled,
   constraints,
@@ -390,6 +387,9 @@ function ColumnLine({
   onRename: (name: string) => Promise<string | undefined>;
   onOptional: (optional: boolean) => Promise<string | undefined>;
   onRemove: () => Promise<string | undefined>;
+  onType: (choice: ColumnTypeChoice) => Promise<string | undefined>;
+  /** The tables a relation can point at. */
+  tables: readonly TableReference[];
   onDefault: SetDefault;
   /** Its default is not written now. Not while another change is sent: its field says its own. */
   defaultDisabled: boolean;
@@ -445,10 +445,25 @@ function ColumnLine({
         />
       </th>
       <td className="px-3 py-1 whitespace-nowrap">
-        {type}
-        {column.values && (
-          <span className="block text-xs text-muted-foreground">{column.values.join(", ")}</span>
-        )}
+        <div className="flex items-center justify-between gap-1">
+          <span>
+            {type}
+            {column.values && (
+              <span className="block text-xs text-muted-foreground">
+                {column.values.join(", ")}
+              </span>
+            )}
+          </span>
+          {/* The key, and a list of values of Postgres, stay the code's. */}
+          {!key && !column.array && (
+            <ColumnTypeButton
+              column={column}
+              tables={tables}
+              disabled={defaultDisabled}
+              onType={onType}
+            />
+          )}
+        </div>
       </td>
       <td className="px-3 py-1">
         <Checkbox

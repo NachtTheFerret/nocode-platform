@@ -1,3 +1,4 @@
+import { APPLICATION_FAMILIES } from "@repo/app-kinds";
 import { z } from "zod";
 
 import { adminAppSchema, runStatusSchema } from "./admin";
@@ -163,8 +164,11 @@ export const adminKeySchema = z
   .max(512, { error: () => say("common.maxCharacters", { max: "512" }) })
   .regex(/^[\x21-\x7E]*$/, { error: () => say("adminKey.characters") });
 
-/** What an application of a project is: an API, which serves an admin API, or a web app. */
-export const APPLICATION_TYPES = ["api", "web"] as const;
+/**
+ * What an application of a project is: an API, which serves an admin API, or a web app. Its family,
+ * from `@repo/app-kinds`, which says what each can do (ADR 0032).
+ */
+export const APPLICATION_TYPES = APPLICATION_FAMILIES;
 export const applicationTypeSchema = z.enum(APPLICATION_TYPES);
 export type ApplicationType = z.infer<typeof applicationTypeSchema>;
 
@@ -388,14 +392,23 @@ export const applicationSchema = z.object({
 const PORT = { error: () => say("common.port") };
 
 /**
+ * The kinds of `@repo/app-kinds` the console can make an API of: the tool's own, NestJS, and a
+ * guest, FastAPI (ADR 0032), each from its model in the generator.
+ */
+export const NEW_APPLICATION_KINDS = ["nestjs", "fastapi"] as const;
+export type NewApplicationKind = (typeof NEW_APPLICATION_KINDS)[number];
+
+/**
  * A new application of a project (« Nouvelle application », F-application-nouvelle): its folder
- * `apps/<slug>` made from the model of an API, as drafts of `branch`.
+ * `apps/<slug>` made from the model of an API of `kind`, as drafts of `branch`.
  */
 export const createApplicationSchema = z.object({
   name: name("name.application"),
   /** Its folder in `apps/`. */
   slug: slug(true),
   type: z.literal("api"),
+  /** The model it is made from; NestJS when not said, as before there was a choice. */
+  kind: z.enum(NEW_APPLICATION_KINDS).default("nestjs"),
   /** Where it listens on a developer's machine: the PORT of its `.env.example`. */
   port: z.int(PORT).min(1024, PORT).max(65_535, PORT),
   branch: branchNameSchema,
@@ -449,6 +462,11 @@ export const applicationsReadSchema = z.object({
   changed: z.boolean(),
   /** In the order they were found. */
   applications: z.array(applicationSchema),
+  /**
+   * The kind of each application whose folder this read found, by its id: the id of a kind of
+   * `@repo/app-kinds` (`nestjs`, `fastapi`, `vite`). Read from its code, never stored (ADR 0032).
+   */
+  kinds: z.record(z.string(), z.string()),
   /** By name. */
   unrecognised: z.array(unrecognisedFolderSchema),
 });
@@ -550,6 +568,8 @@ export const applicationHealthSchema = z.object({
   /** An API: which application answered (revision 2), and its revision. */
   self: z.string().nullable(),
   revision: z.int().nullable(),
+  /** An API that answers: the features its meta lists (ADR 0032); absent otherwise. */
+  features: z.array(z.string()).optional(),
   /** An API of revision 11 that knows the commit it runs (ADR 0022); absent otherwise. */
   commit: z.string().optional(),
   /** An API of revision 12: how many processes of its app run, seen within 30 s; absent before. */

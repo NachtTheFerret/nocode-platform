@@ -475,6 +475,9 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 - **Exactly once** for database steps. The business write, the checkpoint and the events emitted go
   in the same transaction.
 - **A lease per run** (`lease_owner`, `lease_until`), extended regularly by the worker.
+- **At most three cuts in a row** (`cuts`): at the third with nothing recorded since the first, the step it
+  was cut in fails, or the run outside of a step. A step that freezes or kills its application would do it
+  again at each start. An application that stops when asked is not counted.
 - **Anti-zombie guard.** Each checkpoint checks in its transaction that the lease still belongs to
   the worker; otherwise, the write is given up.
 - **A single clock.** The decisions about time (lease, wake-up, delays) are compared with
@@ -670,6 +673,7 @@ is only kept, for the versioning tools to come. Nobody writes in it by hand.
 | `idempotency_key`       | text        | unique, nullable                                                                          |
 | `lease_owner`           | text        | nullable                                                                                  |
 | `lease_until`           | timestamptz | nullable                                                                                  |
+| `cuts`                  | int         | default 0: how many times in a row its execution was cut with nothing recorded            |
 | `wake_at`               | timestamptz | next due time (sleep or time limit of a wait)                                             |
 | `emissions_after`       | bigint      | nullable; last `seq` of an emission at creation: the next ones are for its `waitFor`      |
 | `created_at`            | timestamptz |                                                                                           |
@@ -684,6 +688,7 @@ is only kept, for the versioning tools to come. Nobody writes in it by hand.
 | `kind`                  | text        | `step`, `sleep`, `wait`                                       |
 | `status`                | text        | `pending`, `running`, `completed`, `failed`, `skipped`        |
 | `attempts`              | int         | default 0                                                     |
+| `interruptions`         | int         | default 0: how many times it was started again after a cut    |
 | `input`                 | jsonb       | resolved inputs, for display                                  |
 | `output`                | jsonb       | capped size                                                   |
 | `error`                 | jsonb       |                                                               |
@@ -956,7 +961,8 @@ The final mock-up (60 screens) comes before the development.
 
 12. The minimal project (ADR 0025), asked for by the owner on 9 December 2026: the core alone at
     creation, then the pieces (an API, the database, the engine) brought by the first part that
-    needs them, and removed by the user when they are no longer used.
+    needs them, and removed by the user when they are no longer used. Started: the generator makes
+    the core alone and the core with the database; an API without them comes next.
 13. Later:
     - GitHub and GitLab through their API (PRs, webhooks, protected branches), with the history;
     - the opening to users and their accounts;

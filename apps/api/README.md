@@ -147,11 +147,13 @@ the commit they start from (`base`) and the blob of the file at that commit (`ba
 
 - `GET …/repository/drafts?branch=` lists the drafts of a branch, with their kind, whether they are behind (`stale`:
   the branch changed the file since) and whether they hold conflict markers. `GET …/drafts/file`, `PUT …/drafts`
-  (the last save wins) and `DELETE …/drafts` read, save and discard a draft.
+  (the last save wins) and `DELETE …/drafts` read, save and discard a draft. A save says the columns the
+  tool renamed since the one before (`renames`): the draft keeps them, and two in a row make one.
 - `POST …/drafts/merge` merges a draft with the file at the head of the branch: it then starts from the head.
 - `POST …/repository/commits` commits the named drafts on the head of the branch, with the author the page gives.
   It refuses a draft that is behind (`draft_stale`) or holds markers (`draft_conflicts`). Committed drafts go, except
-  those saved again in the meantime.
+  those saved again in the meantime. Their renames go with the migration as answers to drizzle-kit, which
+  then asks nothing about these columns.
 
 ### Branches, checks, language server
 

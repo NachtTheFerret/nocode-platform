@@ -2,13 +2,13 @@
 // field (G3), whose constraints change in their popover, and the workflows of the branch that emit
 // it, start on it or wait for it, by application. Its code is a switch away.
 import "./styles.css";
-import { HttpResponse, http } from "msw";
+import { HttpResponse, http, ws } from "msw";
 import { describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
-import { getPreferences } from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -316,6 +316,115 @@ describe("the form of an event", () => {
     await expect
       .poll(() => [...payload.element().querySelectorAll("tbody tr")].map(nameIn), SOON)
       .toEqual(["amount", "lines", "lines[].ref", "currency"]);
+  });
+
+  it("renames a field in the code that reads it too, through TypeScript (L12)", async () => {
+    const READER = "apps/api/src/orders/workflows/fulfill-order.workflow.ts";
+    const read = "export const total = (input: Paid) => ({ amount: input.amount });\n";
+    const drafts = new Map<string, string>();
+    const opened = new Map<string, string>();
+    /** The place of the last word of a text that is `word`, as the protocol counts. */
+    const placeOf = (text: string, word: string) => {
+      const before = text.slice(0, text.lastIndexOf(word)).split("\n");
+      const start = { line: before.length - 1, character: before.at(-1)!.length };
+      return { start, end: { ...start, character: start.character + word.length } };
+    };
+    formatsKept();
+    worker.use(
+      ws
+        .link("ws://*/api/projects/:projectId/repository/lsp")
+        .addEventListener("connection", ({ client }) => {
+          client.addEventListener("message", (event) => {
+            const { id, method, params } = JSON.parse(event.data as string);
+            const path = params?.textDocument?.uri.slice("file:///projet/".length);
+            const answer = (result: unknown) =>
+              client.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+            const text = opened.get(path) ?? "";
+            if (method === "initialize") answer({ capabilities: {} });
+            else if (method === "textDocument/didOpen") opened.set(path, params.textDocument.text);
+            else if (method === "textDocument/didChange") {
+              opened.set(path, params.contentChanges[0].text);
+            } else if (method === "textDocument/prepareRename") answer(placeOf(text, "amount"));
+            else if (method === "textDocument/rename") {
+              // It links the key to nothing that reads it.
+              const range = placeOf(text, "amount");
+              answer({ changes: { [params.textDocument.uri]: [{ range, newText: "total" }] } });
+            } else if (method === "textDocument/diagnostic") {
+              const gone =
+                path === READER &&
+                text.includes("input.amount") &&
+                !opened.get(ORDER_PAID)?.includes("amount:");
+              const items = gone
+                ? [{ range: placeOf(text, "amount"), severity: 1, code: 2339 }]
+                : [];
+              answer({ kind: "full", items });
+            } else if (id !== undefined) answer(null);
+          });
+        }),
+      http.post("*/projects/:projectId/repository/search", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          files: [{ path: READER, draft: false, lines: [] }],
+          total: 1,
+          truncated: false,
+          partial: false,
+          timedOut: false,
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+      ),
+      http.get("*/projects/:projectId/repository/file", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path")!;
+        const content = path === READER ? read : files[path]!;
+        const file = { branch: "main", path, sha: "a".repeat(40), commit: HEAD };
+        return HttpResponse.json({ ...file, size: content.length, encoding: "utf-8", content });
+      }),
+      http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+        const body = (await request.json()) as { path: string; content: string };
+        drafts.set(body.path, body.content);
+        return HttpResponse.json({ ...body, updatedAt: "2026-12-08T10:00:00.000Z" });
+      }),
+    );
+    setPreferences({ eventView: "code" });
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`, { keepPreferences: true });
+    await expect.element(screen.getByText("TypeScript prêt"), SOON).toBeVisible();
+    await screen
+      .getByRole("group", { name: "Vue de l'événement" })
+      .getByRole("button", { name: "Formulaire" })
+      .click();
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    // A name another field has: refused before TypeScript is asked, which would write it twice.
+    await payload.getByRole("textbox", { name: "Nom du champ 2" }).fill("lines");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(payload.getByRole("alert"), SOON).toBeVisible();
+
+    await payload.getByRole("textbox", { name: "Nom du champ 2" }).fill("total");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText("amount devient total : 2 occurrences dans 2 fichiers."), SOON)
+      .toBeVisible();
+    // What the workflow answers keeps its own name.
+    expect(drafts.get(READER)).toBe(read.replace("input.amount", "input.total"));
+    await expect.poll(() => drafts.get(ORDER_PAID), SOON).toContain("total: ");
+  });
+
+  it("says that a field is renamed in its file alone while TypeScript does not answer (L12)", async () => {
+    const formats = formatsKept();
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    await payload.getByRole("textbox", { name: "Nom du champ 2" }).fill("total");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("total: ");
+    await expect
+      .element(
+        screen.getByText(
+          "amount devient total dans ce fichier seulement : TypeScript n'est pas prêt à chercher le code qui le lit.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
   });
 
   it("adds a field to an object of its payload, under its path, and gives a field the type « objet » (G3)", async () => {

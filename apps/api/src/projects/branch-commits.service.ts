@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { type Db, environmentsTable } from "@repo/db";
-import type { BranchComparison } from "@repo/schemas";
+import type { BranchComparison, ColumnRename, MigrationHint } from "@repo/schemas";
 import { and, eq } from "drizzle-orm";
 
 import { DB } from "#src/database";
@@ -21,6 +21,14 @@ const SCHEMA_FILES = /^packages\/(?:db\/src\/(?:schema\.ts$|tables\/)|workflow\/
  * conflict in the lockfile by hand may leave it behind its manifests too.
  */
 const PACKAGE_FILES = /(?:^|\/)package\.json$|^pnpm-(?:workspace|lock)\.yaml$/;
+
+/** A column renamed as the answer drizzle-kit takes: the tables of a project are in `public`. */
+const hintOf = ({ table, from, to }: ColumnRename): MigrationHint => ({
+  type: "rename",
+  kind: "column",
+  from: ["public", table, from],
+  to: ["public", table, to],
+});
 
 /** What every commit of the tool on a branch is held to, and what follows it. */
 @Injectable()
@@ -84,14 +92,23 @@ export class BranchCommits {
    * Writes the migration of the tables of a branch after a commit on it: asked first, and awaited
    * (the executor answers at once with the job queued), it runs before the checks and Dev, which
    * the executor runs one after the other: they read the branch with it. A failure to start it
-   * takes nothing from the commit.
+   * takes nothing from the commit. The columns the tool renamed in what is committed answer
+   * drizzle-kit, which would ask whether each is new (test of 2026-12-15, L4).
    */
-  async writeMigration(projectId: string, { branch, commit }: { branch: string; commit: string }) {
+  async writeMigration(
+    projectId: string,
+    {
+      branch,
+      commit,
+      renames = [],
+    }: { branch: string; commit: string; renames?: ColumnRename[] | undefined },
+  ) {
     await bestEffort(this.logger, `Migrations of ${projectId} on ${branch} not started`, () =>
       this.repositories.startMigrations(
         projectId,
         branch,
         `chore: database migration (${commit.slice(0, 7)})`,
+        { hints: renames.map(hintOf) },
       ),
     );
   }
@@ -99,7 +116,12 @@ export class BranchCommits {
   /** A commit of the tool is on a branch: its lockfile, its migration, its checks, and Dev. */
   async follow(
     projectId: string,
-    { branch, commit, paths }: { branch: string; commit: string; paths: string[] },
+    {
+      branch,
+      commit,
+      paths,
+      renames,
+    }: { branch: string; commit: string; paths: string[]; renames?: ColumnRename[] },
   ) {
     if (paths.some((path) => PACKAGE_FILES.test(path))) {
       // First: the install of each job after it, the migration's included, refuses a lockfile that
@@ -115,7 +137,7 @@ export class BranchCommits {
     if (paths.some((path) => SCHEMA_FILES.test(path))) {
       // Its tables changed: their migration is written and committed by the tool, as the board
       // V3-nouvel-element said.
-      await this.writeMigration(projectId, { branch, commit });
+      await this.writeMigration(projectId, { branch, commit, renames });
     }
     // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
     // start it takes nothing from the commit.

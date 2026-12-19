@@ -45,15 +45,25 @@ catalog:
   zod: ^4.6.7
   zod-openapi: ^6.0.2
 
+# piece:api|database
 permissions:
+  # piece:api
   "@scarf/scarf":
     build: false
+  # end piece:api
+  # piece:database
   drizzle-kit:
     skills: false
   esbuild:
     build: false
+  # end piece:database
+  # piece:engine
   msgpackr-extract:
     build: false
+  # end piece:engine
+  # piece:api
   # Its script only warns a package that depends on it of the version scheme to use (OpenTelemetry).
   protobufjs:
     build: false
+  # end piece:api
+# end piece:api|database

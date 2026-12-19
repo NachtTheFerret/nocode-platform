@@ -161,6 +161,7 @@ const fallbacks = [
       problem: "no_repository",
       changed: false,
       applications: [],
+      kinds: {},
       unrecognised: [],
     }),
   ),
@@ -172,6 +173,14 @@ const fallbacks = [
   // No history of a workflow read: the versions say their numbers alone.
   http.get("*/projects/:projectId/repository/version-history", () =>
     HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+  ),
+  // No draft on any branch.
+  http.get("*/projects/:projectId/repository/drafts", ({ request }) =>
+    HttpResponse.json({
+      branch: new URL(request.url).searchParams.get("branch"),
+      head: "0".repeat(40),
+      drafts: [],
+    }),
   ),
   // No draft kept on a branch the repository no longer has (ADR 0019).
   http.get("*/projects/:projectId/repository/drafts/gone", () =>

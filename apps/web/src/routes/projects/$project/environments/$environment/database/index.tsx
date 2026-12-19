@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Clock, Server } from "lucide-react";
 import type { ReactNode } from "react";
@@ -149,7 +150,7 @@ function EngineTab({
   });
   const apis = project.applications.filter(
     (application) =>
-      application.type === "api" &&
+      servesAdmin(application) &&
       environment.deployments.some((deployment) => deployment.applicationId === application.id),
   );
   // The clock of the database beside this browser's, which stamps `dataUpdatedAt`, when the engine

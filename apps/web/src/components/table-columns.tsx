@@ -355,7 +355,7 @@ function DefaultField({
 }
 
 /** The table a relation points at, by its key id. */
-function Target({
+export function Target({
   said,
   value,
   tables,

@@ -60,6 +60,19 @@ describe("diagnosis", () => {
     expect(diagnosis(run, now)?.text).toBe("Échoué à l'étape label après 3 essais : answered 500");
   });
 
+  it("says what the application did to a run cut too many times in a row (L8)", () => {
+    const error = { name: "InterruptedError", message: "interrupted 3 times" };
+    const steps = run.steps.map((step) =>
+      step.key === "label" ? { ...step, attempts: 1, interruptions: 2, error } : step,
+    );
+    expect(diagnosis({ ...run, steps, error }, now)?.text).toBe(
+      "Échoué à l'étape label après 1 essai : l'application s'est arrêtée ou figée 3 fois de suite pendant cette étape. Le moteur ne la relance plus : corrigez son code, puis réessayez.",
+    );
+    expect(diagnosis({ ...run, steps: [], error }, now)?.text).toBe(
+      "Échoué : l'application s'est arrêtée ou figée plusieurs fois de suite en dehors des étapes. Le moteur ne relance plus ce run : corrigez le code du workflow, puis réessayez.",
+    );
+  });
+
   it("says why its error came, from its causes: a code of the network in words (J29)", () => {
     const failed = (cause: unknown) => ({
       ...run,

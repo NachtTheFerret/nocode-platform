@@ -1,3 +1,5 @@
+import { servesAdmin } from "@repo/schemas";
+
 import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
 // The test mode of the editor (ADR 0020, revised on 2026-12-09): the routes `/admin/v1/test` of
 // the APIs of the environment chosen, Local or Dev, called through the generated client. The API
@@ -114,7 +116,7 @@ export function testedOf(
 export function testedApis(project: Project, environment: ProjectEnvironmentsItem): TestedApi[] {
   return environment.deployments.flatMap((deployment) => {
     const application = project.applications.find((item) => item.id === deployment.applicationId);
-    return application?.type === "api"
+    return application && servesAdmin(application)
       ? [
           {
             applicationId: application.id,

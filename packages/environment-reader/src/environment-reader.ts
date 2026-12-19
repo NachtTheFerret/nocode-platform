@@ -5,6 +5,8 @@ import {
   type EnvironmentHealth,
   type EnvironmentPlan,
   type EnvironmentProblem,
+  servesAdmin,
+  servesFeature,
 } from "@repo/schemas";
 
 import { type AdminReader, type AdminTarget, META_TTL_MS } from "./admin-reader";
@@ -124,7 +126,7 @@ export class EnvironmentReader {
 
   /** The APIs of the environment, the last one that read its runs first, those that failed lately last. */
   private candidates(environmentId: string, deployed: Deployed[]) {
-    const apis = deployed.filter((item) => item.type === "api");
+    const apis = deployed.filter((item) => servesAdmin(item));
     const reader = this.readers.get(environmentId);
     const now = Date.now();
     const failed = (item: Deployed) =>
@@ -224,7 +226,7 @@ export class EnvironmentReader {
     const deployed = (await this.deployed(params)).find(
       (item) => item.applicationId === applicationId,
     );
-    if (deployed?.type !== "api") {
+    if (!(deployed && servesAdmin(deployed))) {
       throw new RelayRefusal(404, "No API of this id is deployed in this environment");
     }
     if (test && !this.testable(deployed)) {
@@ -288,9 +290,11 @@ export class EnvironmentReader {
     reading: ApplicationReading;
     target?: AdminTarget;
     revision?: number;
+    /** Whether it serves the runs of the environment (ADR 0032): an API of another kind may not. */
+    runs?: boolean;
   }> {
     const base = { applicationId: item.applicationId, self: null, revision: null, http: null };
-    if (item.type === "web") {
+    if (!servesAdmin(item)) {
       try {
         const { status } = await this.admin.probe(item.url);
         return {
@@ -315,6 +319,7 @@ export class EnvironmentReader {
         ...base,
         self,
         revision: meta.revision,
+        features: meta.features,
         ...(typeof meta.commit === "string" ? { commit: meta.commit } : {}),
       };
       if (self !== null && self !== item.slug) {
@@ -326,7 +331,7 @@ export class EnvironmentReader {
       }
       // Revision 12: how many processes of this app run, as wf.instances says.
       let instances: number | undefined;
-      if (meta.features.includes("instances")) {
+      if (servesFeature(meta, "instances")) {
         try {
           const listed = await this.admin.instances(target);
           instances = listed.instances.filter(
@@ -339,7 +344,7 @@ export class EnvironmentReader {
         }
       }
       let claims: ApplicationReading["claims"] | undefined;
-      if (meta.features.includes("app")) {
+      if (servesFeature(meta, "app")) {
         try {
           const { app, at } = await this.admin.app(target);
           claims = claimsOf(app);
@@ -354,6 +359,7 @@ export class EnvironmentReader {
         item,
         target,
         revision: meta.revision,
+        runs: servesFeature(meta, "runs"),
         reading: {
           ...answered,
           ...(instances === undefined ? {} : { instances }),
@@ -391,20 +397,23 @@ export class EnvironmentReader {
   }
 
   /**
-   * The runs of the environment, read by the API of the highest revision that answers as itself,
-   * the last reader first among equals; the next one if it fails.
+   * The runs of the environment, read by the API of the highest revision that answers as itself
+   * and serves them, the last reader first among equals; the next one if it fails.
    */
   private async runs(
     environmentId: string,
     deployed: Deployed[],
     readings: Awaited<ReturnType<EnvironmentReader["reading"]>>[],
   ): Promise<RunsReading> {
-    if (!deployed.some((item) => item.type === "api")) {
+    if (!deployed.some((item) => servesAdmin(item))) {
       return { state: "none" };
     }
     const reader = this.readers.get(environmentId);
     const candidates = readings
-      .filter((reading) => reading.target !== undefined && reading.reading.state === "up")
+      .filter(
+        (reading) =>
+          reading.target !== undefined && reading.reading.state === "up" && reading.runs === true,
+      )
       .toSorted(
         (a, b) =>
           (b.revision ?? 0) - (a.revision ?? 0) ||
@@ -419,7 +428,7 @@ export class EnvironmentReader {
           this.admin
             .meta(target)
             .then((meta) =>
-              meta.features.includes("engine")
+              servesFeature(meta, "engine")
                 ? this.admin.get(target, "engine", adminEngineSchema)
                 : null,
             ),
@@ -451,7 +460,7 @@ export class EnvironmentReader {
    * last answer, else none, with the problem of the read.
    */
   async plan(params: EnvironmentParams): Promise<EnvironmentPlan> {
-    const deployed = (await this.deployed(params)).filter((item) => item.type === "api");
+    const deployed = (await this.deployed(params)).filter((item) => servesAdmin(item));
     const applications = await Promise.all(
       deployed.map(async (item): Promise<EnvironmentPlan["applications"][number]> => {
         /** What was kept of the app, read now that it does not give its own. */
@@ -471,7 +480,7 @@ export class EnvironmentReader {
           if (meta.app && meta.app.id !== item.slug) {
             return await kept("mismatch");
           }
-          if (!meta.features.includes("app")) {
+          if (!servesFeature(meta, "app")) {
             return await kept("outdated");
           }
           const { app, at } = await this.admin.app(target);

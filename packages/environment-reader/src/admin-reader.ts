@@ -7,6 +7,7 @@ import {
   adminMetaSchema,
   adminRunsSchema,
   adminWorkflowsSchema,
+  servesFeature,
 } from "@repo/schemas";
 import type { z } from "zod";
 
@@ -426,7 +427,7 @@ export class AdminReader {
   /** The meta of the environment if it serves `feature`; an EnvironmentError `outdated` otherwise. */
   async require(target: AdminTarget, feature: AdminFeature) {
     const meta = await this.meta(target);
-    if (!meta.features.includes(feature)) {
+    if (!servesFeature(meta, feature)) {
       throw new EnvironmentError(
         "outdated",
         `The project serves revision ${meta.revision} of the admin API, without ${feature}: regenerate it`,

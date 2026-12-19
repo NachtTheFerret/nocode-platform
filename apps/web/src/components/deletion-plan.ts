@@ -3,17 +3,24 @@ import {
   type DeletedFile,
   deletedFile,
   importPattern,
+  importPatterns,
   readsImports,
   SCHEMA_PATH,
 } from "@repo/element-index";
 import { MAX_REWRITES } from "@repo/schemas";
+import type { QueryClient } from "@tanstack/react-query";
 
-import { formatRepositoryFile, searchRepository } from "#src/api/generated/api";
+import {
+  deleteRepositoryFile,
+  formatRepositoryFile,
+  getReadDraftQueryKey,
+  searchRepository,
+} from "#src/api/generated/api";
 import { readShown, settledFile } from "#src/components/new-element";
 import { i18n } from "#src/i18n/i18n";
 
-// What deleting a file from the explorer does to the other files of the branch (the owner's ask
-// of 2026-12-09), read when « Supprimer » is asked: what creating its element wrote in them, taken
+// What deleting a file from the explorer, or a whole folder (test of 2026-12-15, L15), does to the
+// other files of the branch (the owner's ask of 2026-12-09), read when « Supprimer » is asked: what creating its element wrote in them, taken
 // out and saved with the deletion, all or none; what still names it, said for the person to see.
 // The files are found as a move finds those that import it, by a search of the branch. A file it
 // leaves with nothing of its own, a controller it took the last route from, is deleted with it,
@@ -21,6 +28,20 @@ import { i18n } from "#src/i18n/i18n";
 
 /** The longest text a search takes (`repositorySearchSchema`). */
 const MAX_QUERY = 200;
+/** The searches and the reads made together: a folder has many files. */
+const AT_ONCE = 8;
+
+/** The most files a folder deleted may have: what one deletion takes (`deleteFileSchema`). */
+export const MAX_DELETED = MAX_REWRITES;
+
+/** `work` on each item, a few together, the results in their order. */
+async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>) {
+  const done: R[] = [];
+  for (let at = 0; at < items.length; at += AT_ONCE) {
+    done.push(...(await Promise.all(items.slice(at, at + AT_ONCE).map(work))));
+  }
+  return done;
+}
 
 /** A line that still names the file deleted, from 1, with its text. */
 export interface Mention {
@@ -28,7 +49,7 @@ export interface Mention {
   text: string;
 }
 
-/** What deleting a file does, as {@link deletionPlan} reads it. */
+/** What deleting files does, as {@link deletionPlan} reads it. */
 export interface DeletionPlan {
   /** The files that listed it, without it, formatted: saved with the deletion. */
   rewrites: {
@@ -44,7 +65,7 @@ export interface DeletionPlan {
    * route from. What is taken out of each, in words.
    */
   deletes: { path: string; undone: string[] }[];
-  /** The files that still name it, or one deleted with it, and where. */
+  /** The files that still name one of those deleted, and where. */
   mentions: { path: string; lines: Mention[] }[];
   /** Whether the search read every file of the branch. */
   complete: boolean;
@@ -103,52 +124,67 @@ interface Lister {
 }
 
 /**
- * The files of the branch that may list `deleted`: those that import it (by a search for its name
- * in quotes), or read its names through a module that exports them too (a table through
- * `@repo/db`).
+ * Its names as words, for a file read through a module that exports them too (a table through
+ * `@repo/db`): they are names of code, which a regular expression reads as they are.
  */
-async function listersOf(projectId: string, branch: string, deleted: DeletedFile) {
-  const searches = [found(projectId, branch, importPattern(deleted.path))];
-  if (deleted.via.length > 0 && deleted.names.length > 0) {
-    // Its names as words: they are names of code, which a regular expression reads as they are.
-    searches.push(found(projectId, branch, `\\b(?:${deleted.names.join("|")})\\b`));
-  }
-  const results = await Promise.all(searches);
+const namesPattern = ({ via, names }: DeletedFile) =>
+  via.length > 0 && names.length > 0 ? [`\\b(?:${names.join("|")})\\b`] : [];
+
+/**
+ * The files of the branch that may list one of `deleted`: those that import it (by a search for
+ * its name in quotes), or read its names through a module that exports them too.
+ */
+async function listersOf(projectId: string, branch: string, deleted: readonly DeletedFile[]) {
+  const queries = [
+    ...importPatterns(
+      deleted.map(({ path }) => path),
+      MAX_QUERY,
+    ),
+    ...deleted.flatMap(namesPattern),
+  ];
+  const results = await eachOf(queries, (query) => found(projectId, branch, query));
   return {
-    paths: [...new Set(results.flatMap((result) => result.paths))]
-      .filter((candidate) => candidate !== deleted.path && readsImports(candidate))
-      .toSorted(),
+    paths: [...new Set(results.flatMap((result) => result.paths))].filter(readsImports).toSorted(),
     complete: results.every((result) => result.complete),
   };
 }
 
+/** Whether a text may list a file, as the search of {@link listersOf} for that one would say. */
+function mayList(deleted: DeletedFile) {
+  const patterns = [importPattern(deleted.path), ...namesPattern(deleted)];
+  const tests = patterns.map((pattern) => new RegExp(pattern));
+  return (text: string) => tests.some((test) => test.test(text));
+}
+
 /**
- * What deleting `path` does to the other files of the branch, as the editor shows them: the files
- * that list it, each read once what its pane saves has landed, and what taking it out of them
- * leaves with nothing of its own, deleted with it in turn.
+ * What deleting `files` does to the other files of the branch, as the editor shows them: the files
+ * that list them, each read once what its pane saves has landed, and what taking them out leaves
+ * with nothing of its own, deleted with them in turn.
  */
 export async function deletionPlan(
   projectId: string,
   branch: string,
-  path: string,
+  files: readonly string[],
 ): Promise<DeletionPlan> {
-  const own = await readShown(projectId, branch, path);
-  const queue = [deletedFile(path, own?.text)];
-  const gone = new Set([path]);
+  let queue = await eachOf(files, async (file) =>
+    // What a file that is no code exports is not read: it has no name.
+    deletedFile(file, readsImports(file) ? (await readShown(projectId, branch, file))?.text : ""),
+  );
+  const gone = new Set(files);
   const listers = new Map<string, Lister>();
   const deletes: DeletionPlan["deletes"] = [];
   let complete = true;
-  for (let deleted = queue.shift(); deleted; deleted = queue.shift()) {
-    const search = await listersOf(projectId, branch, deleted);
+  while (queue.length > 0) {
+    const wave = queue.map((deleted) => ({ deleted, listedIn: mayList(deleted) }));
+    const search = await listersOf(projectId, branch, queue);
+    queue = [];
     complete &&= search.complete;
     const paths = search.paths.filter((candidate) => !gone.has(candidate));
     const unread = paths.filter((candidate) => !listers.has(candidate));
-    const read = await Promise.all(
-      unread.map(async (candidate) => ({
-        path: candidate,
-        settled: await settledFile(projectId, branch, candidate),
-      })),
-    );
+    const read = await eachOf(unread, async (candidate) => ({
+      path: candidate,
+      settled: await settledFile(projectId, branch, candidate),
+    }));
     for (const { path: file, settled } of read) {
       if ("failure" in settled) {
         throw new DeletionWaits(i18n.t("editor:drafts.unsaved", { file }));
@@ -160,14 +196,18 @@ export async function deletionPlan(
       const lister = listers.get(file)!;
       // A file a draft deletes, or no text: it names nothing.
       if (!lister.shown) continue;
-      const after = afterDeletion(file, lister.text, deleted);
-      lister.text = after.text;
-      lister.undone.push(...after.undone);
-      lister.of.push(deleted);
-      if (after.emptied) {
-        gone.add(file);
-        deletes.push({ path: file, undone: lister.undone });
-        queue.push(deletedFile(file, after.text));
+      for (const { deleted, listedIn } of wave) {
+        if (!listedIn(lister.shown.text)) continue;
+        const after = afterDeletion(file, lister.text, deleted);
+        lister.text = after.text;
+        lister.undone.push(...after.undone);
+        lister.of.push(deleted);
+        if (after.emptied) {
+          gone.add(file);
+          deletes.push({ path: file, undone: lister.undone });
+          queue.push(deletedFile(file, after.text));
+          break;
+        }
       }
     }
   }
@@ -205,6 +245,41 @@ export async function deletionPlan(
     complete,
     dropsTable: rewrites.some((rewrite) => rewrite.path === SCHEMA_PATH),
   };
+}
+
+/**
+ * Deletes files as drafts, as their plan says, all or none. The panes read what each leaves: a
+ * draft that deletes it, or none for a file that only a draft added.
+ */
+export async function deleteAsDrafts(
+  queryClient: QueryClient,
+  projectId: string,
+  branch: string,
+  files: readonly string[],
+  plan: DeletionPlan,
+) {
+  const [path, ...others] = files;
+  const deletes = [...others, ...plan.deletes.map((other) => other.path)];
+  const deleted = await deleteRepositoryFile(projectId, {
+    branch,
+    path: path!,
+    rewrites: plan.rewrites.map(({ path: listed, content, base, baseSha }) => ({
+      path: listed,
+      content,
+      base,
+      baseSha,
+    })),
+    ...(deletes.length > 0 && { deletes }),
+  });
+  for (const [at, draft] of [
+    [path!, deleted.file],
+    ...deleted.rewritten.map((rewrite) => [rewrite.path, rewrite.draft] as const),
+    ...deleted.deleted.map((other) => [other.path, other.draft] as const),
+  ] as const) {
+    const key = getReadDraftQueryKey(projectId, { branch, path: at });
+    if (draft) queryClient.setQueryData(key, draft);
+    else queryClient.removeQueries({ queryKey: key });
+  }
 }
 
 /**

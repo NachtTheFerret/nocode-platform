@@ -6,6 +6,7 @@ import {
   type MigrationHint,
   questionsOf,
   readEnvelope,
+  refusedAnswer,
   stoppedForAnswers,
   unresolvedOf,
 } from "#src/migration-hints";
@@ -159,6 +160,17 @@ describe("the questions of drizzle-kit", () => {
     ).toBe(true);
     expect(stoppedForAnswers("Error: Cannot find module 'drizzle-kit'\n")).toBe(false);
     expect(stoppedForAnswers('{"status":"missing_hints","unresolved":[]}')).toBe(false);
+  });
+
+  it("tells an answer it refused, a rename of what is not gone, from its other errors", () => {
+    expect(
+      refusedAnswer(
+        "Reading config file 'drizzle.config.ts'\n" +
+          'rename hint\'s `from` ["public","shipments","shipper"] doesn\'t match any deleted column\n',
+      ),
+    ).toBe(true);
+    expect(refusedAnswer("missing_hints: 1 unresolved decisions\n")).toBe(false);
+    expect(refusedAnswer("Error: Cannot find module 'drizzle-kit'\n")).toBe(false);
   });
 
   it("passes the answers as one argument, and none when there is none", () => {

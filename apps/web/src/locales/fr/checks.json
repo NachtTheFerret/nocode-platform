@@ -77,7 +77,7 @@
     "ofCode": "Déploiement de <code>{{branch}}</code>"
   },
   "blocking": {
-    "why": "La migration <code>{{name}}</code> ne s'applique pas à la base de {{environment}}. Elle passe avant les suivantes : tant qu'elle est dans la branche, aucun commit ne se déploie. Corrigez les données puis redéployez, ou retirez-la.",
+    "why": "La migration <code>{{name}}</code> ne s'applique pas à la base de {{environment}}. Elle passe avant les suivantes : tant qu'elle est dans la branche, aucun commit ne se déploie. Corrigez les données puis redéployez, corrigez son SQL (une colonne obligatoire ajoutée à des lignes demande une valeur par défaut), ou retirez-la.",
     "open": "Retirer cette migration…",
     "title": "Retirer ce qui bloque {{environment}} ?",
     "loading": "Lecture des migrations…",
@@ -89,7 +89,7 @@
     "untouched": "{{environment}} n'en a rien appliqué : ses données ne bougent pas. Ce que vous avez écrit à la main dans ces fichiers est perdu.",
     "after": "L'outil écrit ensuite la migration qui manque, d'après les tables de la branche. Si le changement qui échoue y est encore, elle échouera aussi : remettez d'abord la table comme avant, et commitez.",
     "local": "Si la base de votre poste les a déjà appliquées, recréez-la : elle les garderait.",
-    "heldBy": "<b>{{environment}}</b> a peut-être déjà appliqué une de ces migrations, que sa branche a aussi : l'outil ne les retire pas. Corrigez les données de {{dev}}, ou le SQL de la migration.",
+    "heldBy": "<b>{{environment}}</b> a peut-être déjà appliqué une de ces migrations, que sa branche a aussi : l'outil ne les retire pas. Corrigez les données de {{dev}}, ou le SQL de la migration : une colonne obligatoire ajoutée à des lignes y demande une valeur par défaut.",
     "none": "Plus rien à retirer : {{environment}} a appliqué cette migration depuis, ou la branche ne l'a plus. Redéployez {{environment}}.",
     "remove_one": "Retirer la migration",
     "remove_many": "Retirer {{count, number}} migrations",

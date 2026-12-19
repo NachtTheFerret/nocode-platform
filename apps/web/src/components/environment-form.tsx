@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { saveEnvironmentSchema } from "@repo/schemas";
+import { saveEnvironmentSchema, servesAdmin } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
@@ -161,7 +161,7 @@ export function EnvironmentForm({
   // The key the tool keeps for the environment, said by each address it goes to.
   const sealedAt =
     environment.deployments.find((deployment) => deployment.keySetAt !== null)?.keySetAt ?? null;
-  const apis = deployed.filter((application) => application.type === "api");
+  const apis = deployed.filter((application) => servesAdmin(application));
   const keyMissing = (application: DeploymentApplication & { id: string }) =>
     waitsForKey(application, draftOf(application.id), keptOf(application.id), keyDraft);
   // An API at an address the kept key does not go to: the key is asked again.
@@ -170,7 +170,7 @@ export function EnvironmentForm({
     apis.some(
       (application) => draftOf(application.id).url.trim() !== "" && keyMissing(application),
     );
-  const takesKey = !byTool && !byBrowser && project.applications.some((app) => app.type === "api");
+  const takesKey = !byTool && !byBrowser && project.applications.some((app) => servesAdmin(app));
 
   const body = () => ({
     name,
@@ -313,7 +313,7 @@ export function EnvironmentForm({
     setKeyDraft(value);
     // What tested the APIs with the key before is stale.
     for (const application of project.applications) {
-      if (application.type === "api") {
+      if (servesAdmin(application)) {
         tests.forget(application.id);
       }
     }

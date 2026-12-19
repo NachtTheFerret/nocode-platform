@@ -29,6 +29,9 @@ import {
   getListDraftsQueryKey,
   getListJobsQueryKey,
   getReadDraftQueryKey,
+  getReadRepositoryFileQueryKey,
+  getReadRepositoryFilesQueryKey,
+  getReadRepositoryTreeQueryKey,
   readDraft,
   readRepositoryFile,
   saveDraft,
@@ -837,6 +840,26 @@ export function LockfileStatus({ projectId, branch }: { projectId: string; branc
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string>();
   const latest = jobs.data?.jobs[0];
+  // A lockfile written commits it: the explorer and the files open read the branch again, as
+  // they keep a read 30 s and showed pnpm-lock.yaml only once the page was reloaded (#459). The
+  // first one seen changes nothing: it was there when they were read.
+  const read = jobs.data !== undefined;
+  const written = latest?.status === "passed" ? latest.id : undefined;
+  // Null until the jobs are first read.
+  const seen = useRef<string | undefined | null>(null);
+  useEffect(() => {
+    if (!read || written === seen.current) return;
+    const first = seen.current === null;
+    seen.current = written;
+    if (first || written === undefined) return;
+    for (const key of [
+      getReadRepositoryTreeQueryKey(projectId),
+      getReadRepositoryFilesQueryKey(projectId),
+      getReadRepositoryFileQueryKey(projectId),
+    ]) {
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+  }, [read, written, queryClient, projectId]);
   // A read that fails says nothing: the checks beside read the same route, and say it.
   if (latest === undefined || latest.status === "passed") return null;
 
@@ -922,9 +945,14 @@ export function LockfileStatus({ projectId, branch }: { projectId: string; branc
   );
 }
 
-/** The latest job of migrations of a list, the latest first. */
-const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
-  jobs?.jobs.find((job) => job.kind === "migrations");
+/**
+ * The latest job of migrations of a list, the latest first. One that failed, whose migration a merge
+ * or a push brought since, reads as one that had nothing to write.
+ */
+function latestMigration(jobs: { jobs: Job[] } | undefined): Job | undefined {
+  const latest = jobs?.jobs.find((job) => job.kind === "migrations");
+  return latest?.settled ? { ...latest, status: "passed", steps: [], questions: [] } : latest;
+}
 
 type MigrationWarning = NonNullable<Job["warnings"]>[number];
 
@@ -1267,7 +1295,8 @@ export function MigrationsStatus({
                     components={{ code: <code className="font-mono" /> }}
                   />
                 )}{" "}
-                <Time value={latest.endedAt} />
+                {/* Settled since: when that job ended says nothing of it. */}
+                {!latest.settled && <Time value={latest.endedAt} />}
               </span>
             </>
           ) : (

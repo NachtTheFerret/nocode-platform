@@ -138,7 +138,15 @@ describe("the code of the tool in a project, brought up to date (K2)", () => {
       .toBeVisible();
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent).toEqual([
-      { branch: "dev", head: HEAD, base: BASE, update: UPDATE, author: ADA, files: [] },
+      {
+        branch: "dev",
+        head: HEAD,
+        base: BASE,
+        update: UPDATE,
+        author: ADA,
+        title: "Mettre à jour le code de l'outil",
+        files: [],
+      },
     ]);
     // Compared once: the whole project is written again for it.
     expect(asked).toEqual(["dev"]);

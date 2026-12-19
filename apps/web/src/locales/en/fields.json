@@ -198,5 +198,13 @@
     "decimal": "Exact, two digits after the decimal point: for amounts.",
     "number": "Approximate: 0.1 + 0.2 does not make 0.3. For an amount, take “decimal”.",
     "date": "A day, without a time."
+  },
+  "type": {
+    "of": "Type of {{name}}",
+    "title": "Type · {{name}}",
+    "titleOf": "Type · <name>{{name}}</name>",
+    "label": "Type",
+    "hint": "The rows already there are converted at the commit: its window says what they lose.",
+    "change": "Change the type"
   }
 }

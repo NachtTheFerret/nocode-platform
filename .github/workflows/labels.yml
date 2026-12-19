@@ -1,0 +1,44 @@
+name: Labels
+
+# The labels of the repository are those of .github/labels.json. The issue types replace the
+# labels of GitHub that said a kind (bug, enhancement), and the reasons for closing an issue
+# replace duplicate, invalid and wontfix: "remove" deletes them, on issues and pull requests too.
+on:
+  push:
+    branches: [dev]
+    paths: [.github/labels.json, .github/workflows/labels.yml]
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  labels:
+    # A repository made from this template keeps its own labels.
+    if: github.repository == 'neithly-com/nocode-platform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/labels.json
+          sparse-checkout-cone-mode: false
+
+      - name: Create or update the labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -c '.labels[]' .github/labels.json | while read -r label; do
+            gh label create "$(jq -r .name <<< "$label")" --force \
+              --color "$(jq -r .color <<< "$label")" \
+              --description "$(jq -r .description <<< "$label")"
+          done
+
+      - name: Delete the labels the issue types replace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh label list --limit 500 --json name --jq '.[].name')
+          jq -r '.remove[]' .github/labels.json | while read -r name; do
+            if grep -qxF "$name" <<< "$existing"; then gh label delete "$name" --yes; fi
+          done

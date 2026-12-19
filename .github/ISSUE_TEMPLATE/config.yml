@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to discuss
+    url: https://discord.gg/fVkY9T5tPs
+    about: Ask on the Discord server first; an idea becomes an issue once it is agreed on.
+  - name: Security vulnerability
+    url: https://github.com/neithly-com/nocode-platform/security/advisories/new
+    about: Report it privately, as SECURITY.md says, never in a public issue.

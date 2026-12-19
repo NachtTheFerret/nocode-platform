@@ -1,3 +1,4 @@
+import { type ColumnRename, columnRenames, readElsewhere } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,25 +7,24 @@ import {
   formatRepositoryFile,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
-  readDraft,
-  readRepositoryFile,
   saveDraft,
 } from "#src/api/generated/api";
 import type { CodeCommand, FileEditorHandle } from "#src/components/file-editor";
+import { filesWith, followRename } from "#src/components/follow-rename";
+import { settledFile, type Shown } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { i18n } from "#src/i18n/i18n";
 import {
   type CodeLocation,
-  editsByPath,
   isIdentifier,
   locationsOf,
+  offsetIn,
   positionIn,
-  type TextEdit,
   textAt,
-  withEdits,
 } from "#src/lib/code-locations";
 import type { Position, Range } from "#src/lib/completion-items";
 import { listOf } from "#src/lib/format";
+import type { LanguageServerClient } from "#src/lib/language-server";
 
 // The commands of the Code view (F-code-outils, F-raccourcis): go to a definition, list the
 // references of a name, rename it, format the file. TypeScript answers the first three, about the
@@ -35,6 +35,9 @@ export interface CodeTarget {
   line: number;
   character: number;
 }
+
+/** The most places left to write by hand that are named. */
+const MAX_PLACES = 3;
 
 /** The references of a name: where it is in the branch, this file first. */
 export interface ReferenceList {
@@ -60,15 +63,19 @@ export function useCodeCommands({
   branch,
   path,
   editor,
+  client,
   server,
   readOnly,
   formats,
+  onColumns,
   onOpen,
 }: {
   projectId: string;
   branch: string;
   path: string;
   editor: RefObject<FileEditorHandle | null>;
+  /** TypeScript itself, which a rename gives the texts of several files. */
+  client: LanguageServerClient | undefined;
   /**
    * Whether TypeScript answers about this file: it does not read every file (`none`), and starts
    * before it answers. The commands that ask it say so otherwise.
@@ -78,6 +85,8 @@ export function useCodeCommands({
   readOnly: string | undefined;
   /** Whether the formatter of the project formats this file. */
   formats: boolean;
+  /** The columns renamed in this file, before its text is written: its draft keeps them (L4). */
+  onColumns: (renames: ColumnRename[]) => void;
   /** Opens another file of the branch, at a place of it. */
   onOpen: (path: string, at: CodeTarget) => void;
 }) {
@@ -138,31 +147,12 @@ export function useCodeCommands({
   };
 
   /**
-   * The new name written where TypeScript says, in this file and in the others. Another file is
-   * read as it is now, its draft if it has one: TypeScript read it as the branch has it, so each
-   * place must still hold the name, or nothing is written.
+   * Renames a name and the code that reads it, in this file and in the others, saved as their
+   * drafts: why it did not, or nothing, its count said. Each file is read as it is now, its draft
+   * if it has one, and TypeScript is given those texts: nothing is written before it said all that
+   * changes. A name others may read is looked for in the whole branch, and what TypeScript refuses
+   * after the rename is renamed too (follow-rename.ts).
    */
-  /**
-   * Another file as a rename writes it: its draft, or else the file of the branch. Its draft is
-   * asked, not looked for in the list, which may not know it yet: a rename written over the file
-   * would lose the draft.
-   */
-  const readOther = async (other: string) => {
-    try {
-      const draft = await readDraft(projectId, { branch, path: other });
-      return { content: draft.content, base: draft.base, baseSha: draft.baseSha };
-    } catch (error) {
-      if ((error as { status?: number }).status !== 404) throw error;
-    }
-    const file = await readRepositoryFile(projectId, { branch, path: other });
-    return {
-      content: file.encoding === "utf-8" ? (file.content ?? null) : null,
-      base: file.commit,
-      baseSha: file.sha as string | null,
-    };
-  };
-
-  /** Renames a name and the code that reads it: why it did not, or nothing, its count said. */
   const renameTo = async (
     handle: FileEditorHandle,
     position: Position,
@@ -172,54 +162,93 @@ export function useCodeCommands({
     if (!isIdentifier(next)) {
       return t("code.notAName", { name: next });
     }
+    if (!client) return t("code.notReady");
     setBusy(true);
     /** The other files already saved renamed, as their drafts. */
     const renamed: string[] = [];
     try {
-      const answer = await handle.ask<Parameters<typeof editsByPath>[0]>("textDocument/rename", {
+      const text = handle.text();
+      const follow = readElsewhere(path, text, offsetIn(text, position));
+      const found = follow
+        ? await filesWith(projectId, branch, path, name)
+        : { paths: [], complete: true };
+      const others = new Map<string, Shown>();
+      const readOther = async (other: string) => {
+        const settled = await settledFile(projectId, branch, other);
+        // Its pane holds what is not saved: renamed without it, it would be written over.
+        if ("failure" in settled) return undefined;
+        if (settled.shown) others.set(other, settled.shown);
+        return settled.shown?.text;
+      };
+      const texts = await Promise.all(found.paths.map(readOther));
+      const made = await followRename({
+        client,
+        path,
         position,
-        newName: next,
+        name,
+        next,
+        read: new Map([
+          [path, text],
+          ...[...others].map(([other, shown]) => [other, shown.text] as const),
+        ]),
+        follow,
+        readOther,
       });
-      const byPath = editsByPath(answer);
-      if (!byPath || byPath.size === 0) return t("code.renameFailed", { name });
-      const others: { path: string; content: string; base: string; baseSha: string | null }[] = [];
-      for (const [other, edits] of byPath) {
+      if (!made) return t("code.renameFailed", { name });
+      if ("unread" in made) {
+        return others.has(made.unread)
+          ? t("code.otherChanged", { path: made.unread, name })
+          : t("code.otherUnread", { path: made.unread, name });
+      }
+      // Typed while TypeScript answered: the places it gave are no longer those.
+      if (handle.text() !== text) return t("code.typedMeanwhile", { name });
+      for (const [other, content] of made.texts) {
         if (other === path) continue;
-        const read = await readOther(other);
-        if (read.content === null) {
-          return t("code.otherUnread", { path: other, name });
-        }
-        const content = read.content;
-        if (edits.some((edit) => textAt(content, edit.range) !== name)) {
-          return t("code.otherChanged", { path: other, name });
-        }
-        others.push({
+        const { text: was, base, baseSha, previous } = others.get(other)!;
+        const saved = await saveDraft(projectId, {
+          branch,
           path: other,
-          content: withEdits(content, edits),
-          base: read.base,
-          baseSha: read.baseSha,
+          content,
+          base,
+          baseSha,
+          previous,
+          renames: columnRenames(other, was, content),
         });
+        renamed.push(other);
+        queryClient.setQueryData(getReadDraftQueryKey(projectId, { branch, path: other }), saved);
       }
-      for (const other of others) {
-        const saved = await saveDraft(projectId, { branch, ...other });
-        renamed.push(other.path);
-        queryClient.setQueryData(
-          getReadDraftQueryKey(projectId, { branch, path: other.path }),
-          saved,
-        );
+      const here = made.texts.get(path);
+      if (here !== undefined) {
+        onColumns(columnRenames(path, text, here));
+        handle.rewrite(here);
       }
-      const here: readonly TextEdit[] = byPath.get(path) ?? [];
-      if (here.length > 0) handle.edit(here);
-      const count = [...byPath.values()].reduce((total, edits) => total + edits.length, 0);
-      setNotice(
-        others.length > 0
+      const said =
+        renamed.length > 0
           ? i18n.t("editor:code.renamedAcross", {
               name,
               next,
-              count,
-              files: i18n.t("editor:files.count", { count: byPath.size }),
+              count: made.count,
+              files: i18n.t("editor:files.count", { count: made.texts.size }),
             })
-          : i18n.t("editor:code.renamed", { name, next, count }),
+          : i18n.t("editor:code.renamed", { name, next, count: made.count });
+      setNotice(
+        [
+          said,
+          ...(made.left.length > 0
+            ? [
+                i18n.t("editor:code.renameLeft", {
+                  name,
+                  count: made.left.length,
+                  places: listOf(
+                    made.left.slice(0, MAX_PLACES).map(({ path: at, line }) => `${at}:${line}`),
+                  ),
+                }),
+              ]
+            : []),
+          ...(found.complete && !texts.includes(undefined)
+            ? []
+            : [i18n.t("editor:code.renameNotAll", { name })]),
+        ].join(" "),
       );
       return undefined;
     } catch (error) {

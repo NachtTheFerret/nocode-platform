@@ -202,7 +202,20 @@
     "deletedHint": "Deleted with it, empty without it:",
     "dropsTable": "At the next commit, the migration of the database will drop its table, with its rows.",
     "mentioned": "Still named",
+    "dropsTables": "At the next commit, the migration of the database will drop the tables of this folder, with their rows.",
     "mentionedHint": "These files still name it: they will no longer find it. Open them to fix them, or delete it anyway.",
+    "mentionedFolderHint": "These files still use this folder: they will no longer find it. Open them to fix them, or delete it anyway.",
+    "folderTitle": "Delete the folder <code>{{file}}</code>?",
+    "folderHint_one": "Its file will be deleted from <code>{{branch}}</code> at the next commit. Until then, the “Changes” window can keep it.",
+    "folderHint_other": "Its {{count, number}} files will be deleted from <code>{{branch}}</code> at the next commit. Until then, the “Changes” window can keep them.",
+    "folderEditsLost_one": "{{count, number}} file has changes not committed: they will be lost.",
+    "folderEditsLost_other": "{{count, number}} files have changes not committed: they will be lost.",
+    "folderApplication": "The application {{name}} goes with it: the tool will no longer build it nor deploy it from <code>{{branch}}</code>. Its addresses and keys stay in the project settings until you delete it there.",
+    "unlisted": "The files of this folder could not be read: {{reason}}",
+    "tooManyFiles": "This folder has more than {{most, number}} files, the most one deletion can take: delete its subfolders first.",
+    "notThere": "The branch {{branch}} does not have this folder: there is nothing to delete.",
+    "allDeleted": "Your changes already delete all its files: it will go at the next commit.",
+    "migrations": "This folder holds migrations: the databases that applied them would no longer follow the repository. It cannot be deleted from here.",
     "partial": "Some files could not be searched: others may still name it.",
     "tooMany_one": "{{count, number}} file lists it: a deletion rewrites {{most, number}} at most.",
     "tooMany_other": "{{count, number}} files list it: a deletion rewrites {{most, number}} at most.",
@@ -284,6 +297,11 @@
     "otherUnread": "{{path}} cannot be read: {{name}} is renamed nowhere.",
     "otherChanged": "{{path}} has changed since TypeScript read it (its draft): {{name}} is renamed nowhere. Rename it by hand.",
     "renamedNowhere": "{{name}} is renamed nowhere: {{reason}}",
+    "renameLeft_one": "{{count, number}} place is left to correct by hand, where TypeScript refuses what read {{name}}: {{places}}.",
+    "renameLeft_other": "{{count, number}} places are left to correct by hand, where TypeScript refuses what read {{name}}: {{places}}.",
+    "renameNotAll": "Not all files were read again: others may still read {{name}}.",
+    "typedMeanwhile": "The file changed during the renaming: {{name}} is renamed nowhere. Try again.",
+    "fieldNotFollowed": "{{name}} becomes {{next}} in this file only: TypeScript is not ready to look for the code that reads it.",
     "renameStopped": "The renaming stopped: {{reason}} {{name}} is already renamed in {{files}} (their drafts), not elsewhere.",
     "renameReadOnly": "Nothing can be renamed: {{reason}}.",
     "nothingToRename": "Nothing to rename here: put the cursor on a name.",
@@ -468,6 +486,8 @@
     "committing": "Committing…"
   },
   "explorer": {
+    "whyFolder": "A folder cannot be renamed or moved: move its files.",
+    "whyDeleted": "This file is already deleted in your draft.",
     "kinds": {
       "added": "added",
       "modified": "changed",
@@ -572,7 +592,13 @@
     "tooLarge": "This file is too large for the editor: more than 2 MB.",
     "renameHint": "Renaming a column also renames the code that reads it. At the commit, the tool writes the migration of these changes.",
     "conflicts": "Conflicts to resolve: keep one version between the marks <<<<<<< and >>>>>>>, then delete the marks.",
-    "mergeFailed": "The merge failed: {{reason}}"
+    "mergeFailed": "The merge failed: {{reason}}",
+    "elementOf": {
+      "event": "event",
+      "table": "table",
+      "function": "function",
+      "workflow": "workflow"
+    }
   },
   "bar": {
     "errors_one": "{{count, number}} error",

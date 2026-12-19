@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@repo/app-kinds": "workspace:*",
     "@repo/env": "workspace:*",
     "@repo/workflow": "workspace:*",
     "@t3-oss/env-core": "catalog:",

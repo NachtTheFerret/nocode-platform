@@ -49,6 +49,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -350,6 +351,7 @@ function MenuItem({
   label,
   shortcut,
   disabled = false,
+  describedBy,
   onClick,
 }: {
   icon: ReactNode;
@@ -357,12 +359,15 @@ function MenuItem({
   /** The key that does it in the tree, shown beside it, not in its name. */
   shortcut?: string;
   disabled?: boolean;
+  /** The id of what says why it is disabled. */
+  describedBy?: string | undefined;
   onClick: () => void;
 }) {
   return (
     <ContextMenu.Item
       className={ITEM}
       disabled={disabled}
+      aria-describedby={disabled ? describedBy : undefined}
       aria-keyshortcuts={shortcut}
       onClick={onClick}
     >
@@ -498,7 +503,7 @@ export function FileExplorer({
    * Deletes a file, by its path, with what its deletion takes out of the files that listed it:
    * settles once it is deleted, or is refused.
    */
-  onDeleteFile?: (path: string, plan: DeletionPlan) => Promise<void>;
+  onDeleteFile?: (files: string[], plan: DeletionPlan) => Promise<void>;
   /**
    * Moves a file, from its path to another: settles once it is moved, with the imports it named
    * again, or is refused.
@@ -659,18 +664,22 @@ export function FileExplorer({
   // package of the database, it had no place there (test of 2026-12-13, J41). A table goes in
   // that package from anywhere.
   const inSource = sourceOf(menuFolder) !== undefined;
-  // A file to delete, once « Supprimer » asked, with its draft as it was then: kept while its
-  // dialog closes, when the draft deleted or given up would change what the dialog says.
+  // A table is declared in the code: drizzle-kit writes the folders of the migrations.
+  const inMigrations = /(^|\/)migrations(\/|$)/.test(menuFolder);
+  // What to delete, once « Supprimer » asked, with the drafts as they were then: kept while its
+  // dialog closes, when those deleted or given up would change what the dialog says.
   const [deleting, setDeleting] = useState<{
     path: string;
-    kind: DraftMark["kind"] | undefined;
+    folder: boolean;
+    drafts: ReadonlyMap<string, DraftMark>;
     open: boolean;
   }>();
-  // What the menu can delete: a file, not one a tool writes, nor one deleted already.
+  // What the menu can delete: a folder, or a file, not one a tool writes, nor one deleted already.
   const deletable =
-    menuOn?.type === "file" &&
-    readOnlyReason(menuOn.path) === undefined &&
-    marks.get(menuOn.path)?.kind !== "deleted";
+    menuOn?.type === "folder" ||
+    (menuOn?.type === "file" &&
+      readOnlyReason(menuOn.path) === undefined &&
+      marks.get(menuOn.path)?.kind !== "deleted");
   // The folder the menu opened on, read when it is not open yet: as one, the same request. A
   // closed folder that had its module was offered « En faire un module… » (test of 2026-12-13,
   // J27); a folder only drafts make is not on the branch (404), its drafts are all it holds.
@@ -710,6 +719,20 @@ export function FileExplorer({
     entry?.type === "file" &&
     readOnlyReason(entry.path) === undefined &&
     marks.get(entry.path)?.kind !== "deleted";
+  // Why the entry is not renamed, moved or deleted: greyed without a word, they left one to guess
+  // (test of 2026-12-15). On a branch that takes no drafts, the editor says it above.
+  const whyId = useId();
+  const why =
+    readOnly || menuOn === undefined
+      ? undefined
+      : menuOn.type === "folder"
+        ? t("explorer.whyFolder")
+        : menuOn.type === "file" && marks.get(menuOn.path)?.kind === "deleted"
+          ? t("explorer.whyDeleted")
+          : menuOn.type === "file"
+            ? readOnlyReason(menuOn.path)
+            : undefined;
+  const describedBy = why === undefined ? undefined : whyId;
   // A file to move, once « Déplacer vers… » asked: kept while its dialog closes.
   const [moving, setMoving] = useState<{ path: string; open: boolean }>();
   // Where the file of the dialog went: its row takes the focus as the dialog closes, which may be
@@ -804,6 +827,19 @@ export function FileExplorer({
       entry === undefined ? "" : entry.type === "folder" ? entry.path : folderOf(entry.path);
     return folder === folderOf(dragging) ? undefined : folder;
   };
+  /**
+   * A file of the tree dragged over it: a folder takes it, a file's folder, or the root. On
+   * `dragenter` too: a browser refuses a drop when the event just before it was not cancelled, and
+   * that is a `dragenter` each time the pointer comes on another row, or the tree moves one under
+   * it.
+   */
+  const take = (event: DragEvent) => {
+    const folder = dropFolder(event.target);
+    setDropOn(folder);
+    if (folder === undefined) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = entries.findIndex((row) => row.entry.path === current);
@@ -862,14 +898,8 @@ export function FileExplorer({
       role="tree"
       aria-label={t("explorer.filesOf", { branch })}
       onKeyDown={onKeyDown}
-      // A file of the tree dragged over it: a folder takes it, a file's folder, or the root.
-      onDragOver={(event) => {
-        const folder = dropFolder(event.target);
-        setDropOn(folder);
-        if (folder === undefined) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      }}
+      onDragEnter={take}
+      onDragOver={take}
       onDragLeave={(event) => {
         if (!(event.relatedTarget instanceof Node && tree.current?.contains(event.relatedTarget))) {
           setDropOn(undefined);
@@ -1111,15 +1141,17 @@ export function FileExplorer({
                   />
                 </>
               )}
-              <MenuItem
-                icon={<Table aria-hidden />}
-                label={t("explorer.newTable")}
-                disabled={readOnly || !onNewTable}
-                onClick={() => {
-                  opened.current = "dialog";
-                  onNewTable?.(menuFolder);
-                }}
-              />
+              {!inMigrations && (
+                <MenuItem
+                  icon={<Table aria-hidden />}
+                  label={t("explorer.newTable")}
+                  disabled={readOnly || !onNewTable}
+                  onClick={() => {
+                    opened.current = "dialog";
+                    onNewTable?.(menuFolder);
+                  }}
+                />
+              )}
               <MenuItem
                 icon={<FilePlus aria-hidden />}
                 label={t("create.file")}
@@ -1156,6 +1188,7 @@ export function FileExplorer({
                 label={t("explorer.rename")}
                 shortcut="F2"
                 disabled={!movable(menuOn)}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "field";
@@ -1166,6 +1199,7 @@ export function FileExplorer({
                 icon={<FolderInput aria-hidden />}
                 label={t("move.to")}
                 disabled={!movable(menuOn)}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "dialog";
@@ -1186,16 +1220,23 @@ export function FileExplorer({
                 icon={<Trash2 aria-hidden />}
                 label={t("explorer.delete")}
                 disabled={readOnly || !onDeleteFile || !deletable}
+                describedBy={describedBy}
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "dialog";
                   setDeleting({
                     path: menuOn.path,
-                    kind: marks.get(menuOn.path)?.kind,
+                    folder: menuOn.type === "folder",
+                    drafts: marks,
                     open: true,
                   });
                 }}
               />
+              {why !== undefined && (
+                <p id={whyId} className="max-w-60 px-2 py-1 text-xs text-muted-foreground">
+                  {why}
+                </p>
+              )}
             </ContextMenu.Popup>
           </ContextMenu.Positioner>
         </ContextMenu.Portal>
@@ -1206,8 +1247,9 @@ export function FileExplorer({
           environments={environments}
           applications={applications}
           path={deleting.path}
+          folder={deleting.folder}
           branch={branch}
-          kind={deleting.kind}
+          drafts={deleting.drafts}
           open={deleting.open}
           onOpenChange={(open) => setDeleting({ ...deleting, open })}
           onDelete={onDeleteFile}

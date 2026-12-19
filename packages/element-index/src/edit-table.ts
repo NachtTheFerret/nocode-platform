@@ -1,12 +1,17 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { columnDefaultOf, defaultCall } from "./column-default";
+import { columnDefaultOf, defaultCall, type DefaultKind } from "./column-default";
 import {
   checkNewColumn,
   columnCode,
+  type ColumnCode,
   isSqlName,
+  NEW_DEFAULTS,
+  newDefault,
   type NewColumn,
+  type NewColumnType,
   TABLE_OWN_COLUMNS,
+  type TableReference,
 } from "./create-elements";
 import { ensureImport, syncImports } from "./edit-imports";
 import { rebased } from "./edit-schema";
@@ -29,8 +34,8 @@ import { calleeOf } from "./workflow";
 
 // The columns of a table as its form view changes them (gardening test of 2026-12-14, J3): one
 // added, written as « Nouvelle table » writes it, made optional or required, or taken off; its
-// constraints written as checks of the table, whether its values are unique (J23), and what it
-// takes by default (K9). The rest
+// constraints written as checks of the table, whether its values are unique (J23), what it
+// takes by default (K9), and its type (#455). The rest
 // of the file stays as written. Renaming one is left to TypeScript's own rename, which renames
 // the code that reads it too: a column is a property of the table for the code.
 
@@ -60,7 +65,20 @@ export type TableEdit =
   /** Whether no two rows may hold the same value: `.unique()` written or taken off. */
   | { kind: "column-unique"; table: number; column: string; unique: boolean }
   /** What a row takes when it gives none (K9), as typed; left out, none any more. */
-  | { kind: "column-default"; table: number; column: string; default?: string | boolean };
+  | { kind: "column-default"; table: number; column: string; default?: string | boolean }
+  /**
+   * Its type, as « Nouvelle table » writes one: the function its chain starts from, the list of
+   * its choices or the table it points at. The rest of its chain stays; its default is kept when
+   * the new type takes it, and dropped otherwise.
+   */
+  | {
+      kind: "column-type";
+      table: number;
+      column: string;
+      type: NewColumnType;
+      values?: string[];
+      references?: TableReference;
+    };
 
 const PG_CORE = "drizzle-orm/pg-core";
 
@@ -313,9 +331,7 @@ function addColumn(writer: Writer, place: number, column: NewColumn) {
   if (refused !== undefined) refuse(refused);
   const code = columnCode({ ...column, name }, tableName);
   const { source, text } = writer;
-  if (code.enum && constants(source).some((constant) => constant.name === code.enum!.variable)) {
-    refuse(say("table.enumExists", { name: code.enum.variable }));
-  }
+  enumFree(writer, code);
 
   // Before its date when it has one, as « Nouvelle table » writes them, else after the last.
   const own: readonly string[] = TABLE_OWN_COLUMNS;
@@ -346,22 +362,101 @@ function addColumn(writer: Writer, place: number, column: NewColumn) {
     }
   }
 
+  writeAround(writer, code, []);
+}
+
+/**
+ * What the code of a column needs besides its own: the list of its choices, declared after the
+ * imports where « Nouvelle table » writes them; the functions of `drizzle-orm/pg-core` it calls,
+ * imported, and those that the code in `replaced` called and nothing else does, no longer; the
+ * table it points at, imported.
+ */
+function writeAround(
+  writer: Writer,
+  code: ColumnCode,
+  replaced: readonly { from: number; to: number }[],
+) {
   if (code.enum) {
-    // After the imports, where « Nouvelle table » writes its lists.
-    const imports = source.top.getChildren("ImportDeclaration");
+    const imports = writer.source.top.getChildren("ImportDeclaration");
     const last = imports.at(-1);
     const at = last ? writer.lineAt(last.to).to : 0;
     writer.change(at, at, last ? `\n\n${code.enum.declaration}` : `${code.enum.declaration}\n\n`);
   }
-  syncImports(writer, [], code.pg, PG_CORE);
-  if (column.type === "relation" && column.references) {
+  syncImports(writer, replaced, code.pg, PG_CORE);
+  if (code.references) {
     const folder = writer.path.slice(0, Math.max(0, writer.path.lastIndexOf("/")));
     ensureImport(
       writer,
-      column.references.declaredAs,
-      relativeTo(folder, column.references.path.replace(SCRIPT, "")),
+      code.references.declaredAs,
+      relativeTo(folder, code.references.path.replace(SCRIPT, "")),
     );
   }
+}
+
+/** The code of a column whose list of choices it declares: none when the file has it already. */
+function enumFree(writer: Writer, code: ColumnCode) {
+  if (code.enum && constants(writer.source).some((each) => each.name === code.enum!.variable)) {
+    refuse(say("table.enumExists", { name: code.enum.variable }));
+  }
+}
+
+/** Defaults of these kinds mean the same thing: a number, a time. */
+const familyOf = (kind: DefaultKind) =>
+  kind === "int" || kind === "decimal" || kind === "number"
+    ? "number"
+    : kind === "day" || kind === "moment"
+      ? "time"
+      : kind;
+
+function setType(writer: Writer, edit: Extract<TableEdit, { kind: "column-type" }>) {
+  const { table, definition, name } = columnNamed(writer, edit.table, edit.column);
+  const { column } = indexedColumn(writer, edit.table, edit.column);
+  if (isKey(writer, definition)) refuse(KEY());
+  if (table.name === undefined) refuse(say("table.inCode"));
+  const wanted: NewColumn = {
+    name,
+    type: edit.type,
+    optional: true,
+    ...(edit.values ? { values: edit.values } : {}),
+    ...(edit.references ? { references: edit.references } : {}),
+  };
+  const refused = checkNewColumn(wanted);
+  if (refused !== undefined) refuse(refused);
+  const code = columnCode(wanted, table.name);
+  enumFree(writer, code);
+  const chain = chainOf(definition);
+  const start = chain.at(-1)!.call;
+  // What its chain starts from, without what columnCode writes after it for a relation.
+  const reference = code.references ? `.references(() => ${code.references.declaredAs}.id)` : "";
+  const call = code.call.slice(0, code.call.length - reference.length);
+  const replaced = [{ from: start.from, to: start.to }];
+  writer.change(start.from, start.to, call);
+
+  // Its default, when the new type means the same by it: a day's « now » for a moment, 3 for 3.0;
+  // not `false` made a text.
+  const now = columnDefaultOf(column);
+  const next = NEW_DEFAULTS[edit.type];
+  const kept =
+    now?.value === undefined || next === undefined || familyOf(now.kind) !== familyOf(next)
+      ? undefined
+      : newDefault(wanted, now.kind === "boolean" ? now.value === "true" : now.value);
+  const defaults = ["default", "defaultNow"].flatMap((method) =>
+    callsOf(writer, definition, method),
+  );
+  const written = kept && "call" in kept ? kept.call : undefined;
+  const dropped = [...defaults, ...callsOf(writer, definition, "references")];
+  if (written !== undefined) {
+    // In place of the first, on its line.
+    const [{ call: first, member }] = dropped.splice(0, 1) as [(typeof dropped)[number]];
+    writer.change(member!.lastChild!.from, first.to, written);
+  }
+  for (const { call: each, member } of dropped) {
+    const range = { from: member!.firstChild!.to, to: each.to };
+    replaced.push(range);
+    writer.change(range.from, range.to, "");
+  }
+  if (reference) writer.change(definition.to, definition.to, reference);
+  writeAround(writer, code, replaced);
 }
 
 /** Makes an edit of the columns of a table, or refuses it, in French. */
@@ -384,6 +479,9 @@ export function editTable(writer: Writer, edit: TableEdit) {
       break;
     case "column-default":
       setDefault(writer, edit);
+      break;
+    case "column-type":
+      setType(writer, edit);
       break;
   }
 }

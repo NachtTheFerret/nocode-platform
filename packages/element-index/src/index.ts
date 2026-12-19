@@ -96,6 +96,7 @@ export {
   type TableCheck,
 } from "./table-checks";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
+export { type ColumnRename, columnRenames, snakeCased, underNewNames } from "./column-renames";
 export { compareVersions, type VersionChange } from "./compare-versions";
 export {
   breakingWithoutVersion,
@@ -141,12 +142,20 @@ export {
 export {
   type FileMove,
   importPattern,
+  importPatterns,
   importsAfterMove,
   importTargets,
   namesFile,
   readsImports,
 } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";
+export {
+  keyBefore,
+  keyChanges,
+  readElsewhere,
+  readerChange,
+  type TextSpan,
+} from "./renamed-readers";
 export { inputOf, turnFields, turnProblems } from "./one-at-a-time";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";
 export { UNIQUE_TYPES } from "./schema-fields";

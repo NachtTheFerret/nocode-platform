@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
 import { DevBackends, valkeyRules } from "#src/dev-backends";
-import { DevProcess } from "#src/dev-process";
+import { DevProcess, memoryOf } from "#src/dev-process";
 import { allocatePorts, type DevConfig, DevStore } from "#src/dev-store";
 import { appEnv, ENV } from "#src/env";
 import { projectUser } from "#src/isolation";
@@ -178,7 +178,7 @@ describe("valkeyRules", () => {
 });
 
 describe("DevProcess", () => {
-  const timing = { first: 20, max: 80, stable: 10_000 };
+  const timing = { first: 20, max: 80, stable: 10_000, watch: 10 };
   const node = (script: string) => ({
     command: process.execPath,
     args: ["-e", script],
@@ -227,6 +227,62 @@ describe("DevProcess", () => {
     await lasting.stop(2_000);
     expect(told).toEqual([]);
   });
+
+  // Test of 2026-12-15, L9: buffers are no JavaScript objects, so the 512 MB of those did not
+  // stop an application of Dev from filling the server.
+  it("stops an application that takes more memory than it may, says why, and starts it again", async () => {
+    const taken = [200, 200, 301];
+    const stops: string[] = [];
+    const app = new DevProcess(
+      {
+        ...node("setInterval(() => {}, 1000)"),
+        maxMemory: 300 * 1024 ** 2,
+        onStop: (how) => stops.push(how),
+      },
+      timing,
+      async () => (taken.shift() ?? 100) * 1024 ** 2,
+    );
+    app.start();
+    await vi.waitFor(() => expect(app.current.restarts).toBe(1), { timeout: 5_000 });
+    expect(stops).toEqual(["it took more than 300 MB of memory"]);
+    expect(app.current.stoppedFor).toBe("memory");
+    expect(app.current.output).toContain(
+      "[Stopped: it took more than 300 MB of memory. Starting again in 0.02 s]",
+    );
+    await vi.waitFor(() => expect(app.current.status).toBe("running"), { timeout: 5_000 });
+    // Under the limit since: it stays up, and still says what its last stop was for.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(app.current).toMatchObject({ status: "running", restarts: 1, stoppedFor: "memory" });
+    await app.stop(2_000);
+  });
+
+  it.runIf(process.platform === "linux")(
+    "counts the memory outside of JavaScript, and forgets the reason at the next stop of another kind",
+    async () => {
+      expect(await memoryOf(process.pid)).toBeGreaterThan(10 * 1024 ** 2);
+      expect(await memoryOf(2 ** 30)).toBeUndefined();
+
+      const marker = join(root, "filled");
+      const app = new DevProcess(
+        {
+          ...node(`
+            const { existsSync, writeFileSync } = require("node:fs");
+            if (existsSync(${JSON.stringify(marker)})) process.exit(3);
+            writeFileSync(${JSON.stringify(marker)}, "");
+            globalThis.kept = Buffer.alloc(400 * 1024 ** 2, 1);
+            setInterval(() => {}, 1000);
+          `),
+          maxMemory: 300 * 1024 ** 2,
+        },
+        { ...timing, first: 300, max: 300 },
+      );
+      app.start();
+      await vi.waitFor(() => expect(app.current.stoppedFor).toBe("memory"), { timeout: 10_000 });
+      await vi.waitFor(() => expect(app.current.restarts).toBe(2), { timeout: 10_000 });
+      expect(app.current.stoppedFor).toBeUndefined();
+      await app.stop(2_000);
+    },
+  );
 
   it("stops for good: no start after its stop", async () => {
     const app = new DevProcess(node("setInterval(() => {}, 1000)"), timing);
@@ -959,6 +1015,35 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         await commit(id, "dev", edited, { [sql]: null });
         expect((await redeploy(id)).job.held).toBe("migration");
         expect((await answer(port)).version).toBe("v1");
+      } finally {
+        await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      }
+    });
+
+    // Answered on a branch made from this one, then merged here: the migration came with no job of
+    // this branch, whose editor still asked (test of 2026-12-16, Q1). A push does the same.
+    it("says the migration came since, by a merge or a push, on the job that could not write it (Q1)", async () => {
+      const { id, second } = await stuck();
+      try {
+        const latest = async () =>
+          (
+            await call("get", `/v1/projects/${id}/jobs`)
+              .query({ branch: "dev", kind: "migrations" })
+              .expect(200)
+          ).body.jobs[0];
+        expect(await latest()).toMatchObject({ status: "failed" });
+        // One that was there, changed, brings nothing of what is missing.
+        const edited = await commit(id, "dev", second, {
+          "packages/db/migrations/first/migration.sql": "-- first\n-- a comment\n",
+        });
+        expect(await latest()).not.toHaveProperty("settled");
+
+        await commit(id, "dev", edited, {
+          "packages/db/migrations/second/migration.sql": "-- second\n",
+        });
+        expect(await latest()).toMatchObject({ status: "failed", settled: true });
+        // As for Dev, which goes on.
+        expect((await redeploy(id)).job.status).toBe("passed");
       } finally {
         await call("delete", `/v1/projects/${id}/dev`).expect(204);
       }
@@ -1820,6 +1905,10 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
       'const rename = hints.find((hint) => hint.type === "rename" && same(hint.to, carrier));',
       'const create = hints.find((hint) => hint.type === "create" && same(hint.entity, carrier));',
       'const json = at("--output") === "json";',
+      'if (rename && rename.from[2] !== "shipper") {',
+      '  console.log("rename hint\'s `from` " + JSON.stringify(rename.from) + " doesn\'t match any deleted column");',
+      "  process.exit(1);",
+      "}",
       "if (!rename && !create) {",
       '  if (json) console.log(JSON.stringify({ status: "missing_hints", unresolved: [{ type: "rename_or_create", kind: "column", entity: carrier }] }));',
       '  else console.log("missing_hints: 1 unresolved decisions\\n\\n1. Rename or create  —  column  public.shipments.carrier");',
@@ -1900,6 +1989,27 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
         ).body.id,
       );
       expect(created.status).toBe("passed");
+    });
+
+    it("asks when the rename remembered is of a column that is not gone (L4)", async () => {
+      const { id, head } = await project(asking);
+      const stale = { ...RENAMED, from: ["public", "shipments", "sender"] };
+      const { body } = await answered(id, [stale]).expect(202);
+      const job = await ended(id, body.id);
+      expect(job.status).toBe("failed");
+      expect(job.questions).toEqual([
+        {
+          kind: "column",
+          entity: ["public", "shipments", "carrier"],
+          from: [["public", "shipments", "shipper"]],
+        },
+      ]);
+      // Not given back with the answer to come: it would be refused again.
+      expect(job.hints).toBeUndefined();
+      const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+      expect(
+        workspace.branches.find((branch: { name: string }) => branch.name === "main").head,
+      ).toBe(head);
     });
 
     it("refuses an answer it would not pass on as it is", async () => {

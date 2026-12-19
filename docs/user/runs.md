@@ -24,6 +24,11 @@ Its page gives a timeline of the steps, what each one worked on, its result, its
 error. The names that look like secrets (`password`, `token`, `apiKey`…) are masked in the inputs of
 the steps. Other values are shown as they are: do not log what nobody should read.
 
+When the application stops in the middle of a step, the step runs again at its next start. The page
+says how many times, because an email or a payment may then have been sent twice. A step that stops or
+freezes the application three times in a row fails, so that the application can answer again: correct
+its code, then **Retry**. A deployment that stops the application does not count.
+
 ## Act on it
 
 | Action       | Effect                                                                                     |

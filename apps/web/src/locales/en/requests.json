@@ -11,6 +11,7 @@
     "hint": "The request shows the commits, the files and the migrations the merge would bring, read again each time it is opened. Nothing is merged before “Merge”.",
     "opening": "Opening…",
     "submit": "Open the request",
+    "titled": "Merge {{source}} into {{target}}",
     "exists": "An open request already brings {{source}} into {{target}}: <to>#{{number}}</to>.",
     "toCreate": "{{name}} (to be created)"
   },
@@ -74,6 +75,7 @@
     "commits_one": "{{count, number}} commit goes into {{target}}.",
     "commits_other": "{{count, number}} commits go into {{target}}.",
     "checksFail": "The checks of {{source}} fail on this commit: see the Checks tab.",
+    "application": "The merge removes <code>{{path}}</code>, by which the tool knows the application {{name}}: it will no longer build it, nor deploy it from <code>{{target}}</code>.",
     "unread": "<code>{{path}}</code> could not be read: open it before you merge.",
     "confirm": "{{target}} is the branch of {{environment}}. To confirm, type the name of the environment: <b>{{environment}}</b>"
   },

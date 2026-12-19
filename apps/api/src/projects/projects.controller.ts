@@ -91,6 +91,7 @@ import {
   workflowSlugSchema,
   tableNameSchema,
   updateRowSchema,
+  servesAdmin,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -725,7 +726,7 @@ export class ProjectsController {
     const deployed = (await this.projects.deployed(params)).find(
       (item) => item.applicationId === params.applicationId,
     );
-    if (deployed?.type !== "api") {
+    if (!(deployed && servesAdmin(deployed))) {
       throw new NotFoundException("No API of this id is deployed in this environment");
     }
     const document = await this.admin.openApi(deployed.url, { dev: deployed.dev });

@@ -2475,6 +2475,7 @@ describe("the projects of the platform and their environments", () => {
           self: "api",
           revision: 2,
           http: null,
+          features: [...ADMIN_FEATURES],
           figures: {
             active: 1,
             recent: { hours: 24, runs: 4, failed: 1 },
@@ -2488,6 +2489,7 @@ describe("the projects of the platform and their environments", () => {
           self: "shipping",
           revision: 2,
           http: null,
+          features: [...ADMIN_FEATURES],
           figures: {
             active: 1,
             recent: { hours: 24, runs: 5, failed: 0 },
@@ -4419,6 +4421,7 @@ export const parcelsTable = snakeCase.table("parcels", {
           type: string;
           missingSince: string | null;
         }[];
+        kinds: Record<string, string>;
         unrecognised: { folder: string; reason: string }[];
       };
 
@@ -4754,6 +4757,69 @@ export const parcelsTable = snakeCase.table("parcels", {
         upcoming: false,
         missingSince: null,
       });
+    });
+
+    it("makes a FastAPI application from its model when asked, a guest that waits for no test", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await read(id);
+
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, kind: "fastapi", branch: "main" })
+        .expect(201);
+      const drafts = await draftsOf(id, "main");
+      const text = (path: string) => drafts.find((draft) => draft.path === path)?.content;
+
+      expect(body.application).toMatchObject({ slug: "billing", type: "api", upcoming: true });
+      expect(body.files).toEqual(
+        expect.arrayContaining(["apps/billing/pyproject.toml", "apps/billing/src/app/main.py"]),
+      );
+      expect(body.files.every((path: string) => path.startsWith("apps/billing/"))).toBe(true);
+      expect(drafts.map((draft) => draft.path).toSorted()).toEqual(body.files.toSorted());
+      expect(JSON.parse(text("apps/billing/package.json")!)).toMatchObject({
+        name: "billing",
+        nocode: { kind: "fastapi" },
+      });
+      expect(text("apps/billing/.env.example")).toMatch(/^PORT=3001$/m);
+      expect(body.files).not.toContain("apps/billing/turbo.jsonc");
+
+      // Its folder on the branch: read as an API, as the platform reads any.
+      await push(executor, id, { "apps/billing/package.json": text("apps/billing/package.json")! });
+      const there = await read(id);
+      expect(
+        there.applications.find((application) => application.slug === "billing"),
+      ).toMatchObject({ type: "api", upcoming: false, missingSince: null });
+    });
+
+    it("says the kind of each application its code says, stored nowhere (ADR 0032)", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await push(executor, id, {
+        "apps/site/package.json": A_SITE,
+        "apps/billing/package.json": JSON.stringify({
+          name: "billing",
+          nocode: { kind: "fastapi" },
+        }),
+      });
+
+      const found = await read(id);
+      const idOf = (slug: string) =>
+        found.applications.find((application) => application.slug === slug)!.id;
+
+      expect(found.kinds).toEqual({
+        [idOf("shop")]: "nestjs",
+        [idOf("site")]: "vite",
+        [idOf("billing")]: "fastapi",
+      });
+    });
+
+    it("refuses a kind it has no model of", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await read(id);
+      await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, kind: "django", branch: "main" })
+        .expect(400);
+      expect(await draftsOf(id, "main")).toEqual([]);
     });
 
     it("refuses a taken name or folder, a folder or a draft the branch has, a protected branch, and makes nothing then", async () => {
@@ -6968,6 +7034,55 @@ describe("the checks of a project", () => {
       .expect(201);
     return body.commit as string;
   }
+
+  it("tells drizzle-kit the columns the tool renamed in what is committed (L4)", async () => {
+    const { id, head } = await started();
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    const path = "packages/db/src/tables/shipments.table.ts";
+    const save = (content: string, renames?: { table: string; from: string; to: string }[]) =>
+      api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({ branch: "main", path, content, base: head, baseSha: null, renames });
+    const rename = (from: string, to: string) => ({ table: "shipments", from, to });
+
+    await save("1\n", [rename("shipper", "sender")]).expect(200);
+    // Renamed again, then typed over: one rename, from the name the database has.
+    await save("2\n", [rename("sender", "carrier")]).expect(200);
+    const { body: saved } = await save("3\n").expect(200);
+    expect(saved.renames).toEqual([rename("shipper", "carrier")]);
+    await save("4\n", [rename("a b", "c")]).expect(400);
+
+    // Moved, the file takes them along.
+    const to = "packages/db/src/tables/parcels.table.ts";
+    await api()
+      .post(`/projects/${id}/repository/drafts/move`)
+      .send({ branch: "main", from: path, to, rewrites: [] })
+      .expect(200);
+    const { body } = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: [to],
+      })
+      .expect(201);
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "main",
+      message: `chore: database migration (${body.commit.slice(0, 7)})`,
+      author: { name: "No-code tool", email: "nocode@localhost" },
+      token: undefined,
+      hints: [
+        {
+          type: "rename",
+          kind: "column",
+          from: ["public", "shipments", "shipper"],
+          to: ["public", "shipments", "carrier"],
+        },
+      ],
+    });
+  });
 
   it("writes the migration of the tables a commit changed, by the tool, before its checks", async () => {
     const { id, head } = await started();

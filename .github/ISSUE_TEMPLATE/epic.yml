@@ -1,0 +1,39 @@
+name: Epic
+description: A large goal, made of features, shown on the public roadmap.
+type: Epic
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An epic is a goal that a visitor of the roadmap understands, weeks or months long. Its
+        features are added as its sub-issues once it is created.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What the people who use the tool can do once it is done, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What it covers, and what it leaves out on purpose.
+  - type: textarea
+    id: features
+    attributes:
+      label: Features foreseen
+      description: A first list, one line each. They become sub-issues of type Feature.
+      placeholder: |
+        - The generator writes a FastAPI application
+        - The console shows the routes of a Python application
+  - type: dropdown
+    id: horizon
+    attributes:
+      label: Horizon
+      options:
+        - Now
+        - Next
+        - Later
+    validations:
+      required: true

@@ -43,4 +43,15 @@ describe("an input its schema refuses", () => {
     const wrongId = await post("12", { quantite: 1, note: "" });
     expect(wrongId.body.message).toEqual(["id: UUID invalide"]);
   });
+
+  // A field left out said "Entrée invalide : nombre attendu, undefined reçu" (#458).
+  it("says a field left out is required, and still the type of one given wrong", async () => {
+    const ID = "01900000-0000-7000-8000-0000000000a1";
+    const { body } = await post(ID, { note: "Pré" });
+    expect(body.message).toEqual(["quantite: Obligatoire"]);
+    const wrongType = await post(ID, { quantite: "deux", note: "" });
+    expect(wrongType.body.message).toEqual([
+      "quantite: Entrée invalide : nombre attendu, chaîne de caractères reçu",
+    ]);
+  });
 });

@@ -694,7 +694,6 @@ export function SettingChoice<Value extends string>({
         options={options}
         disabled={disabled}
         aria-describedby={error ? `${id}-error` : undefined}
-        className="self-start"
         onChange={choose}
       />
       <FieldError id={`${id}-error`} className="text-xs">

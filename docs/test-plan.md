@@ -87,6 +87,14 @@ how it is checked, that each cited test exists and that each test is cited.
 | N     | A parent whose sub-issues are all closed is Released and closed too, up to the epic.                                                                                                  | manual                                                                 |
 | E     | A repository made from the template runs nothing, and one without `PROJECT_TOKEN` moves nothing.                                                                                      | by construction                                                        |
 
+## Releasing a promotion
+
+| Cond. | Expected                                                                                                                                                                                     | Status and test                                                 |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| N     | A promotion merged into `main` is tagged by its day, its notes group its features, fixes, performance and documentation commits with their pull request, and the changelog gets them on top. | covered: `scripts/release.test.ts`; the calls to GitHub by hand |
+| B     | A second release on the same day takes `.2`; a release with nothing for the users says so.                                                                                                   | covered: `scripts/release.test.ts`                              |
+| I     | A commit that is not a Conventional Commit, or of a kind no user sees, stays out; a breaking change comes first.                                                                             | covered: `scripts/release.test.ts`                              |
+
 ## Health and life cycle
 
 | Cond. | Expected                                                                                                                                                                                              | Status and test                                                         |

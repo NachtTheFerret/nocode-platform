@@ -49,7 +49,7 @@ environments and runs (`apps/api/src/projects`).
   checked in a monorepo apart (`pnpm --filter @repo/generator check-project`, minutes long).
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap, `pnpm features` (`scripts/features/`: manifest, rendering, merges)
-  and the statuses of the Roadmap project (`project-status.ts`).
+  the statuses of the Roadmap project (`project-status.ts`) and the releases (`release.ts`).
 
 <!-- feature:queue -->
 

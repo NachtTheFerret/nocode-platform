@@ -592,7 +592,13 @@
     "tooLarge": "This file is too large for the editor: more than 2 MB.",
     "renameHint": "Renaming a column also renames the code that reads it. At the commit, the tool writes the migration of these changes.",
     "conflicts": "Conflicts to resolve: keep one version between the marks <<<<<<< and >>>>>>>, then delete the marks.",
-    "mergeFailed": "The merge failed: {{reason}}"
+    "mergeFailed": "The merge failed: {{reason}}",
+    "elementOf": {
+      "event": "event",
+      "table": "table",
+      "function": "function",
+      "workflow": "workflow"
+    }
   },
   "bar": {
     "errors_one": "{{count, number}} error",

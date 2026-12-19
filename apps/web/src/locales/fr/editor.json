@@ -635,7 +635,13 @@
     "tooLarge": "Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.",
     "renameHint": "Renommer une colonne renomme aussi le code qui la lit. Au commit, l'outil écrit la migration de ces changements.",
     "conflicts": "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques.",
-    "mergeFailed": "Fusion impossible : {{reason}}"
+    "mergeFailed": "Fusion impossible : {{reason}}",
+    "elementOf": {
+      "event": "événement",
+      "table": "table",
+      "function": "fonction",
+      "workflow": "workflow"
+    }
   },
   "bar": {
     "errors_one": "{{count, number}} erreur",

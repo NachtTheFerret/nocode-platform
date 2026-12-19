@@ -3,7 +3,8 @@
 Build backends by drawing workflows, and keep real code.
 
 [Discord](https://discord.gg/fVkY9T5tPs) · [User guide](docs/user/README.md) ·
-[Installation](docs/user/installation.md) · [Contributing](CONTRIBUTING.md)
+[Installation](docs/user/installation.md) · [Roadmap](ROADMAP.md) ·
+[Contributing](CONTRIBUTING.md)
 
 ![The editor, with a workflow drawn as a flowchart: it waits for a decision, then approves the order or refunds it](docs/images/editor-flowchart.png)
 
@@ -72,6 +73,7 @@ backups, follow the [installation guide](docs/user/installation.md).
 | People who use the tool       | [User guide](docs/user/README.md)     |
 | People who work on the tool   | [Developer guide](docs/dev/README.md) |
 | People who want to contribute | [CONTRIBUTING.md](CONTRIBUTING.md)    |
+| What comes next               | [ROADMAP.md](ROADMAP.md)              |
 | Reporting a vulnerability     | [SECURITY.md](SECURITY.md)            |
 
 ## Community
@@ -84,7 +86,8 @@ password, a token or an API key there.
 
 The tool is young and changes often. Its database migrates itself at each start, so back it up
 before an update. Support for GitLab, Gitea and Forgejo merge requests is written and tested against
-fakes, not yet against real servers.
+fakes, not yet against real servers. What is being built and what comes next is in the
+[roadmap](ROADMAP.md).
 
 ## Licence
 

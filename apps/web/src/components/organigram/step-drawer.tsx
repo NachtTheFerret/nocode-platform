@@ -242,7 +242,6 @@ export function StepDrawer({
                   size="sm"
                   value={view}
                   options={VIEWS.map((value) => ({ value, label: t(`drawer.views.${value}`) }))}
-                  className="self-start"
                   onChange={setView}
                 />
               )}

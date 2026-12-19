@@ -16,7 +16,8 @@ interface Thumb {
  * the one. A thumb under the chosen one slides to the next choice (at once when the viewer asks
  * for less motion); until it is measured, the chosen option carries its own surface. Forced
  * colours paint its surface as the page and drop its shadow: a border of the text's colour frames
- * it then, under the Highlight ring of the keyboard.
+ * it then, under the Highlight ring of the keyboard. It keeps the width of its options, even in a
+ * column that stretches its children (docs/dev/interface.md): a caller that wants it wider says so.
  */
 export function Segmented<Value extends string | number | boolean>({
   label,
@@ -93,7 +94,7 @@ export function Segmented<Value extends string | number | boolean>({
       aria-label={label}
       aria-describedby={describedBy}
       className={cn(
-        "relative isolate inline-flex max-w-full rounded-lg border bg-muted/40",
+        "relative isolate inline-flex w-fit max-w-full rounded-lg border bg-muted/40",
         size === "sm" ? "p-px text-xs" : "min-h-8 p-0.5 text-sm",
         disabled && "opacity-50",
         className,

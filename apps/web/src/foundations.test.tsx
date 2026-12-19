@@ -244,6 +244,28 @@ describe("a menu", () => {
 });
 
 describe("a segmented control", () => {
+  it("keeps the width of its options in a column that stretches its children", async () => {
+    const screen = await render(
+      <form aria-label="Convention" className="flex w-[40rem] flex-col">
+        <Segmented
+          label="Convention"
+          value="none"
+          options={[
+            { value: "none", label: "Aucune" },
+            { value: "pattern", label: "Expression" },
+          ]}
+          onChange={() => {}}
+        />
+      </form>,
+    );
+    const form = screen.getByRole("form").element().getBoundingClientRect();
+    const group = screen.getByRole("group").element().getBoundingClientRect();
+    const last = screen.getByRole("button", { name: "Expression" }).element();
+
+    expect(group.width).toBeLessThan(form.width / 2);
+    expect(group.right).toBeCloseTo(last.getBoundingClientRect().right, -1);
+  });
+
   it("shows the focus ring of an option at once: only the colours of a choice fade", async () => {
     await render(
       <Segmented

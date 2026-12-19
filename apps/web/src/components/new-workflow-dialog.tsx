@@ -374,7 +374,6 @@ export function NewWorkflowDialog({
               { value: "event", label: t("workflow.event"), icon: <Zap aria-hidden /> },
             ]}
             onChange={setTrigger}
-            className="self-start"
           />
         </div>
         {trigger === "http" ? (

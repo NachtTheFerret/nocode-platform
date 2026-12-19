@@ -7,6 +7,12 @@ name: Project status
 # names. Without the secret, the job moves nothing.
 on:
   create:
+  issues:
+    types: [opened, reopened, transferred]
+  # Once the workflow changes on dev, every open issue goes into the project.
+  push:
+    branches: [dev]
+    paths: [scripts/project-status.ts, .github/workflows/project-status.yml]
   pull_request:
     types: [opened, reopened, ready_for_review, closed]
     branches: [dev, staging, main]

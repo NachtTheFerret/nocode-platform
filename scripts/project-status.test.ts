@@ -102,6 +102,22 @@ describe("plan", () => {
     });
   });
 
+  it("adds a new, reopened or moved issue to the project, with no status", () => {
+    for (const action of ["opened", "reopened", "transferred"]) {
+      expect(plan("issues", { action, issue: { number: 5 } }, repository)).toEqual({
+        kind: "issues",
+        issues: [5],
+      });
+    }
+    expect(plan("issues", { action: "edited", issue: { number: 5 } }, repository)).toBeUndefined();
+    expect(plan("issues", { action: "closed", issue: { number: 5 } }, repository)).toBeUndefined();
+  });
+
+  it("adds every open issue when the workflow changes on dev, and only there", () => {
+    expect(plan("push", { ref: "refs/heads/dev" }, repository)).toEqual({ kind: "all" });
+    expect(plan("push", { ref: "refs/heads/main" }, repository)).toBeUndefined();
+  });
+
   it("does nothing for a promotion still open, or a pull request to another branch", () => {
     expect(plan("pull_request", pullRequest("main", "opened"), repository)).toBeUndefined();
     const other = pullRequest("feat/12-topic", "closed", { merged: true });

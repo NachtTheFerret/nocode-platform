@@ -46,8 +46,8 @@ environments and runs (`apps/api/src/projects`).
   (usage in its README). The platform holds no app of a user: what the generator writes is
   checked in a monorepo apart (`pnpm --filter @repo/generator check-project`, minutes long).
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
-- `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
-  merges).
+- `scripts/` the bootstrap, `pnpm features` (`scripts/features/`: manifest, rendering, merges)
+  and the statuses of the Roadmap project (`project-status.ts`).
 
 <!-- feature:queue -->
 

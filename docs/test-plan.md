@@ -77,6 +77,15 @@ how it is checked, that each cited test exists and that each test is cited.
 | S     | Removing a feature touches only what it brings, and asks before removing its tables.                                                                                                                                       | covered: `scripts/features/project.test.ts`                                                                                                 |
 | S     | Removing a feature keeps the migrations of the project, and writes the one that drops its tables, once confirmed.                                                                                                          | partial: `scripts/features/project.test.ts`; by hand: the confirmation                                                                      |
 
+## Tracking the work in the Roadmap project
+
+| Cond. | Expected                                                                                                                                                                              | Status and test                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| N     | A branch that names an issue puts it In progress; its pull request to `dev` puts it In review, then On dev; a merged promotion puts what it brings On staging, then Released, closed. | covered: `scripts/project-status.test.ts`; the calls to GitHub by hand |
+| I     | A draft, a pull request closed without a merge, a branch or a mention that names no issue, and an issue of another repository move nothing.                                           | covered: `scripts/project-status.test.ts`                              |
+| N     | A parent whose sub-issues are all closed is Released and closed too, up to the epic.                                                                                                  | manual                                                                 |
+| E     | A repository made from the template, or one without `ROADMAP_PROJECT_NUMBER`, runs nothing.                                                                                           | by construction                                                        |
+
 ## Health and life cycle
 
 | Cond. | Expected                                                                                                                                                                                              | Status and test                                                         |

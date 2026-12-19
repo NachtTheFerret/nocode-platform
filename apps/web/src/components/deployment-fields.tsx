@@ -1,4 +1,4 @@
-import { connectionTestSchema } from "@repo/schemas";
+import { connectionTestSchema, servesAdmin } from "@repo/schemas";
 import { AppWindow, Server } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -67,7 +67,7 @@ function keyOf(
   kept: KeptDeployment | undefined,
   key: KeyDraft,
 ): "none" | "typed" | "kept" | "missing" {
-  if (application.type === "web") {
+  if (!servesAdmin(application)) {
     return "none";
   }
   if (key.key.trim() !== "") {

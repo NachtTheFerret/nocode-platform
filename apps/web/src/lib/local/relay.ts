@@ -66,6 +66,7 @@ import {
   testStartRunSchema,
   updateRowSchema,
   workflowEnabledBodySchema,
+  servesAdmin,
 } from "@repo/schemas";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
@@ -877,7 +878,7 @@ export async function localAnswer(
     const deployed = registry
       .get(params.environmentId)
       ?.deployed.find((item) => item.applicationId === applicationId);
-    if (deployed?.type !== "api") {
+    if (!(deployed && servesAdmin(deployed))) {
       throw new RelayRefusal(404, "No API of this id is deployed in this environment");
     }
     const document = await admin.openApi(deployed.url);

@@ -8,7 +8,12 @@ import {
   SerializeOptions,
 } from "@nestjs/common";
 import { ApiBadRequestResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
-import { type ConnectionResult, connectionResultSchema, connectionTestSchema } from "@repo/schemas";
+import {
+  type ConnectionResult,
+  connectionResultSchema,
+  connectionTestSchema,
+  servesAdmin,
+} from "@repo/schemas";
 import type { z } from "zod";
 
 import { AdminClient, EnvironmentError } from "#src/projects/admin-client";
@@ -44,7 +49,7 @@ export class ConnectionTestsController {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     try {
-      if (body.type === "web") {
+      if (!servesAdmin(body)) {
         const { status } = await this.admin.probe(body.url);
         return status < 400
           ? { state: "up", http: { status }, ms: ms() }

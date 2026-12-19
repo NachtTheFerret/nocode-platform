@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { Link } from "@tanstack/react-router";
 import { AppWindow, ExternalLink, Server, Settings } from "lucide-react";
 import { useTranslation, Trans } from "react-i18next";
@@ -112,11 +113,11 @@ export function ApplicationView({
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
     query: {
       ...environmentQuery,
-      enabled: upOf(health) !== undefined && application.type === "api",
+      enabled: upOf(health) !== undefined && servesAdmin(application),
     },
   });
   // Its workflows by the hour, as on the Workflows page; a site runs none.
-  const days = useWorkflowDays(place, application.type === "api" ? health.data : undefined);
+  const days = useWorkflowDays(place, servesAdmin(application) ? health.data : undefined);
   const deployment = environment.deployments.find(
     (candidate) => candidate.applicationId === application.id,
   );
@@ -130,7 +131,7 @@ export function ApplicationView({
   // Read once, for the count of its tab and for its tab.
   const routes = useReadApplicationRoutes(place.projectId, place.environmentId, application.id, {
     query: {
-      enabled: deployment !== undefined && application.type === "api",
+      enabled: deployment !== undefined && servesAdmin(application),
       retry: false,
       staleTime: 60_000,
     },
@@ -165,13 +166,11 @@ export function ApplicationView({
               label={t("copyAddress", { name: application.name })}
             />
           </span>
-          {application.type === "api" &&
-            mine?.revision !== null &&
-            mine?.revision !== undefined && (
-              <span>{t("revision", { revision: String(mine.revision) })}</span>
-            )}
+          {servesAdmin(application) && mine?.revision !== null && mine?.revision !== undefined && (
+            <span>{t("revision", { revision: String(mine.revision) })}</span>
+          )}
           {described && <span>{servesText(described)}</span>}
-          {application.type === "api" && (
+          {servesAdmin(application) && (
             <a
               href={`${deployment.url}/docs`}
               target="_blank"
@@ -247,7 +246,7 @@ export function ApplicationView({
     );
   }
 
-  if (application.type === "web") {
+  if (!servesAdmin(application)) {
     return (
       <>
         {head}

@@ -1,4 +1,4 @@
-import type { EnvironmentProblem, EnvironmentState } from "@repo/schemas";
+import { type EnvironmentProblem, type EnvironmentState, servesAdmin } from "@repo/schemas";
 
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { i18n } from "#src/i18n/i18n";
@@ -30,8 +30,7 @@ export function lacksKey(
       (deployment) =>
         deployment.keySetAt === null &&
         project.applications.some(
-          (application) =>
-            application.id === deployment.applicationId && application.type === "api",
+          (application) => application.id === deployment.applicationId && servesAdmin(application),
         ),
     )
   );

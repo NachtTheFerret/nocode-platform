@@ -9,7 +9,7 @@ import {
   projectsTable,
   repositoriesTable,
 } from "@repo/db";
-import type { DevState } from "@repo/schemas";
+import { type DevState, servesAdmin } from "@repo/schemas";
 import { and, asc, eq, isNull, TransactionRollbackError } from "drizzle-orm";
 
 import { DB } from "#src/database";
@@ -133,7 +133,7 @@ export class DevService {
           try {
             const file = await this.executor.file(projectId, read, `apps/${slug}/package.json`);
             const folder = readFolder(slug, file.content ?? "");
-            return "type" in folder && folder.type === "api";
+            return "type" in folder && servesAdmin(folder);
           } catch (error) {
             if (error instanceof ExecutorError && error.problem === "not_found") return false;
             throw error;

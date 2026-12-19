@@ -1,10 +1,11 @@
+import { APPLICATION_FAMILIES } from "@repo/app-kinds";
 import { sql } from "drizzle-orm";
 import { boolean, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
-/** What an application of a project is: an API, which serves an admin API, or a web app. */
-export const APPLICATION_TYPES = ["api", "web"] as const;
+/** What an application of a project is: its family, an API or a web app (ADR 0032). */
+export const APPLICATION_TYPES = APPLICATION_FAMILIES;
 
 /**
  * An application of a project: a folder `apps/<slug>` of the default branch of its repository,

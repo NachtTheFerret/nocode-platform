@@ -1,3 +1,4 @@
+import { APPLICATION_FAMILIES } from "@repo/app-kinds";
 import { z } from "zod";
 
 import { adminAppSchema, runStatusSchema } from "./admin";
@@ -163,8 +164,11 @@ export const adminKeySchema = z
   .max(512, { error: () => say("common.maxCharacters", { max: "512" }) })
   .regex(/^[\x21-\x7E]*$/, { error: () => say("adminKey.characters") });
 
-/** What an application of a project is: an API, which serves an admin API, or a web app. */
-export const APPLICATION_TYPES = ["api", "web"] as const;
+/**
+ * What an application of a project is: an API, which serves an admin API, or a web app. Its family,
+ * from `@repo/app-kinds`, which says what each can do (ADR 0032).
+ */
+export const APPLICATION_TYPES = APPLICATION_FAMILIES;
 export const applicationTypeSchema = z.enum(APPLICATION_TYPES);
 export type ApplicationType = z.infer<typeof applicationTypeSchema>;
 

@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Layers, Server, Settings } from "lucide-react";
@@ -267,8 +268,9 @@ export function ProjectMatrix({ project }: { project: Project }) {
             </thead>
             <tbody>
               {project.applications.map((application) => {
-                const described =
-                  application.type === "api" ? servesOf(plans, application.id) : undefined;
+                const described = servesAdmin(application)
+                  ? servesOf(plans, application.id)
+                  : undefined;
                 // Its folder may be there and no longer be one: the settings say why, so does this.
                 const reason = read?.unrecognised.find(
                   (folder) => folder.folder === application.slug,

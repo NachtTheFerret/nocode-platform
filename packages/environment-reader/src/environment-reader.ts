@@ -5,6 +5,7 @@ import {
   type EnvironmentHealth,
   type EnvironmentPlan,
   type EnvironmentProblem,
+  servesAdmin,
 } from "@repo/schemas";
 
 import { type AdminReader, type AdminTarget, META_TTL_MS } from "./admin-reader";
@@ -124,7 +125,7 @@ export class EnvironmentReader {
 
   /** The APIs of the environment, the last one that read its runs first, those that failed lately last. */
   private candidates(environmentId: string, deployed: Deployed[]) {
-    const apis = deployed.filter((item) => item.type === "api");
+    const apis = deployed.filter((item) => servesAdmin(item));
     const reader = this.readers.get(environmentId);
     const now = Date.now();
     const failed = (item: Deployed) =>
@@ -224,7 +225,7 @@ export class EnvironmentReader {
     const deployed = (await this.deployed(params)).find(
       (item) => item.applicationId === applicationId,
     );
-    if (deployed?.type !== "api") {
+    if (!(deployed && servesAdmin(deployed))) {
       throw new RelayRefusal(404, "No API of this id is deployed in this environment");
     }
     if (test && !this.testable(deployed)) {
@@ -290,7 +291,7 @@ export class EnvironmentReader {
     revision?: number;
   }> {
     const base = { applicationId: item.applicationId, self: null, revision: null, http: null };
-    if (item.type === "web") {
+    if (!servesAdmin(item)) {
       try {
         const { status } = await this.admin.probe(item.url);
         return {
@@ -399,7 +400,7 @@ export class EnvironmentReader {
     deployed: Deployed[],
     readings: Awaited<ReturnType<EnvironmentReader["reading"]>>[],
   ): Promise<RunsReading> {
-    if (!deployed.some((item) => item.type === "api")) {
+    if (!deployed.some((item) => servesAdmin(item))) {
       return { state: "none" };
     }
     const reader = this.readers.get(environmentId);
@@ -451,7 +452,7 @@ export class EnvironmentReader {
    * last answer, else none, with the problem of the read.
    */
   async plan(params: EnvironmentParams): Promise<EnvironmentPlan> {
-    const deployed = (await this.deployed(params)).filter((item) => item.type === "api");
+    const deployed = (await this.deployed(params)).filter((item) => servesAdmin(item));
     const applications = await Promise.all(
       deployed.map(async (item): Promise<EnvironmentPlan["applications"][number]> => {
         /** What was kept of the app, read now that it does not give its own. */

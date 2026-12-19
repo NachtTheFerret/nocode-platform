@@ -46,12 +46,28 @@ family can do what all its kinds can. The display (icon, "API" or "Web") still g
    said in `GET /admin/v1/meta`, and tests of the contract any application can be played against.
 3. **The executor runs the commands of the kind** rather than `node dist/main.js`; the single image
    gets Python 3.12 and uv.
-4. **FastAPI**: its model in the generator with its admin module in Python, its recognition (a
-   `nocode.json` in the folder, its dependencies otherwise), "New application", `pyright` in the
-   editor. The kind is then kept with the application, which takes a migration that moves rows,
-   written by hand: it needs the owner's approval (ADR 0017).
+4. **FastAPI**, a guest (below): its kind and its model in the generator (4a), then "New
+   application" and `pyright` in the editor (4b). Keeping the kind with the application takes a
+   migration that moves rows, written by hand: it needs the owner's approval (ADR 0017).
 5. **The console**: "API (FastAPI)" and the folder of each application, its tabs by what it can do,
    the user documentation.
+
+### TypeScript is native, the other languages are guests (19 December 2026)
+
+The owner feared a "gas factory": every language at the depth of TypeScript would multiply the
+models, the shared libraries, the engine, the reading of the code by the editor and their tests.
+
+- **Native: TypeScript.** The whole tool: the visual editor, the workflows, the tables, the
+  generator, the shared packages (`db`, `workflow`, `env`, `logger`). Express, Next.js or
+  Discord.js would be kinds of this level.
+- **Guest: any other language.** The tool recognises the application, builds it, runs it in Dev and
+  watches it through the features of the admin API it lists. It brings its own libraries in its
+  folder (SQLAlchemy for FastAPI), not a package of the project per language. It talks to the rest
+  over HTTP and the events, and uses the same Postgres.
+- **The tables stay those of `packages/db`**, and their migrations the only ones: a guest reads them
+  from Postgres as it starts (SQLAlchemy's automap), rather than declaring them again.
+- **Set aside**: a library generated per language, and workers of the engine in other languages;
+  taken up only for a need that shows.
 
 ### What is left for later
 
@@ -94,6 +110,22 @@ family can do what all its kinds can. The display (icon, "API" or "Web") still g
 - **Building stays with the project**: Turborepo runs the `build` script of each application, so
   a Python application's `package.json` calls uv there (step 4). The install and the build of the
   executor do not change.
+
+## Step 4a: the FastAPI kind and its model (19 December 2026)
+
+- **A guest is named by its `package.json`**: `"nocode": { "kind": "fastapi" }`. That file only
+  gives Turborepo its scripts (`build`: `uv sync`, `dev`, `test`, `lint`), which call uv; its
+  dependencies are in its `pyproject.toml`. `kindOfManifest` takes the kind named before the
+  dependencies, for the API and the executor alike; a guest is never told by its dependencies.
+- **Dev starts it with `uv run --no-sync python -m app`**, which serves it on `PORT`; its build
+  leaves `.venv/pyvenv.cfg`. It has no migration of its own.
+- **The model, `base/apps/fastapi`** (`guestApplicationFiles` of the generator): `/health`; the admin
+  API at revision 20 listing `meta`, `meta.app`, `meta.instance`, `meta.commit`, `logs` and
+  `explicit`, behind `ADMIN_API_KEY`, open to the console from a browser in development; its log in
+  JSON lines on the standard output, the last 2,000 kept for `/admin/v1/logs`; the tables through
+  SQLAlchemy's automap; its tests with pytest, ruff.
+- **Not yet**: `metrics` (the measures of a Python process differ from those of Node: what to show
+  is to decide), the registration in `wf.instances`, "New application" (4b).
 
 ## Consequences
 

@@ -21,6 +21,9 @@ export { readDefinition } from "./read";
 export type { Piece } from "./pieces";
 export {
   applicationFiles,
+  GUEST_KINDS,
+  type GuestKind,
+  guestApplicationFiles,
   pieceFiles,
   type PieceFile,
   projectFiles,

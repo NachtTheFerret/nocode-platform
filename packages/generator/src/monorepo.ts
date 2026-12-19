@@ -14,7 +14,7 @@ import { compareText } from "./names";
 import { ALL_PIECES, filesWith, hasPath, type Piece } from "./pieces";
 
 /** The files every monorepo starts from: the platform's base, not the owner's template. */
-const BASE = join(import.meta.dirname, "..", "base");
+export const BASE = join(import.meta.dirname, "..", "base");
 
 /** Renamed when written: in the base, they would apply to the platform itself. */
 const RENAMED: Record<string, string> = {
@@ -47,6 +47,11 @@ const IGNORED = new Set([
   ".env",
   ".env.prod",
   "openapi.json",
+  // What uv and Python leave in an app in Python (ADR 0032 of the tool).
+  ".venv",
+  "__pycache__",
+  ".pytest_cache",
+  ".ruff_cache",
 ]);
 
 export function baseFiles(directory = BASE): string[] {

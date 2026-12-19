@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { APP_KINDS, type AppKind, dependenciesOf, detectKind } from "@repo/app-kinds";
+import { APP_KINDS, type AppKind, kindOfManifest } from "@repo/app-kinds";
 
 /** How Dev runs an application: what its kind says (ADR 0032). */
 export type AppRun = NonNullable<AppKind["run"]>;
@@ -19,10 +19,7 @@ export async function runOf(folder: string): Promise<AppRun> {
     if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) {
       return AS_BEFORE;
     }
-    return (
-      detectKind("package.json", dependenciesOf(manifest as Record<string, unknown>))?.run ??
-      AS_BEFORE
-    );
+    return kindOfManifest(manifest as Record<string, unknown>)?.run ?? AS_BEFORE;
   } catch {
     return AS_BEFORE;
   }

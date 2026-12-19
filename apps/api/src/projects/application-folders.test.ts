@@ -38,6 +38,12 @@ describe("a folder of apps/, read as an application", () => {
     });
   });
 
+  it("is an API when its package.json names a guest kind, FastAPI, with no dependency of its own (ADR 0032)", () => {
+    expect(
+      readFolder("billing", JSON.stringify({ name: "billing", nocode: { kind: "fastapi" } })),
+    ).toEqual({ folder: "billing", type: "api" });
+  });
+
   it("needs a package.json that is a JSON object", () => {
     expect(readFolder("shop", null)).toEqual({ folder: "shop", reason: "no_package" });
     for (const text of ["{", "", "[]", "null", "42"]) {

@@ -252,6 +252,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );
@@ -280,6 +281,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [{ folder: applications[1]!.slug, reason: "no_package" }],
       }),
     );
@@ -311,6 +313,7 @@ describe("the view of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );

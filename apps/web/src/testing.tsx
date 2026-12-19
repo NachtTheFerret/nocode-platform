@@ -161,6 +161,7 @@ const fallbacks = [
       problem: "no_repository",
       changed: false,
       applications: [],
+      kinds: {},
       unrecognised: [],
     }),
   ),

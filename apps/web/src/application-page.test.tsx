@@ -514,6 +514,46 @@ describe("the page of an application", () => {
     expect(screen.getByRole("table", { name: "Workflows" }).elements()).toEqual([]);
   });
 
+  it("names the framework of an API as its code says it, and gives a FastAPI one no tab of workflows (ADR 0032)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/applications", () =>
+        HttpResponse.json({
+          branch: "main",
+          devBranch: null,
+          problem: null,
+          changed: false,
+          applications: boutique.applications,
+          kinds: { [MAIN_API]: "fastapi", [SITE]: "vite" },
+          unrecognised: [],
+        }),
+      ),
+      getReadEnvironmentHealthMockHandler({
+        ...local,
+        applications: [
+          {
+            ...local.applications[0]!,
+            revision: 20,
+            features: ["meta", "meta.app", "logs", "explicit"],
+          },
+          local.applications[1]!,
+        ],
+      }),
+    );
+    const screen = await renderApp(`${api}?tab=workflows`);
+
+    await expect.element(screen.getByText("API · FastAPI")).toBeVisible();
+    await expect.element(screen.getByText("apps/api", { exact: true })).toBeVisible();
+    // Its overview, rather than a tab it has not.
+    await expect
+      .element(screen.getByRole("tab", { name: "Aperçu" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("tab", { name: /^Routes/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /^Workflows/ }).elements()).toEqual([]);
+
+    const site = await renderApp("/projects/boutique/environments/local/apps/site");
+    await expect.element(site.getByText("Web · Vite")).toBeVisible();
+  });
+
   it("says an application not deployed in the environment, and where to add it", async () => {
     const screen = await renderApp("/projects/boutique/environments/production/apps/site");
 

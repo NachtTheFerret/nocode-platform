@@ -1,4 +1,4 @@
-import { servesAdmin } from "@repo/schemas";
+import { servesAdmin, servesFeature } from "@repo/schemas";
 import { Link } from "@tanstack/react-router";
 import { AppWindow, ExternalLink, Server, Settings } from "lucide-react";
 import { useTranslation, Trans } from "react-i18next";
@@ -24,7 +24,7 @@ import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { i18n } from "#src/i18n/i18n";
 import { filedBy } from "#src/lib/application-groups";
-import { awaitsTheTool } from "#src/lib/applications-read";
+import { awaitsTheTool, frameworkOf, useApplicationsRead } from "#src/lib/applications-read";
 import { problemSaid, staleHealth, unverified, uncountedOf, upOf } from "#src/lib/environment";
 import { formatCount, listOf } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
@@ -123,6 +123,11 @@ export function ApplicationView({
   );
   const mine = health.data?.applications.find((item) => item.applicationId === application.id);
   const look = lookOf(deployment !== undefined, mine, health.isError);
+  const framework = frameworkOf(useApplicationsRead(project.id).data, application.id);
+  // An app that lists what it serves and leaves out workflows (an API of another language, ADR
+  // 0032) has no tab for them; one that lists nothing is an API of the tool, which runs them.
+  const runsWorkflows =
+    mine?.features === undefined || servesFeature({ features: mine.features }, "workflows");
   const Icon = application.type === "web" ? AppWindow : Server;
   const described = plan.data?.applications.find(
     (item) => item.applicationId === application.id,
@@ -150,10 +155,11 @@ export function ApplicationView({
           </span>
         </PageHeading>
         <span className="rounded border px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-          {application.slug}
+          apps/{application.slug}
         </span>
         <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
           {application.type === "web" ? "Web" : "API"}
+          {framework !== undefined && ` · ${framework}`}
         </span>
         <span className={cn("text-sm", look.tone)}>{look.short}</span>
       </div>
@@ -398,16 +404,20 @@ export function ApplicationView({
       {stale}
       <PageTabs
         label={t("parts", { name: application.name })}
-        value={tab}
+        value={tab === "workflows" && !runsWorkflows ? "overview" : tab}
         onChange={onTab}
         tabs={[
           { value: "overview", label: t("tabs.overview"), content: overview },
-          {
-            value: "workflows",
-            label: t("common:nav.workflows"),
-            count: workflows.data && plan.data ? rows.length : undefined,
-            content: its,
-          },
+          ...(runsWorkflows
+            ? [
+                {
+                  value: "workflows" as const,
+                  label: t("common:nav.workflows"),
+                  count: workflows.data && plan.data ? rows.length : undefined,
+                  content: its,
+                },
+              ]
+            : []),
           {
             value: "routes",
             label: t("tabs.routes"),

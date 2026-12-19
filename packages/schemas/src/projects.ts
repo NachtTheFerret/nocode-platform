@@ -462,6 +462,11 @@ export const applicationsReadSchema = z.object({
   changed: z.boolean(),
   /** In the order they were found. */
   applications: z.array(applicationSchema),
+  /**
+   * The kind of each application whose folder this read found, by its id: the id of a kind of
+   * `@repo/app-kinds` (`nestjs`, `fastapi`, `vite`). Read from its code, never stored (ADR 0032).
+   */
+  kinds: z.record(z.string(), z.string()),
   /** By name. */
   unrecognised: z.array(unrecognisedFolderSchema),
 });

@@ -2325,6 +2325,7 @@ describe("the drafts of the editor", () => {
           problem: null,
           changed: false,
           applications: project.applications,
+          kinds: {},
           unrecognised: [],
         });
       }),

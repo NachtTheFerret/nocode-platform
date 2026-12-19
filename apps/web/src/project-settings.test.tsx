@@ -657,6 +657,7 @@ describe("the settings of a project", () => {
         problem: null,
         changed: false,
         applications: boutique.applications,
+        kinds: {},
         unrecognised: [],
       }),
       http.get("*/projects/:projectId/repository/drafts", ({ request }) =>
@@ -763,6 +764,7 @@ describe("the settings of a project", () => {
       problem: null,
       changed: false,
       applications,
+      kinds: {},
       unrecognised: [
         { folder: "docs", reason: "no_package" },
         { folder: "shipping", reason: "not_json" },
@@ -823,6 +825,7 @@ describe("the settings of a project", () => {
         problem: null,
         changed: false,
         applications,
+        kinds: {},
         unrecognised: [],
       }),
     );
@@ -863,6 +866,7 @@ describe("the settings of a project", () => {
           problem: null,
           changed: true,
           applications: projects[0]!.applications,
+          kinds: {},
           unrecognised: [],
         };
       }),
@@ -885,6 +889,7 @@ describe("the settings of a project", () => {
         problem: "executor_unavailable",
         changed: false,
         applications: boutique.applications,
+        kinds: {},
         unrecognised: [],
       }),
     );
@@ -1111,6 +1116,7 @@ describe("the settings of a project", () => {
           problem: null,
           changed: false,
           applications: boutique.applications,
+          kinds: {},
           unrecognised: [],
         }),
         http.get("*/projects/:projectId/repository", () =>

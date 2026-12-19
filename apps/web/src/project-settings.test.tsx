@@ -1214,7 +1214,47 @@ describe("the settings of a project", () => {
         .toBe("/projects/boutique/editor");
       expect(screen.router.state.location.search).toEqual({ branch: "feature" });
       expect(sent).toEqual([
-        { name: "Facturation", slug: "billing", type: "api", port: 3002, branch: "feature" },
+        {
+          name: "Facturation",
+          slug: "billing",
+          type: "api",
+          kind: "nestjs",
+          port: 3002,
+          branch: "feature",
+        },
+      ]);
+    });
+
+    it("makes a FastAPI application when its model is chosen, and says what it brings", async () => {
+      const sent = serveRepository();
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Nouvelle application" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouvelle application" });
+
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Facturation");
+      const fastapi = dialog.getByRole("radio", { name: /^API \(FastAPI\)/ });
+      await fastapi.click();
+      await expect.element(fastapi).toBeChecked();
+      await expect
+        .element(dialog.getByRole("radio", { name: /^API \(NestJS\)/ }))
+        .not.toBeChecked();
+      await expect
+        .element(dialog.getByText(/^Crée apps\/facturation à partir du modèle FastAPI\./))
+        .toBeVisible();
+      await dialog.getByRole("button", { name: "Créer l'application" }).click();
+
+      await expect
+        .poll(() => screen.router.state.location.pathname)
+        .toBe("/projects/boutique/editor");
+      expect(sent).toEqual([
+        {
+          name: "Facturation",
+          slug: "facturation",
+          type: "api",
+          kind: "fastapi",
+          port: 3002,
+          branch: "main",
+        },
       ]);
     });
 

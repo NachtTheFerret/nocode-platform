@@ -4758,6 +4758,48 @@ export const parcelsTable = snakeCase.table("parcels", {
       });
     });
 
+    it("makes a FastAPI application from its model when asked, a guest that waits for no test", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await read(id);
+
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, kind: "fastapi", branch: "main" })
+        .expect(201);
+      const drafts = await draftsOf(id, "main");
+      const text = (path: string) => drafts.find((draft) => draft.path === path)?.content;
+
+      expect(body.application).toMatchObject({ slug: "billing", type: "api", upcoming: true });
+      expect(body.files).toEqual(
+        expect.arrayContaining(["apps/billing/pyproject.toml", "apps/billing/src/app/main.py"]),
+      );
+      expect(body.files.every((path: string) => path.startsWith("apps/billing/"))).toBe(true);
+      expect(drafts.map((draft) => draft.path).toSorted()).toEqual(body.files.toSorted());
+      expect(JSON.parse(text("apps/billing/package.json")!)).toMatchObject({
+        name: "billing",
+        nocode: { kind: "fastapi" },
+      });
+      expect(text("apps/billing/.env.example")).toMatch(/^PORT=3001$/m);
+      expect(body.files).not.toContain("apps/billing/turbo.jsonc");
+
+      // Its folder on the branch: read as an API, as the platform reads any.
+      await push(executor, id, { "apps/billing/package.json": text("apps/billing/package.json")! });
+      const there = await read(id);
+      expect(
+        there.applications.find((application) => application.slug === "billing"),
+      ).toMatchObject({ type: "api", upcoming: false, missingSince: null });
+    });
+
+    it("refuses a kind it has no model of", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await read(id);
+      await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, kind: "django", branch: "main" })
+        .expect(400);
+      expect(await draftsOf(id, "main")).toEqual([]);
+    });
+
     it("refuses a taken name or folder, a folder or a draft the branch has, a protected branch, and makes nothing then", async () => {
       const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
       await read(id);

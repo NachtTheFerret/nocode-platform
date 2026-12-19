@@ -12,6 +12,7 @@ import {
 import {
   applicationFiles,
   DefinitionError,
+  guestApplicationFiles,
   formatOptionsOf,
   projectName,
   starterFiles,
@@ -23,6 +24,7 @@ import type {
   formatFileSchema,
   MigrationHint,
   deleteBranchSchema,
+  NewApplicationKind,
   newBranchSchema,
   Repository,
   RepositoryHost,
@@ -238,17 +240,22 @@ export class RepositoryService {
 
   /**
    * The files of a new application of the type `api` (F-application-nouvelle), in its folder
-   * `apps/<id>`: its tests run after those of `others`, the applications its branch has.
+   * `apps/<id>`, from the model of its kind. A NestJS one runs its tests after those of `others`,
+   * the applications its branch has, as they share the database of the tests; a guest's model is
+   * its folder as it is (ADR 0032).
    */
   async applicationFiles(
     projectId: string,
-    app: { id: string; port: number },
+    app: { id: string; port: number; kind: NewApplicationKind },
     others: readonly string[],
   ) {
     try {
       // As the starter names the monorepo: the project's name, or its identifier when that gives none.
       const project = await this.project(projectId);
       const title = projectName(project.name) === "" ? project.slug : project.name;
+      if (app.kind !== "nestjs") {
+        return guestApplicationFiles(title, app.kind, app, { base: this.base });
+      }
       return await applicationFiles(title, app, others, { base: this.base });
     } catch (error) {
       if (error instanceof DefinitionError) {

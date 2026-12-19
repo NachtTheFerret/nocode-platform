@@ -392,14 +392,23 @@ export const applicationSchema = z.object({
 const PORT = { error: () => say("common.port") };
 
 /**
+ * The kinds of `@repo/app-kinds` the console can make an API of: the tool's own, NestJS, and a
+ * guest, FastAPI (ADR 0032), each from its model in the generator.
+ */
+export const NEW_APPLICATION_KINDS = ["nestjs", "fastapi"] as const;
+export type NewApplicationKind = (typeof NEW_APPLICATION_KINDS)[number];
+
+/**
  * A new application of a project (« Nouvelle application », F-application-nouvelle): its folder
- * `apps/<slug>` made from the model of an API, as drafts of `branch`.
+ * `apps/<slug>` made from the model of an API of `kind`, as drafts of `branch`.
  */
 export const createApplicationSchema = z.object({
   name: name("name.application"),
   /** Its folder in `apps/`. */
   slug: slug(true),
   type: z.literal("api"),
+  /** The model it is made from; NestJS when not said, as before there was a choice. */
+  kind: z.enum(NEW_APPLICATION_KINDS).default("nestjs"),
   /** Where it listens on a developer's machine: the PORT of its `.env.example`. */
   port: z.int(PORT).min(1024, PORT).max(65_535, PORT),
   branch: branchNameSchema,

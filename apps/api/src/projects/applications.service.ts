@@ -268,7 +268,7 @@ export class ApplicationsService {
 
   /**
    * A new application (F-application-nouvelle): its row, « À venir » until the default branch, or
-   * Dev's, has its folder, and the files of its folder, made from the model of an API, as drafts of
+   * Dev's, has its folder, and the files of its folder, made from the model of its kind, as drafts of
    * its branch, all or none. Its tests run after those of the applications the branch has.
    */
   async create(
@@ -287,7 +287,7 @@ export class ApplicationsService {
     }
     const files = await this.repositories.applicationFiles(
       projectId,
-      { id: body.slug, port: body.port },
+      { id: body.slug, port: body.port, kind: body.kind },
       folders.flatMap((folder) => ("type" in folder ? [folder.folder] : [])),
     );
     const row = await this.db.transaction(async (tx) => {

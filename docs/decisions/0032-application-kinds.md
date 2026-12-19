@@ -127,6 +127,19 @@ models, the shared libraries, the engine, the reading of the code by the editor 
 - **Not yet**: `metrics` (the measures of a Python process differ from those of Node: what to show
   is to decide), the registration in `wf.instances`, "New application" (4b).
 
+## Step 4b: "New application" makes a FastAPI app (19 December 2026)
+
+- **The request names a model**: `kind` of `createApplicationSchema`, `nestjs` or `fastapi`
+  (`NEW_APPLICATION_KINDS`), `nestjs` when absent, as before there was a choice. The dialog offers
+  both, NestJS first.
+- **The kind is not stored**: the row keeps the family, `api`; the kind stays where the code says
+  it, the `package.json` of the folder, read again at each read like the family. No migration.
+- **A guest's model is its folder as it is**: no `turbo.jsonc` that orders its tests after those of
+  the other apps, since its own do not touch the database of the tests. Its `.env.example` gives
+  its `PORT`, which the dialog reads to offer the next free port, and the `ADMIN_API_KEY` that
+  `pnpm bootstrap` fills in.
+- **Not yet**: the language server of Python in the editor, the kind shown in the console (5).
+
 ## Consequences
 
 - A new kind is an entry in `APP_KINDS` and its tests, then the steps above for what it brings.

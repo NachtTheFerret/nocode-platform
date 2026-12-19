@@ -126,9 +126,10 @@ function TestLogs({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi
       <Loading>{t("common:checkingEnvironment")}</Loading>
     );
   }
-  const revision =
-    health.data.applications.find((candidate) => candidate.applicationId === api.applicationId)
-      ?.revision ?? null;
+  const answered = health.data.applications.find(
+    (candidate) => candidate.applicationId === api.applicationId,
+  );
+  const revision = answered?.revision ?? null;
   return (
     <div className="flex flex-col gap-2">
       {apis.length > 1 && (
@@ -151,6 +152,7 @@ function TestLogs({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi
         name={api.name}
         applicationId={api.applicationId}
         revision={revision}
+        features={answered?.features}
       />
     </div>
   );

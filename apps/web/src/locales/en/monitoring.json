@@ -15,6 +15,10 @@
     "measures": "{{name}} gives no measurements: it serves revision {{revision}} of the admin API. Update the code of the tool, in the settings of the project, to get revision {{needed}}.",
     "logs": "{{name}} gives no logs: it serves revision {{revision}} of the admin API. Update the code of the tool, in the settings of the project, to get revision {{needed}}."
   },
+  "unserved": {
+    "measures": "{{name}} gives no measurements: its admin API does not serve them.",
+    "logs": "{{name}} gives no logs: its admin API does not serve them."
+  },
   "noApi": {
     "measures": "No API deployed: nothing to measure.",
     "logs": "No API deployed: no logs to read.",

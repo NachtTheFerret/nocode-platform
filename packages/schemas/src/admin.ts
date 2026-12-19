@@ -83,8 +83,30 @@ export const ADMIN_FEATURES = [
   "runs.turn",
   // Revision 19: how many times a step was started again after its app was cut.
   "steps.interruptions",
+  // Revision 20 (ADR 0032): the features an app serves are all listed, those of revision 0
+  // included, so that an app of another language may serve some only (an API without workflows).
+  "explicit",
+  "runs",
+  "workflows",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
+
+/**
+ * What an app that does not list its features (`explicit` absent: an API of the tool before
+ * revision 20) serves without saying, from revision 0: its runs and its workflows.
+ */
+const IMPLICIT_FEATURES: readonly AdminFeature[] = ["runs", "workflows"];
+
+/**
+ * Whether an app serves `feature`, by what its meta lists. Ask this rather than its revision: an
+ * app of another kind serves the features it lists (ADR 0032), whatever its revision.
+ */
+export function servesFeature(meta: { features: readonly string[] }, feature: AdminFeature) {
+  return (
+    meta.features.includes(feature) ||
+    (!meta.features.includes("explicit") && IMPLICIT_FEATURES.includes(feature))
+  );
+}
 
 /** What revision 3 sorts the runs by: when they started, or how long they lasted. */
 export const RUN_SORTS = ["createdAt", "duration"] as const;

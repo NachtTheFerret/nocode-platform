@@ -1,4 +1,4 @@
-import { detectKind } from "@repo/app-kinds";
+import { dependenciesOf, detectKind } from "@repo/app-kinds";
 import {
   type ApplicationType,
   SLUG_MAX,
@@ -10,14 +10,6 @@ import {
 export type FolderRead =
   | { folder: string; type: ApplicationType }
   | { folder: string; reason: UnrecognisedReason };
-
-const dependenciesOf = (manifest: Record<string, unknown>) =>
-  new Set(
-    ["dependencies", "devDependencies"].flatMap((key) => {
-      const listed = manifest[key];
-      return typeof listed === "object" && listed !== null ? Object.keys(listed) : [];
-    }),
-  );
 
 /**
  * A folder `apps/<folder>` by its `package.json` (null: it has none): of a kind of

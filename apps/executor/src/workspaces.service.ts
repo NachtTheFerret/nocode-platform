@@ -21,6 +21,7 @@ import {
   versionStarts,
 } from "@repo/element-index";
 
+import { type AppRun, runOf, spawnOf } from "#src/app-run";
 import { baseEnv, CommandError, runCommand } from "#src/command";
 import { DevBackends, DevUnavailable } from "#src/dev-backends";
 import { DEV_MEMORY, DevProcess } from "#src/dev-process";
@@ -1474,8 +1475,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     const folder = join(this.home(projectId), "dev", previous);
     const apps: DevConfig["apps"] = [];
     for (const app of back.apps) {
+      const at = join(folder, "apps", app.id);
       try {
-        await access(join(folder, "apps", app.id, "dist", "main.js"));
+        await access(join(at, (await runOf(at)).built));
         apps.push(app);
       } catch {
         // An application this deploy added: the version before has none.
@@ -1489,8 +1491,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * Applies the migrations of a project's Dev with the `dist/migrate.js` of the first application
-   * built that has one (generated APIs since 2026-12-14; they share the migrations of @repo/db),
+   * Applies the migrations of a project's Dev with the migration of the first application built
+   * whose kind has one and that has its file (`dist/migrate.js` of the generated APIs since
+   * 2026-12-14; they share the migrations of @repo/db),
    * as the project's user, before the version running stops. The step shows what Postgres said,
    * and a migration that fails stops nothing: the application used to migrate as it started, and
    * stopped at each start without a word, Dev down (test of 2026-12-14, J33). Without one, the
@@ -1498,16 +1501,21 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
    */
   private async migrateDev(projectId: string, folder: string, config: DevConfig, live?: Live) {
     let app: DevConfig["apps"][number] | undefined;
+    let migrate: NonNullable<AppRun["migrate"]> | undefined;
     for (const candidate of config.apps) {
+      const at = join(folder, "apps", candidate.id);
       try {
-        await access(join(folder, "apps", candidate.id, "dist", "migrate.js"));
+        const run = await runOf(at);
+        if (!run.migrate) continue;
+        await access(join(at, run.migrate.requires));
         app = candidate;
+        migrate = run.migrate;
         break;
       } catch {
         // Built without it: an older project, or not an API.
       }
     }
-    if (!app) {
+    if (!app || !migrate) {
       return {
         exitCode: 0,
         output: "No dist/migrate.js: the applications migrate as they start\n",
@@ -1516,32 +1524,27 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     const home = this.home(projectId);
     const account = await this.isolation.account(projectId, home);
     const linux = process.platform === "linux";
-    // The executor's own Node, as for the applications.
-    const node = [process.execPath, "dist/migrate.js"];
-    const { stdout, stderr, exitCode } = await runCommand(
-      linux ? "nice" : process.execPath,
-      linux ? ["-n", "10", ...node] : node.slice(1),
-      {
-        cwd: join(folder, "apps", app.id),
-        timeoutMs: this.env.JOB_STEP_TIMEOUT_MS,
-        account,
-        accept: () => true,
-        signal: this.abortSignal(projectId),
-        ...(live ? { onOutput: live } : {}),
-        env: {
-          HOME: home,
-          NODE_ENV: "production",
-          DATABASE_URL: this.devBackends.databaseUrlFor(
-            projectUser(projectId),
-            config.databasePassword,
-          ),
-          NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
-        },
+    const command = spawnOf(migrate.command, linux);
+    const { stdout, stderr, exitCode } = await runCommand(command.command, command.args, {
+      cwd: join(folder, "apps", app.id),
+      timeoutMs: this.env.JOB_STEP_TIMEOUT_MS,
+      account,
+      accept: () => true,
+      signal: this.abortSignal(projectId),
+      ...(live ? { onOutput: live } : {}),
+      env: {
+        HOME: home,
+        NODE_ENV: "production",
+        DATABASE_URL: this.devBackends.databaseUrlFor(
+          projectUser(projectId),
+          config.databasePassword,
+        ),
+        NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
       },
-    );
+    });
     return {
       exitCode,
-      output: tail(`${app.id}: dist/migrate.js\n${stdout.toString()}${stderr}`),
+      output: tail(`${app.id}: ${migrate.requires}\n${stdout.toString()}${stderr}`),
     };
   }
 
@@ -1577,12 +1580,12 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         ...(config.commit === null ? {} : { APP_COMMIT: config.commit }),
         NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
       };
-      // The executor's own Node: the version of the tool, which the projects ask for too.
-      const node = [process.execPath, "dist/main.js"];
+      const cwd = join(folder, "apps", app.id);
+      const { command, args } = spawnOf((await runOf(cwd)).start, linux);
       const running = new DevProcess({
-        command: linux ? "nice" : process.execPath,
-        args: linux ? ["-n", "10", ...node] : node.slice(1),
-        cwd: join(folder, "apps", app.id),
+        command,
+        args,
+        cwd,
         env,
         account,
         maxMemory: DEV_MEMORY,

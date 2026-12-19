@@ -20,6 +20,7 @@
     "@nestjs/core": "catalog:",
     "@nestjs/platform-express": "catalog:",
     "@nestjs/terminus": "catalog:",
+    "@repo/app-kinds": "workspace:*",
     "@repo/element-index": "workspace:*",
     "@repo/env": "workspace:*",
     "@repo/logger": "workspace:*",

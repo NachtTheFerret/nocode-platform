@@ -37,6 +37,17 @@ export type AppKind = {
    * The kinds are tried in their order in `APP_KINDS`: the more specific first.
    */
   detect: { manifest: "package.json"; dependencies: readonly string[] };
+  /**
+   * How Dev runs it from its folder, once the project is built: none, Dev does not run it. A
+   * command is its program then its arguments; `node` is the executor's own Node.
+   */
+  run?: {
+    /** The file its build leaves: without it, the folder was not built (a version before it). */
+    built: string;
+    start: readonly string[];
+    /** What applies the migrations of the project once, before it starts, and the file it needs. */
+    migrate?: { requires: string; command: readonly string[] };
+  };
 };
 
 /** An API of the tool: NestJS, and the engine whose admin API it serves. */
@@ -47,6 +58,12 @@ const nestjs: AppKind = {
   language: "typescript",
   capabilities: ["admin"],
   detect: { manifest: "package.json", dependencies: ["@nestjs/core", "@repo/workflow"] },
+  run: {
+    built: "dist/main.js",
+    start: ["node", "dist/main.js"],
+    // Generated APIs since 2026-12-14; they share the migrations of @repo/db.
+    migrate: { requires: "dist/migrate.js", command: ["node", "dist/migrate.js"] },
+  },
 };
 
 /** A site, built by Vite. */
@@ -61,6 +78,16 @@ const vite: AppKind = {
 
 /** Every kind, in the order they are tried on a folder. */
 export const APP_KINDS: readonly AppKind[] = [nestjs, vite];
+
+/** The dependencies a `package.json`, parsed, lists: those of development too. */
+export function dependenciesOf(manifest: Record<string, unknown>): Set<string> {
+  return new Set(
+    ["dependencies", "devDependencies"].flatMap((key) => {
+      const listed = manifest[key];
+      return typeof listed === "object" && listed !== null ? Object.keys(listed) : [];
+    }),
+  );
+}
 
 /** The kind of a folder whose manifest lists these dependencies; none: it is of no kind known. */
 export function detectKind(

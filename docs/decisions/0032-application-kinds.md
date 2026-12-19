@@ -1,0 +1,68 @@
+# 0032. Kinds of application: a platform open to any language
+
+Date: 19 December 2026. Status: accepted on 19 December 2026 (the owner validated the plan "Ouvrir
+le cœur à tout langage" as is). Changes ADR 0017 on one point: the type of an application is its
+family, and a kind, read from `@repo/app-kinds`, says what it can do. Step 1 of 5 is built; the
+others come in their own pull requests.
+
+## Context
+
+The owner wants the core of the platform to take any language and any framework, with a Python API
+as the first test, and the addons of later (other kinds of application, blocks of workflows,
+presets) in mind. Their notes also ask for Express, Next.js and Discord.js, and for the console to
+say the exact kind of an application ("API (NestJS)") with its folder.
+
+Today an application is an `api` or a `web`, and NestJS is written in many places:
+
+- the folders of `apps/` are recognised by their dependencies, in the API of the tool;
+- the executor installs with pnpm, builds with Turborepo, starts `node dist/main.js` and migrates
+  with `node dist/migrate.js`;
+- the editor's language server is `tsc --lsp`, and `@repo/element-index` reads TypeScript only;
+- the generator has one model of application, the NestJS API of `base/apps/api`;
+- about fifty places of the API, the reader of the environments and the console test
+  `type === "api"` to mean "it serves the admin API".
+
+What a platform needs of an application is already free of its language: the admin API,
+`/admin/v1` (ADR 0020, 0022, 0027), and the `wf.instances` table.
+
+## Decision
+
+### A kind is an entry of a registry
+
+`packages/app-kinds`, browser-safe and without dependency, describes each kind: its identifier, its
+name, its family (`api`, `web`, later `bot`, `mobile`…), its language, what it can do, and how its
+folder is recognised. NestJS and Vite are its first two entries.
+
+### The platform asks what an application can do
+
+A place that needs to know whether an application serves the admin API asks `servesAdmin` (or
+`familyCan(family, "admin")`), not whether it is an `api`. As long as only the family is kept, a
+family can do what all its kinds can. The display (icon, "API" or "Web") still goes by the family.
+
+### The steps
+
+1. **This ADR, the registry, and the places that asked the type** (no change of behavior).
+2. **The contract of the admin API**: an OpenAPI in the repository, what each application can do
+   said in `GET /admin/v1/meta`, and tests of the contract any application can be played against.
+3. **The executor runs the commands of the kind** rather than `node dist/main.js`; the single image
+   gets Python 3.12 and uv.
+4. **FastAPI**: its model in the generator with its admin module in Python, its recognition (a
+   `nocode.json` in the folder, its dependencies otherwise), "New application", `pyright` in the
+   editor. The kind is then kept with the application, which takes a migration that moves rows,
+   written by hand: it needs the owner's approval (ADR 0017).
+5. **The console**: "API (FastAPI)" and the folder of each application, its tabs by what it can do,
+   the user documentation.
+
+### What is left for later
+
+- **Workflows in Python**: the engine is TypeScript. A workflow calls a Python API through an HTTP
+  step in the meantime.
+- **The flowchart and the forms for Python**: the editor shows its code, with the language server.
+- **The loader of addons**: an addon will give entries of the registry; only their shape is set
+  now.
+
+## Consequences
+
+- A new kind is an entry in `APP_KINDS` and its tests, then the steps above for what it brings.
+- `APPLICATION_TYPES` of `@repo/schemas` and `@repo/db` are `APPLICATION_FAMILIES`: the column and
+  the API contract do not change.

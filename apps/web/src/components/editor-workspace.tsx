@@ -1,4 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
+import { servesAdmin } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { FilePlus, GitCommitHorizontal, ListFilter, Plus } from "lucide-react";
 import {
@@ -168,7 +169,7 @@ export function EditorWorkspace({
   // dialog said so before anything was typed).
   const [fromHome, setFromHome] = useState(false);
   const firstApi = project.applications.find(
-    (application) => application.type === "api" && application.missingSince === null,
+    (application) => servesAdmin(application) && application.missingSince === null,
   );
   const createFromHome = (kind: "workflow" | "function" | "event" | "table") => {
     setFromHome(true);

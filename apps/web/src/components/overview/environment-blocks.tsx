@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Server } from "lucide-react";
 import type { ReactNode } from "react";
@@ -274,7 +275,7 @@ export function RunsByApplication({
   health: EnvironmentHealth;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const apis = project.applications.filter((application) => application.type === "api");
+  const apis = project.applications.filter((application) => servesAdmin(application));
   if (apis.length < 2) {
     return null;
   }

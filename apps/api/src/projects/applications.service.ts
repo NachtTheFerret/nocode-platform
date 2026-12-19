@@ -8,6 +8,7 @@ import {
   MAX_APPLICATIONS,
   type UnrecognisedFolder,
   type RepositoryTree,
+  servesAdmin,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -183,7 +184,7 @@ export class ApplicationsService {
             .set({ missingSince: null, upcoming: false, type: folder.type })
             .where(eq(applicationsTable.id, row.id));
           changed = true;
-          apis ||= row.type === "api" || folder.type === "api";
+          apis ||= servesAdmin(row) || servesAdmin(folder);
         }
         continue;
       }
@@ -198,7 +199,7 @@ export class ApplicationsService {
         .values({ projectId, slug: folder.folder, name, type: folder.type });
       count += 1;
       changed = true;
-      apis ||= folder.type === "api";
+      apis ||= servesAdmin(folder);
     }
     for (const row of rows) {
       if (found.has(row.id) || row.missingSince !== null) continue;
@@ -207,7 +208,7 @@ export class ApplicationsService {
         .set({ missingSince: now })
         .where(eq(applicationsTable.id, row.id));
       changed = true;
-      apis ||= row.type === "api";
+      apis ||= servesAdmin(row);
     }
     return {
       changed,

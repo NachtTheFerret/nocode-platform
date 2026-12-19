@@ -1,4 +1,4 @@
-import type { EnvironmentProblem } from "@repo/schemas";
+import { type EnvironmentProblem, servesAdmin } from "@repo/schemas";
 
 import type {
   AdminWorkflows,
@@ -166,7 +166,7 @@ export function fluxGraph({
         : {}),
     });
   }
-  if (deployed.some((application) => application.type === "api")) {
+  if (deployed.some((application) => servesAdmin(application))) {
     boxes.push({
       key: DATABASE,
       kind: "database",

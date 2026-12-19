@@ -30,6 +30,7 @@ import {
   type renameProjectSchema,
   type saveEnvironmentSchema,
   slugOf,
+  servesAdmin,
 } from "@repo/schemas";
 import { and, asc, type Column, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -199,7 +200,7 @@ export class ProjectsService {
             url: deployment.url,
             // When the key of the environment was given, for an address it goes to (ADR 0022).
             keySetAt:
-              deployment.type !== "web" && row.adminKey && row.keyUrls.includes(deployment.url)
+              servesAdmin(deployment) && row.adminKey && row.keyUrls.includes(deployment.url)
                 ? (row.keySetAt?.toISOString() ?? null)
                 : null,
           }));
@@ -517,7 +518,7 @@ export class ProjectsService {
     const urls: string[] = [];
     for (const application of applications) {
       const input = inputs.get(application.id)!;
-      if (input.deployed && application.type === "api") urls.push(input.url);
+      if (input.deployed && servesAdmin(application)) urls.push(input.url);
     }
     const key = given;
     if (key !== undefined) {

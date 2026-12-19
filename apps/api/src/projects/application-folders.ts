@@ -1,3 +1,4 @@
+import { detectKind } from "@repo/app-kinds";
 import {
   type ApplicationType,
   SLUG_MAX,
@@ -10,11 +11,6 @@ export type FolderRead =
   | { folder: string; type: ApplicationType }
   | { folder: string; reason: UnrecognisedReason };
 
-/** The packages that make an API of the tool: NestJS, and the engine whose admin API it reads. */
-const API_PACKAGES = ["@nestjs/core", "@repo/workflow"];
-/** The package that makes a site. */
-const WEB_PACKAGE = "vite";
-
 const dependenciesOf = (manifest: Record<string, unknown>) =>
   new Set(
     ["dependencies", "devDependencies"].flatMap((key) => {
@@ -24,9 +20,10 @@ const dependenciesOf = (manifest: Record<string, unknown>) =>
   );
 
 /**
- * A folder `apps/<folder>` by its `package.json` (null: it has none): an API, which depends on
- * NestJS and the engine, a site, which depends on Vite, or neither, with why. Its name is its
- * identifier in the console and in its admin API.
+ * A folder `apps/<folder>` by its `package.json` (null: it has none): of a kind of
+ * `@repo/app-kinds`, whose family it takes (an API, which depends on NestJS and the engine, a
+ * site, which depends on Vite), or of none, with why. Its name is its identifier in the console
+ * and in its admin API.
  */
 export function readFolder(folder: string, manifest: string | null): FolderRead {
   if (folder.length > SLUG_MAX || !SLUG_PATTERN.test(folder)) {
@@ -43,7 +40,6 @@ export function readFolder(folder: string, manifest: string | null): FolderRead 
     return { folder, reason: "not_json" };
   }
   const dependencies = dependenciesOf(parsed as Record<string, unknown>);
-  if (API_PACKAGES.every((name) => dependencies.has(name))) return { folder, type: "api" };
-  if (dependencies.has(WEB_PACKAGE)) return { folder, type: "web" };
-  return { folder, reason: "neither" };
+  const kind = detectKind("package.json", dependencies);
+  return kind ? { folder, type: kind.family } : { folder, reason: "neither" };
 }

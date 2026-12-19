@@ -1,3 +1,4 @@
+import { servesAdmin } from "@repo/schemas";
 import { Link } from "@tanstack/react-router";
 import { Activity, AppWindow, ChartColumn, CircleX, ScrollText, Server } from "lucide-react";
 import { useId, useState } from "react";
@@ -195,7 +196,7 @@ function Applications({
                                 <span className="block text-xs wrap-anywhere">{state.message}</span>
                               )}
                             </>
-                          ) : application.type === "web" ? (
+                          ) : !servesAdmin(application) ? (
                             state.http ? (
                               `HTTP ${state.http.status}`
                             ) : null
@@ -485,7 +486,7 @@ function OfAnApi({
   const { t } = useTranslation(["monitoring", "common"]);
   const apis = project.applications.filter(
     (application) =>
-      application.type === "api" &&
+      servesAdmin(application) &&
       environment.deployments.some((deployment) => deployment.applicationId === application.id),
   );
   const [chosen, setChosen] = useState<string>();

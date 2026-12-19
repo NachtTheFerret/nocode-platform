@@ -1,0 +1,18 @@
+name: Roadmap triage (one pass)
+
+on:
+  push:
+    branches: [claude/roadmap-triage-1797698111]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        run: node scripts/triage/run.ts

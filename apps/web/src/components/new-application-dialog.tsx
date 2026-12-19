@@ -1,7 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { createApplicationSchema, MAX_APPLICATIONS, slugOf } from "@repo/schemas";
+import {
+  createApplicationSchema,
+  MAX_APPLICATIONS,
+  type NewApplicationKind,
+  slugOf,
+} from "@repo/schemas";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AppWindow, Check, FolderPlus, Server, Undo2 } from "lucide-react";
@@ -32,6 +37,15 @@ import { projectEditorLink } from "#src/lib/links";
 // « Nouvelle application » (mockup F-application-nouvelle, lot 3 of the big test): the folder
 // apps/<dossier> made from the model of an API, as drafts of a branch; the application is « À
 // venir » until the default branch has its folder.
+
+/**
+ * The models an API is made from, in the order offered: the tool's own first (ADR 0032). Their
+ * names are those of the frameworks, said as they are in every language.
+ */
+const KINDS = [
+  { kind: "nestjs", label: "API (NestJS)", hint: "newApplication.apiHint" },
+  { kind: "fastapi", label: "API (FastAPI)", hint: "newApplication.fastapiHint" },
+] as const satisfies readonly { kind: NewApplicationKind; label: string; hint: string }[];
 
 /** The port where the first application of a project listens on a developer's machine. */
 const FIRST_PORT = 3000;
@@ -91,6 +105,7 @@ export function NewApplicationDialog({
   const [typedFolder, setTypedFolder] = useState<string>();
   const [typedPort, setTypedPort] = useState<string>();
   const [chosenBranch, setChosenBranch] = useState<string>();
+  const [kind, setKind] = useState<NewApplicationKind>("nestjs");
   const [tried, setTried] = useState(false);
   const [refused, setRefused] = useState<{ field?: FieldName; text: string }>();
   const [sending, setSending] = useState(false);
@@ -152,6 +167,7 @@ export function NewApplicationDialog({
     name,
     slug: folder,
     type: "api",
+    kind,
     port: port === "" ? Number.NaN : Number(port),
     branch: branch ?? "",
   });
@@ -180,6 +196,7 @@ export function NewApplicationDialog({
     setTypedFolder(undefined);
     setTypedPort(undefined);
     setChosenBranch(undefined);
+    setKind("nestjs");
     setTried(false);
     setRefused(undefined);
   };
@@ -333,23 +350,31 @@ export function NewApplicationDialog({
             {noBranch ? t("newApplication.allProtected") : t("newApplication.branchHint")}
           </FieldDescription>
         </Field>
-        <RadioGroup aria-labelledby={`${id}-type`} value="api" className="flex flex-col gap-2">
+        <RadioGroup
+          aria-labelledby={`${id}-type`}
+          value={kind}
+          onValueChange={(value) => setKind(value as NewApplicationKind)}
+          className="flex flex-col gap-2"
+        >
           <span id={`${id}-type`} className="text-sm font-medium">
             {t("common:fields.type")}
           </span>
-          <Radio.Root
-            value="api"
-            aria-describedby={`${id}-type-api`}
-            className="group flex cursor-default items-start gap-3 rounded-lg border bg-background p-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-primary forced-colors:data-checked:border-[Highlight]"
-          >
-            <Server aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">API (NestJS)</span>
-              <span id={`${id}-type-api`} className="text-sm text-muted-foreground">
-                {t("newApplication.apiHint")}
+          {KINDS.map((each) => (
+            <Radio.Root
+              key={each.kind}
+              value={each.kind}
+              aria-describedby={`${id}-type-${each.kind}`}
+              className="group flex cursor-default items-start gap-3 rounded-lg border bg-background p-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-primary forced-colors:data-checked:border-[Highlight]"
+            >
+              <Server aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-sm font-medium">{each.label}</span>
+                <span id={`${id}-type-${each.kind}`} className="text-sm text-muted-foreground">
+                  {t(each.hint)}
+                </span>
               </span>
-            </span>
-          </Radio.Root>
+            </Radio.Root>
+          ))}
         </RadioGroup>
         <Field data-invalid={portError !== undefined || undefined}>
           <FieldLabel htmlFor={`${id}-port`}>{t("newApplication.port")}</FieldLabel>
@@ -390,7 +415,9 @@ export function NewApplicationDialog({
           <p className="min-w-0">
             <Trans
               t={t}
-              i18nKey="newApplication.creates"
+              i18nKey={
+                kind === "nestjs" ? "newApplication.creates" : "newApplication.createsFastapi"
+              }
               values={{ folder: folder === "" ? "…" : folder }}
               components={{ code: <code className="font-mono" /> }}
             />

@@ -233,10 +233,12 @@
     "allProtected": "All branches are protected: create one from the editor.",
     "branchHint": "Its files go into the changes of this branch.",
     "apiHint": "Workflows, events and tables, on NestJS.",
+    "fastapiHint": "Python, on FastAPI and SQLAlchemy: health, admin API and logs. Workflows and events stay in the NestJS APIs.",
     "port": "Local port",
     "readingPorts": "Reading the ports in use…",
     "noPortTaken": "None is in use in apps/.",
     "creates": "Creates <code>apps/{{folder}}</code> from the API template of the project. The files go into your changes; nothing is committed automatically.",
+    "createsFastapi": "Creates <code>apps/{{folder}}</code> from the FastAPI template. The files go into your changes; nothing is committed automatically.",
     "create": "Create the application",
     "portsTaken_one": "{{ports}} is in use",
     "portsTaken_other": "{{ports}} are in use"

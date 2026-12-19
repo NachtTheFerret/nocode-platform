@@ -1,3 +1,4 @@
+import { servesFeature } from "@repo/schemas";
 import { keepPreviousData } from "@tanstack/react-query";
 import { Cpu, Gauge, type LucideIcon, MemoryStick, Waypoints } from "lucide-react";
 import { useId, useMemo, useState } from "react";
@@ -30,9 +31,19 @@ const megabytes = (value: number) => i18n.t("units.megabytes", { value: formatTe
 const share = (value: number) => i18n.t("units.percent", { value: formatTenths(value) });
 const delay = (value: number) => `${formatTenths(value)} ms`;
 
-/** Whether an API of this revision measures itself and keeps the end of its log. */
-export const measures = (revision: number | null | undefined) =>
-  revision !== null && revision !== undefined && revision >= MEASURES_REVISION;
+/**
+ * Whether an API measures itself (`metrics`) or keeps the end of its log (`logs`): by the features
+ * its meta lists, which an API of another kind may serve one by one (ADR 0032); by its revision
+ * when the platform does not give them.
+ */
+export const measures = (
+  revision: number | null | undefined,
+  features?: readonly string[],
+  feature: "metrics" | "logs" = "metrics",
+) =>
+  features
+    ? servesFeature({ features }, feature)
+    : revision !== null && revision !== undefined && revision >= MEASURES_REVISION;
 
 /** The window of the measures, as a choice of two. */
 export function WindowChoice({
@@ -57,7 +68,10 @@ export function WindowChoice({
   );
 }
 
-/** Why an API answering gives no measures or no log: it serves an older revision. */
+/**
+ * Why an API answering gives no measures or no log: it serves an older revision, or, as recent as
+ * it is, does not serve them (an API of another kind, ADR 0032).
+ */
 export function NotMeasured({
   name,
   revision,
@@ -70,7 +84,9 @@ export function NotMeasured({
   const { t } = useTranslation("monitoring");
   return (
     <p className="text-sm text-muted-foreground">
-      {t(`outdated.${what}`, { name, revision: revision ?? "?", needed: MEASURES_REVISION })}
+      {revision !== null && revision >= MEASURES_REVISION
+        ? t(`unserved.${what}`, { name })
+        : t(`outdated.${what}`, { name, revision: revision ?? "?", needed: MEASURES_REVISION })}
     </p>
   );
 }
@@ -84,11 +100,14 @@ export function PerformanceTab({
   name,
   applicationId,
   revision,
+  features,
 }: {
   place: EnvironmentPlace;
   name: string;
   applicationId: string;
   revision: number | null;
+  /** The features its meta lists, when the platform gives them. */
+  features?: readonly string[] | undefined;
 }) {
   const { t } = useTranslation("monitoring");
   const [span, setSpan] = useState<MeasureWindow>("1h");
@@ -98,7 +117,7 @@ export function PerformanceTab({
       <h2 id={headingId} className="sr-only">
         {t("performance.title")}
       </h2>
-      {measures(revision) ? (
+      {measures(revision, features) ? (
         <>
           <div className="flex justify-end">
             <WindowChoice value={span} onChange={setSpan} />

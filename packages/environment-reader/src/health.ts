@@ -29,6 +29,8 @@ export interface ApplicationReading {
   message?: string;
   self: string | null;
   revision: number | null;
+  /** The features an API that answered lists in its meta (ADR 0032). */
+  features?: string[];
   /** The commit an API runs, where its meta says it (revision 11). */
   commit?: string;
   /** How many processes of its app run, where its API lists them (revision 12). */
@@ -153,6 +155,7 @@ export function healthOf(
       ...(application.message === undefined ? {} : { message: application.message }),
       self: application.self,
       revision: application.revision,
+      ...(application.features === undefined ? {} : { features: application.features }),
       ...(application.commit === undefined ? {} : { commit: application.commit }),
       ...(application.instances === undefined ? {} : { instances: application.instances }),
       http: application.http,

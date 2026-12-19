@@ -6,6 +6,7 @@ import {
   type EnvironmentPlan,
   type EnvironmentProblem,
   servesAdmin,
+  servesFeature,
 } from "@repo/schemas";
 
 import { type AdminReader, type AdminTarget, META_TTL_MS } from "./admin-reader";
@@ -289,6 +290,8 @@ export class EnvironmentReader {
     reading: ApplicationReading;
     target?: AdminTarget;
     revision?: number;
+    /** Whether it serves the runs of the environment (ADR 0032): an API of another kind may not. */
+    runs?: boolean;
   }> {
     const base = { applicationId: item.applicationId, self: null, revision: null, http: null };
     if (!servesAdmin(item)) {
@@ -316,6 +319,7 @@ export class EnvironmentReader {
         ...base,
         self,
         revision: meta.revision,
+        features: meta.features,
         ...(typeof meta.commit === "string" ? { commit: meta.commit } : {}),
       };
       if (self !== null && self !== item.slug) {
@@ -327,7 +331,7 @@ export class EnvironmentReader {
       }
       // Revision 12: how many processes of this app run, as wf.instances says.
       let instances: number | undefined;
-      if (meta.features.includes("instances")) {
+      if (servesFeature(meta, "instances")) {
         try {
           const listed = await this.admin.instances(target);
           instances = listed.instances.filter(
@@ -340,7 +344,7 @@ export class EnvironmentReader {
         }
       }
       let claims: ApplicationReading["claims"] | undefined;
-      if (meta.features.includes("app")) {
+      if (servesFeature(meta, "app")) {
         try {
           const { app, at } = await this.admin.app(target);
           claims = claimsOf(app);
@@ -355,6 +359,7 @@ export class EnvironmentReader {
         item,
         target,
         revision: meta.revision,
+        runs: servesFeature(meta, "runs"),
         reading: {
           ...answered,
           ...(instances === undefined ? {} : { instances }),
@@ -392,8 +397,8 @@ export class EnvironmentReader {
   }
 
   /**
-   * The runs of the environment, read by the API of the highest revision that answers as itself,
-   * the last reader first among equals; the next one if it fails.
+   * The runs of the environment, read by the API of the highest revision that answers as itself
+   * and serves them, the last reader first among equals; the next one if it fails.
    */
   private async runs(
     environmentId: string,
@@ -405,7 +410,10 @@ export class EnvironmentReader {
     }
     const reader = this.readers.get(environmentId);
     const candidates = readings
-      .filter((reading) => reading.target !== undefined && reading.reading.state === "up")
+      .filter(
+        (reading) =>
+          reading.target !== undefined && reading.reading.state === "up" && reading.runs === true,
+      )
       .toSorted(
         (a, b) =>
           (b.revision ?? 0) - (a.revision ?? 0) ||
@@ -420,7 +428,7 @@ export class EnvironmentReader {
           this.admin
             .meta(target)
             .then((meta) =>
-              meta.features.includes("engine")
+              servesFeature(meta, "engine")
                 ? this.admin.get(target, "engine", adminEngineSchema)
                 : null,
             ),
@@ -472,7 +480,7 @@ export class EnvironmentReader {
           if (meta.app && meta.app.id !== item.slug) {
             return await kept("mismatch");
           }
-          if (!meta.features.includes("app")) {
+          if (!servesFeature(meta, "app")) {
             return await kept("outdated");
           }
           const { app, at } = await this.admin.app(target);

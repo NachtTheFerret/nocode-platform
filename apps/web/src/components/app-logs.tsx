@@ -392,11 +392,14 @@ export function LogsTab({
   name,
   applicationId,
   revision,
+  features,
 }: {
   place: EnvironmentPlace;
   name: string;
   applicationId: string;
   revision: number | null;
+  /** The features its meta lists, when the platform gives them. */
+  features?: readonly string[] | undefined;
 }) {
   const { t } = useTranslation("monitoring");
   const headingId = useId();
@@ -405,7 +408,7 @@ export function LogsTab({
       <h2 id={headingId} className="sr-only">
         {t("logs.title")}
       </h2>
-      {measures(revision) ? (
+      {measures(revision, features, "logs") ? (
         <div className="@container min-w-0 overflow-hidden rounded-xl border bg-card">
           <Logs place={place} applicationId={applicationId} />
         </div>

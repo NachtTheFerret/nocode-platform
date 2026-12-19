@@ -2475,6 +2475,7 @@ describe("the projects of the platform and their environments", () => {
           self: "api",
           revision: 2,
           http: null,
+          features: [...ADMIN_FEATURES],
           figures: {
             active: 1,
             recent: { hours: 24, runs: 4, failed: 1 },
@@ -2488,6 +2489,7 @@ describe("the projects of the platform and their environments", () => {
           self: "shipping",
           revision: 2,
           http: null,
+          features: [...ADMIN_FEATURES],
           figures: {
             active: 1,
             recent: { hours: 24, runs: 5, failed: 0 },

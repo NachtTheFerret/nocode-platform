@@ -495,7 +495,9 @@ function OfAnApi({
   const selectId = useId();
   const api = apis.find((application) => application.id === chosen) ?? apis[0];
   const state = api && health.data?.applications.find((item) => item.applicationId === api.id);
-  const readable = state?.state === "up" && measures(state.revision);
+  const readable = (what: "measures" | "logs") =>
+    state?.state === "up" &&
+    measures(state.revision, state.features, what === "logs" ? "logs" : "metrics");
 
   /** Why the API gives no measures or no log, or undefined when it gives them. */
   const unavailable = (what: "measures" | "logs") =>
@@ -509,7 +511,7 @@ function OfAnApi({
       )
     ) : state.state !== "up" ? (
       <p className="text-sm text-muted-foreground">{t(`down.${what}`, { name: api.name })}</p>
-    ) : !readable ? (
+    ) : !readable(what) ? (
       <NotMeasured name={api.name} revision={state.revision} what={what} />
     ) : undefined;
 
@@ -542,7 +544,7 @@ function OfAnApi({
                 </Select>
               </>
             )}
-            {readable && <WindowChoice value={span} onChange={setSpan} />}
+            {readable("measures") && <WindowChoice value={span} onChange={setSpan} />}
           </div>
         </div>
         {performance ?? (

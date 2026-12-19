@@ -31,6 +31,14 @@ describe("runOf", () => {
     expect(await runOf(folder)).toEqual(NEST);
   });
 
+  it("runs a guest kind its package.json names with uv (ADR 0032)", async () => {
+    await writeFile(join(folder, "package.json"), JSON.stringify({ nocode: { kind: "fastapi" } }));
+    expect(await runOf(folder)).toEqual({
+      built: ".venv/pyvenv.cfg",
+      start: ["uv", "run", "--no-sync", "python", "-m", "app"],
+    });
+  });
+
   it("runs as before a folder whose kind it cannot tell: no manifest, or one that does not read", async () => {
     expect(await runOf(folder)).toEqual(NEST);
     await writeFile(join(folder, "package.json"), "{ not json");

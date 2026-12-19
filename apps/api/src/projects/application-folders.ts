@@ -1,4 +1,4 @@
-import { dependenciesOf, detectKind } from "@repo/app-kinds";
+import { kindOfManifest } from "@repo/app-kinds";
 import {
   type ApplicationType,
   SLUG_MAX,
@@ -31,7 +31,6 @@ export function readFolder(folder: string, manifest: string | null): FolderRead 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { folder, reason: "not_json" };
   }
-  const dependencies = dependenciesOf(parsed as Record<string, unknown>);
-  const kind = detectKind("package.json", dependencies);
+  const kind = kindOfManifest(parsed as Record<string, unknown>);
   return kind ? { folder, type: kind.family } : { folder, reason: "neither" };
 }

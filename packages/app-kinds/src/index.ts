@@ -29,14 +29,19 @@ export type AppKind = {
   /** Its name, that of its framework: the same in every language. */
   label: string;
   family: ApplicationFamily;
-  /** The language its code is written in. */
-  language: "typescript";
+  /**
+   * The language its code is written in. TypeScript is the platform's own: its kinds share the
+   * packages of the project, and the editor reads their code. A kind of another language is a
+   * guest: it brings its own libraries in its folder, and the platform builds, runs and watches it.
+   */
+  language: "typescript" | "python";
   capabilities: readonly Capability[];
   /**
-   * How its folder is recognised: by the dependencies of its manifest, all of them needed.
-   * The kinds are tried in their order in `APP_KINDS`: the more specific first.
+   * How its folder is recognised without saying it: by the dependencies of its manifest, all of
+   * them needed. The kinds are tried in their order in `APP_KINDS`: the more specific first. A
+   * kind without it is recognised only when the manifest names it (`kindOfManifest`).
    */
-  detect: { manifest: "package.json"; dependencies: readonly string[] };
+  detect?: { manifest: "package.json"; dependencies: readonly string[] };
   /**
    * How Dev runs it from its folder, once the project is built: none, Dev does not run it. A
    * command is its program then its arguments; `node` is the executor's own Node.
@@ -76,8 +81,25 @@ const vite: AppKind = {
   detect: { manifest: "package.json", dependencies: ["vite"] },
 };
 
+/**
+ * An API in Python, a guest: its `package.json` names it, and only gives Turborepo the scripts
+ * that call uv; its dependencies are in its `pyproject.toml`. Its admin API serves the features it
+ * lists, its workflows stay in the APIs of the tool.
+ */
+const fastapi: AppKind = {
+  id: "fastapi",
+  label: "FastAPI",
+  family: "api",
+  language: "python",
+  capabilities: ["admin"],
+  run: {
+    built: ".venv/pyvenv.cfg",
+    start: ["uv", "run", "--no-sync", "python", "-m", "app"],
+  },
+};
+
 /** Every kind, in the order they are tried on a folder. */
-export const APP_KINDS: readonly AppKind[] = [nestjs, vite];
+export const APP_KINDS: readonly AppKind[] = [nestjs, vite, fastapi];
 
 /** The dependencies a `package.json`, parsed, lists: those of development too. */
 export function dependenciesOf(manifest: Record<string, unknown>): Set<string> {
@@ -91,14 +113,31 @@ export function dependenciesOf(manifest: Record<string, unknown>): Set<string> {
 
 /** The kind of a folder whose manifest lists these dependencies; none: it is of no kind known. */
 export function detectKind(
-  manifest: AppKind["detect"]["manifest"],
+  manifest: NonNullable<AppKind["detect"]>["manifest"],
   dependencies: ReadonlySet<string>,
 ): AppKind | undefined {
   return APP_KINDS.find(
     (kind) =>
+      kind.detect !== undefined &&
       kind.detect.manifest === manifest &&
       kind.detect.dependencies.every((name) => dependencies.has(name)),
   );
+}
+
+/**
+ * The kind of a folder by its `package.json`, parsed: the one its `nocode.kind` names, which the
+ * tool writes in the folders it makes, else the one its dependencies tell. A name no kind has
+ * tells nothing: an addon gone, say.
+ */
+export function kindOfManifest(manifest: Record<string, unknown>): AppKind | undefined {
+  const declared = manifest["nocode"];
+  if (typeof declared === "object" && declared !== null && !Array.isArray(declared)) {
+    const named = APP_KINDS.find(
+      (kind) => kind.id === (declared as Record<string, unknown>)["kind"],
+    );
+    if (named) return named;
+  }
+  return detectKind("package.json", dependenciesOf(manifest));
 }
 
 /**

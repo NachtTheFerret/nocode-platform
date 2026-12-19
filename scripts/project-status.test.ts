@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { issueOfBranch, issuesClosedBy, plan, STATUS } from "#scripts/project-status";
+import {
+  defaultStatus,
+  fieldsOfLabels,
+  issueOfBranch,
+  issuesClosedBy,
+  plan,
+  STATUS,
+} from "#scripts/project-status";
 
 const repository = "neithly-com/nocode-platform";
 
@@ -102,11 +109,11 @@ describe("plan", () => {
     });
   });
 
-  it("adds a new, reopened or moved issue to the project, with no status", () => {
-    for (const action of ["opened", "reopened", "transferred"]) {
+  it("triages a new, reopened, moved or relabelled issue", () => {
+    for (const action of ["opened", "reopened", "transferred", "labeled", "unlabeled"]) {
       expect(plan("issues", { action, issue: { number: 5 } }, repository)).toEqual({
-        kind: "issues",
-        issues: [5],
+        kind: "triage",
+        issue: 5,
       });
     }
     expect(plan("issues", { action: "edited", issue: { number: 5 } }, repository)).toBeUndefined();
@@ -122,5 +129,33 @@ describe("plan", () => {
     expect(plan("pull_request", pullRequest("main", "opened"), repository)).toBeUndefined();
     const other = pullRequest("feat/12-topic", "closed", { merged: true });
     expect(plan("pull_request", other, repository)).toBeUndefined();
+  });
+});
+
+describe("defaultStatus", () => {
+  it("makes a bug or a task ready, plans a feature or an epic", () => {
+    expect(defaultStatus("Bug")).toBe(STATUS.ready);
+    expect(defaultStatus("Task")).toBe(STATUS.ready);
+    expect(defaultStatus("Feature")).toBe(STATUS.planned);
+    expect(defaultStatus("Epic")).toBe(STATUS.planned);
+  });
+
+  it("leaves an issue with no type, or a type it does not know, as an idea", () => {
+    expect(defaultStatus(null)).toBe(STATUS.idea);
+    expect(defaultStatus(undefined)).toBe(STATUS.idea);
+    expect(defaultStatus("Question")).toBe(STATUS.idea);
+  });
+});
+
+describe("fieldsOfLabels", () => {
+  it("reads the area and the priority of the labels, the first area first", () => {
+    expect(fieldsOfLabels(["priority:high", "area:web", "area:api"])).toEqual({
+      Area: "web",
+      Priority: "high",
+    });
+  });
+
+  it("gives nothing for a field no label names", () => {
+    expect(fieldsOfLabels(["documentation"])).toEqual({ Area: undefined, Priority: undefined });
   });
 });

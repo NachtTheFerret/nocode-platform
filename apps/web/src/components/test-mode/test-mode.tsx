@@ -306,6 +306,9 @@ function Tested({
     choice !== undefined && choice.file === source.file ? choice.slug : source.opened;
   // What was typed to launch each workflow, kept while another is chosen (J40).
   const [kept] = useState(() => new Map<string, unknown>());
+  // Counts the workflows enabled again: the refusals said while one was disabled go with it, the
+  // run and the launch that said them being drawn again (#457).
+  const [enabledAgain, setEnabledAgain] = useState(0);
 
   // A test mode that is not open there, or that the project does not have: nothing to drive.
   if (
@@ -401,7 +404,7 @@ function Tested({
         <div className="min-h-0 flex-1 overflow-auto p-4">
           {runId ? (
             <TestRun
-              key={runId}
+              key={`${runId}:${enabledAgain}`}
               tested={tested}
               runId={runId}
               step={chosenStep}
@@ -435,6 +438,7 @@ function Tested({
               label: t("launch.title"),
               content: (
                 <LaunchTab
+                  key={enabledAgain}
                   tested={tested}
                   workflows={workflows}
                   chosen={chosenWorkflow}
@@ -443,7 +447,10 @@ function Tested({
                   eventFields={source.eventFields}
                   lastPayloadOf={lastPayloadOf}
                   onLaunched={showNewest}
-                  onEnabled={() => void states.refetch()}
+                  onEnabled={() => {
+                    setEnabledAgain((times) => times + 1);
+                    void states.refetch();
+                  }}
                   pending={drafts.data?.drafts.length ?? 0}
                 />
               ),

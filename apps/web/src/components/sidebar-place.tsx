@@ -343,6 +343,11 @@ function EnvironmentGroup({
   const { t } = useTranslation(["shell", "common", "projects"]);
   const place = placeOf(project, environment);
   const health = useEnvironmentHealth(place);
+  // An application whose folder is gone was removed, or is on its way out: the settings still
+  // list it, to be deleted, but there is nothing left to open (#460). One to come is shown.
+  const shown = project.applications.filter(
+    (application) => application.upcoming || application.missingSince === null,
+  );
   return (
     <>
       {rail ? (
@@ -403,7 +408,7 @@ function EnvironmentGroup({
         name={t("projects:matrix.settingsOf", { name: environment.name })}
         rail={rail}
       />
-      {project.applications.length > 0 && (
+      {shown.length > 0 && (
         <>
           {!rail && (
             <p className="mt-3 px-2 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
@@ -411,7 +416,7 @@ function EnvironmentGroup({
             </p>
           )}
           {/* Those on their own, then each group under its name. */}
-          {byGroup(project.applications).map(({ group, applications }) => (
+          {byGroup(shown).map(({ group, applications }) => (
             <div key={group ?? ""} className="flex flex-col gap-0.5">
               {group !== null &&
                 (rail ? (

@@ -339,6 +339,40 @@ describe("the view of a project", () => {
     await expect.element(link.getByText("À venir", { exact: true })).toBeVisible();
   });
 
+  // Removed, its folder deleted and committed, it stayed greyed out in the menu (#460).
+  it("leaves out of the sidebar an application whose folder is gone, kept in the settings", async () => {
+    const applications = boutique.applications.map((application) =>
+      application.id === SITE
+        ? { ...application, missingSince: "2026-12-07T10:00:00.000Z" }
+        : application,
+    );
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        devBranch: null,
+        problem: null,
+        changed: false,
+        applications,
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/local");
+    const menu = screen.getByRole("list", { name: "Applications dans Local" });
+    await expect.element(menu.getByRole("link", { name: /^API principale/ })).toBeVisible();
+    expect(menu.getByRole("link", { name: /^Site/ }).elements()).toEqual([]);
+
+    const settings = await renderApp(page);
+    await expect
+      .element(
+        settings
+          .getByRole("region", { name: "Applications du dépôt" })
+          .getByRole("row")
+          .filter({ hasText: "apps/site" }),
+      )
+      .toBeVisible();
+  });
+
   it("files the applications of a group under its name, in the view and in the sidebar", async () => {
     worker.use(
       getListProjectsMockHandler({

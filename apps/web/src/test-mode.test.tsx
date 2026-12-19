@@ -1001,6 +1001,10 @@ describe("the test mode of the editor", () => {
     await launch.getByRole("button", { name: "Réactiver" }).click();
     await expect.element(notice).not.toBeInTheDocument();
     expect(switched).toEqual([{ enabled: true }]);
+    // The refusal said before goes with it: it no longer holds (#457).
+    await expect
+      .element(screen.getByText(/^ship-order est coupé dans Local : réactivez-le/))
+      .not.toBeInTheDocument();
     await expect
       .element(launch.getByRole("button", { name: "Émettre order.created" }))
       .toBeEnabled();

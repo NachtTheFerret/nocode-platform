@@ -36,6 +36,19 @@ export function applicationOf(row: Row): Application {
   };
 }
 
+/** The kind of each row whose folder reads as an application, by its id: its code says it. */
+function kindsOf(rows: readonly Row[], folders: readonly FolderRead[]) {
+  const bySlug = new Map(
+    folders.flatMap((folder) => ("kind" in folder ? [[folder.folder, folder.kind] as const] : [])),
+  );
+  return Object.fromEntries(
+    rows.flatMap((row) => {
+      const kind = bySlug.get(row.slug);
+      return kind === undefined ? [] : [[row.id, kind]];
+    }),
+  );
+}
+
 /** The first of `name`, `name 2`, `name 3`… no other application of the project has. */
 function freeName(name: string, taken: ReadonlySet<string>) {
   let free = name;
@@ -234,6 +247,7 @@ export class ApplicationsService {
       problem,
       changed: false,
       applications: (await this.rows(this.db, projectId)).map(applicationOf),
+      kinds: {},
       unrecognised: [],
     });
     if (project.repository === null) return asLastRead("no_repository");
@@ -262,6 +276,7 @@ export class ApplicationsService {
       problem: null,
       changed,
       applications: rows.map(applicationOf),
+      kinds: kindsOf(rows, read.folders),
       unrecognised,
     };
   }

@@ -6,9 +6,12 @@ import {
   type UnrecognisedReason,
 } from "@repo/schemas";
 
-/** What a folder of `apps/` is to the platform: an application of a type, or why it is not one. */
+/**
+ * What a folder of `apps/` is to the platform: an application of a type, and the kind of
+ * `@repo/app-kinds` it is of, or why it is not one.
+ */
 export type FolderRead =
-  | { folder: string; type: ApplicationType }
+  | { folder: string; type: ApplicationType; kind: string }
   | { folder: string; reason: UnrecognisedReason };
 
 /**
@@ -32,5 +35,5 @@ export function readFolder(folder: string, manifest: string | null): FolderRead 
     return { folder, reason: "not_json" };
   }
   const kind = kindOfManifest(parsed as Record<string, unknown>);
-  return kind ? { folder, type: kind.family } : { folder, reason: "neither" };
+  return kind ? { folder, type: kind.family, kind: kind.id } : { folder, reason: "neither" };
 }

@@ -11,6 +11,8 @@ Add an API from the project page: it goes into your changes, as drafts, and exis
 Choose its model: **NestJS**, with workflows, events and tables, or **FastAPI**, in Python, with its
 health, its admin API and its logs, which reads the tables of the project through SQLAlchemy.
 Workflows and events stay in the NestJS APIs.
+The page of each application names its framework, as its code says it; a FastAPI one has no tab
+Workflows.
 Committed on the branch of Dev, it runs there at once, before any merge. Deleted on that branch, it
 stops there, and stays in the project as long as the default branch has it.
 

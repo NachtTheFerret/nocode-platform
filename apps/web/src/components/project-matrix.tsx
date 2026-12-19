@@ -23,7 +23,7 @@ import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { i18n } from "#src/i18n/i18n";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
-import { awaitsTheTool, useApplicationsRead } from "#src/lib/applications-read";
+import { awaitsTheTool, frameworkOf, useApplicationsRead } from "#src/lib/applications-read";
 import { problemSaid } from "#src/lib/environment";
 import { listOf } from "#src/lib/format";
 import {
@@ -298,7 +298,14 @@ export function ProjectMatrix({ project }: { project: Project }) {
                         )
                       )}
                     </td>
-                    <td className="px-3 py-2">{application.type === "web" ? "Web" : "API"}</td>
+                    <td className="px-3 py-2">
+                      {application.type === "web" ? "Web" : "API"}
+                      {frameworkOf(read, application.id) !== undefined && (
+                        <span className="block text-xs text-muted-foreground">
+                          {frameworkOf(read, application.id)}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-2">{application.group ?? "—"}</td>
                     <td className="px-3 py-2">{described?.serves ?? "—"}</td>
                     <td className="px-3 py-2 font-mono text-xs">{described?.port ?? "—"}</td>

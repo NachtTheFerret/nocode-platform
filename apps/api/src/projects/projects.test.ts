@@ -4421,6 +4421,7 @@ export const parcelsTable = snakeCase.table("parcels", {
           type: string;
           missingSince: string | null;
         }[];
+        kinds: Record<string, string>;
         unrecognised: { folder: string; reason: string }[];
       };
 
@@ -4788,6 +4789,27 @@ export const parcelsTable = snakeCase.table("parcels", {
       expect(
         there.applications.find((application) => application.slug === "billing"),
       ).toMatchObject({ type: "api", upcoming: false, missingSince: null });
+    });
+
+    it("says the kind of each application its code says, stored nowhere (ADR 0032)", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await push(executor, id, {
+        "apps/site/package.json": A_SITE,
+        "apps/billing/package.json": JSON.stringify({
+          name: "billing",
+          nocode: { kind: "fastapi" },
+        }),
+      });
+
+      const found = await read(id);
+      const idOf = (slug: string) =>
+        found.applications.find((application) => application.slug === slug)!.id;
+
+      expect(found.kinds).toEqual({
+        [idOf("shop")]: "nestjs",
+        [idOf("site")]: "vite",
+        [idOf("billing")]: "fastapi",
+      });
     });
 
     it("refuses a kind it has no model of", async () => {

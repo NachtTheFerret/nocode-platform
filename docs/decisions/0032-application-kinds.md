@@ -140,6 +140,21 @@ models, the shared libraries, the engine, the reading of the code by the editor 
   `pnpm bootstrap` fills in.
 - **Not yet**: the language server of Python in the editor, the kind shown in the console (5).
 
+## Step 5: the console names the kind (19 December 2026)
+
+- **The read of the folders says each kind**: `kinds` of `ApplicationsRead`, the id of the kind of
+  each application whose folder it found, by its id. Read from the code at each read, as decided
+  in 4b; an application whose folder no read found has none.
+- **The console shows it beside the family** ("API · FastAPI", "Web · Vite"), on the page of an
+  application and in the table of the project, and the folder as `apps/<folder>`.
+- **The tabs follow what the app serves**: an app that lists its features without `workflows` has
+  no tab Workflows; its address for that tab shows its overview. Performance and Logs already
+  followed `metrics` and `logs`.
+- **The FastAPI model serves its OpenAPI document at `/docs-json`**, where the platform reads the
+  routes of every API: its tab Routes works as a NestJS one's.
+- **Not yet**: the language server of Python in the editor; what the overview shows of an API with
+  no runs (today the sentence that says its runs are not counted).
+
 ## Consequences
 
 - A new kind is an entry in `APP_KINDS` and its tests, then the steps above for what it brings.

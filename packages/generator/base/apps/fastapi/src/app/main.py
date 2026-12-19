@@ -14,7 +14,8 @@ APP_ID = "{{APP_NAME}}"
 setup(settings.log_level)
 log = logging.getLogger(APP_ID)
 
-app = FastAPI(title=APP_ID)
+# Its OpenAPI document where the tool reads the routes of every API, as a NestJS one serves it.
+app = FastAPI(title=APP_ID, openapi_url="/docs-json")
 app.include_router(make_router(APP_ID))
 
 
@@ -23,7 +24,7 @@ async def local_cors(request: Request, call_next):
     """In development only, the console of the tool reads Local from the browser: the admin API
     answers a page of any site, as nothing answers without its key, sent as a header."""
     path = request.url.path
-    reads = path.startswith("/admin/v1") or path == "/openapi.json"
+    reads = path.startswith("/admin/v1") or path == "/docs-json"
     if not settings.development or not reads or "origin" not in request.headers:
         return await call_next(request)
     if request.method == "OPTIONS":

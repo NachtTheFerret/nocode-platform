@@ -168,7 +168,32 @@ type Context = {
   token: string;
   projectToken: string;
   project: { id: string; field: string; options: Map<string, string>; fields: Map<string, Field> };
+  /** The issue fields of the organization, by name: their id and option names. */
+  issueFields: Map<string, IssueField>;
 };
+
+type IssueField = { id: number; options: string[] };
+
+/**
+ * The issue fields of the organization (Priority is one, set on the issue itself, not in the
+ * project). Reading them needs the Issue Fields permission of PROJECT_TOKEN: without it, they are
+ * left as they are.
+ */
+async function loadIssueFields(token: string, owner: string) {
+  const fields = new Map<string, IssueField>();
+  try {
+    const found = await rest<{ id: number; name: string; options?: { name: string }[] }[]>(
+      token,
+      `orgs/${owner}/issue-fields`,
+    );
+    for (const field of found) {
+      fields.set(field.name, { id: field.id, options: field.options?.map((o) => o.name) ?? [] });
+    }
+  } catch (error) {
+    console.log(`The issue fields of ${owner} cannot be read: ${String(error)}`);
+  }
+  return fields;
+}
 
 /** The number of the open project of the organization named Roadmap, whatever its case. */
 async function findRoadmap(token: string, owner: string) {
@@ -302,6 +327,7 @@ function simple(name: string) {
 
 type Issue = {
   id: string;
+  number: number;
   state: string;
   issueType: { name: string } | null;
   labels: { nodes: { name: string }[] };
@@ -317,6 +343,7 @@ async function readIssue(context: Context, number: number) {
         repository(owner: $owner, name: $name) {
           issue(number: $number) {
             id
+            number
             state
             issueType {
               name
@@ -392,7 +419,8 @@ async function setValue(context: Context, item: string, field: string, value: Va
 
 /**
  * A new or relabelled issue: into the project, the status of its type if it has none yet (a
- * status set by hand or by its branch stays), and its Area and Priority from its labels: the text
+ * status set by hand or by its branch stays), and its Area and Priority from its labels (Priority
+ * also in the issue field of the organization): the text
  * of the label in a text field, the option of the same name in a single select. A label with no
  * such option leaves the field as it is.
  */
@@ -415,6 +443,20 @@ async function triage(context: Context, issue: Issue) {
     }
     const option = field.options.get(simple(value));
     if (option) await setValue(context, item.id, field.id, { singleSelectOptionId: option });
+  }
+  // The token of the workflow writes the value of an issue field, as it writes the issue.
+  const priority = context.issueFields.get("Priority");
+  const option =
+    values.Priority && priority?.options.find((name) => simple(name) === simple(values.Priority!));
+  if (priority && option) {
+    await rest(
+      context.token,
+      `repos/${context.repository}/issues/${issue.number}/issue-field-values`,
+      {
+        method: "POST",
+        body: JSON.stringify({ issue_field_values: [{ field_id: priority.id, value: option }] }),
+      },
+    );
   }
 }
 
@@ -468,6 +510,7 @@ async function main() {
     token: env.GITHUB_TOKEN!,
     projectToken: env.PROJECT_TOKEN!,
     project: await loadProject(env.PROJECT_TOKEN, owner!, number),
+    issueFields: await loadIssueFields(env.PROJECT_TOKEN, owner!),
   };
   if (todo.kind === "all") {
     for (let page = 1; ; page++) {

@@ -6,6 +6,7 @@ For people who work on the tool itself. The [user guide](../user/README.md) says
 - [Tests](tests.md): which ones exist, how to run them, how to find why one fails.
 - [Translations](translations.md): the texts, the glossary, how to add a language.
 - [Releases](releases.md): the branches, the image, an update in production.
+- [Interface](interface.md): how the pages and the controls of the console look and respond.
 - [Decisions](../decisions): why things are as they are, one record per decision.
 - [AGENTS.md](../../AGENTS.md): the rules, short. Read it before your first change.
 

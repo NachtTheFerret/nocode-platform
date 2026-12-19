@@ -19,9 +19,11 @@ export const STATUS = {
 } as const;
 export type Status = (typeof STATUS)[keyof typeof STATUS];
 
-/** The issue a branch is for: `feat/12-topic`, `fix/12-topic`, `fix/12`. */
+/** The issue a branch is for: `<type>/<issue>-<topic>`, the type of a Conventional Commit. */
 export function issueOfBranch(branch: string) {
-  const found = /^(?:feat|fix)\/(\d+)(?:-|$)/.exec(branch);
+  const found = /^(?:feat|fix|refactor|perf|test|docs|chore|build|ci|style)\/(\d+)(?:-|$)/.exec(
+    branch,
+  );
   return found ? Number(found[1]) : undefined;
 }
 

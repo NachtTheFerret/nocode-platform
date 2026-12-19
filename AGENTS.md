@@ -162,15 +162,28 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
 - Code comments say why, for whoever reads the code later: a non-obvious choice, a constraint,
   a workaround and what would lift it. What concerns only this change goes in the pull request,
   not in the code.
+- A folder holds at most about 15 files. Past that, group them by domain (`components/editor/`,
+  `components/runs/`), not by kind (`hooks/`, `utils/`). A test stays beside the file it tests.
+  Moving files is a refactor: a commit of its own, with no other change.
+- The console follows `docs/dev/interface.md`. A pattern it does not cover is asked before it is
+  built, then added there.
+
+## Communication
+
+- The repository is in English. A conversation is in the language of the person who asks.
+- Ask before you act on: a behavior a user sees that the task does not describe, a new
+  dependency, a change of the data model or of the API contract that the task does not name,
+  anything that cannot be undone. Decide alone, and list in the pull request: names, the
+  structure of the code, the tests, the wording of a comment.
+- When a request can be read two ways, say which reading you take before you start.
+- A report says, in this order: what is done, what is not and why, what you need from the
+  owner. Link each claim to a commit, a test or a file.
+- "Stop" stops everything at once, pushed or not: say in what state you leave the work.
 
 ## Commits and pull requests
 
-- Work on a branch per task. Never push to `main` and never merge: the reviewer does.
-- Work is tracked in issues, by their type: an Epic (a goal of the roadmap) has Features as
-  sub-issues, a Feature has Tasks; a Bug stands alone or under any of them. A Task is one branch,
-  `feat/<number>-<topic>` or `fix/<number>-<topic>`, and one pull request to `dev` whose
-  description says `Closes #<number>`: the Roadmap project moves it from there
-  (`.github/workflows/project-status.yml`). A small fix needs no issue.
+- Work on a branch per task (see GitHub below). Never push to `main` and never merge: the
+  reviewer does.
 - One commit per logical change, each leaving the repo working. A refactor never shares a
   commit with a fix or a feature.
 - Conventional Commits, scoped by workspace without `@repo/` (`feat(api): …`, `fix(web): …`,
@@ -190,6 +203,25 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   a test you changed and why, a part you are unsure of. One comment per point, on the line
   concerned; no comment that only repeats the code.
 - With no pull request, the same summary ends your reply.
+
+## GitHub
+
+- Branch from `dev` and open the pull request to `dev`. `staging` and `main` receive only
+  promotions, decided by the owner (`docs/dev/releases.md`).
+- Name a branch `<type>/<issue>-<short-topic>`, the type of its first commit:
+  `feat/212-python-api`, `fix/230-menu-fade`.
+- Work comes as issues: an epic (a goal, several features), a feature (something a user can do,
+  several tasks), a task (one pull request). A pull request closes its task (`Closes #n`) and
+  names its feature (`Part of #n`). Work with no issue gets one first, unless it is a fix of a
+  few lines.
+- One task, one pull request. A task that grows past about 400 changed lines, tests and
+  generated files aside, is split, and the split is said in the issue.
+- The kind is the issue type (Epic, Feature, Task, Bug), and a feature or task is a sub-issue of
+  its parent. Labels say one area (`area:web`, `area:api`, `area:executor`, `area:generator`,
+  `area:docs`, …) and a priority (`priority:high|medium|low`), as `.github/labels.json` lists them.
+- The Roadmap project moves an issue by itself, from the name of its branch and the `Closes #n`
+  of its pull request (`.github/workflows/project-status.yml`): never set a status by hand.
+- Never close an issue, merge, or change a priority yourself: the owner does.
 
 ## Library specifics
 

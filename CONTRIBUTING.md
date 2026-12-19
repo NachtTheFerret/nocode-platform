@@ -5,7 +5,7 @@ agree on the idea before you write it.
 
 1. Set up the repository with the [developer guide](docs/dev/README.md).
 2. Branch from `dev`, and open your pull request to `dev`. `staging` and `main` only receive
-   promotions. For an issue, name the branch `feat/<number>-<topic>` or `fix/<number>-<topic>`, and
+   promotions. For an issue, name the branch `<type>/<number>-<topic>` (`feat/212-python-api`), and
    write `Closes #<number>` in the pull request.
 3. Follow [AGENTS.md](AGENTS.md): it holds the rules of the code, the tests, the commits and the
    pull requests, for people and for coding agents alike.

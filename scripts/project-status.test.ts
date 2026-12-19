@@ -16,16 +16,17 @@ function pullRequest(
 }
 
 describe("issueOfBranch", () => {
-  it("reads the issue of a feat or fix branch", () => {
+  it("reads the issue of a branch named by the type of its first commit", () => {
     expect(issueOfBranch("feat/12-fastapi-template")).toBe(12);
     expect(issueOfBranch("fix/7")).toBe(7);
+    expect(issueOfBranch("docs/12-readme")).toBe(12);
   });
 
   it("finds none in another branch, or a number that is not the issue", () => {
     expect(issueOfBranch("feat/fastapi")).toBeUndefined();
     expect(issueOfBranch("feat/12fastapi")).toBeUndefined();
     expect(issueOfBranch("promote/staging-b97821de")).toBeUndefined();
-    expect(issueOfBranch("docs/12-readme")).toBeUndefined();
+    expect(issueOfBranch("wip/12-readme")).toBeUndefined();
     expect(issueOfBranch("claude/feat/12-topic")).toBeUndefined();
   });
 });

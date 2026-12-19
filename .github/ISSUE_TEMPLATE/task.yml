@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         A task takes a few hours. Attach it as a sub-issue of its feature. Its branch is named
-        `feat/<number>-<topic>` or `fix/<number>-<topic>`, and its pull request to `dev` says
+        `<type>/<number>-<topic>`, as `feat/212-python-api`, and its pull request to `dev` says
         `Closes #<number>`.
   - type: textarea
     id: work

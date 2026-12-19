@@ -160,7 +160,8 @@ async function rest<T>(token: string, path: string, init: RequestInit = {}) {
   return (await response.json()) as T;
 }
 
-type Field = { id: string; options: Map<string, string> };
+/** A field an issue's labels can fill: a single select (its options) or a text field. */
+type Field = { id: string; options?: Map<string, string> };
 
 type Context = {
   repository: string;
@@ -204,7 +205,12 @@ async function loadProject(token: string, owner: string, number: number) {
         id: string;
         field: { id: string; options: { id: string; name: string }[] } | null;
         fields: {
-          nodes: { id?: string; name?: string; options?: { id: string; name: string }[] }[];
+          nodes: {
+            id?: string;
+            name?: string;
+            dataType?: string;
+            options?: { id: string; name: string }[];
+          }[];
         };
       } | null;
     };
@@ -226,6 +232,11 @@ async function loadProject(token: string, owner: string, number: number) {
             }
             fields(first: 50) {
               nodes {
+                ... on ProjectV2Field {
+                  id
+                  name
+                  dataType
+                }
                 ... on ProjectV2SingleSelectField {
                   id
                   name
@@ -246,9 +257,13 @@ async function loadProject(token: string, owner: string, number: number) {
   if (!project?.field) throw new Error(`No project ${number} with a Status field in ${owner}`);
   const fields = new Map<string, Field>();
   for (const field of project.fields.nodes) {
-    if (!field.id || !field.name || !field.options) continue;
-    const options = new Map(field.options.map((option) => [simple(option.name), option.id]));
-    fields.set(field.name, { id: field.id, options });
+    if (!field.id || !field.name) continue;
+    if (field.options) {
+      const options = new Map(field.options.map((option) => [simple(option.name), option.id]));
+      fields.set(field.name, { id: field.id, options });
+    } else if (field.dataType === "TEXT") {
+      fields.set(field.name, { id: field.id });
+    }
   }
   return {
     id: project.id,
@@ -355,18 +370,15 @@ async function addItem(context: Context, issue: Issue) {
   return { id: item.id, status: item.fieldValueByName?.name };
 }
 
-async function setOption(context: Context, item: string, field: string, option: string) {
+type Value = { singleSelectOptionId: string } | { text: string };
+
+async function setValue(context: Context, item: string, field: string, value: Value) {
   await graphql(
     context.projectToken,
     `
-      mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+      mutation ($project: ID!, $item: ID!, $field: ID!, $value: ProjectV2FieldValue!) {
         updateProjectV2ItemFieldValue(
-          input: {
-            projectId: $project
-            itemId: $item
-            fieldId: $field
-            value: { singleSelectOptionId: $option }
-          }
+          input: { projectId: $project, itemId: $item, fieldId: $field, value: $value }
         ) {
           projectV2Item {
             id
@@ -374,27 +386,35 @@ async function setOption(context: Context, item: string, field: string, option: 
         }
       }
     `,
-    { project: context.project.id, item, field, option },
+    { project: context.project.id, item, field, value },
   );
 }
 
 /**
  * A new or relabelled issue: into the project, the status of its type if it has none yet (a
- * status set by hand or by its branch stays), and its Area and Priority from its labels. A label
- * with no option of the same name in the field leaves the field as it is.
+ * status set by hand or by its branch stays), and its Area and Priority from its labels: the text
+ * of the label in a text field, the option of the same name in a single select. A label with no
+ * such option leaves the field as it is.
  */
 async function triage(context: Context, issue: Issue) {
   const item = await addItem(context, issue);
   if (!item.status) {
     const status = defaultStatus(issue.issueType?.name);
     const option = context.project.options.get(status);
-    if (option) await setOption(context, item.id, context.project.field, option);
+    if (option) {
+      await setValue(context, item.id, context.project.field, { singleSelectOptionId: option });
+    }
   }
   const values = fieldsOfLabels(issue.labels.nodes.map((label) => label.name));
   for (const [name, value] of Object.entries(values)) {
     const field = context.project.fields.get(name);
-    const option = value && field?.options.get(simple(value));
-    if (field && option) await setOption(context, item.id, field.id, option);
+    if (!field || !value) continue;
+    if (!field.options) {
+      await setValue(context, item.id, field.id, { text: value });
+      continue;
+    }
+    const option = field.options.get(simple(value));
+    if (option) await setValue(context, item.id, field.id, { singleSelectOptionId: option });
   }
 }
 
@@ -402,7 +422,8 @@ async function setStatus(context: Context, issue: Issue, status?: Status) {
   const option = status && context.project.options.get(status);
   if (status && !option) throw new Error(`The Status field has no option "${status}"`);
   const item = await addItem(context, issue);
-  if (option) await setOption(context, item.id, context.project.field, option);
+  if (option)
+    await setValue(context, item.id, context.project.field, { singleSelectOptionId: option });
 }
 
 async function release(context: Context, number: number, seen: Set<number>) {

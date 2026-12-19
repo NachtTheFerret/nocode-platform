@@ -4564,6 +4564,14 @@ type Input = z.output<typeof chargeInput>;
       .element(views.getByRole("button", { name: "Formulaire" }))
       .toHaveAttribute("aria-pressed", "true");
     await expect.element(drawer.getByRole("region", { name: "Où" })).toBeVisible();
+    // A switch between two views: the width of the panel, shared by its two options.
+    const width = (element: Element) => element.getBoundingClientRect().width;
+    const settings = drawer.getByRole("region", { name: "Réglages", exact: true }).element();
+    expect(width(views.element())).toBeCloseTo(width(settings), 0);
+    expect(width(views.getByRole("button", { name: "Formulaire" }).element())).toBeCloseTo(
+      width(views.getByRole("button", { name: "Code" }).element()),
+      0,
+    );
 
     // Its code is that of its method, between its braces, in place of the form.
     await views.getByRole("button", { name: "Code" }).click();

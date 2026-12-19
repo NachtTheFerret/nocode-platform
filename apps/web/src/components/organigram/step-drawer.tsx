@@ -240,6 +240,7 @@ export function StepDrawer({
                 <Segmented
                   label={t("drawer.view")}
                   size="sm"
+                  fill
                   value={view}
                   options={VIEWS.map((value) => ({ value, label: t(`drawer.views.${value}`) }))}
                   onChange={setView}
